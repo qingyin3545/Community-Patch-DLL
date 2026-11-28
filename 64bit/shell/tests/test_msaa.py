@@ -70,17 +70,17 @@ def test_depth_write_off_on_msaa_draws_the_world_without_depth(lrun):
     assert sum(x["depth"] for x in ls) == 0
 
 
-@pytest.mark.parametrize("samples", [1, 2, 4, 8])
+@pytest.mark.parametrize("samples", [2, 4, 8])
 def test_scene_msaa_target_takes_the_world_and_its_depth(lrun, samples):
     """Ticket 0804 fix 2: a single-sampled swap chain with the scene in an N-sampled target (no list clears the back
     buffer): the composite takes that target's clear for the scene clear (logged once), inserts after it every frame,
     draws the server's colour and depth into the target and its N-sampled depth, so the host's units behind the server's
     depth lose and the resolved picture shows the server's world. Before the fix every frame was miss_nomatch and the
-    picture was the host's grey. samples=1: a single-sampled offscreen scene copied into the back buffer (the Architect's
-    second case): recognised by its clear together with a back-buffer-sized depth clear in the same list."""
+    picture was the host's grey. (samples=1, a single-sampled offscreen scene, was 0804's second rule; ticket 0844 removed
+    it, since its only live match was an AI leader screen: test_leader_scene.py.)"""
     img, lines, ls = _run_depth_case(lrun, samples, scene=True)
     assert any("back buffer resource" in ln and "samples 1" in ln for ln in lines), [ln for ln in lines if "back buffer resource" in ln][:2]
-    want = ("scene target: the EXE draws its scene into a %d-sample" % samples) if samples > 1 else "scene target: the EXE clears a single-sampled"
+    want = "scene target: the EXE draws its scene into a %d-sample" % samples
     assert sum(want in ln for ln in lines) == 1, [ln for ln in lines if "scene target" in ln][:3]
     assert any("depth target: the scene-clear DSV" in ln and "%d samples" % samples in ln for ln in lines), [ln for ln in lines if "depth" in ln][:5]
     st = shellrun.stats(lines)[2:]

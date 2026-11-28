@@ -39,6 +39,7 @@ CASES = ["all_visible_todays_picture", "one_plot_per_class", "snapshot_replaces_
          "option", "install_failure_fatal_once", "in_play_fault_never_fatal", "fow_level", "clock", "real_modules",
          "tile_styles", "tile_styles_follow", "tile_styles_late_table",   # the last three: issue 4305
          "model_fog_handover", "model_fog_not_wanted",   # ticket 0339 (listed here by 0394: the program had them, this list not)
+         "camera_fewer_views_than_pair",   # ticket 0736
          "particles", "particles_fail",   # ticket 0340
          "stall_not_counted",   # ticket 0429
          "slow_load_waits",   # ticket 0491

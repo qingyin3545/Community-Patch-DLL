@@ -1659,7 +1659,10 @@ Status Renderer::drawPass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
     for (int k = 0; k < 3; ++k)
         if (!finite16(o.overlay.proj[k]))
             return Status::fail(Err::BadLayout, "draw: overlay matrix of wrap copy " + std::to_string(k - 1) + " not finite");
-    float overlaySize = 2048.0f;   // the EXE's target size; the bound texture's width when one is given
+    // Ticket 0858: OverlaySize is stock's constant 2048.0 whatever texture is bound. The EXE writes 2048.0 at every
+    // Overlay Detail, also at Low, where its target is 1024 x 1024 (overlay-system.md 13.1), so the server's value is
+    // stock's, not the bound texture's width (which would have been 1024.0 at Low).
+    const float overlaySize = 2048.0f;
     if (o.overlay.srv) {
         D3D11_SHADER_RESOURCE_VIEW_DESC sd;
         o.overlay.srv->GetDesc(&sd);
@@ -1667,16 +1670,6 @@ Status Renderer::drawPass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
             return Status::fail(Err::BadLayout, "draw: overlay view is not a Texture2D R8G8B8A8_UNORM view (dimension " +
                                                     std::to_string(static_cast<int>(sd.ViewDimension)) + ", format " +
                                                     std::to_string(static_cast<int>(sd.Format)) + ")");
-        ID3D11Resource* res = nullptr;
-        o.overlay.srv->GetResource(&res);
-        ID3D11Texture2D* tex = nullptr;
-        if (res && SUCCEEDED(res->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&tex))) && tex) {
-            D3D11_TEXTURE2D_DESC td;
-            tex->GetDesc(&td);
-            overlaySize = static_cast<float>(td.Width);
-            tex->Release();
-        }
-        rel(res);
     }
     // issue 3953: the fog of war's inputs (fog-of-war.md 7.4); checked before any state changes
     if (o.fow.enabled) {

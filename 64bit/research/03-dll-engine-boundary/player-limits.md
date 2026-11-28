@@ -46,7 +46,9 @@ file and line; EXE addresses are DX11 VAs at ImageBase 0x400000.
 6. **The Hormigas map pack does not fit the 43 build in full [C, arithmetic].** It has start positions for 43
    civilisations and 52 city states, but 43 majors leave 20 city-state slots (63 - 43). An AI autoplay run also needs
    one major slot for the observer (`giant-stress-game.md` item 3). So the stress game is at most 42 AI majors, the
-   observer and 20 city states. The pinned VP database has 44 playable civilisations, enough for 43.
+   observer and 20 city states. The pinned VP database has 44 playable civilisations, enough for 43. *Corrected
+   2026-11-27 (ticket 0595): VP 5.5 has 43 playable civilisations, exactly enough; a closed major slot with no free
+   civilisation crashes `CvGame::InitPlayers`, `idea-0595-more-civs-stage1.md` 3.1 (was "44, enough for 43", VP 5.4.8).*
 7. **Beyond 43 and beyond 64 (section 6).** Up to 62 majors is the same work as 43 again, with fewer city states
    (63 - M). More than 64 players in all is not possible with this EXE without code bytes; only a redesign in which the
    EXE never sees the extra slots could do it (section 6.2). Not recommended now.
@@ -350,7 +352,7 @@ more than 32 majors whatever M is (a plain map with a map script, such as the Ho
 this); the scenario loader clamps the map's city states to `MAX_MINOR_CIVS` (`CvWorldBuilderMapLoader.cpp:381`, `:580`,
 `:1011`). `OBSERVER_TEAM` is the last major team (M - 1): with every major slot filled there is no slot left for the
 autoplay observer (`research/08-performance/giant-stress-game.md` item 3, measured there at 22). The database needs at
-least M playable civilisations to fill the slots (44 in the pinned VP database, 1.2): beyond 44 only with custom
+least M playable civilisations to fill the slots (44 in the pinned VP database, 1.2; 43 in VP 5.5, ticket 0595 2026-11-27): beyond 44 only with custom
 civilisation mods [C for the count]. The front end and the EXE's own player slots for M > 22 are sections 3.1-3.3; the
 fact that upstream ships a 43 build that plays (VP's 43-civ users) says the EXE side holds at least to 43 [I].
 
@@ -810,7 +812,9 @@ carried from the section named.
 | DLL | `MOD_GLOBAL_MAX_MAJOR_CIVS` | 62 | nothing in code; 63 would leave `MAX_MINOR_CIVS` 0 and two zero-length arrays (compile error) | 2.3 [C; I for the error] |
 | DLL `KnownPlayersBitArray` | `uint64` | 64 majors | none below 64 | 1.1 [C] |
 | City-state room | `MAX_MINOR_CIVS` = 63 - M | - | 44 majors leave 19 city states, 62 leave 1 | 1.1 [C] |
-| Database | playable civilisations | 44 in VP 5.4.8 | above 44 majors, only with custom civilisation mods | 1.2 [C] |
+| Database | playable civilisations | 44 in VP 5.4.8, 43 in VP 5.5 | above that, only with custom civilisation mods; and each closed major slot needs a free civilisation or `CvGame::InitPlayers` crashes (0595, 2026-11-27, `idea-0595-more-civs-stage1.md` 3.1) | 1.2 [C]; 0595 [L] |
+| VP's start-plot system | regions with a regional luxury | 48 (16 types x 3 regions) | a 49th major fails map generation in `AssignStartingPlots.lua` (0595, 2026-11-27, study 3.2) | 0595 [C, L] |
+| DLL religions vector | pantheons + religions | 63 entries (`m_CurrentReligions.reserve(MAX_CIV_PLAYERS)`) | the 64th entry reallocates the vector under every city's cached religion pointer: a crash in play; reachable from about 51 majors (0595, 2026-11-27, study 5) | 0595 [C, L] |
 | World Builder scenario format | 32 majors, 64 city states | 32 | a scenario map cannot seat more than 32 majors; a plain map plus a map script (such as Hormigas) can | 2.3 [C] |
 | Autoplay observer | needs one free major slot | M - 1 AI | an autoplay run seats at most M - 1 AI majors | 2.3, `giant-stress-game.md` item 3 [C] |
 | EXE | six places tied to slots 0-21 | 62 | same as at 43: humans seat only in 0-21 in network games; no 3D leader scene above 21; one summary record covers only 0-21 | 3.3 [C; effects I] |

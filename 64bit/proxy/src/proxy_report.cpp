@@ -195,6 +195,35 @@ bool ReadCappedW(const std::wstring& path, size_t cap, std::string& out, bool* c
 }
 
 std::string Hex32(DWORD v) { return Fmt("0x%08lX", v); }
+
+// Ticket 0858 (upstream issue 13695): the compositor's log of this process, the only file that names the overlay
+// target's description (and every tap's install line), which the reports before 0858 left out. The compositor
+// (shell/composite/shell_composite.cpp, DllMain) writes VPSHELL_LOG when set, else <out>shell_composite.log, or
+// <out>shell_composite.<pid>.log when the rename of an older log was refused (ticket 0385); <out> is VPSHELL_OUT_DIR
+// (the proxy sets it, proxy_shell.cpp OutDirFor), else the folder of shell_composite.dll. "" when no compositor is
+// loaded in this process and none of these is set (the pack and boot stages before the composite).
+std::wstring ShellCompositeLog()
+{
+	const std::wstring log = EnvW(L"VPSHELL_LOG");
+	if (!log.empty()) return log;
+	std::wstring dir = EnvW(L"VPSHELL_OUT_DIR");
+	if (dir.empty())
+	{
+		HMODULE m = GetModuleHandleW(L"shell_composite.dll");
+		wchar_t p[MAX_PATH];
+		const DWORD n = m ? GetModuleFileNameW(m, p, MAX_PATH) : 0;
+		if (n == 0 || n >= MAX_PATH) return std::wstring();
+		dir.assign(p, n);
+		const size_t cut = dir.find_last_of(L"\\/");
+		if (cut == std::wstring::npos) return std::wstring();
+		dir.erase(cut);
+	}
+	if (dir[dir.size() - 1] != L'\\' && dir[dir.size() - 1] != L'/') dir += L"\\";
+	wchar_t own[40];
+	_snwprintf_s(own, 40, _TRUNCATE, L"shell_composite.%lu.log", GetCurrentProcessId());
+	if (GetFileAttributesW((dir + own).c_str()) != INVALID_FILE_ATTRIBUTES) return dir + own;
+	return dir + L"shell_composite.log";
+}
 }  // namespace
 
 // ================================================================================================ privacy
@@ -563,9 +592,57 @@ bool Write(const Input& in, const std::wstring& root, std::wstring* dir, std::ve
 		else
 			lines->push_back(Fmt("report: %s could not be written (error %lu)", nm.c_str(), err));
 	}
+	// ticket 0858: the compositor's log (its overlay, shadow and other taps' install lines) when no tail names it
+	std::string compositeLine;  // its last FAILED or LOUD line ("" = no compositor log)
+	{
+		bool listed = false;
+		for (size_t i = 0; i < in.tails.size(); ++i)
+			listed = listed || _strnicmp(BaseName(in.tails[i]).c_str(), "shell_composite", 15) == 0;
+		const std::wstring cl = listed ? std::wstring() : ShellCompositeLog();
+		if (!cl.empty())
+		{
+			std::string text;
+			bool cut = false;
+			const std::string shown = ProxySession::Utf8(cl);
+			if (!ReadCappedW(cl, kTailBytes, text, &cut, &err))
+			{
+				attached.push_back(Scrub(Fmt("(not attached: %s cannot be read (error %lu))", shown.c_str(), err)));
+				compositeLine = Fmt("(shell_composite.log cannot be read, error %lu)", err);
+			}
+			else
+			{
+				const std::string scrubbed = Scrub(text);
+				compositeLine = LastFailureLine(scrubbed, kFailLineMax);  // scrubbed before the clip, as server.log's
+				if (compositeLine.empty())
+					compositeLine = Fmt("(none in the last %u KB of shell_composite.log)", (unsigned)(kTailBytes / 1024));
+				const std::wstring nm = L"shell_composite.log.tail.txt";
+				if (WriteAll(d + L"\\" + nm, scrubbed, &err))
+					attached.push_back(Scrub(Fmt("shell_composite.log.tail.txt: the last %u KB of %s", (unsigned)(kTailBytes / 1024),
+					                             shown.c_str())));
+				else
+					lines->push_back(Fmt("report: shell_composite.log.tail.txt could not be written (error %lu)", err));
+			}
+		}
+	}
 	// small text files copied whole (scrubbed)
 	std::vector<std::wstring> copies = in.copiesW;
 	for (size_t i = 0; i < in.copies.size(); ++i) copies.push_back(ProxySession::Widen(in.copies[i]));
+	// ticket 0858 (MC #20456; 0861 reads it): the game's GraphicsSettingsDX11.ini beside config.ini, whole (its levels,
+	// OverlayLevel among them, decide the descriptions of the EXE's targets the taps check), when it exists and no
+	// caller listed it
+	{
+		std::wstring cfg;
+		if (ProxySession::ConfigIniPath(&cfg))
+		{
+			const size_t cut = cfg.find_last_of(L"\\/");
+			const std::wstring gfx = (cut == std::wstring::npos ? std::wstring() : cfg.substr(0, cut + 1)) +
+			                         L"GraphicsSettingsDX11.ini";
+			bool listed = false;
+			for (size_t i = 0; i < copies.size(); ++i)
+				listed = listed || _wcsicmp(BaseNameW(copies[i]).c_str(), L"GraphicsSettingsDX11.ini") == 0;
+			if (!listed && GetFileAttributesW(gfx.c_str()) != INVALID_FILE_ATTRIBUTES) copies.push_back(gfx);
+		}
+	}
 	for (size_t i = 0; i < copies.size(); ++i)
 	{
 		std::string text;
@@ -650,6 +727,7 @@ bool Write(const Input& in, const std::wstring& root, std::wstring* dir, std::ve
 	r += "code: " + in.code + "\n";
 	for (size_t i = 0; i < in.details.size(); ++i) r += in.details[i] + "\n";
 	if (!serverLine.empty()) r += "server.log, last FAILED or LOUD line: " + serverLine + "\n";
+	if (!compositeLine.empty()) r += "shell_composite.log, last FAILED or LOUD line: " + compositeLine + "\n";   // 0858
 	// ticket 0511: vp64helper shows this line first in its popup (the stage and code above move to its details)
 	if (!serverWhy.empty()) r += "server's reason: " + serverWhy + "\n";
 	r += "\n[patch]\n";

@@ -9,7 +9,8 @@
 //   1. publishes the slot whose copy has completed (its event query signalled), as generation g + 1;
 //   2. on a map frame (camera OK and the scene-clear list executed): re-reads the target's handle [0xDA12A4] and its
 //      view-table entry 0x414C348 + 12 h (both re-resolved when they change, and after every load), checks the view
-//      object's vtable against D3D11 objects made here, takes its texture (2048 x 2048, 12 mips, R8G8B8A8 family),
+//      object's vtable against D3D11 objects made here, takes its texture (2048 x 2048, 12 mips, or 1024 x 1024, 11
+//      mips at Overlay Detail Low (ticket 0858); R8G8B8A8 family),
 //      reads g_NumViews and OverlayProj 0xDA1690 + 0x40 v of this frame, and copies the target (CopyResource, all mips)
 //      into a free slot's NT-shared texture: never the slot the server names in inUseSlot, never the newest published;
 //   3. writes the control block (seqlock).
@@ -25,7 +26,7 @@
 //   overlay_fail_frames (30)  map frames without a resolvable target before the install counts as failed
 //   overlay_need_scene (1)    0 = a Present with camera OK counts as a map frame without the scene-clear list (tests)
 //   overlay_verify (0)        N > 0: every N-th copy is checked against a second read of the target in the same Present
-//                             (all 12 mips, byte compare through staging copies; diagnostic, blocks the render thread),
+//                             (all mips, byte compare through staging copies; diagnostic, blocks the render thread),
 //                             and OverlayProj at Present against the value at the frame's bind of the target
 //                             (OverlayTap_OnOMSet); results logged as "overlay_tap: VERIFY ..."
 //   overlay_section           test only: another name for the overlay section
@@ -55,8 +56,20 @@
 // {view, view2, ?}, 12 bytes per handle), cam_numviews (g_NumViews), ovl_proj (OverlayProj[v], 0x40 bytes each). EXE
 // addresses in this file's comments are build 4390913's.
 #define OT_VIEWTAB_MAX 0x3000u
-#define OT_SIZE 2048u
-#define OT_MIPS 12u
+#define OT_SIZE 2048u                  // the larger target (Overlay Detail Medium and High)
+#define OT_MIPS 12u                    // its full mip chain; the arrays sized by mips use this maximum
+#define OT_SIZE_LOW 1024u              // ticket 0858: Overlay Detail Low (GraphicsSettingsDX11.ini OverlayLevel 0, or 3
+#define OT_MIPS_LOW 11u                // and above by hand) makes the target 1024 x 1024, 11 mips (overlay-system.md 13)
+
+// Ticket 0858: the descriptions the EXE makes (overlay-system.md 13.1): square, 2048 with 12 mips or 1024 with 11 (the
+// full chain), array 1, 1 sample, the R8G8B8A8 family. Anything else stays an install failure (VPOVLF_DESC).
+static bool OtAcceptedDesc(const D3D11_TEXTURE2D_DESC& d)
+{
+	const bool fam = d.Format >= DXGI_FORMAT_R8G8B8A8_TYPELESS && d.Format <= DXGI_FORMAT_R8G8B8A8_SINT;
+	const bool size = d.Width == d.Height &&
+		((d.Width == OT_SIZE && d.MipLevels == OT_MIPS) || (d.Width == OT_SIZE_LOW && d.MipLevels == OT_MIPS_LOW));
+	return size && d.ArraySize == 1 && d.SampleDesc.Count == 1 && fam;
+}
 
 // Byte patterns checked before the first read of the real EXE: X(symbol, description, bytes), R(symbol) = 4 bytes
 // holding that symbol's VA in the running build, rebased (exe_camera.h; checked on both builds' golden EXEs by
@@ -105,6 +118,7 @@ static uint32_t g_h;
 static uintptr_t g_view[2];
 static ID3D11Texture2D* g_src;
 static D3D11_TEXTURE2D_DESC g_srcDesc;
+static D3D11_TEXTURE2D_DESC g_slotDesc;   // the description the slots were made with (ticket 0858)
 static uint32_t g_unresolved;          // consecutive map frames without a target (before the install)
 static uint32_t g_lastGridSeq, g_loadSeq;
 static uint64_t g_copies;
@@ -486,6 +500,7 @@ static bool MakeSlots(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& src)
 		m->width = src.Width; m->height = src.Height; m->mips = src.MipLevels; m->dxgiFormat = src.Format;
 		MemoryBarrier(); InterlockedIncrement((volatile LONG*)&m->seq);
 	}
+	g_slotDesc = src;
 	OLOG("overlay_tap: %u slots of %ux%u, %u mips, format %u created (NT-shared, '%S'), %.1f MB of video memory",
 		VPSHELL_OVERLAY_SLOTS, src.Width, src.Height, src.MipLevels, src.Format, VPSHELL_OVERLAY_TEXTURE_FMT,
 		VPSHELL_OVERLAY_SLOTS * (double)src.Width * src.Height * 4.0 * 4.0 / 3.0 / 1048576.0);
@@ -548,10 +563,9 @@ static uint32_t Resolve(bool* fault, char* why, size_t nwhy)
 	}
 	if (!tex) { _snprintf_s(why, nwhy, _TRUNCATE, "handle 0x%X: no D3D11 texture view in its table entry (%08X %08X; a debugging layer such as RenderDoc wraps them)", h, ent[0], ent[1]); return VPOVLF_HANDLE; }
 	D3D11_TEXTURE2D_DESC d; tex->GetDesc(&d);
-	bool fam = d.Format >= DXGI_FORMAT_R8G8B8A8_TYPELESS && d.Format <= DXGI_FORMAT_R8G8B8A8_SINT;
-	if (d.Width != OT_SIZE || d.Height != OT_SIZE || d.MipLevels != OT_MIPS || d.ArraySize != 1 || d.SampleDesc.Count != 1 || !fam)
+	if (!OtAcceptedDesc(d))
 	{
-		_snprintf_s(why, nwhy, _TRUNCATE, "handle 0x%X: the texture is %ux%u, %u mips, array %u, %u samples, format %u (expected 2048 x 2048, 12 mips, R8G8B8A8)",
+		_snprintf_s(why, nwhy, _TRUNCATE, "handle 0x%X: the texture is %ux%u, %u mips, array %u, %u samples, format %u (expected 2048 x 2048, 12 mips or 1024 x 1024, 11 mips, R8G8B8A8)",
 			h, d.Width, d.Height, d.MipLevels, d.ArraySize, d.SampleDesc.Count, d.Format);
 		tex->Release();
 		return VPOVLF_DESC;
@@ -828,6 +842,19 @@ static void Work(const OverlayTapEnv& env)
 	{
 		// a target of another format in the same family: CopyResource needs the slots in its format. Never seen.
 		Missed("the target's format %u differs from the slots' %u", g_srcDesc.Format, SecSlot(0)->dxgiFormat);
+		g_faults++;
+		return;
+	}
+	else if (g_srcDesc.Width != g_slotDesc.Width || g_srcDesc.Height != g_slotDesc.Height ||
+	         g_srcDesc.MipLevels != g_slotDesc.MipLevels)
+	{
+		// ticket 0858: a target of the other accepted size after the slots were made (Overlay Detail changed and a new
+		// target made in this process; whether the EXE does that is not traced [I]). The slots are not re-made under the
+		// reader (each slot's name is fixed and the reader may hold one), so no copy: LOUD and counted, the server keeps
+		// the last pair; the next start of the game takes the new size.
+		Missed("the target is %ux%u, %u mips, the slots %ux%u, %u mips (Overlay Detail changed in this process?): no "
+		       "copies until the game is started again", g_srcDesc.Width, g_srcDesc.Height, g_srcDesc.MipLevels,
+		       g_slotDesc.Width, g_slotDesc.Height, g_slotDesc.MipLevels);
 		g_faults++;
 		return;
 	}

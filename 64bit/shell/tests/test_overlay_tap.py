@@ -166,12 +166,47 @@ def test_verify_mode_second_read_equals_the_copy(run, orun):
     finish(run)
 
 
+def test_overlay_detail_low_target_installs(run, orun, tmp_path):
+    """Ticket 0858 (upstream issue 13695): at Overlay Detail Low (GraphicsSettingsDX11.ini OverlayLevel 0) the EXE's
+    target is 1024 x 1024, 11 mips, format 27 (research/05-graphics-composition/overlay-system.md 13; the live 'why' line
+    of 2026-11-28 to the character). It installs: slots of that description, pairs exact and consecutive through the
+    server's reader (an SRV over the 11 mips), the verify mode's second read equal to the copy over 11 mips, no LOUD
+    and no FAILED line. Before 0858 this was FAILED DESC at the install and D125's route ended every game start."""
+    o = orun(dict(overlay_test="wrongsize", overlay_verify="7"), seconds=30)
+    a = o.wait_state("ACTIVE")
+    assert a["failName"] == "NONE" and a["slotCount"] == 3, a
+    run.wait_log(r"overlay_tap: target resolved: handle 0x24, .* 1024x1024 11 mips format 27", timeout_s=5)
+    run.wait_log(r"overlay_tap: 3 slots of 1024x1024, 11 mips, format 27 created \(NT-shared", timeout_s=2)
+    js = tmp_path / "r.json"
+    rc, txt = reader(run.section, "--pairs", "20", "--seconds", "20", "--readback", "--json", str(js))
+    assert rc == 0, txt
+    assert re.search(r"overlay: slot \d texture '.*' opened \(epoch \d+, format 27, 1024 x 1024, 11 mips\)", txt), txt
+    r = json.loads(js.read_text())
+    assert r["mismatches"] == 0 and r["state"] == "Active" and r["refused"] == 0, r
+    ps = r["pairs"]
+    assert len(ps) == 20
+    for p in ps:
+        assert p["numViews"] == 2 and p["texelKnown"] == KNOWN_TEXEL and (p["texel0"] & 0xFFFF) == (p["k"] & 0xFFFF), p
+    for x, y in zip(ps, ps[1:]):
+        assert y["generation"] > x["generation"] and y["k"] > x["k"], (x, y)
+    line = run.wait_log(r"overlay_tap: VERIFY copy \d+ .*totals tex [3-9] ok", timeout_s=12)
+    assert " 0 bad, proj" in line, line
+    for ln in [ln for ln in olines(run) if "VERIFY copy" in ln]:
+        # 4 bytes x (1024^2 + 512^2 + ... + 1) = 5592404 over the 11 mips
+        assert re.search(r": 5592404 bytes over 11 mips, 0 differ;", ln), ln
+    finish(run)
+    bad = [ln for ln in olines(run) if "LOUD" in ln or "FAILED" in ln]
+    assert not bad, bad
+
+
 @pytest.mark.parametrize("mode,fail,text", [
     ("nullhandle", "HANDLE", r"handle \[ovl_handle\] = 0x0 \(no target\) \(for 5 map frames\)"),
     ("badvtbl", "HANDLE", r"handle 0x24: no D3D11 texture view in its table entry"),
-    ("wrongsize", "DESC", r"the texture is 1024x1024, 11 mips, array 1, 1 samples, format 27"),
-    ("wrongmips", "DESC", r"the texture is 2048x2048, 1 mips"),
-    ("wrongformat", "DESC", r"format 90 \(expected 2048 x 2048, 12 mips, R8G8B8A8\)"),   # B8G8R8A8_TYPELESS
+    # ticket 0858: wrongsize (1024 x 1024, 11 mips: Overlay Detail Low) installs since then, see
+    # test_overlay_detail_low_target_installs; a mip count outside the two full chains stays a failure
+    ("wrongmips", "DESC", r"the texture is 2048x2048, 1 mips, array 1, 1 samples, format 27 \(expected 2048 x 2048, "
+                          r"12 mips or 1024 x 1024, 11 mips, R8G8B8A8\)"),
+    ("wrongformat", "DESC", r"format 90 \(expected 2048 x 2048, 12 mips or 1024 x 1024, 11 mips, R8G8B8A8\)"),   # B8G8R8A8_TYPELESS
     ("views0", "VIEWS", r"g_NumViews = 0 \(1\.\.4\)"),
     ("views9", "VIEWS", r"g_NumViews = 9 \(1\.\.4\)"),
     ("fault", "EXCEPTION", r"fault reading the view object 0x[0-9A-F]+ of handle 0x24"),

@@ -298,6 +298,84 @@ bool CaseFades()
 	return true;
 }
 
+// Ticket 0850 (unit-server-scene.md 21): a kUnitVisibility whose target is the state the unit already has, or is fading
+// to, changes nothing, as the EXE draws it. The DLL's ResolveCombat sends Visibility(true, 0.5 s) to every fighter of a
+// visualised fight, all of them visible already; the scene used to fade each of them in again from alpha 0.
+bool CaseFadeSameState()
+{
+	FakePort port;
+	port.units = {Rec(0, 1001, 7, 23, 2, cu::kFlagVisible, 0, 100, 1), Rec(0, 1002, 7, 24, 2, cu::kFlagVisible, 0, 100, 2),
+	              Rec(0, 1003, 7, 25, 2, cu::kFlagVisible, 0, 100, 3)};
+	port.players = {Player(0, 3, 5, 0)};
+	UnitsCore core(port, Log);
+	core.setDatabase(TestLookups(), nullptr);
+	core.onBatch(BatchOf({Ev(1, SrvFeed::kUnitCreated, 0, 1001, 7), Ev(2, SrvFeed::kUnitCreated, 0, 1002, 7),
+	                      Ev(3, SrvFeed::kUnitCreated, 0, 1003, 7)}),
+	             0);
+	// the listed units at t: id -> (fade_from, fade_to, fade); fading = the frame's flag
+	struct Row { float from, to, p; };
+	auto frame = [&core](double t, std::map<int32_t, Row>& rows, bool& fading) {
+		BuiltFrame f;
+		core.build(nullptr, nullptr, t, f);
+		rows.clear();
+		for(const cu::UnitInput& u : f.copies[1].units)
+			rows[u.id] = Row{u.fade_from, u.fade_to, u.fade};
+		fading = f.fading;
+	};
+	auto atRest = [](const std::map<int32_t, Row>& rows, int32_t id) {
+		auto it = rows.find(id);
+		return it != rows.end() && it->second.from == 1 && it->second.to == 0 && it->second.p == 0;
+	};
+	std::map<int32_t, Row> rows;
+	bool fading = true;
+	// (a) + (b): the fight batch of two attacks on one defender (A1 1001, D 1002, A2 1003): ResolveCombat's
+	// Visibility(true, 0.5 s) for A1 and D, then for A2 and D. Every fighter stays at rest (main: all from alpha 0)
+	const int half = FloatBits(0.5f);
+	for(SrvFeed::UnitRecord& r : port.units)
+		r.seq = 7;
+	core.onBatch(BatchOf({Ev(4, SrvFeed::kUnitVisibility, 0, 1001, 1, half), Ev(5, SrvFeed::kUnitVisibility, 0, 1002, 1, half),
+	                      Ev(6, SrvFeed::kUnitVisibility, 0, 1003, 1, half), Ev(7, SrvFeed::kUnitVisibility, 0, 1002, 1, half)}),
+	             1000);
+	for(double t : {1000.0, 1100.0, 1400.0})
+	{
+		frame(t, rows, fading);
+		EXPECT(rows.size() == 3 && atRest(rows, 1001) && atRest(rows, 1002) && atRest(rows, 1003) && !fading);
+	}
+	// (c) a unit hidden at rest (Visibility(false) with blend 0), asked hidden again with 0.5 s: it stays unlisted (main:
+	// listed at alpha 1, then fading out: a flash)
+	port.units[0].flags = 0;
+	port.units[0].seq = 8;
+	core.onBatch(BatchOf({Ev(8, SrvFeed::kUnitVisibility, 0, 1001, 0, 0)}), 2000);
+	frame(2000, rows, fading);
+	EXPECT(rows.size() == 2 && !rows.count(1001));
+	port.units[0].seq = 9;
+	core.onBatch(BatchOf({Ev(9, SrvFeed::kUnitVisibility, 0, 1001, 0, half)}), 3000);
+	for(double t : {3000.0, 3100.0})
+	{
+		frame(t, rows, fading);
+		EXPECT(rows.size() == 2 && !rows.count(1001) && !fading);
+	}
+	// (d) the hidden unit asked visible with 0.5 s at 4000 fades in (as before 0850); asked visible again at 4250, its fade
+	// goes on and is not restarted (main: p 0 again at 4250)
+	port.units[0].flags = cu::kFlagVisible;
+	port.units[0].seq = 10;
+	core.onBatch(BatchOf({Ev(10, SrvFeed::kUnitVisibility, 0, 1001, 1, half)}), 4000);
+	frame(4250, rows, fading);
+	EXPECT(rows.count(1001) && rows[1001].from == 0 && rows[1001].to == 1 && Near(rows[1001].p, 0.5f) && fading);
+	port.units[0].seq = 11;
+	core.onBatch(BatchOf({Ev(11, SrvFeed::kUnitVisibility, 0, 1001, 1, half)}), 4250);
+	frame(4250, rows, fading);
+	EXPECT(rows.count(1001) && rows[1001].from == 0 && rows[1001].to == 1 && Near(rows[1001].p, 0.5f) && fading);
+	frame(4500, rows, fading);
+	EXPECT(rows.count(1001) && rows[1001].from == 0 && rows[1001].to == 1 && rows[1001].p == 1 && !fading);
+	// a unit created in the same batch as its Visibility keeps the rule before 0850 (CaseFades): a fade from the blend
+	port.units.push_back(Rec(0, 1004, 7, 26, 2, cu::kFlagVisible, 0, 100, 13));
+	core.onBatch(BatchOf({Ev(12, SrvFeed::kUnitCreated, 0, 1004, 7), Ev(13, SrvFeed::kUnitVisibility, 0, 1004, 1, half)}), 5000);
+	frame(5125, rows, fading);
+	EXPECT(rows.count(1004) && rows[1004].from == 0 && rows[1004].to == 1 && Near(rows[1004].p, 0.25f) && fading);
+	return true;
+}
+
 // an orthographic camera over world x, y in [0, 300]: clip = ((x - 150) / 150, (y - 150) / 150, z / 1000, 1)
 CullCamera Ortho(float wrap)
 {
@@ -2755,12 +2833,15 @@ bool CaseDrainClock()
 	BuiltFrame bf;
 	h.probe->core().build(nullptr, nullptr, 2000, bf);
 	EXPECT(bf.copies[1].units.size() == 1 && Near(bf.copies[1].units[0].fade, 0.5f));
-	// no drain clock (-1): the scene reads its own (h.t = 2000)
+	// no drain clock (-1): the scene reads its own (h.t = 2000). Ticket 0850: a fade-out (a second fade-in to the visible
+	// unit would change nothing, as the EXE draws it)
+	h.port.units[0].flags = 0;
 	h.port.units[0].seq = 3;
 	h.t = 2000;
-	h.u->feed(BatchOf({Ev(3, SrvFeed::kUnitVisibility, 0, 1001, 1, (int)FloatBits(1.0f))}));
+	h.u->feed(BatchOf({Ev(3, SrvFeed::kUnitVisibility, 0, 1001, 0, (int)FloatBits(1.0f))}));
 	h.probe->core().build(nullptr, nullptr, 2250, bf);
-	EXPECT(bf.copies[1].units.size() == 1 && Near(bf.copies[1].units[0].fade, 0.25f));
+	EXPECT(bf.copies[1].units.size() == 1 && bf.copies[1].units[0].fade_from == 1 && bf.copies[1].units[0].fade_to == 0 &&
+	       Near(bf.copies[1].units[0].fade, 0.25f));
 	return true;
 }
 
@@ -4372,6 +4453,7 @@ struct Case
 const Case kCases[] = {
     {"mapping", CaseMapping, false},
     {"fades", CaseFades, false},
+    {"fade_same_state", CaseFadeSameState, false},   // ticket 0850
     {"cull", CaseCull, false},
     {"build_art_once_per_owner", CaseBuildArtOncePerOwner, false},   // ticket 5056
     {"pass_camera", CasePassCamera, false},
