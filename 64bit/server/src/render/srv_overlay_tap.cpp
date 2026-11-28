@@ -78,6 +78,7 @@ struct OverlayTapReader::Impl
 		ID3D11ShaderResourceView* srv = nullptr;
 		uint32_t epoch = 0;
 		uint32_t pid = 0;
+		uint32_t width = 0, mips = 0;   // of the opened texture (ticket 0858: 2048 x 12 or 1024 x 11)
 	} tex[VPSHELL_OVERLAY_SLOTS];
 	OverlayFrame bound;            // srv not referenced here: tex[bound.slot].srv owns it
 	bool haveBound = false;
@@ -109,6 +110,7 @@ struct OverlayTapReader::Impl
 		SafeRelease(tex[i].tex);
 		tex[i].epoch = 0;
 		tex[i].pid = 0;
+		tex[i].width = tex[i].mips = 0;
 	}
 	~Impl()
 	{
@@ -379,14 +381,15 @@ bool OverlayTapReader::acquire(OverlayFrame& out)
 		for(int k = 0; k < 16; ++k)
 			if(!isfinite(sl.overlayProj[v][k]))
 				return refuse(Fmt("OverlayProj view %u element %d is not finite", v, k));
-	if(sl.width != 2048 || sl.height != 2048 || sl.mips != 12 || !Rgba8Family(sl.dxgiFormat))
-		return refuse(Fmt("slot describes %u x %u, %u mips, format %u (expected 2048 x 2048, 12 mips, R8G8B8A8)", sl.width,
-		                  sl.height, sl.mips, sl.dxgiFormat));
+	if(!OverlayTapSizeAccepted(sl.width, sl.height, sl.mips) || !Rgba8Family(sl.dxgiFormat))
+		return refuse(Fmt("slot describes %u x %u, %u mips, format %u (expected 2048 x 2048, 12 mips or 1024 x 1024, 11 "
+		                  "mips, R8G8B8A8)",
+		                  sl.width, sl.height, sl.mips, sl.dxgiFormat));
 	if(sl.presentCount == 0)
 		return refuse("presentCount 0");
 
 	Impl::Tex& tx = im.tex[s];
-	if(!tx.tex || tx.epoch != sl.texEpoch || tx.pid != tb.exePid)
+	if(!tx.tex || tx.epoch != sl.texEpoch || tx.pid != tb.exePid || tx.width != sl.width || tx.mips != sl.mips)
 	{
 		if(im.haveBound && im.bound.slot == s)
 			im.haveBound = false;   // its SRV goes now
@@ -399,19 +402,21 @@ bool OverlayTapReader::acquire(OverlayFrame& out)
 			return refuse(Fmt("OpenSharedResourceByName('%ls') failed 0x%08X", name, (unsigned)hr));
 		D3D11_TEXTURE2D_DESC d;
 		t->GetDesc(&d);
-		if(d.Width != 2048 || d.Height != 2048 || d.MipLevels != 12 || d.ArraySize != 1 || d.SampleDesc.Count != 1 ||
-		   !Rgba8Family(d.Format))
+		// ticket 0858: the texture is the one the slot describes (one of the accepted sizes, checked above)
+		if(d.Width != sl.width || d.Height != sl.height || d.MipLevels != sl.mips || d.ArraySize != 1 ||
+		   d.SampleDesc.Count != 1 || !Rgba8Family(d.Format))
 		{
 			t->Release();
-			return refuse(Fmt("shared texture '%ls' is %u x %u, %u mips, array %u, format %u (expected 2048 x 2048, 12 mips, "
-			                  "R8G8B8A8)",
-			                  name, d.Width, d.Height, d.MipLevels, d.ArraySize, (unsigned)d.Format));
+			return refuse(Fmt("shared texture '%ls' is %u x %u, %u mips, array %u, format %u (expected the slot's %u x %u, "
+			                  "%u mips, R8G8B8A8)",
+			                  name, d.Width, d.Height, d.MipLevels, d.ArraySize, (unsigned)d.Format, sl.width, sl.height,
+			                  sl.mips));
 		}
 		D3D11_SHADER_RESOURCE_VIEW_DESC vd = {};
 		vd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;   // the EXE's own SRV format (overlay-system.md 3)
 		vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 		vd.Texture2D.MostDetailedMip = 0;
-		vd.Texture2D.MipLevels = 12;
+		vd.Texture2D.MipLevels = d.MipLevels;   // 12 at 2048, 11 at 1024 (ticket 0858)
 		ID3D11ShaderResourceView* v = nullptr;
 		hr = m_dev->CreateShaderResourceView(t, &vd, &v);
 		if(FAILED(hr) || !v)
@@ -423,7 +428,10 @@ bool OverlayTapReader::acquire(OverlayFrame& out)
 		tx.srv = v;
 		tx.epoch = sl.texEpoch;
 		tx.pid = tb.exePid;
-		RNote("overlay: slot %u texture '%ls' opened (epoch %u, format %u, 12 mips)", s, name, sl.texEpoch, (unsigned)d.Format);
+		tx.width = d.Width;
+		tx.mips = d.MipLevels;
+		RNote("overlay: slot %u texture '%ls' opened (epoch %u, format %u, %u x %u, %u mips)", s, name, sl.texEpoch,
+		      (unsigned)d.Format, d.Width, d.Height, d.MipLevels);
 	}
 	// bound: ack
 	InterlockedExchange((volatile LONG*)&live->ackServerPid, (LONG)GetCurrentProcessId());

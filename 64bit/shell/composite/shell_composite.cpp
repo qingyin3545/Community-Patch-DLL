@@ -1381,6 +1381,7 @@ static volatile LONGLONG g_lsDefFirst;   // first deferred-context Clear/OMSet s
 static int64_t g_lsPrevRet;              // when the target's previous Present returned (render thread)
 static int64_t g_lsFirstExec, g_lsScBefore, g_lsScAfter, g_lsInsEnd, g_lsUvAtScQpc;
 static LONG g_lsUvAtSc, g_lsUvAtPrev;
+static LONG g_lsOnAtPrev;               // ticket 0844: the hook was on at the last Present (on for the whole frame since)
 static int g_lsScIdx; static DWORD g_lsScTid;
 static int64_t g_lsSrvFrame, g_lsSrvRel, g_lsSrvCamRead, g_lsSrvStamp;
 struct LsCam { int64_t stamp, readQpc; };
@@ -1549,6 +1550,7 @@ static void LsOnPresent(int64_t now)
 		}
 	}
 	g_lsUvAtPrev = uvc;
+	g_lsOnAtPrev = g_lsOn;   // ticket 0844
 	g_lsFirstExec = g_lsScBefore = g_lsScAfter = g_lsInsEnd = g_lsUvAtScQpc = 0;
 	g_lsScIdx = 0; g_lsScTid = 0;
 	g_lsSrvFrame = g_lsSrvRel = g_lsSrvCamRead = g_lsSrvStamp = 0;
@@ -4050,10 +4052,8 @@ static void DiscoverFactory(IDXGIFactory* f)
 struct Tags { uint32_t bits; uint8_t nClears, nRt, nDs; int16_t rt[4]; int16_t ds[4]; int ctxIdx; uint8_t nBinds; uint16_t rtW, rtH, dsW, dsH;
 	ID3D11DepthStencilView* clearDsv;      // issue 3304: the view of the list's last depth clear (no reference held: the list
 	                                       // holds it while it executes; used only inside that ExecuteCommandList)
-	ID3D11RenderTargetView* clearScene;    // ticket 0804: the list's clear of the EXE's offscreen scene target (IsMsScene, or
-	                                       // SsSceneAtFinish), the insertion's target then (held as clearDsv is)
-	ID3D11RenderTargetView* sceneCand; };  // ticket 0804: the list's clear of a single-sampled render target of the back
-	                                       // buffer's size (decided at FinishCommandList: SsSceneAtFinish)
+	ID3D11RenderTargetView* clearScene; }; // ticket 0804: the list's clear of the EXE's multisampled scene target (IsMsScene),
+	                                       // the insertion's target then (held as clearDsv is)
 
 // ---- ticket 0804: the EXE's multisampled scene target ---------------------------------------------------------------
 // With MSAASamples > 1 and AllowLeaderAA = 1 (GraphicsSettingsDX11.ini) the EXE keeps a single-sampled swap chain and
@@ -4081,55 +4081,43 @@ static bool IsMsScene(ID3D11RenderTargetView* rtv, const D3D11_RENDER_TARGET_VIE
 	return is;
 }
 
-// The same for a single-sampled offscreen scene target that the EXE resolves or copies into the back buffer (the
-// Architect's second case, ticket 0804; not seen in a game yet): a TEXTURE2D render-target view of a texture of the back
-// buffer's size (not the back buffer) is a candidate when a list clears it (OnDefClear: sceneCand); it is the scene
-// target only when the same list, which does not clear the back buffer, also clears a depth view of the back buffer's
-// size (decided when the list is finished, so the order of the two clears does not matter). Every frame the game draws
-// into the back buffer has its scene clear in a clear_bb list, and the back-buffer-sized single-sampled targets it clears
-// elsewhere (an FP16 target, research 05 shared-texture-and-compositor.md 16.3's trace) are cleared without a depth, so
-// such frames never take this route. The recognised texture is remembered (no reference; compared only) so its binds
-// tag as the back buffer's; RefreshBackBuffer forgets it.
-static ID3D11Resource* volatile g_ssSceneRes;
-static volatile LONG g_ssSceneSeen;
-static bool TexBbSized(ID3D11View* v, UINT wantSamples, D3D11_TEXTURE2D_DESC* out = nullptr)
-{
-	if (!v || !g_bbW || !g_bbH) return false;
-	ID3D11Resource* r = nullptr; v->GetResource(&r);
-	ID3D11Texture2D* t = nullptr;
-	D3D11_TEXTURE2D_DESC td = {};
-	if (r && SUCCEEDED(r->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&t)) && t) { t->GetDesc(&td); t->Release(); }
-	SafeRelease(r);
-	if (out) *out = td;
-	return td.Width == g_bbW && td.Height == g_bbH && td.ArraySize == 1 && (!wantSamples || td.SampleDesc.Count == wantSamples);
-}
+// Ticket 0844 (2026-11-27): 0804's second rule, a single-sampled offscreen target of the back buffer's size cleared with a
+// back-buffer-sized depth in a list that does not clear the back buffer (SsSceneAtFinish, IsSsScene), is removed. No map
+// frame of any setting ever used it (research/05-graphics-composition/shared-texture-and-compositor.md 16.7, 16.9); its
+// only live match was the AI leader screen's own FP16 target (2554x1411, format 10) and depth, so the server's world was
+// drawn into the leader room and the texture stayed latched as the scene for the rest of the process (16.12). A game
+// that drew its map that way would get 0813's no-insertion line and popup, which name the cause.
+static bool IsSsScene(ID3D11RenderTargetView*) { return false; }   // the rule's bind test, kept as never-true so the bind line
+                                                                    // stays as it is on the C5 cut (0844 cherry-picks onto 7b58a8214)
 
-// At FinishCommandList (the list's tags complete): a candidate cleared with a back-buffer-sized depth becomes the scene.
-static void SsSceneAtFinish(Tags& t)
+// Ticket 0844: an offscreen scene target's clear (IsMsScene: MSAA with AllowLeaderAA = 1) is the scene clear only in a
+// frame in which the EXE ran the world's UpdateViews. The EXE's leader screen draws its room into the same multisampled
+// target and depth with no UpdateViews in its frames (16.12 [L]: pub_uv 0 every frame the screen is up, back on the
+// first map frame after it); without this check the server's world was inserted into the leader room. Decided on the
+// immediate context before the list's tags are used (SafeExecBefore), so the insertion rule, the scene-frame flag and the
+// clear..3D window all see the same answer. The UpdateViews hook off (refused, or lockstep and the probe both off): no
+// frame is known as a map frame, so the 0804 rule stands as it was (logged once).
+static LONG g_sceneTargetNoUv;             // per interval: scene-target clears refused for a frame without UpdateViews
+static LONG g_sceneTargetNoUvTotal;
+static volatile LONG g_sceneTargetNoUvLogged, g_sceneTargetNoHookLogged;
+static void SceneTargetGuard(Tags& t)
 {
-	if ((t.bits & TAG_CLEAR_BB) || !t.sceneCand || !t.clearDsv) return;
-	if (!TexBbSized(t.clearDsv, 0)) return;
-	D3D11_TEXTURE2D_DESC td = {};
-	if (!TexBbSized(t.sceneCand, 1, &td)) return;
-	t.bits |= TAG_CLEAR_BB;
-	t.clearScene = t.sceneCand;
-	ID3D11Resource* r = nullptr; t.sceneCand->GetResource(&r);
-	g_ssSceneRes = r;   // compared only
-	SafeRelease(r);
-	if (!InterlockedExchange(&g_ssSceneSeen, 1))
-		Log("scene target: the EXE clears a single-sampled %ux%u texture (format %d) and a depth of the back buffer's size in one list "
-			"that does not clear the back buffer: that texture stands for the back buffer and the server's world is drawn into it (ticket 0804)",
-			td.Width, td.Height, td.Format);
-}
-
-static bool IsSsScene(ID3D11RenderTargetView* rtv)
-{
-	ID3D11Resource* want = g_ssSceneRes;
-	if (!want || !rtv) return false;
-	ID3D11Resource* r = nullptr; rtv->GetResource(&r);
-	const bool is = r == want;
-	SafeRelease(r);
-	return is;
+	if (!t.clearScene || !(t.bits & TAG_CLEAR_BB)) return;
+	if (!g_lsOn)
+	{
+		if (!InterlockedExchange(&g_sceneTargetNoHookLogged, 1))
+			Log("scene target: the UpdateViews hook is not on (state %ld): its clear is taken in every frame, a leader screen's too "
+				"(ticket 0844)", g_lsState);
+		return;
+	}
+	if (!g_lsOnAtPrev) return;                 // the hook was enabled during this frame: its UpdateViews may be uncounted
+	if (g_lsUvCount != g_lsUvAtPrev) return;   // the world's UpdateViews ran in this frame: a map frame
+	t.bits = (t.bits & ~TAG_CLEAR_BB) | TAG_CLEAR_RT;
+	t.clearScene = nullptr;
+	g_sceneTargetNoUv++; g_sceneTargetNoUvTotal++;
+	if (!InterlockedExchange(&g_sceneTargetNoUvLogged, 1))
+		Log("scene target: its clear in a frame without the world's UpdateViews (an AI leader screen) is not the scene clear: "
+			"nothing is inserted into it (counted scene_target_no_uv; ticket 0844)");
 }
 
 // issue 3005: width and height of the 2D texture behind a view (0 x 0 if not a 2D texture)
@@ -4261,8 +4249,6 @@ static void OnDefClear(ID3D11DeviceContext* c, ID3D11RenderTargetView* rtv)
 	{
 		D3D11_RENDER_TARGET_VIEW_DESC d; rtv->GetDesc(&d);
 		if (IsMsScene(rtv, d)) { bb = true; r->cur.clearScene = rtv; }   // ticket 0804
-		else if (d.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D && d.Texture2D.MipSlice == 0 && TexBbSized(rtv, 1))
-			r->cur.sceneCand = rtv;   // ticket 0804: decided at FinishCommandList (SsSceneAtFinish)
 	}
 	r->cur.bits |= bb ? TAG_CLEAR_BB : TAG_CLEAR_RT;
 	if (r->cur.nClears < 255) r->cur.nClears++;
@@ -4312,7 +4298,6 @@ static void OnFinish(ID3D11DeviceContext* c, ID3D11CommandList* cl)
 	CtxRec* r = FindCtx(c);
 	if (!r) return;
 	Tags t = r->cur; t.ctxIdx = r->index;
-	SsSceneAtFinish(t);   // ticket 0804
 	StoreTags(cl, t);
 	memset(&r->cur, 0, sizeof(r->cur));
 }
@@ -4453,7 +4438,6 @@ static void DepthProbeLog(int64_t now)
 static void RefreshBackBuffer(IDXGISwapChain* sc)
 {
 	g_bbRes = nullptr;
-	g_ssSceneRes = nullptr;   // ticket 0804: recognised again on the new target's first scene clear
 	ID3D11Resource* r = nullptr;
 	if (SUCCEEDED(sc->GetBuffer(0, __uuidof(ID3D11Resource), (void**)&r)))
 	{
@@ -4548,6 +4532,7 @@ static void ResetIntervalStats()
 	g_missNoMatch = g_missNoAnchor = g_missNoExec = g_missNotReady = g_insWrong = g_insChecked = g_listsTotal = g_untagged = g_noDraw = 0;
 	g_camOkI = g_camBadI = g_camRetryI = g_camLogI = 0; g_nCamT = 0;
 	g_waitGaveUpCount = 0;
+	g_sceneTargetNoUv = 0;   // ticket 0844
 	memset(&g_lkI, 0, sizeof(g_lkI)); g_nLkWait = 0; g_nLkUv = 0; g_lkLate = lklate::Counts();   // issue 3304
 	EnterCriticalSection(&g_recLock); g_nRec = 0; LeaveCriticalSection(&g_recLock);
 }
@@ -4607,13 +4592,13 @@ static void StatsTick(int64_t now)
 	Log("stats el=%.0fms mode=%s ins=%s rule=%s frames=%d ft_mean=%.3f ft_p99=%.3f ft_max=%.3f comp_n=%d comp_mean=%.4f comp_p99=%.4f comp_max=%.4f rec_n=%d rec_mean=%.4f rec_p99=%.4f "
 		"acq_n=%d acq_mean=%.4f acq_p99=%.4f no_new=%d gpu_draw_n=%d gpu_draw_mean=%.4f gpu_draw_p99=%.4f gpu_copy_n=%d gpu_copy_mean=%.4f gpu_copy_p99=%.4f gpu_syncwait_n=%d gpu_syncwait_mean=%.4f gpu_syncwait_p99=%.4f "
 		"lat_n=%d lat_mean=%.2f lat_p99=%.2f age_mean=%.2f srv_new=%d srv_drop=%d dup=%d nodraw=%d timeouts=%d wait_off=%d missed_ins=%d miss_nomatch=%d miss_noanchor=%d miss_noexec=%d miss_notready=%d "
-		"ins_checked=%d ins_wrong=%d lists_pf=%.1f untagged=%d clears_pf=%.1f stale=%d srv=%u/%u tex=%ux%u bb=%ux%u "
+		"ins_checked=%d ins_wrong=%d scene_target_no_uv=%ld lists_pf=%.1f untagged=%d clears_pf=%.1f stale=%d srv=%u/%u tex=%ux%u bb=%ux%u "
 		"cam=%s cam_ok=%d cam_bad=%d cam_retry=%d cam_views=%u cam_mode=%u cam_grid=%u cam_log_suppressed=%d cam_us_mean=%.2f cam_us_p99=%.2f "
 		"tap=%s tap_fail=%s tap_copies=%ld%s",
 		el, kModeNames[g_cfg.mode], kInsNames[g_cfg.insert], kRuleNames[g_cfg.tagRule], g_framesInt, ftM, ftP, ftX, nCc, ccM, ccP, ccX, nRec, rM, rP,
 		nAcq, aM, aP, g_noNewFrame, nGpu, gM, gP, nGpuF, fM, fP, nGpuW, wM, wP,
 		nLat, lM, lP, g_nAge ? g_ageSum / g_nAge : 0.0, g_srvNew, g_srvDrop, g_dups, g_noDraw, g_timeouts, g_waitGaveUpCount, g_missedIns, g_missNoMatch, g_missNoAnchor, g_missNoExec, g_missNotReady,
-		g_insChecked, g_insWrong, g_framesInt ? (double)g_listsTotal / g_framesInt : 0.0, g_untagged,
+		g_insChecked, g_insWrong, (long)g_sceneTargetNoUv, g_framesInt ? (double)g_listsTotal / g_framesInt : 0.0, g_untagged,
 		g_framesInt ? (double)g_clearsTotal / g_framesInt : 0.0, (int)g_stale, g_openPid, g_openGen, g_localW, g_localH, g_bbW, g_bbH,
 		g_camLastStatus == 0xFFFFFFFFu ? "-" : VPCamStatusName(g_camLastStatus), g_camOkI, g_camBadI, g_camRetryI, g_camBlk.numViews, g_camBlk.viewMode,
 		g_camBlk.gridSeq, g_camLogSuppressed, cmM * 1000.0, cmP * 1000.0,
@@ -5227,7 +5212,7 @@ static void SafeFowFrameStart(ID3D11DeviceContext* c)
 static FrameList* SafeExecBefore(ID3D11CommandList* cl, Tags& t)
 {
 	FrameList* f = nullptr;
-	__try { bool known = LookupTags(cl, t, !g_cfg.tagKeep); f = OnExecBefore(cl, t, known); }
+	__try { bool known = LookupTags(cl, t, !g_cfg.tagKeep); SceneTargetGuard(t); f = OnExecBefore(cl, t, known); }   // ticket 0844: the guard
 	__except (EXCEPTION_EXECUTE_HANDLER) { AsanAfterSeh(); InterlockedExchange(&g_disabled, 1); Log("EXCEPTION 0x%08X in ExecuteCommandList hook (before) - composite disabled", GetExceptionCode()); }
 	return f;
 }

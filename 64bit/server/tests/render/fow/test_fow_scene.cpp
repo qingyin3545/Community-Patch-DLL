@@ -130,9 +130,11 @@ struct FakeFow : FowModules
 		lastStates.assign(in.map.states, in.map.states + (size_t)in.map.width * in.map.height);
 		return buildSt;
 	}
+	uint32_t cloudViews = 0;   // ticket 0736: the views the cloud pass was given
 	c5r::Status drawClouds(ID3D11DeviceContext* ctx, const cf::CloudInput& in, cf::CloudStats*) override
 	{
 		clouds++;
+		cloudViews = in.geometry.numViews;
 		lastWorld = in.world;
 		// as FOW CULL: depth 0 into the depth the scene gives the pass (which must not be the scene's own)
 		if(in.depth)
@@ -665,6 +667,37 @@ bool CaseAllVisible(std::string& why)
 
 // One plot per class: fow bits 3 / 2 -> visible, 1 -> seen, 0 -> unexplored; the cloud pass runs after the terrain
 // (its red survives into the picture).
+// ---- ticket 0736 ----------------------------------------------------------------------------------------------------
+// The camera block has one view while the overlay pair still has two (the EXE dropped its wrap view a frame or two before
+// the pair caught up, pan-coherence.md 3.4.2): the mask keeps the pair's two windows, the clouds and particles get only the
+// camera's view (before 0736 the second was given view 0's camera with the wrap window: a second, wrongly gated particle
+// layer, the reporter's two-frame fog flash), counted, noted once; with the pair back at one view nothing is cut.
+bool CaseCameraFewerViewsThanPair(std::string& why)
+{
+	Rig r;
+	RigOpt ro;
+	if(!r.start(ro, why))
+		return false;
+	r.src->pair.numViews = 2;
+	ExeProj(r.src->pair.overlayProj[1], 192, 192, -128 + 255, -128);   // the wrap copy's window, a world width (255) away
+	r.src->pair.generation = 2;
+	CHECK(r.drawn(), "no frame drawn");
+	FowScene& f = r.scene.fow();
+	CHECK(r.fow->lastIn.numViews == 2 && f.lastMaskInput().numViews == 2, "the mask lost the pair's second window: " +
+	      S(r.fow->lastIn.numViews));
+	CHECK(f.drawViews() == 1 && r.fow->cloudViews == 1, "the clouds drew " + S(r.fow->cloudViews) + " view(s), drawViews " +
+	      S(f.drawViews()));
+	CHECK(f.drawViewsCut == 1 && CountLog("the clouds and particles draw the camera's 1") == 1, "not counted or not noted once");
+	CHECK(r.drawn() && f.drawViewsCut == 2 && CountLog("the clouds and particles draw the camera's 1") == 1, "the second frame");
+	char line[2048];
+	f.secondLine(line, sizeof(line));
+	CHECK(strstr(line, " viewcut=2") != nullptr, std::string("the fog line: ") + line);
+	r.src->pair.numViews = 1;
+	r.src->pair.generation = 3;
+	CHECK(r.drawn() && f.drawViews() == 1 && r.fow->cloudViews == 1 && f.drawViewsCut == 2, "the pair back at one view");
+	return true;
+}
+
 bool CaseOnePlotPerClass(std::string& why)
 {
 	Rig r;
@@ -3110,6 +3143,7 @@ const Case kCases[] = {
 	{"held_frame_stale_dropped", CaseHeldFrameStaleDropped},
 	{"model_fog_handover", CaseModelFogHandover},     // ticket 0339
 	{"model_fog_not_wanted", CaseModelFogNotWanted},
+	{"camera_fewer_views_than_pair", CaseCameraFewerViewsThanPair},   // ticket 0736
 	{"particles", CaseParticles},                     // ticket 0340
 	{"particles_fail", CaseParticlesFail},
 	{"particles_sequence", CaseParticlesSequence},    // ticket 0403

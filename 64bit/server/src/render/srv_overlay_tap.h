@@ -39,9 +39,18 @@ static const uint32_t VPOVL_READER_STALE_MAP_FRAMES = 30;
 static const uint64_t VPOVL_READER_STALE_MS = 250;
 static const uint32_t VPOVL_READER_STALE_FULL_LINES = 3;
 
+// Ticket 0858: the target sizes the EXE makes (overlay-system.md 13): the video options' Overlay Detail (ini OverlayLevel)
+// Medium and High give 2048 x 2048 with 12 mips, Low 1024 x 1024 with 11 (the full chains). The tap
+// (shell/composite/overlay_tap.cpp OtAcceptedDesc) and this reader accept exactly these two.
+inline bool OverlayTapSizeAccepted(uint32_t w, uint32_t h, uint32_t mips)
+{
+	return w == h && ((w == 2048 && mips == 12) || (w == 1024 && mips == 11));
+}
+
 struct OverlayFrame
 {
-	ID3D11ShaderResourceView* srv = nullptr;   // R8G8B8A8_UNORM over all mips of the slot's shared texture (owned by the reader)
+	ID3D11ShaderResourceView* srv = nullptr;   // R8G8B8A8_UNORM over all mips of the slot's shared texture (owned by the
+	                                           // reader); 2048 x 2048 x 12 or, at Overlay Detail Low, 1024 x 1024 x 11
 	uint32_t numViews = 0;                     // OverlayProj matrices below (the EXE's g_NumViews of that frame)
 	float overlayProj[VPSHELL_OVERLAY_MAX_VIEWS][16] = {};   // row-major as the EXE stores them (0xDA1690 + 0x40 v)
 	uint64_t presentCount = 0;                 // the camera block's presentCount of the EXE Present the copy was made at
@@ -59,7 +68,8 @@ public:
 	OverlayTapReader(const OverlayTapReader&) = delete;
 	OverlayTapReader& operator=(const OverlayTapReader&) = delete;
 	// Every render-loop iteration, before the draws: picks up the newest published slot (opening its shared texture once
-	// per slot), checks it (magic, version, sizes, pid, numViews, finite matrices, 2048 x 2048, 12 mips, format family),
+	// per slot), checks it (magic, version, sizes, pid, numViews, finite matrices, 2048 x 2048 with 12 mips or 1024 x 1024
+	// with 11 (OverlayTapSizeAccepted), the opened texture equal to the slot's description, format family),
 	// names it in inUseSlot and acks its generation. Returns true and fills `out` when a pair is bound (new or the
 	// previous one); false with state() telling why otherwise. Never throws.
 	bool acquire(OverlayFrame& out);

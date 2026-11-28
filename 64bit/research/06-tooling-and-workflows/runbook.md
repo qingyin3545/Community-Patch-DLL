@@ -309,6 +309,7 @@ A `git archive` copy has no git: stub `update_commit_id.bat`. Start it through `
 Validated values 22 and 43; 2-62 with `--unvalidated-major-civs`; 63+ refused. 43-civ journeys need an instance
 carrying the 43-civ VP (0643). · [player-limits.md](../03-dll-engine-boundary/player-limits.md),
 [release-builds.md](release-builds.md) 7.
+Another count, headless (0595, 2026-11-27, `[L]`): `bash research/07-architecture-decisions/evidence/0595/build_m62.sh` (build_all `--major-civs 62 --unvalidated-major-civs` + build_server `--no-proxy`, about 30 min under load), then `run_arm.sh <name> <layout> <majors> <city states> <turns> <timeout>` there. On VP 5.5 a 62 build needs `make_c0_inputs.py` (stand-in civilisations and the luxury constant): without them every new game fails in map generation ([idea-0595-more-civs-stage1.md](../07-architecture-decisions/idea-0595-more-civs-stage1.md) 3).
 
 ### 1.11 I want a release take (`tools/release/take_release.py`)
 Candidate tier (build to fixchecks), started in the background, never under a shell timeout:
@@ -1537,6 +1538,7 @@ python -I -X utf8 tools/testbed/tb.py --host <H> submit --headed ... --env TESTB
   "%TESTBED_PYTHON%" tools/testbed/jobs/live_session.py --instance tb1-55 --load REL55-TINY_0008 --idle 900   # or capture_job.py / product_path.py --instance tb1-55
 HOST=oldpc SAVE=VP55-HUGE_0350-B OUT=F:/c5-64bit-work/<t>/loads bash server/evidence/0802/stockload0802.sh   # one stock load, read, stop, restore
 VP=5.5 HOST=laptop SHIP=... OUT=... bash server/evidence/0790/lap0790.sh                                     # 0790's flash check on tb1-55
+SHIP=... OUT=F:/c5-64bit-work/<t>/lap bash server/evidence/0810/lap0810.sh; python -I -X utf8 server/evidence/0810/series0810.py <OUT>   # record ahead's three arms on tb1-55 (0810)
 python -I -X utf8 tools/testbed/tb.py --host laptop submit --headed ... --env TESTBED_SAVES=C:/c5-testbed/base/saves55 -- \
   "%TESTBED_PYTHON%" tools/hi/realinput.py job --ticket <t> --instance tb1-55 --load HI-0766-BASIC55-T0 --idle 900   # an HI journey's laptop job on 5.5
 python -I tools/testbed/commission.py --host <H> set-dll tb2-55 --dll <root>/base/vp-release/dlls/vp55-ia-m43/CvGameCore_Expansion2.dll   # 43 civs on a copy (seals again)
@@ -2781,6 +2783,13 @@ auto-publish on: until the change is on `main` and the next sync, about 30 s).
 [epic-task-queue.md](epic-task-queue.md), [docs/briefs/dispatcher.md](../../docs/briefs/dispatcher.md).
 The MC's desk wait (a loop over `ticketq.py wait --for MC --minutes 600`) is not in the repository; grep its output
 first: `grep -nE 'handback|question|MERGE-REQUEST|FOR YOU' <output file>`.
+A stderr line `lock retry: <verb>: the queue store is busy (database is locked); attempt N again in S s ...` means
+another process held the store's write lock past the 15 s busy wait; `wait` and the read verbs (also `capacity`,
+`check`) retry by themselves (back-off 1-30 s, the wait's own deadline kept) and print one line per retry: leave it
+running. Only `lock retry: <verb> gives up` after 600 s of failures ends it with exit 1 (`error: database is locked`).
+Writing verbs (`post`, `claim`, `renew`, `handback`, ...) do not retry: exit 1, nothing written, run it again · 0819
+(2026-11-26) · `[L]` tests `LockRetry` in `tools/queue/tests/test_ticketq.py` · [epic-task-queue.md](epic-task-queue.md)
+section 2p (the cause: `next` held the lock 15 s; fixed in the same ticket).
 
 ### 6.2 I want to check the issue files, or rebuild the tracker page
 ```

@@ -642,6 +642,19 @@ bool UnitsCore::onBatch(const SrvFeed::Batch& b, double tMs)
 	if(m_anim && !b.lateResults.empty())
 		m_anim->lateResults(b.lateResults);   // issue 4783: event ids of earlier batches' combats (applied at the next close)
 	bool changed = !b.players.empty();
+	// ticket 0850: the visible flag before this batch (the last table copy, before takeTable below) of each unit this batch
+	// sends a kUnitVisibility; -1 = not known (not in that copy, no copy yet, or created or removed in this batch)
+	std::map<int64_t, int8_t> priorVisible;
+	for(const SrvFeed::Event& e : b.events)
+		if(e.kind == SrvFeed::kUnitVisibility)
+			priorVisible.emplace(UnitKeyOf(e.a[0], e.a[1]), (int8_t)-1);
+	if(m_haveGen && !priorVisible.empty())
+		for(const SrvFeed::UnitRecord& u : m_units)
+		{
+			auto it = priorVisible.find(UnitKeyOf(u.owner, u.id));
+			if(it != priorVisible.end())
+				it->second = (u.flags & cu::kFlagVisible) ? (int8_t)1 : (int8_t)0;
+		}
 	if(!m_haveGen || b.unitTableGen != m_tableGen || overflow || anyUnit)
 	{
 		if(!m_haveGen)
@@ -755,9 +768,14 @@ bool UnitsCore::onBatch(const SrvFeed::Batch& b, double tMs)
 		{
 		case SrvFeed::kUnitCreated:
 		case SrvFeed::kUnitDestroyed:
+		{
 			m_fades.erase(key);
 			m_embarkArt.erase(key);
+			auto pv = priorVisible.find(key);   // ticket 0850: a new figure: its state before this batch says nothing
+			if(pv != priorVisible.end())
+				pv->second = -1;
 			break;
+		}
 		case SrvFeed::kUnitEmbark:   // issue 0439: the embarked art's inputs at the call (srv_feed.h EmbarkArtBits)
 			if(e.a[2])
 				m_embarkArt[key] = (uint32_t)e.a[3];
@@ -770,9 +788,36 @@ bool UnitsCore::onBatch(const SrvFeed::Batch& b, double tMs)
 			// ignores it (note 12.1 [L]); else a unit created embarked (kind 21, which erases no fade) would keep it
 			if(e.flags & SrvFeed::kEventNoRecord)
 				break;
+			const bool visible = (e.a[2] & 1) != 0;
+			// ticket 0850 (unit-server-scene.md 21): a Visibility whose target is the state the unit already has, or is fading
+			// to, changes nothing (its rest or its running fade stays), as the EXE draws it [L: stock frames of 0799's fights].
+			// The DLL's ResolveCombat asks every fighter of a visualised fight for Visibility(true, 0.5 s); a new fade here
+			// drew each of them from alpha 0 again. The state: the unit's last fade; else its flag in the last table copy; a
+			// unit created in this batch (or not in that copy) keeps the rule below.
+			bool same = false;
+			auto fi = m_fades.find(key);
+			if(fi != m_fades.end())
+				same = fi->second.visible == visible;
+			else
+			{
+				auto pv = priorVisible.find(key);
+				same = pv != priorVisible.end() && pv->second >= 0 && (pv->second != 0) == visible;
+			}
+			if(same)
+			{
+				if(m_log && m_once.insert("0850|same-state visibility").second)
+				{
+					char line[300];
+					snprintf(line, sizeof(line), "units: ticket 0850: a GameplayUnitVisibility to the state a unit already has "
+					         "changes nothing, as the EXE draws it (the first: unit (%d, %d), visible %d, seq %u)", e.a[0], e.a[1],
+					         visible ? 1 : 0, e.seq);
+					m_log(line);
+				}
+				break;
+			}
 			Fade f;
 			f.have = true;
-			f.visible = (e.a[2] & 1) != 0;
+			f.visible = visible;
 			f.t0Ms = tMs;
 			float sec = 0;
 			memcpy(&sec, &e.a[3], sizeof(sec));
@@ -783,6 +828,8 @@ bool UnitsCore::onBatch(const SrvFeed::Batch& b, double tMs)
 		case SrvFeed::kLoadBegin:
 			m_fades.clear();
 			m_embarkArt.clear();
+			for(auto& pv : priorVisible)
+				pv.second = -1;   // ticket 0850: the load's figures are new
 			break;
 		default: break;
 		}

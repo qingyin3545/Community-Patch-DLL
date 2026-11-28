@@ -829,6 +829,25 @@ ID3D11ShaderResourceView* FowScene::beforeWorld(ID3D11DeviceContext* ctx, const 
 	in.views = m_views;
 	in.numViews = m_winViews;
 	m_lastIn = in;
+	// ticket 0736 (pan-coherence.md 3.4.2): the clouds and the particles draw only the views the camera block has. When the
+	// EXE has just dropped its wrap view (a zoom in or a pan away from the map's wrap seam) the pair, one or two frames
+	// older, still holds two windows, and the loop above gives the missing view view 0's camera with the pair's wrap
+	// window: the particles were then emitted twice and drawn a second time through a window a wrap period away (their
+	// mask lookups wrapped to another place's fog), for the frames until the pair caught up: the reporter's two-frame fog
+	// flash on zooms. The mask keeps the pair's views (the EXE's model draws read it through the pair's windows).
+	m_drawViews = std::min<uint32_t>(m_winViews, camViews);
+	if(m_drawViews < m_winViews)
+	{
+		drawViewsCut++;
+		m_viewCutSec++;
+		if(!m_drawViewsNoted)
+		{
+			m_drawViewsNoted = true;
+			RNote("fog: frame %lld: the camera has %u view(s), the mask's pair %u: the clouds and particles draw the camera's %u "
+			      "(the pair's extra window is not drawn with another view's camera; later frames counted in the fog line's viewcut=, ticket 0736)",
+			      (long long)cam.frameStamp, camViews, m_winViews, m_drawViews);
+		}
+	}
 	m_cloudWorld = cw;
 	bool builtNow = false;   // ticket 0339: a new mask this frame (handed over to the EXE's model draws)
 	// ticket 0674: the window is part of the key (a camera window changes with the camera inside one pair generation)
@@ -976,6 +995,7 @@ void FowScene::afterWorld(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
 	in.height = h;
 	in.mask = m_terrain.mask;
 	in.geometry = m_lastIn;
+	in.geometry.numViews = m_drawViews;   // ticket 0736: only the camera's views
 	in.world = m_cloudWorld;
 	memcpy(in.fowAnim, m_terrain.fowAnim, sizeof(in.fowAnim));
 	m_cloudStats = cf::CloudStats();
@@ -1205,7 +1225,7 @@ void FowScene::drawParticles(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* r
 	in.height = h;
 	in.mask = m_terrain.mask;
 	in.views = m_lastIn.views;
-	in.numViews = m_lastIn.numViews;
+	in.numViews = m_drawViews;   // ticket 0736: only the camera's views (beforeWorld)
 	in.world = m_cloudWorld;
 	const int64_t q0 = Qpc();
 	particleTiming(ctx, true);
@@ -1386,7 +1406,7 @@ void FowScene::secondLine(char* out, size_t n)
 	            m_cloudStats.cullQuads, m_cloudStats.planeQuads[0], m_cloudStats.planeQuads[1], m_cloudStats.planeQuads[2]);
 	{   // ticket 0674: frames of the second whose mask window was made from the camera (render_fow_mask_window=camera)
 		const size_t used = strlen(out);
-		_snprintf_s(out + used, n - used, _TRUNCATE, " camwin=%d", m_camWinSec);
+		_snprintf_s(out + used, n - used, _TRUNCATE, " camwin=%d viewcut=%d", m_camWinSec, m_viewCutSec);   // viewcut: ticket 0736
 	}
 	if(m_partOn)
 	{
@@ -1405,7 +1425,7 @@ void FowScene::secondLine(char* out, size_t n)
 	m_listTimedSec = 0;
 	m_partCpuMsSec = m_partGpuMsSec = 0;
 	m_partSec = m_partGpuN = 0;
-	m_withSec = m_heldSec = m_builtSec = m_camWinSec = 0;
+	m_withSec = m_heldSec = m_builtSec = m_camWinSec = m_viewCutSec = 0;
 }
 
 void FowScene::totalsLine(char* out, size_t n)

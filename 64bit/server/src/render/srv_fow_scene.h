@@ -242,6 +242,7 @@ public:
 		return m_rec.data();
 	}
 	const c5r::fow::MaskInput& lastMaskInput() const { return m_lastIn; }   // tests: the newest build's input
+	uint32_t drawViews() const { return m_drawViews; }   // ticket 0736 (tests): the views the clouds and particles draw
 	const c5r::fow::CloudWorld& lastCloudWorld() const { return m_cloudWorld; }
 	// The pair the mask is built with (numViews and OverlayProj only; srv null): the scene places the terrain's and the
 	// water's mask with it when the overlay's own pair is not bound (the tap lost or stale). False before the first pair.
@@ -293,6 +294,7 @@ public:
 	// totals
 	int64_t framesWith = 0, framesHeld = 0, framesWithout = 0, masksBuilt = 0, cloudDraws = 0;
 	int64_t buildErrors = 0, cloudErrors = 0, badPairs = 0, keptPairFrames = 0, viewMismatch = 0, nominalFrames = 0;
+	int64_t drawViewsCut = 0;   // ticket 0736: frames whose pair had more views than the camera (the extra not drawn)
 	int64_t seqGaps = 0, overflows = 0, outsideEvents = 0, badBits = 0, rereads = 0, fowEvents = 0, stateChanges = 0;
 	// ticket 0674: frames whose mask window was made from the camera (`camwin=` of the fog 1s line), and frames whose camera
 	// footprint could not be made (a degenerate camera: the pair's window kept)
@@ -340,9 +342,12 @@ private:
 	// mask was built in (part of the rebuild key; handed over with the mask)
 	bool chooseWindow(const VPShellCamera& cam, uint32_t camViews);
 	uint32_t m_winViews = 0, m_builtViews = 0;
+	uint32_t m_drawViews = 0;   // ticket 0736: min(m_winViews, the camera's views): the clouds' and particles' views
+	bool m_drawViewsNoted = false;
 	float m_winProj[VPSHELL_OVERLAY_MAX_VIEWS][16] = {};
 	float m_builtProj[VPSHELL_OVERLAY_MAX_VIEWS][16] = {};
 	int m_camWinSec = 0;
+	int m_viewCutSec = 0;   // ticket 0736: frames of the second whose pair had more views than the camera
 	bool m_camWinNoted = false;
 	std::string m_lastFootprintErr;
 	// the mask

@@ -243,13 +243,13 @@ WaterParts MakeWater(uint32_t load, uint32_t copy)
 	return w;
 }
 
-OverlayTexels Texels(uint32_t seed)
+OverlayTexels Texels(uint32_t seed, uint32_t size = 2048, uint32_t mips = 12)
 {
 	OverlayTexels t;
-	t.width = t.height = 2048;
-	t.mips = 12;
+	t.width = t.height = size;
+	t.mips = mips;
 	t.dxgiFormat = 28;
-	t.bytes.resize((size_t)OverlayTightBytes(2048, 2048, 12));
+	t.bytes.resize((size_t)OverlayTightBytes(size, size, mips));
 	uint32_t x = seed * 2654435761u + 1;
 	for(size_t i = 0; i < t.bytes.size(); ++i)
 	{
@@ -1187,6 +1187,46 @@ void TestShortSpans()
 		r.end();
 		CHECK(!r.rec->complete() && r.rec->finishWhy().find("synthetic Map failure") != std::string::npos, "why: %s", r.rec->finishWhy().c_str());
 		ExpectRefusedChild("overlay_failed", dir, Refusal::Incomplete);
+	}
+	{
+		// ticket 0858: at Overlay Detail Low the live pair is 1024 x 1024 x 11 mips; the bundle format holds 2048 x 12 only
+		// (srv_scene_bundle.h kOverlaySize, a gap note in research/06-tooling-and-workflows/offline-scene-harness.md), so
+		// the member is refused with its reason: a record error, an incomplete bundle, the session goes on (no end)
+		const std::wstring dir = Dir("overlay_low");
+		Rig r;
+		std::string why;
+		CHECK(r.open(dir, 2, nullptr, why), "open: %s", why.c_str());
+		if(!r.rec)
+			return;
+		OverlayFrame p;
+		p.srv = (ID3D11ShaderResourceView*)(uintptr_t)0x1000;   // compared only, never used
+		p.generation = 11;
+		p.numViews = 1;
+		r.rec->onPlots(kPlotsBaseline, {Rec(1, -1), Rec(2, -1)}, 1, 2, 1);
+		r.rec->onOverlayPair(p);
+		r.rec->onOverlayTexels(p, Texels(5, 1024, 11));
+		c5r::terrain::Overlay o;
+		o.srv = p.srv;
+		for(int64_t f = 1; f <= 2; ++f)
+		{
+			r.rec->beginIteration();
+			double now = 0;
+			SceneFrame fr;
+			fr.cam = Camera(f);
+			fr.frameId = f;
+			CHECK(r.rec->beforeDraw(f, f - 1, r.water, &now), "frame %lld not in the span", (long long)f);
+			r.target.fill(1);
+			r.rec->afterDraw(g_ctx, fr, now, kW, kH, r.target.rtv, r.target.dsv, o, 0);
+			r.rec->afterEnd(g_ctx);
+		}
+		r.rec->onOverlayTexels(p, Texels(5, 1024, 11));   // the readback may also come after the frames that need it
+		r.rec->step(RecorderCounters());
+		r.end();
+		CHECK(r.rec->finished() && !r.rec->complete() && r.rec->recordErrors() >= 1 &&
+		          r.rec->finishWhy().find("texels 1024x1024 x 11 mips") != std::string::npos,
+		      "complete %d errors %lld why %s", (int)r.rec->complete(), (long long)r.rec->recordErrors(), r.rec->finishWhy().c_str());
+		ExpectRefusedChild("overlay_low", dir, Refusal::Incomplete);
+		printf("ok   overlay at Overlay Detail Low: refused with its reason, the session goes on (%s)\n", r.rec->finishWhy().c_str());
 	}
 	{
 		// a target the recorder cannot read as float depth: no dump, a record error, and so an incomplete bundle

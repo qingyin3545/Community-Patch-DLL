@@ -126,6 +126,19 @@ def test_reader_binds_a_good_slot_and_acks(crafted, tmp_path):
     assert c.consumer()[1] == 5 and c.consumer()[2] != 0
 
 
+def test_reader_binds_the_overlay_detail_low_slot(crafted, tmp_path):
+    """Ticket 0858: at Overlay Detail Low the EXE's target, so the tap's slots, are 1024 x 1024 with 11 mips
+    (research/05-graphics-composition/overlay-system.md 13). The reader binds such a slot, its SRV over the 11 mips."""
+    c = crafted(slot=dict(w=1024, h=1024, mips=11))
+    js = tmp_path / "r.json"
+    rc, txt = run_tool(c.name, "--seconds", "5", "--json", str(js), *craft_args(c, w=1024, h=1024, mips=11))
+    assert rc == 0, txt
+    r = json.loads(js.read_text())
+    assert r["state"] == "Active" and r["accepted"] == 1 and r["refused"] == 0, r
+    assert "format 27, 1024 x 1024, 11 mips)" in txt and "first pair bound: slot 1 generation 5" in txt, txt
+    assert (r["inUseSlot"], r["ackGeneration"]) == (1, 5)
+
+
 def test_reader_unorm_texture_is_accepted(crafted):
     c = crafted(slot=dict(fmt=FMT_UNORM))
     rc, txt = run_tool(c.name, "--seconds", "5", *craft_args(c, fmt=FMT_UNORM))
@@ -139,13 +152,21 @@ def test_reader_unorm_texture_is_accepted(crafted):
      "OverlayProj view 0 element 5 is not finite"),
     ("infproj", dict(slot=dict(views=2, proj=[proj(7, 0), proj(float("inf"), 1)])), {}, "OverlayProj view 1 element 12 is not finite"),
     ("slotsize", dict(slot=dict(w=1024)), {}, "slot describes 1024 x 2048, 12 mips, format 27"),
+    # ticket 0858: 1024 x 1024 is accepted only with its full chain of 11 mips, 2048 only with 12
+    ("slot1024x12", dict(slot=dict(w=1024, h=1024, mips=12)), {}, "slot describes 1024 x 1024, 12 mips, format 27"),
+    ("slot2048x11", dict(slot=dict(mips=11)), {}, "slot describes 2048 x 2048, 11 mips, format 27"),
+    ("slot512", dict(slot=dict(w=512, h=512, mips=10)), {}, "slot describes 512 x 512, 10 mips"),
     ("slotmips", dict(slot=dict(mips=1)), {}, "slot describes 2048 x 2048, 1 mips"),
     ("slotformat", dict(slot=dict(fmt=FMT_BGRA)), {}, "format 87 (expected"),
     ("present0", dict(slot=dict(present=0)), {}, "presentCount 0"),
     ("newest", dict(newest=7), {}, "newest slot 7 of 3"),
     ("notexture", dict(), None, "OpenSharedResourceByName('Local\\VPShellOverlayTex."),
-    ("texsize", dict(), dict(w=1024, h=1024, mips=11), "is 1024 x 1024, 11 mips"),
-    ("texformat", dict(), dict(fmt=FMT_BGRA), "format 87 (expected 2048 x 2048, 12 mips, R8G8B8A8)"),
+    # ticket 0858: the texture must be the one the slot describes, each of the two accepted sizes against the other
+    ("texsize", dict(), dict(w=1024, h=1024, mips=11), "is 1024 x 1024, 11 mips, array 1, format 27 (expected the "
+                                                       "slot's 2048 x 2048, 12 mips, R8G8B8A8)"),
+    ("texsizelow", dict(slot=dict(w=1024, h=1024, mips=11)), {}, "is 2048 x 2048, 12 mips, array 1, format 27 (expected "
+                                                                 "the slot's 1024 x 1024, 11 mips, R8G8B8A8)"),
+    ("texformat", dict(), dict(fmt=FMT_BGRA), "format 87 (expected the slot's 2048 x 2048, 12 mips, R8G8B8A8)"),
     ("texmips", dict(), dict(mips=1), "2048 x 2048, 1 mips"),
 ])
 def test_reader_refuses_a_bad_slot(crafted, case, kw, craft, text):

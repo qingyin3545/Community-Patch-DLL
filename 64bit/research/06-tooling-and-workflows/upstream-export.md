@@ -1032,6 +1032,10 @@ The owner's answers on the public `x64` branch before its first push (one-off se
   nothing between releases. The owner's OK on a release is also the yes to push that release's source, if
   `check.py --require-terms` and the D95 greps pass. A new pull request's text, and the first public `x64` push
   (D278), are still asked separately.
+- **The first public push (2026-11-27 about 00:3x EST, the MC on the owner's go).** The fork's `x64` is commit 2
+  `9f43c5064` of the package of `main` 214828e56 (commit 1 `4ee7271e8`,
+  1,677 files = product 1,461 + notes 216); the old tip `c29442e8c` is kept as `x64-port-history`. The upstream pull
+  request still waits for the owner's yes to `pr.md`'s text.
 - **The general contributor guide** is the Architect's `CONTRIBUTING.md` (draft of 2026-11-26, SHA-256 3dc2a6dd...),
   exported as `64bit/CONTRIBUTING.md` and linked from the README; any change to its text goes to the owner first.
   The owner approved it as written ([reworded for privacy]: approved, 2026-11-26 ~21:05 EST).
