@@ -44,6 +44,7 @@ CASES = ["all_visible_todays_picture", "one_plot_per_class", "snapshot_replaces_
          "stall_not_counted",   # ticket 0429
          "slow_load_waits",   # ticket 0491
          "no_insertion_text",   # ticket 0813 (listed here by 0736: the program had it, this list not)
+         "not_drawn_waits",   # ticket 0915
          "particles_sequence", "particle_state",   # ticket 0403
          "held_frame_prepares", "held_frame_off", "held_frame_waits_for_styles",
          "held_frame_stale_dropped",   # ticket 0424 (listed here by 0536: the program had them, this list not)

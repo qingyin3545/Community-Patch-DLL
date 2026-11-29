@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "proxy_pack.h"
 #include "proxy_thread_stop.h"  // ticket 0812
+#include "proxy_u8.h"           // ticket 0920: UTF-8 paths, wide file calls
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -471,8 +472,7 @@ bool Sha256File(const std::string& path, std::string& hex, std::string& why, HAN
 	hex.clear();
 	if (keep) *keep = INVALID_HANDLE_VALUE;
 	// Read sharing only: from here until the caller closes it, nobody can change the bytes (LoadLibrary still can map it).
-	HANDLE h = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN,
-	                       NULL);
+	HANDLE h = U8::CreateFileU8(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
 	if (h == INVALID_HANDLE_VALUE)
 	{
 		why = Fmt("cannot open %s (error %u)", path.c_str(), (unsigned)GetLastError());
@@ -537,7 +537,7 @@ Status Check(const std::string& dir, const std::string& fallbackDll, Result& r)
 	Status st = kOk;
 	std::string text;
 	{
-		HANDLE h = CreateFileA(mpath.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+		HANDLE h = U8::CreateFileU8(mpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
 		if (h == INVALID_HANDLE_VALUE)
 		{
 			const DWORD e = GetLastError();

@@ -1322,6 +1322,111 @@ bool CaseSlowLoad(std::string& why)
 	return true;
 }
 
+// Ticket 0915 (fork #16): a multiplayer host's EXE presents with the camera OK and executes no command list while it waits
+// for the other humans' loads (reproduced live 2026-11-29, multiplayer-host-fog.md 4a); the camera-OK Presents ended 0491's wait at 10 s with the overlay WAITING. With
+// the composite's counters (FowScene::setComposite, sceneKnown) the wait counts the frames the EXE drew. A camera frame at
+// every check (900 ms: below the stall gap, so all of it is the fog's own time), no pair unless said:
+//  (a) nothing drawn for 25 min (1667 checks), then a drawn map scene at every check and the pair 5 checks later: installed,
+//      no failure, one not-drawn note, one draws-again note, no LOUD line;
+//  (b) nothing drawn ever: fails at the outer bound (own time above 1,800,000 ms: check 2001), the text naming the bound,
+//      the Presents and "drew nothing";
+//  (c) drawn frames at every check but no scene-clear list (0804's class: a map the composite does not recognise): fails at
+//      10 s as before: the base is taken at check 0, the first drawn frame counted at check 1, 30 drawn at check 30 (own
+//      26,100 ms from the first drawn frame), the drawn count named;
+//  (d) a composite without the counters (sceneKnown false): 0491's rule on camera-OK Presents, fails at check 29 (the
+//      reporter's course on 0.1b5h2).
+bool CaseNotDrawnWaits(std::string& why)
+{
+	const double kStep = 900, t0 = 50000;
+	struct Arm
+	{
+		const char* name;
+		bool sceneKnown;
+		int drawFrom;     // the first check whose frame the EXE drew (-1: none)
+		bool scenes;      // the drawn frames are map scenes
+		int pairAt;       // -1: never
+		int failAt;       // -1: none
+	};
+	const Arm arms[] = {
+		{"(a)", true, 1667, true, 1672, -1},
+		{"(b)", true, -1, false, -1, 2001},
+		{"(c)", true, 0, false, -1, 30},
+		{"(d)", false, -1, false, -1, 29},
+	};
+	for(const Arm& a : arms)
+	{
+		g_log.clear();
+		g_fatalCalls = 0;
+		Rig r;
+		RigOpt ro;
+		ro.givePair = false;
+		ro.waitMs = 10000;
+		if(!r.start(ro, why))
+			return false;
+		r.src->st = OverlayTapReader::State::Waiting;
+		FowCompositeCounts c;
+		c.known = true;
+		c.source = 1;
+		c.frameId = 500;
+		c.heldSkips = 3;
+		c.sceneKnown = a.sceneKnown;
+		c.drawnFrames = 9000;   // the front end's and an earlier load's (cumulative): only the change counts
+		c.sceneFrames = 4000;
+		const std::string n = a.name;
+		bool done = false;
+		int k = 0;
+		for(; k < 2500 && !done; ++k)
+		{
+			const int64_t fr = r.frameNo++;
+			WriteCamera(r.m, (float)(fr % 5), fr);
+			if(k == a.pairAt)
+				r.src->give = true;
+			c.frameId++;
+			c.heldSkips++;   // the insertion runs and the server holds (not 0813's no-insertion case)
+			if(a.drawFrom >= 0 && k >= a.drawFrom)
+			{
+				c.drawnFrames++;
+				if(a.scenes)
+					c.sceneFrames++;
+			}
+			r.scene.fow().setComposite(c);
+			r.scene.poll();
+			const bool admitted = r.scene.fowAdmit(*VPSHELL_CAMERA(r.m.hdr), t0 + kStep * k);
+			FowFatalStep(r.scene, &FatalHook, done);
+			if(admitted)
+			{
+				CHECK(k == a.pairAt && r.scene.fow().state() == FowScene::kActive, n + " admitted at check " + S(k));
+				break;
+			}
+		}
+		if(a.failAt < 0)
+		{
+			CHECK(!done && g_fatalCalls == 0 && r.scene.fow().state() == FowScene::kActive && CountLog("fog: installed at frame") == 1,
+			      n + " not installed (checks " + S(k) + ")");
+			CHECK(CountLog("fog: the install's wait passed 10000 ms and the EXE has drawn nothing") == 1 &&
+			          CountLog("fog: the EXE draws again") == 1,
+			      n + " notes");
+			CHECK(CountLog("LOUD") == 0, n + " a LOUD line");
+			continue;
+		}
+		const int failedAt = k - 1;
+		CHECK(done && g_fatalCalls == 1 && g_fatalCode == 5 && failedAt == a.failAt,
+		      n + " failed at check " + S(failedAt) + " (hook calls " + S(g_fatalCalls) + ")");
+		if(n == "(b)")
+			CHECK(g_fatalWhy.find("fog of war: no overlay pair yet (overlay WAITING)") == 0 &&
+			          g_fatalWhy.find("the EXE drew nothing: 2002 Presents with the camera OK and no command list executed, the outer "
+			                          "bound of 1800000 ms (ticket 0915)") != std::string::npos,
+			      n + " text: " + g_fatalWhy);
+		if(n == "(c)")
+			CHECK(g_fatalWhy.find("30 frame(s) drawn by the EXE in the wait (0 of them map scenes, 31 Presents with the camera OK)") !=
+			          std::string::npos,
+			      n + " text: " + g_fatalWhy);
+		if(n == "(d)")
+			CHECK(g_fatalWhy.find("30 map frame(s) presented by the EXE in the wait") != std::string::npos, n + " text: " + g_fatalWhy);
+	}
+	return true;
+}
+
 // render_fow and render_fow_level in server.cfg: 0 / 1 and -1..3 accepted, anything else refused with the key named.
 bool CaseOption(std::string& why)
 {
@@ -3481,6 +3586,7 @@ const Case kCases[] = {
 	{"stall_not_counted", CaseStallNotCounted},       // ticket 0429
 	{"slow_load_waits", CaseSlowLoad},               // ticket 0491
 	{"no_insertion_text", CaseNoInsertion},          // ticket 0813
+	{"not_drawn_waits", CaseNotDrawnWaits},          // ticket 0915
 	{"option", CaseOption},
 	{"install_failure_fatal_once", CaseInstallFailureFatalOnce},
 	{"in_play_fault_never_fatal", CaseInPlayFaultNeverFatal},

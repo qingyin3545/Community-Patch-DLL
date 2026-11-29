@@ -73,7 +73,16 @@ FORMAT_HEADER = '# vp64-purity 1'
 # of Destroy/Get/GetType, CvCombatInfo's static getMaxDamageMemberCount) were re-audited by hand and stay pure; the six
 # whose cited text changed carry `[cited at a2627c8ac]` (research/03-dll-engine-boundary/vp55-patch-side.md section 7).
 # Was 1b87dd1857e2b4e4ba87c76c7b481161b33e1368.
-AUDITED_AT = 'a2627c8ac15610499a45614d2c5a3242ddbb4ee1'
+# Re-baselined 2026-11-29 at the beta 6 pin x64-vp55 ac472986a (ticket 0914's pin move, 0902's guard; ticket 0923): the
+# one row the derivation dropped there, Player.IsMinorCivDisplayedQuestForPlayer (its binding now starts with the guard
+# IsLuaMajorCivIndex), was re-audited by hand and stays pure; it carries `[cited at ac472986a]` (research
+# research/03-dll-engine-boundary/proxy-design.md 17.5c). Was a2627c8ac15610499a45614d2c5a3242ddbb4ee1.
+# Re-baselined 2026-11-29 at the beta 6 pin x64-vp55-defer-render-events 79e4e8100 (0926's sweep, fork #19; ticket
+# 0939's pin move): the derivation dropped the same row again, because the guard's body moved into CvLuaIsMajorCivIndex
+# (shared by six classes; the log line's class name became a parameter); re-audited by hand, still pure, it carries
+# `[cited at 79e4e8100]` (research/03-dll-engine-boundary/upstream-fix-batch-2.md 4.6). Was
+# ac472986a8b424605d62ba420bfcbfdc687a5f79.
+AUDITED_AT = '79e4e810066d7a0c12007f0427eb7b93e28e54f0'
 # One-off 9087 (D286): the lists of the VP 5.4.8 builds (proxy/model-vp-5.4.8, C5_VP_RELEASE=5.4.8) are audited at the
 # 5.4.8 pin (deps/vp-5.4.8/dll.lock); --make-baseline there uses this commit. Re-baselined 2026-11-27 at x64-548-backport
 # e11d5b9ef (1b87dd185 + 7 upstream crash fixes): the derivation keeps all 169 rows there, so beta 4's audit (1b87dd185,

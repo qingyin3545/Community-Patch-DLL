@@ -8,6 +8,7 @@ rem shell\build.cmd - builds the shell-side programs from a clean shell (run fro
 rem   bin\shell_server.exe    (x64)  test server: renders the "world" into a shared texture
 rem   bin\shell_composite.dll (x86)  composite DLL loaded into the EXE (or into test_host.exe)
 rem   bin\test_host.exe       (x86)  stand-in for CivilizationV_DX11.exe
+rem   bin\fakehook\RTSSHooks.dll (x86) ticket 0877: stand-in for another graphics hooker (test program only)
 rem   bin\shell_composite.ini        default config (copied once, never overwritten)
 rem Output folder (rule 15, decision D37): %C5_SHELL_BUILD%, required since 2026-11-11 (see below); formerly else D:\c5-64bit-work\3000\shell-build when
 rem D:\c5-64bit-work exists, else shell\build (git-ignored). Nothing built is committed. Since D133 (2026-11-14) build
@@ -150,6 +151,12 @@ cl /nologo /O2 %CRT% %SAN% /W3 /EHsc /Zi %EXEINC% /DUNICODE /D_UNICODE /I "%GEN%
    /Fo"%OBJ86%\\" /Fd"%OBJ86%\\" /Fe"%BIN%\shell_composite.dll" /link /DEBUG /OPT:REF /PDBALTPATH:%%_PDB%% %SAFESEH% %MHLIB% || exit /b 1
 cl /nologo /O2 %CRT% %SAN% /W3 /EHsc /Zi %EXEINC% /DUNICODE /D_UNICODE /I "%GEN%" /I "%ROOT%common" "%ROOT%standin\test_host.cpp" ^
    /Fo"%OBJ86%\\" /Fd"%OBJ86%\\" /Fe"%BIN%\test_host.exe" /link /DEBUG /OPT:REF /SUBSYSTEM:WINDOWS user32.lib shell32.lib || exit /b 1
+rem ticket 0877: the stand-in graphics hooker (shell\tests\fake_hooker.cpp, its own MinHook copy), named as RTSS's hook module
+rem so the composite's scan names it (shell\tests\test_overlay_hooks.py; test program only, never shipped)
+if not exist "%OBJ86%\fakehook" mkdir "%OBJ86%\fakehook"
+if not exist "%BIN%\fakehook" mkdir "%BIN%\fakehook"
+cl /nologo /O2 %CRT% %SAN% /W3 /EHsc /Zi %MHDEF% /LD "%ROOT%tests\fake_hooker.cpp" ^
+   /Fo"%OBJ86%\fakehook\\" /Fd"%OBJ86%\fakehook\RTSSHooks.pdb" /Fe"%BIN%\fakehook\RTSSHooks.dll" /link /DEBUG %MHLIB% || exit /b 1
 rem issue 4102: decal_tap_host.exe, the test entry of composite\decal_tap.cpp (shell\tests\test_decal_tap.py; test program only)
 cl /nologo /O2 %CRT% %SAN% /W3 /EHsc /Zi %EXEINC% /DUNICODE /D_UNICODE /I "%ROOT%common" /I "%ROOT%composite" "%ROOT%tests\decal_tap_host.cpp" ^
    "%ROOT%composite\decal_tap.cpp" /Fo"%OBJ86%\\" /Fd"%OBJ86%\decal_tap_host.pdb" /Fe"%BIN%\decal_tap_host.exe" /link /DEBUG || exit /b 1

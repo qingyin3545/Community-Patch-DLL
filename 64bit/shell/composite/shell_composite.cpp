@@ -75,6 +75,7 @@
 #include "PSComposite.h"
 #include "PSCompositeDepth.h"
 #include "MinHook.h"
+#include "vp_overlays.h"     // ticket 0877 (fork #14): RTSS and the known hookers; where a function's first bytes jump
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -192,6 +193,9 @@ struct Config
 	int tagNth = 1;
 	int tagKeep = 0;            // 1 = keep a command list's tags after it executed (lists executed more than once)
 	int adoptOnCreate = 1;      // adopt a swap chain created through the factory at its first Present (no 2 s gap)
+	int vtableHook = 1;         // ticket 0895: give the target swap chain object a private vtable copy whose Present, Present1 and
+	                            // ResizeBuffers slots reach this DLL first (another hooker's rewrite of dxgi's first bytes, RTSS's
+	                            // take-back of fork #14, can no longer remove the composite); 0 = the inline hooks alone (as before)
 	int hookSw[SW_COUNT];
 	DWORD timeoutMs = 0;        // issue 3014: clamped to 0 .. kMaxTimeoutMs; timeoutNote says when the ini value was not used
 	int timeoutNote = 0;        // 0 = as given, 1 = not a number (0 used), 2 = out of range (clamped)
@@ -404,6 +408,7 @@ static void ReadConfig(Config& c, int sources = CFG_ALL)
 	if (get(L"tag_nth", v, MAX_PATH) && v[0]) c.tagNth = std::max(1, _wtoi(v));
 	if (get(L"tag_keep", v, MAX_PATH) && v[0]) c.tagKeep = _wtoi(v);
 	if (get(L"adopt_on_create", v, MAX_PATH) && v[0]) c.adoptOnCreate = _wtoi(v);
+	if (get(L"vtable_hook", v, MAX_PATH) && v[0]) c.vtableHook = _wtoi(v) != 0;   // ticket 0895
 	for (int s = 0; s < SW_COUNT; ++s)
 	{
 		wchar_t key[48]; _snwprintf_s(key, _TRUNCATE, L"hook_%S", kSwNames[s]);
@@ -432,7 +437,7 @@ static void ReadConfig(Config& c, int sources = CFG_ALL)
 	if (get(L"camera", v, MAX_PATH) && v[0]) c.camera = _wtoi(v) != 0;
 	if (get(L"camera_test", v, MAX_PATH)) c.cameraTest = !_wcsicmp(v, L"stall") ? 1 : !_wcsicmp(v, L"corrupt") ? 2 : !_wcsicmp(v, L"late") ? 3 : 0;
 	if (get(L"camera_test_late", v, MAX_PATH) && v[0]) c.cameraTestLate = std::max(0, std::min(100000, _wtoi(v)));
-	if (get(L"fault_test", v, MAX_PATH)) c.faultTest = !_wcsicmp(v, L"composite") ? 1 : !_wcsicmp(v, L"present") ? 2 : !_wcsicmp(v, L"exec") ? 3 : !_wcsicmp(v, L"uv") ? 4 : 0;   // 4 = the UpdateViews publish (issue 3304)
+	if (get(L"fault_test", v, MAX_PATH)) c.faultTest = !_wcsicmp(v, L"composite") ? 1 : !_wcsicmp(v, L"present") ? 2 : !_wcsicmp(v, L"exec") ? 3 : !_wcsicmp(v, L"uv") ? 4 : !_wcsicmp(v, L"omset") ? 5 : 0;   // 4 = the UpdateViews publish (issue 3304); 5 = a deferred context's OMSetRenderTargets handler, a privileged-instruction fault (ticket 0895 (7))
 	if (get(L"hook_test", v, MAX_PATH)) c.hookTest = !_wcsicmp(v, L"foreign");
 	if (get(L"test_no_scene_clear", v, MAX_PATH) && v[0]) c.testNoSceneClear = _wtoi(v) != 0;   // ticket 0813 (tests only)
 	if (get(L"bake_tap", v, MAX_PATH) && v[0]) c.bakeTap = _wtoi(v) != 0;
@@ -567,6 +572,7 @@ static void TagsText(uint32_t bits, char* out, size_t n)
 // ===========================================================================
 static __declspec(thread) int t_inComposite;   // our own D3D calls pass through every hook untouched
 static __declspec(thread) int t_inPresent;
+static __declspec(thread) int t_inResize;      // ticket 0895: the vtable route's ResizeBuffers runs the inline detour nested
 static __declspec(thread) int t_inCreateSc;
 static volatile LONG g_disabled;
 static volatile LONG g_shotRequest;
@@ -647,6 +653,7 @@ static bool g_freshThisFrame;
 static bool g_acquiredThisFrame;
 static int64_t g_prevPresentQpc;
 static int g_traceLeft;
+static int g_traceLines;                 // ticket 0895: trace lines since the target's last Present (TraceNow; render thread)
 static volatile int64_t g_frameIndex;
 // tagged-insertion frame state
 static bool g_anchorSeen, g_clearSeen, g_3dStarted, g_sawNotReady;
@@ -739,8 +746,47 @@ static void CloseDepthShared()
 
 static void LkCloseSource(const char* why);   // issue 3304, below: the frame source lets go of every D3D object first
 
+// Ticket 0895 (7): the views known to be the back buffer's, each held by one reference of this DLL, so that IsBackBuffer
+// answers for them without GetResource. GetResource on a back-buffer view AddRefs the back buffer, and its Release runs
+// the swap chain's IUnknown::Release in dxgi (live, oldpc 2026-11-29 job 20261129-133646-0349: "EXCEPTION 0xC0000096 in
+// OMSetRenderTargets hook ... at dxgi.dll+0x68DB2", inside dxgi+0x68DB0 = slot 2 of the swap chain's vtable dxgi+0x49B0,
+// two bytes into its first instruction pair "6A 1C / B8 ..."): RivaTuner Statistics Server writes its 5-byte jump over
+// that function while the game runs, and a thread of ours that had just executed its first instruction (push 1Ch, two
+// bytes) then ran the jump's bytes. The deferred contexts' handler did that GetResource/Release for every bind of the
+// back buffer, hundreds of times a second, so the race that any caller of the swap chain's Release has with RTSS was hit
+// a few times a game (0877 (a1): 3 in 3 min). The views are NOT held (a first version held one reference each: that kept
+// the old swap chain alive across a recreation, so a new chain could not take the old one's address and the stand-in's
+// recreate cases timed out, test_verification_defects; a game's resolution change would have met the same). So the list
+// is weak: a pointer and the view's description. A view passed to OMSetRenderTargets is alive during the call; a pointer
+// that a freed view left could now be another view's, so a hit is checked against the description (GetDesc: no reference
+// count), and the list is emptied wherever views of the back buffer may go away: a resize or retarget (ReleaseAll, with
+// g_bbRes cleared first) and the creation of any swap chain through the factory (a new chain's views may take freed
+// addresses before the new chain is adopted).
+struct BbView { ID3D11RenderTargetView* v; DXGI_FORMAT fmt; D3D11_RTV_DIMENSION dim; UINT mip; };
+static SRWLOCK g_bbViewLock = SRWLOCK_INIT;
+static BbView g_bbViews[8];
+static int g_nBbViews;
+static ID3D11Resource* g_bbViewsRes;      // the back buffer (identity only) the listed views belong to
+static volatile LONG g_bbViewHits;        // binds answered from the list
+
+static void BbViewsClear()
+{
+	AcquireSRWLockExclusive(&g_bbViewLock);
+	memset(g_bbViews, 0, sizeof(g_bbViews)); g_nBbViews = 0; g_bbViewsRes = nullptr;
+	ReleaseSRWLockExclusive(&g_bbViewLock);
+}
+
+static void BbViewDesc(ID3D11RenderTargetView* rtv, BbView& e)
+{
+	D3D11_RENDER_TARGET_VIEW_DESC d; rtv->GetDesc(&d);
+	e.v = rtv; e.fmt = d.Format; e.dim = d.ViewDimension;
+	e.mip = d.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D ? d.Texture2D.MipSlice : 0;
+}
+
 static void ReleaseAll(const char* why)
 {
+	g_bbRes = nullptr;   // ticket 0895: no back-buffer view is listed from here on (IsBackBuffer needs g_bbRes)
+	BbViewsClear();
 	LkCloseSource(why);
 	CloseShared();
 	CloseDepthShared();
@@ -927,6 +973,29 @@ static bool EnsureSection(int64_t now)
 	if (!g_hdr) { CloseHandle(g_section); g_section = nullptr; return false; }
 	Log("opened section '%ls'", g_cfg.section);
 	return true;
+}
+
+// Ticket 0941 (fork issue #14, second reporter; research/05-graphics-composition/hooks-overlays-and-ceg.md section 8): the
+// server picks its adapter from VPShellHeader::clientLuid (else the most dedicated video memory) and re-creates its device
+// once when the composite later names another adapter, since shared textures cannot cross adapters. Only PollServer (the
+// version-3 path) wrote the field, so on the product's ring handover it stayed 0: on a hybrid-graphics laptop the server kept
+// the discrete GPU while the EXE drew on the integrated one, every shared open failed 0x80070057 and the fog ended the game
+// 10 s after the map's first frame. CamOnPresent (each Present of the target, every path) now publishes the pid and the
+// adapter too: a store only when a value differs, one log line per LUID published.
+static uint64_t g_publishedLuid;
+static void PublishClient()
+{
+	if (!g_hdr) return;
+	const uint32_t pid = GetCurrentProcessId();
+	if (g_hdr->clientPid != pid) g_hdr->clientPid = pid;
+	if (!g_clientLuid || g_hdr->clientLuid == g_clientLuid) return;
+	g_hdr->clientLuid = g_clientLuid;
+	if (g_publishedLuid != g_clientLuid)
+	{
+		g_publishedLuid = g_clientLuid;
+		Log("published the host adapter LUID %016llX in section '%ls' (the server re-creates its device on this adapter when its "
+			"own differs, ticket 0941)", g_clientLuid, g_cfg.section);
+	}
 }
 
 static void PollServer()
@@ -1333,6 +1402,7 @@ static void CamOnPresent()
 	g_camPresents++;
 	int64_t now = Qpc();
 	if (!EnsureSection(now)) return;
+	PublishClient();                                        // ticket 0941: the EXE's adapter for the server's follow (ring path too)
 	VPShellCamera* cb = VPSHELL_CAMERA(g_hdr);
 	InterlockedExchange64(&cb->presentCount, g_camPresents);
 	if (g_cfg.cameraTest == 1) return;                      // test: a publisher that stopped while frames are presented
@@ -1655,6 +1725,8 @@ static HANDLE g_fsMap, g_fsCam;
 static HANDLE g_fsTap;                     // ticket 0713: <base>.Tap (the prepare phase); null = not opened (no event set)
 static HANDLE g_lkFrm, g_lkTimer;          // the insertion's wait: <base>.Frm and a high-resolution timer (main thread)
 static void* g_fs;
+static int64_t g_sceneFramesTotal;         // ticket 0915: Presents of frames with the scene-clear list (publish block sceneFrames)
+static int64_t g_drawnFramesTotal;         // ticket 0915: Presents of frames with at least one command list (drawnFrames)
 static int64_t g_fsNextTry;
 static bool g_fsFailLogged;
 
@@ -1687,6 +1759,9 @@ static bool EnsureFrameSection(int64_t now)
 		return false;
 	}
 	VPFRAME_PUBLISH(g_fs)->exePid = GetCurrentProcessId();
+	InterlockedExchange64(&VPFRAME_PUBLISH(g_fs)->sceneFrames, g_sceneFramesTotal);   // ticket 0915: a new server's section
+	InterlockedExchange64(&VPFRAME_PUBLISH(g_fs)->drawnFrames, g_drawnFramesTotal);
+	VPFRAME_PUBLISH(g_fs)->sceneFramesOn = 1;
 	Log("lockstep: section '%ls%ls' and event '%ls%ls' open", g_cfg.section, VPFRAME_SECTION_SUFFIX, g_cfg.section, VPFRAME_CAM_EVENT_SUFFIX);
 	// ticket 0713: the prepare phase's event; without it the server polls at the camera as before (no failure)
 	g_fsTap = vpframe::ring::OpenEvent_(g_cfg.section, VPFRAME_TAP_EVENT_SUFFIX);
@@ -3252,10 +3327,44 @@ static bool IsBackBuffer(ID3D11RenderTargetView* rtv)
 {
 	ID3D11Resource* bb = g_bbRes;
 	if (!rtv || !bb) return false;
+	// ticket 0895 (7): a view already known as the back buffer's (same pointer, same description) answers without touching
+	// the back buffer's reference count (see g_bbViews)
+	BbView now; BbViewDesc(rtv, now);
+	int stale = -1;
+	bool known = false;
+	AcquireSRWLockShared(&g_bbViewLock);
+	if (g_bbViewsRes == bb)
+		for (int i = 0; i < g_nBbViews; ++i)
+			if (g_bbViews[i].v == rtv)
+			{
+				if (g_bbViews[i].fmt == now.fmt && g_bbViews[i].dim == now.dim && g_bbViews[i].mip == now.mip) known = true;
+				else stale = i;
+				break;
+			}
+	ReleaseSRWLockShared(&g_bbViewLock);
+	if (known) { InterlockedIncrement(&g_bbViewHits); return true; }
 	ID3D11Resource* r = nullptr;
 	rtv->GetResource(&r);
 	bool is = (r == bb);
 	SafeRelease(r);
+	if (is || stale >= 0)
+	{
+		AcquireSRWLockExclusive(&g_bbViewLock);
+		if (g_bbRes == bb)   // not cleared meanwhile (ReleaseAll clears g_bbRes before it takes this lock)
+		{
+			if (g_bbViewsRes != bb) { g_nBbViews = 0; g_bbViewsRes = bb; }   // a new back buffer without a ReleaseAll (rare)
+			int at = -1;
+			for (int i = 0; i < g_nBbViews; ++i) if (g_bbViews[i].v == rtv) at = i;
+			if (!is && at >= 0) g_bbViews[at] = g_bbViews[--g_nBbViews];   // another view at a listed address: dropped
+			else if (is && at >= 0) g_bbViews[at] = now;
+			else if (is && g_nBbViews < (int)_countof(g_bbViews))
+			{
+				g_bbViews[g_nBbViews++] = now;
+				Log("back buffer view %p of %p listed (%d now): its binds are known without GetResource (ticket 0895)", rtv, bb, g_nBbViews);
+			}
+		}
+		ReleaseSRWLockExclusive(&g_bbViewLock);
+	}
 	return is;
 }
 
@@ -3922,7 +4031,9 @@ static const int kHookSw[H_COUNT] = { SW_PRESENT, SW_PRESENT, SW_RESIZE, SW_CREA
 static const int kVar = 4;                     // distinct implementation functions per method (immediate, deferred, FL variants)
 static void* volatile g_tr[H_COUNT][kVar];     // trampolines (the original functions)
 
-struct Target { void* addr; int id; int var; unsigned char orig[8]; bool enabled; bool queued; char mod[64]; };
+// lost/foreign: ticket 0877, the 2 s check (OverlayTick): the enabled hook's first bytes no longer reach our detour, and the
+// first foreign module its jump chain lands in (at hook time: the hooker that was there first; at the check: the taker)
+struct Target { void* addr; int id; int var; unsigned char orig[8]; bool enabled; bool queued; char mod[64]; bool lost; char foreign[64]; };
 static Target g_tg[192];                       // issue 4752: 64 -> 128 (11 more methods, each on the immediate and deferred contexts); 4874: 160 (4 more)
 static int g_nTg;
 static CRITICAL_SECTION g_hookLock;
@@ -4033,16 +4144,27 @@ static bool HookTarget(int id, void* addr)
 		for (int i = 0; i < g_nTg; ++i) if (g_tg[i].id == id) var++;
 		if (var >= kVar || g_nTg >= (int)_countof(g_tg)) { Log("hook %s: more than %d implementations - %p not hooked", kHookNames[id], kVar, addr); break; }
 		Target& t = g_tg[g_nTg];
-		t.addr = addr; t.id = id; t.var = var; t.enabled = false;
+		t.addr = addr; t.id = id; t.var = var; t.enabled = false; t.lost = false; t.foreign[0] = 0;
 		memcpy(t.orig, addr, sizeof(t.orig));
 		strcpy_s(t.mod, mod);
+		// ticket 0877 (fork #14): a function whose first bytes already jump was hooked by another program before us (RTSS
+		// sat on dxgi's Present, Present1 and ResizeBuffers): the chain and the first foreign module go on the hook line
+		const std::string pre = VpOverlays::JumpChain(addr, 4, nullptr, nullptr);
+		const std::string fm = pre.empty() ? std::string() : VpOverlays::FirstForeignModule(addr, 4, g_module);
+		strncpy_s(t.foreign, fm.c_str(), _TRUNCATE);
 		MH_STATUS st = MH_CreateHook(addr, kDetours[id][var], (LPVOID*)&g_tr[id][var]);
 		if (st != MH_OK) { Log("hook %s: MH_CreateHook(%p) failed: %s", kHookNames[id], addr, MH_StatusToString(st)); break; }
 		g_nTg++;
 		// enabled in one batch by CommitHooks (each MH_EnableHook freezes every thread: ~0.1 s on this machine)
 		t.queued = g_swOn[kHookSw[id]] && MH_QueueEnableHook(addr) == MH_OK;
-		Log("hook %s var %d target %p (%s+0x%X) orig %02X %02X %02X %02X %02X switch hook_%s %s", kHookNames[id], var, addr, mod,
-			(unsigned)((char*)addr - (char*)m), t.orig[0], t.orig[1], t.orig[2], t.orig[3], t.orig[4], kSwNames[kHookSw[id]], t.queued ? "created, enable queued" : "created, disabled");
+		char first[400];
+		if (pre.empty()) strcpy_s(first, "first bytes: no jump (no other hooker)");
+		else
+			_snprintf_s(first, _TRUNCATE, "first bytes: a jump to %s (foreign module %s: another hooker was here first)", pre.c_str(),
+			            fm.empty() ? "none named" : fm.c_str());
+		Log("hook %s var %d target %p (%s+0x%X) orig %02X %02X %02X %02X %02X switch hook_%s %s; %s", kHookNames[id], var, addr, mod,
+			(unsigned)((char*)addr - (char*)m), t.orig[0], t.orig[1], t.orig[2], t.orig[3], t.orig[4], kSwNames[kHookSw[id]],
+			t.queued ? "created, enable queued" : "created, disabled", first);
 		ok = true;
 	} while (0);
 	LeaveCriticalSection(&g_hookLock);
@@ -4099,6 +4221,373 @@ static void ApplySwitches(const Config& c)
 	for (int s = 0; s < SW_COUNT; ++s) { char one[40]; _snprintf_s(one, _TRUNCATE, "%s%s=%d", s ? " " : "", kSwNames[s], (int)on[s]); strcat_s(buf, one); }
 	Log("hooks: %s (%d targets, %d changed)", buf, g_nTg, changes);
 	LeaveCriticalSection(&g_hookLock);
+}
+
+// ---- ticket 0895 (D315): the target swap chain's own vtable copy -----------------------------------------------------
+// RivaTuner Statistics Server (RTSS) writes its jump back over dxgi's Present about 1 s after the game's swap chain first
+// presents (0877 step 3 (a2) [L, oldpc]); from then on the EXE's Presents went game -> RTSS -> dxgi and never reached the
+// inline detour (fork issue #14's grey world). The EXE calls Present, Present1 and ResizeBuffers through its swap chain
+// object's vtable pointer. At adoption that object gets a private copy of its vtable (heap memory of this DLL; the object's
+// first pointer is set to it: a data write to a dxgi heap object, nothing in dxgi's or the EXE's code, D228 untouched)
+// whose three slots point at the V_ detours below. They call the value the slot held (dxgi's function entry, with whatever
+// jump another hooker keeps there), so the chain is game -> this DLL -> (RTSS) -> dxgi, and a later rewrite of dxgi's
+// first bytes changes nothing on this DLL's side; RTSS's own display still runs (it sits behind us). Every interface
+// pointer of the object with a vtable of its own (QueryInterface for IDXGISwapChain..4) gets its own copy. Copies are
+// never freed (one per adopted interface pointer; a call may still be inside one when its chain goes away) and the
+// object's vtable pointer is never written back. vtable_hook=0 (ini) skips the copy at adoption and makes existing
+// copies pass straight to the slot's old value (the inline hooks alone, as before 0895); hook_present=0 / hook_resize=0
+// and mode=off pass straight too. research/05-graphics-composition/hooks-overlays-and-ceg.md section 7.
+static const int kVtSlots = 160;                 // slots copied at most: the class's vtable is longer than IDXGISwapChain4's
+                                                 // 41 public methods, and dxgi may call its own later slots through `this`
+static const uint32_t kVtMagic = 0x35393830u;    // "0895"
+enum { VT_P = 0, VT_P1 = 1, VT_RB = 2 };
+static const char* const kVtNames[3] = { "Present", "Present1", "ResizeBuffers" };
+struct VtCopy
+{
+	uint32_t magic;
+	void* obj;                  // the interface pointer whose vtable pointer now points at slots + 1
+	void** origVt;              // its vtable pointer before
+	void* orig[3];              // the slot values before: Present, Present1 (NULL: that slot not replaced), ResizeBuffers
+	int n;                      // slots copied
+	void* slots[1 + kVtSlots];  // slots[0] = origVt[-1] (MSVC's object locator: RTTI through the copy still works)
+};
+struct VtRec { VtCopy* c; void* obj; };
+static VtRec g_vt[32];                       // written by the render thread (adoption), read by any Present caller
+static volatile LONG g_nVt;
+static void* volatile g_vtLastOrig[3];       // the newest copy's originals (a call on an interface pointer not in g_vt)
+static void* volatile g_vtTarget;            // the target's interface pointer while its copy is installed (control thread reads)
+static VtCopy* volatile g_vtTargetCopy;
+static volatile LONG g_vtCalls[3];           // calls through the copies that went into this DLL (Present, Present1, ResizeBuffers)
+static volatile LONG g_vtLostLogged;         // the LOUD line for the current target's copy was written (control thread)
+
+static void* VtOrig(void* obj, int i)
+{
+	for (LONG k = g_nVt - 1; k >= 0; --k)   // the newest first: an address reused by a later adopted chain
+		if (g_vt[k].obj == obj) return g_vt[k].c->orig[i];
+	return g_vtLastOrig[i];
+}
+static inline bool VtActive(int sw) { return g_cfg.vtableHook && g_swOn[sw]; }
+
+static HRESULT STDMETHODCALLTYPE V_Present(IDXGISwapChain* sc, UINT a, UINT b)
+{
+	PFN_Present o = (PFN_Present)VtOrig(sc, VT_P);
+	if (!VtActive(SW_PRESENT)) return o(sc, a, b);
+	InterlockedIncrement(&g_vtCalls[VT_P]);
+	return Do_Present(o, sc, a, b);   // its t_inPresent makes the inline detour (reached through o) pass straight on
+}
+static HRESULT STDMETHODCALLTYPE V_Present1(IDXGISwapChain1* sc, UINT a, UINT b, const DXGI_PRESENT_PARAMETERS* p)
+{
+	PFN_Present1 o = (PFN_Present1)VtOrig(sc, VT_P1);
+	if (!VtActive(SW_PRESENT)) return o(sc, a, b, p);
+	InterlockedIncrement(&g_vtCalls[VT_P1]);
+	return Do_Present1(o, sc, a, b, p);
+}
+static HRESULT STDMETHODCALLTYPE V_Resize(IDXGISwapChain* sc, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl)
+{
+	PFN_ResizeBuffers o = (PFN_ResizeBuffers)VtOrig(sc, VT_RB);
+	if (!VtActive(SW_RESIZE)) return o(sc, n, w, h, f, fl);
+	InterlockedIncrement(&g_vtCalls[VT_RB]);
+	return Do_Resize(o, sc, n, w, h, f, fl);   // t_inResize: the inline detour passes straight on
+}
+
+// A pointer-sized read that may fault (an object freed meanwhile): false on a fault.
+static bool SafeReadPtr(const void* at, void** out)
+{
+	__try { *out = *(void* const volatile*)at; return true; }
+	__except (EXCEPTION_EXECUTE_HANDLER) { AsanAfterSeh(); return false; }
+}
+
+// Committed, readable bytes from p to the end of its region (0 when p is not readable).
+static size_t VtReadableFrom(const void* p)
+{
+	MEMORY_BASIC_INFORMATION mi;
+	if (!VirtualQuery(p, &mi, sizeof(mi)) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_GUARD | PAGE_NOACCESS))) return 0;
+	const DWORD rd = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+	if (!(mi.Protect & rd)) return 0;
+	return (size_t)((const char*)mi.BaseAddress + mi.RegionSize - (const char*)p);
+}
+
+// "dxgi.dll+0x70950 (first bytes: a jump to RTSSHooks.dll+0x67810)" for a slot value, for the log.
+static std::string VtSlotText(void* fn)
+{
+	if (!fn) return "-";
+	std::string s = VpOverlays::ModuleAt(fn);
+	const std::string chain = VpOverlays::JumpChain(fn, 4, nullptr, nullptr);
+	s += chain.empty() ? " (first bytes: no jump)" : " (first bytes: a jump to " + chain + ")";
+	return s;
+}
+
+// Give one interface pointer its copy. Render thread, at adoption (inside the target's first Present through the inline
+// detour, or a Present of a new chain). `p1`: the interface has Present1 (IDXGISwapChain1 or later).
+static VtCopy* VtInstallOne(void* obj, bool p1, const char* what)
+{
+	void** vt = nullptr;
+	if (!SafeReadPtr(obj, (void**)&vt) || !vt) { Log("vtable route: %s %p: its vtable pointer is not readable - no copy", what, obj); return nullptr; }
+	for (LONG k = g_nVt - 1; k >= 0; --k)
+		if (g_vt[k].obj == obj && vt == g_vt[k].c->slots + 1) return g_vt[k].c;   // already this DLL's copy
+	if (g_nVt >= (LONG)_countof(g_vt)) { Log("vtable route: %s %p: more than %d copies made in this process - no copy", what, obj, (int)_countof(g_vt)); return nullptr; }
+	const int need = 1 + std::max(VT_SwapChain_ResizeBuffers, p1 ? VT_SwapChain1_Present1 : VT_SwapChain_Present);
+	const size_t below = VtReadableFrom(vt - 1), from = VtReadableFrom(vt);
+	const int n = (int)std::min<size_t>(kVtSlots, from / sizeof(void*));
+	if (below < sizeof(void*) || n < need)
+	{
+		Log("vtable route: %s %p: its vtable %p (%s) is not readable over %d slots (%d readable) - no copy, the inline hooks alone",
+		    what, obj, vt, VpOverlays::ModuleAt(vt).c_str(), need, n);
+		return nullptr;
+	}
+	VtCopy* c = (VtCopy*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(VtCopy));
+	if (!c) { Log("vtable route: %s %p: no memory for the copy", what, obj); return nullptr; }
+	c->magic = kVtMagic; c->obj = obj; c->origVt = vt; c->n = n;
+	memcpy(c->slots, vt - 1, (size_t)(n + 1) * sizeof(void*));
+	c->orig[VT_P] = vt[VT_SwapChain_Present];
+	c->orig[VT_P1] = p1 ? vt[VT_SwapChain1_Present1] : nullptr;
+	c->orig[VT_RB] = vt[VT_SwapChain_ResizeBuffers];
+	c->slots[1 + VT_SwapChain_Present] = (void*)&V_Present;
+	if (p1) c->slots[1 + VT_SwapChain1_Present1] = (void*)&V_Present1;
+	c->slots[1 + VT_SwapChain_ResizeBuffers] = (void*)&V_Resize;
+	const LONG k = g_nVt;
+	g_vt[k].c = c; g_vt[k].obj = obj;
+	MemoryBarrier();
+	InterlockedIncrement(&g_nVt);
+	for (int i = 0; i < 3; ++i) if (c->orig[i]) g_vtLastOrig[i] = c->orig[i];
+	InterlockedExchangePointer((PVOID volatile*)obj, (PVOID)(c->slots + 1));   // one aligned store: a caller sees the old or the new table
+	Log("vtable route: %s %p: vtable %p (%s) copied to %p (%d slots); Present -> %s, Present1 -> %s, ResizeBuffers -> %s now pass "
+	    "through this DLL first (ticket 0895)", what, obj, vt, VpOverlays::ModuleAt(vt).c_str(), c->slots + 1, n,
+	    VtSlotText(c->orig[VT_P]).c_str(), p1 ? VtSlotText(c->orig[VT_P1]).c_str() : "not this interface's",
+	    VtSlotText(c->orig[VT_RB]).c_str());
+	return c;
+}
+
+// IIDs of the later swap chain interfaces (dxgi1_3.h .. dxgi1_5.h; written here so no header beyond dxgi1_2.h is needed)
+static const GUID kIidSwapChain2 = { 0xa8be2ac4, 0x199f, 0x4946, { 0xb3, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7 } };
+static const GUID kIidSwapChain3 = { 0x94d99bdb, 0xf1f8, 0x4ab0, { 0xb2, 0x36, 0x7d, 0xa0, 0x17, 0x0e, 0xda, 0xb1 } };
+static const GUID kIidSwapChain4 = { 0x3d585d5a, 0xbd4a, 0x489e, { 0xb1, 0xf4, 0x3d, 0xbc, 0xb6, 0x45, 0x2f, 0xfb } };
+
+// At adoption (render thread, t_inComposite set): the target and each of its interface pointers with a vtable of its own.
+static void VtInstall(IDXGISwapChain* sc)
+{
+	InterlockedExchangePointer((PVOID volatile*)&g_vtTarget, nullptr);
+	g_vtTargetCopy = nullptr;
+	InterlockedExchange(&g_vtLostLogged, 0);
+	if (!g_cfg.vtableHook) { Log("vtable route: off (vtable_hook=0): swap chain %p keeps its vtable; the inline hooks alone", sc); return; }
+	IDXGISwapChain1* s1 = nullptr;
+	const bool has1 = SUCCEEDED(sc->QueryInterface(__uuidof(IDXGISwapChain1), (void**)&s1)) && s1;
+	VtCopy* c = VtInstallOne(sc, has1 && (void*)s1 == (void*)sc, "the target");
+	if (s1) s1->Release();
+	struct { const GUID* iid; bool p1; const char* name; } ifs[] = {
+		{ &__uuidof(IDXGISwapChain), false, "its IDXGISwapChain pointer" }, { &__uuidof(IDXGISwapChain1), true, "its IDXGISwapChain1 pointer" },
+		{ &kIidSwapChain2, true, "its IDXGISwapChain2 pointer" }, { &kIidSwapChain3, true, "its IDXGISwapChain3 pointer" },
+		{ &kIidSwapChain4, true, "its IDXGISwapChain4 pointer" } };
+	int others = 0;
+	for (auto& f : ifs)
+	{
+		void* p = nullptr;
+		if (FAILED(sc->QueryInterface(*f.iid, &p)) || !p) continue;
+		if (p != (void*)sc && VtInstallOne(p, f.p1, f.name)) ++others;
+		((IUnknown*)p)->Release();
+	}
+	if (c)
+	{
+		g_vtTargetCopy = c;
+		InterlockedExchangePointer((PVOID volatile*)&g_vtTarget, sc);
+	}
+	Log("vtable route: swap chain %p: %s; %d other interface pointer%s with a vtable of %s own given a copy", sc,
+	    c ? "the target's interface pointer has this DLL's copy" : "NO copy on the target's interface pointer (the inline hooks alone)",
+	    others, others == 1 ? "" : "s", others == 1 ? "its" : "their");
+}
+
+// The control thread's view of the current target's copy: 1 = in place, 0 = none (off, refused, no target), -1 = the
+// object's vtable pointer is no longer the copy (another program replaced it); `now` gets the pointer seen.
+static int VtState(void** now)
+{
+	void* obj = g_vtTarget;
+	VtCopy* c = g_vtTargetCopy;
+	*now = nullptr;
+	if (!obj || !c || c->obj != obj) return 0;
+	if (!SafeReadPtr(obj, now)) return 0;   // the chain went away meanwhile
+	if (obj != g_vtTarget) return 0;        // dropped while read
+	return *now == (void*)(c->slots + 1) ? 1 : -1;
+}
+
+// ---- ticket 0877 (fork issue #14): another hooker in the EXE's process ------------------------------------------------
+// With RivaTuner Statistics Server (RTSS) the world stayed grey: RTSS had hooked dxgi's Present before us, our detour saw
+// Present #0 and never another, while the EXE went on executing command lists (79,000 in 72 s; research/05
+// hooks-overlays-and-ceg.md section 7). Four instruments, all lines in shell_composite.log (the helper copies the
+// "LOUD: overlay" ones into its report):
+//   * the module scan at load, at each adoption and (when the set changes) at the 2 s tick: a LOUD line when RTSS is in;
+//   * on each hook line, where the target's first bytes already jumped (HookTarget);
+//   * every 2 s, each enabled hook's first bytes must still lead to our detour: a LOUD line when one no longer does (the
+//     chain and the module that took it), a plain line when it does again;
+//   * every 2 s, command lists on the immediate context with no Present through our hooks: a LOUD line at the start of
+//     such a run, a plain line at its end.
+// The counters below are written on the host's render thread and read on the control thread (one writer each; a torn read
+// cannot happen on an aligned LONG).
+static volatile LONG g_ovExecTotal;      // ExecuteCommandList on the immediate context, through our hook
+static volatile LONG g_ovPresentTotal;   // Present / Present1 through our hooks, any chain, DXGI_PRESENT_TEST included
+static std::string g_ovModulesDesc;      // the last module set logged (control thread and adoption: under g_ovLock)
+static CRITICAL_SECTION g_ovLock;
+static const LONG kOvNoPresentExecs = 100;   // command lists in one 2 s window without a Present that count as a run (the
+                                             // report's rate was about 1,100 a second; a host that stops drawing runs none)
+
+// The module scan: one line always, the LOUD line when a grave module is in. `where`: "at load", "at adoption", "now".
+static void OverlayScan(const char* where, bool onlyIfChanged)
+{
+	const std::vector<VpOverlays::Found> f = VpOverlays::LoadedModules();
+	const std::string desc = VpOverlays::Describe(f, "none of the known ones");
+	EnterCriticalSection(&g_ovLock);
+	const bool changed = desc != g_ovModulesDesc;
+	const std::string was = g_ovModulesDesc;
+	if (changed) g_ovModulesDesc = desc;
+	LeaveCriticalSection(&g_ovLock);
+	if (onlyIfChanged && !changed) return;
+	if (onlyIfChanged) Log("overlay: %s: overlays in this process (the EXE): %s (was: %s)", where, desc.c_str(), was.c_str());
+	else Log("overlay: %s: overlays in this process (the EXE): %s", where, desc.c_str());
+	// ticket 0895: a plain note, not LOUD (RTSS loads its module into an excluded program too, and the vtable route keeps
+	// the Present); the LOUD lines are the lost lead's (OverlayTick)
+	const std::string note = VpOverlays::NoteText(f, "the EXE");
+	if (!note.empty()) Log("%s (found %s)", note.c_str(), where);
+}
+
+// The state of the Present hooks as text, for the no-Present line ("Present var 0 lost to RTSSHooks.dll, ..." or "intact").
+// Under g_hookLock.
+static std::string OverlayPresentHooks()
+{
+	std::string s;
+	int n = 0;
+	for (int i = 0; i < g_nTg; ++i)
+	{
+		const Target& t = g_tg[i];
+		if (t.id != H_PRESENT && t.id != H_PRESENT1) continue;
+		++n;
+		if (!t.enabled || !t.lost) continue;
+		char one[160];
+		_snprintf_s(one, _TRUNCATE, "%s%s var %d lost to %s", s.empty() ? "" : ", ", kHookNames[t.id], t.var,
+		            t.foreign[0] ? t.foreign : "no module (the original bytes or a trampoline)");
+		s += one;
+	}
+	if (!n) return "none hooked";
+	return s.empty() ? "every one still jumps to this DLL's detour" : s;
+}
+
+// The 2 s check (control thread). `ms`: the time since the last call.
+static void OverlayTick(DWORD ms)
+{
+	static LONG lastExec, lastPresent;
+	static bool inRun;
+	static DWORD runMs;
+	static LONG runExec0;
+	static LONG runs;
+	if (!g_mhOk) return;
+	OverlayScan("now", true);
+	// ticket 0895: the target's vtable copy (the lead that a rewrite of dxgi's first bytes cannot take)
+	void* vtNow = nullptr;
+	const int vt = VtState(&vtNow);
+	// each enabled hook still leads to our detour
+	EnterCriticalSection(&g_hookLock);
+	int lostNow = 0;
+	for (int i = 0; i < g_nTg; ++i)
+	{
+		Target& t = g_tg[i];
+		if (!t.enabled) { t.lost = false; continue; }
+		bool reaches = false;
+		const std::string chain = VpOverlays::JumpChain(t.addr, 4, kDetours[t.id][t.var], &reaches);
+		if (!reaches && !t.lost)
+		{
+			const std::string fm = VpOverlays::FirstForeignModule(t.addr, 4, g_module);
+			strncpy_s(t.foreign, fm.c_str(), _TRUNCATE);
+			t.lost = true;
+			const unsigned char* b = (const unsigned char*)t.addr;
+			// ticket 0895: Present, Present1 and ResizeBuffers taken back while the vtable copy holds: the EXE's calls still
+			// reach this DLL first (and then the taker): a plain line. Without the copy (vtable_hook=0, refused): LOUD.
+			const bool vtCovers = vt == 1 && (t.id == H_PRESENT || t.id == H_PRESENT1 || t.id == H_RESIZE);
+			if (vtCovers)
+				Log("overlay: hook %s var %d (%s) taken back: its first bytes %02X %02X %02X %02X %02X %s%s%s; the swap chain's "
+				    "vtable copy still brings the EXE's calls to this DLL first, then to that program (ticket 0895)",
+				    kHookNames[t.id], t.var, t.mod, b[0], b[1], b[2], b[3], b[4],
+				    chain.empty() ? "are no jump (the original bytes or another patch)" : "now jump to ", chain.c_str(),
+				    fm.empty() ? "" : (std::string(" (foreign module ") + fm + ")").c_str());
+			else
+				Log("LOUD: overlay: hook %s var %d (%s) no longer jumps to this DLL's detour: its first bytes %02X %02X %02X %02X %02X %s%s%s; "
+				    "another program took the function back (RTSS did in fork issue #14), and what it no longer passes to this DLL "
+				    "the patch does not see%s",
+				    kHookNames[t.id], t.var, t.mod, b[0], b[1], b[2], b[3], b[4],
+				    chain.empty() ? "are no jump (the original bytes or another patch)" : "now jump to ", chain.c_str(),
+				    fm.empty() ? "" : (std::string(" (foreign module ") + fm + ")").c_str(),
+				    (t.id == H_PRESENT || t.id == H_PRESENT1 || t.id == H_RESIZE)
+				        ? (vt == -1 ? " (and the swap chain's vtable copy was replaced too)" : " (no vtable copy on the target: vtable_hook=0 or refused)")
+				        : "");
+		}
+		else if (reaches && t.lost)
+		{
+			t.lost = false;
+			Log("overlay: hook %s var %d jumps to this DLL's detour again", kHookNames[t.id], t.var);
+		}
+		if (t.lost) ++lostNow;
+	}
+	const std::string presentHooks = lostNow ? OverlayPresentHooks() : std::string();
+	LeaveCriticalSection(&g_hookLock);
+	// ticket 0895: the lost lead of the vtable route: the target's vtable pointer is no longer this DLL's copy
+	if (vt == -1 && !InterlockedExchange(&g_vtLostLogged, 1))
+	{
+		void* p = nullptr;
+		const bool rd = vtNow && SafeReadPtr((void**)vtNow + VT_SwapChain_Present, &p);
+		Log("LOUD: overlay: the game's swap chain %p no longer uses this DLL's vtable copy: its vtable pointer is now %p (%s), "
+		    "Present -> %s; another program replaced it, and the Presents it no longer passes to this DLL the patch does not see "
+		    "(the world may stay grey; %s)", g_vtTarget, vtNow, VpOverlays::ModuleAt(vtNow).c_str(),
+		    rd ? VtSlotText(p).c_str() : "not readable", VpOverlays::Advice().c_str());
+	}
+	else if (vt == 1 && g_vtLostLogged)
+	{
+		InterlockedExchange(&g_vtLostLogged, 0);
+		Log("overlay: the game's swap chain %p uses this DLL's vtable copy again", g_vtTarget);
+	}
+	{   // ticket 0895: how many calls came through the copies (every 30 s while the count moves; the live check reads it)
+		static DWORD sinceMs;
+		static LONG lastP = -1;
+		sinceMs += ms;
+		const LONG p = g_vtCalls[VT_P] + g_vtCalls[VT_P1];
+		if (sinceMs >= 30000 && p != lastP)
+		{
+			sinceMs = 0; lastP = p;
+			Log("vtable route: %ld Present, %ld Present1, %ld ResizeBuffers calls through the copies so far; %ld Presents through "
+			    "this DLL in all; the target's copy %s", g_vtCalls[VT_P], g_vtCalls[VT_P1], g_vtCalls[VT_RB], g_ovPresentTotal,
+			    vt == 1 ? "in place" : vt == -1 ? "replaced by another program" : "not installed");
+		}
+	}
+	// command lists with no Present
+	const LONG ex = g_ovExecTotal, pr = g_ovPresentTotal;
+	const LONG dEx = ex - lastExec, dPr = pr - lastPresent;
+	lastExec = ex; lastPresent = pr;
+	// a minimized game window is not such a run (a host may draw without presenting while it is iconic)
+	const HWND tw = g_targetHwnd;
+	const bool iconic = tw && IsIconic(tw);
+	// and before any Present and any swap chain made through the hooked factory, lists are start-up work, not such a run
+	const bool armed = g_presentSeen || g_scCreatedTick;
+	if (dPr == 0 && dEx >= kOvNoPresentExecs && !iconic && armed)
+	{
+		if (!inRun)
+		{
+			inRun = true; runMs = 0; runExec0 = ex - dEx; ++runs;
+			std::string ph = presentHooks;
+			if (ph.empty()) { EnterCriticalSection(&g_hookLock); ph = OverlayPresentHooks(); LeaveCriticalSection(&g_hookLock); }
+			std::string mods;
+			EnterCriticalSection(&g_ovLock); mods = g_ovModulesDesc; LeaveCriticalSection(&g_ovLock);
+			Log("LOUD: overlay: command lists run with no Present through this DLL's hooks: %ld ExecuteCommandList calls in the last "
+			    "%.1f s, %ld Presents seen in all; the Present hooks: %s; the vtable route: %s; overlays in this process: %s. The EXE "
+			    "presents past the patch (another hooker such as RTSS, fork issue #14): the world stays grey; %s (run %ld)",
+			    dEx, ms / 1000.0, pr, ph.c_str(),
+			    vt == 1 ? "the target's copy in place" : vt == -1 ? "the target's copy replaced by another program" : "no copy on the target",
+			    mods.c_str(), VpOverlays::Advice().c_str(), runs);
+		}
+		runMs += ms;
+	}
+	else if (inRun && dPr > 0)
+	{
+		inRun = false;
+		Log("overlay: Presents through this DLL's hooks again after about %.1f s without one (%ld command lists meanwhile; run %ld)",
+		    runMs / 1000.0, ex - dEx - runExec0, runs);
+	}
+	else if (inRun) runMs += ms;
 }
 
 // ---- discovery: implementation addresses read from the vtables of real objects ----
@@ -4263,6 +4752,15 @@ struct ClRec { ID3D11CommandList* cl; Tags t; int64_t frame; };
 static ClRec g_cls[1024];
 static CRITICAL_SECTION g_clLock;
 
+// Ticket 0895 (7): faults in the OMSetRenderTargets handlers. One fault no longer disables the composite: only a storm
+// (kOmsetStorm faults within kOmsetStormMs) does. (A first version quarantined the faulting deferred context instead:
+// live with RTSS, job 20261129-133646-0349, that context's lists then lost their tags and about a third of the frames
+// missed the insertion from the fault on; removed.)
+static volatile LONG g_omsetFaults;               // faults in the OMSetRenderTargets handlers, in all
+static const LONG kOmsetStorm = 5;
+static const DWORD kOmsetStormMs = 10000;
+static DWORD g_omsetFaultTick[kOmsetStorm];       // GetTickCount of the last kOmsetStorm faults (ring, under g_ctxLock)
+
 static CtxRec* FindCtx(ID3D11DeviceContext* c)
 {
 	LONG n = g_nCtx;
@@ -4399,6 +4897,9 @@ static void OnDefOMSet(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* c
 	LsOnDeferred();
 	CtxRec* r = FindCtx(c);
 	if (!r) return;
+	// fault_test=omset (tests only, ticket 0895 (7)): one privileged-instruction fault, the code 0877 (a1) saw here
+	if (g_cfg.faultTest == 5 && n && rtvs && rtvs[0] && InterlockedExchange(&g_faultFired, 1) == 0)
+		RaiseException(0xC0000096u, 0, 0, nullptr);
 	if (r->cur.nBinds < 255) r->cur.nBinds++;
 	for (UINT i = 0; i < n && rtvs; ++i)
 	{
@@ -4632,6 +5133,8 @@ static bool AdoptTarget(IDXGISwapChain* sc, const char* how, LONG seq = 0)
 	DiscoverSwapChain(sc);
 	DiscoverDevice(g_dev);
 	CommitHooks("adoption");
+	VtInstall(sc);                       // ticket 0895: the lead that a rewrite of dxgi's first bytes cannot take
+	OverlayScan("at adoption", false);   // ticket 0877: RTSS hooks in at the first Present at the latest
 	t_inComposite = 0;
 	g_traceLeft = g_cfg.traceFrames;
 	return true;
@@ -4639,6 +5142,8 @@ static bool AdoptTarget(IDXGISwapChain* sc, const char* how, LONG seq = 0)
 
 static void DropTarget(const char* why)
 {
+	InterlockedExchangePointer((PVOID volatile*)&g_vtTarget, nullptr);   // ticket 0895: its copy stays (never freed), unchecked
+	g_vtTargetCopy = nullptr;
 	ReleaseAll(why);
 	LkDeleteSource(why);   // issue 3304: a source belongs to one device
 	ID3D11DeviceContext* c = g_ctx; g_ctx = nullptr; SafeRelease(c);
@@ -4982,6 +5487,7 @@ static void OnPresent(IDXGISwapChain* sc)
 	}
 	LkTapsDone();   // ticket 0713: the last tap of this Present is written (<base>.Tap)
 
+	g_traceLines = 0;   // ticket 0895: the trace's per-frame bound (TraceNow)
 	if (g_traceLeft > 0) { TraceFrameLists(); g_traceLeft--; }
 	if (g_traceRequest) { g_traceLeft = g_traceRequest; InterlockedExchange(&g_traceRequest, 0); }
 	InterlockedExchange(&g_traceWanted, (g_traceLeft > 0 || g_traceRequest) ? 1 : 0);
@@ -5052,6 +5558,18 @@ static void OnPresent(IDXGISwapChain* sc)
 	if (g_listShotRequest) { g_listShotK = g_listShotRequest; InterlockedExchange(&g_listShotRequest, 0); g_listShotDone = false; Log("listshot: k from %d to %d", g_listShotK, g_listShotTo); }
 
 	LkOnPresent(now);   // issue 3304: this frame's lockstep row; the UpdateViews publish of the next frame armed or not
+	// ticket 0915: the Presents of frames the EXE drew (at least one command list) and of map scenes, for the server's install
+	// waits (the camera block is OK while the EXE presents without drawing: a multiplayer host waiting for the other players)
+	if (g_execCount > 0)
+	{
+		g_drawnFramesTotal++;
+		if (g_fs) InterlockedExchange64(&VPFRAME_PUBLISH(g_fs)->drawnFrames, g_drawnFramesTotal);
+	}
+	if (g_sceneThisFrame)
+	{
+		g_sceneFramesTotal++;
+		if (g_fs) InterlockedExchange64(&VPFRAME_PUBLISH(g_fs)->sceneFrames, g_sceneFramesTotal);
+	}
 	g_framesInt++;
 	g_clearsTotal += g_clearCount;
 	g_listsTotal += g_nFl;
@@ -5078,6 +5596,9 @@ static void SafeOnPresent(IDXGISwapChain* sc)
 // ===========================================================================
 static HRESULT Do_Present(PFN_Present tr, IDXGISwapChain* sc, UINT sync, UINT flags)
 {
+	// ticket 0877: a Present reached this DLL (OverlayTick); ticket 0895: once, not again in the inline detour that the
+	// vtable route's call of the slot's old value passes through
+	if (!t_inPresent) InterlockedIncrement(&g_ovPresentTotal);
 	if (t_inPresent || (flags & DXGI_PRESENT_TEST)) return tr(sc, sync, flags);
 	t_inPresent = 1;
 	SafeOnPresent(sc);
@@ -5089,6 +5610,7 @@ static HRESULT Do_Present(PFN_Present tr, IDXGISwapChain* sc, UINT sync, UINT fl
 
 static HRESULT Do_Present1(PFN_Present1 tr, IDXGISwapChain1* sc, UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS* pp)
 {
+	if (!t_inPresent) InterlockedIncrement(&g_ovPresentTotal);   // ticket 0877 (0895: once)
 	if (t_inPresent || (flags & DXGI_PRESENT_TEST)) return tr(sc, sync, flags, pp);
 	t_inPresent = 1;
 	SafeOnPresent((IDXGISwapChain*)sc);
@@ -5115,11 +5637,14 @@ static void OnResizeAfter(IDXGISwapChain* sc, HRESULT hr)
 
 static HRESULT Do_Resize(PFN_ResizeBuffers tr, IDXGISwapChain* sc, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl)
 {
+	if (t_inResize) return tr(sc, n, w, h, f, fl);   // ticket 0895: the inline detour inside the vtable route's call
+	t_inResize = 1;
 	__try { OnResizeBefore(sc, w, h); }
 	__except (EXCEPTION_EXECUTE_HANDLER) { AsanAfterSeh(); InterlockedExchange(&g_disabled, 1); }
 	HRESULT hr = tr(sc, n, w, h, f, fl);
 	__try { OnResizeAfter(sc, hr); }
 	__except (EXCEPTION_EXECUTE_HANDLER) { AsanAfterSeh(); InterlockedExchange(&g_disabled, 1); }
+	t_inResize = 0;
 	return hr;
 }
 
@@ -5129,6 +5654,7 @@ static HRESULT Do_Resize(PFN_ResizeBuffers tr, IDXGISwapChain* sc, UINT n, UINT 
 static void OnSwapChainCreated(IDXGISwapChain* sc, const char* how, UINT w, UINT h, HWND hwnd)
 {
 	LONG seq = InterlockedIncrement(&g_scSeq);   // issue 0141: the chain's creation number (1, 2, ...)
+	BbViewsClear();   // ticket 0895: the new chain's views may take the addresses of the old back buffer's freed views
 	Log("%s %ux%u hwnd %p -> sc %p creation #%ld%s", how, w, h, hwnd, sc, seq, g_cfg.adoptOnCreate ? " (adopted at its first Present if it is the target's window or none; issue 3017)" : " (adopt_on_create=0: 2 s silence rule)");
 	if (g_cfg.adoptOnCreate)
 	{
@@ -5197,10 +5723,61 @@ static void TraceRtv(const char* what, int idx, ID3D11RenderTargetView* rtv, ID3
 	SafeRelease(r);
 }
 
+// Ticket 0895 (7): the trace window ("trace_frames" Presents after an adoption) was closed only by the target's Presents.
+// With RTSS holding dxgi's Present (fork #14, 0877 (a1)/(a2)) no Present came after #0, so the trace stayed on for the
+// whole game: every clear and bind of the immediate context went through TraceRtv's calls on the view (GetDesc,
+// GetResource, QueryInterface, GetDesc) and the deferred contexts' binds through ViewSize, millions of times (fork #14's
+// log; the oldpc runs of 0877 had trace_frames=0, and their 0xC0000096 faults are Do_OMSet's guard's business:
+// research/05 hooks-overlays-and-ceg.md section 7). The trace now ends after kTraceLinesNoPresent lines in one frame (a
+// traced frame of the game has a few hundred), and a fault inside a trace call ends the trace instead of the composite,
+// with the fault's address and module in the line.
+static const int kTraceLinesNoPresent = 4000;
+static bool TraceNow()
+{
+	if (g_traceLeft <= 0) return false;
+	if (++g_traceLines <= kTraceLinesNoPresent) return true;
+	g_traceLeft = 0;
+	InterlockedExchange(&g_traceWanted, 0);
+	Log("trace: %d trace lines without a Present of the target: the trace ends here (ticket 0895: with Presents that no longer "
+	    "reach this DLL the trace window never closed)", kTraceLinesNoPresent);
+	return false;
+}
+
+// The exception's code and address, for the lines of the hooks' guards (ticket 0895 (7)).
+struct ExcAt { DWORD code; void* addr; };
+static int ExcFilter(EXCEPTION_POINTERS* ep, ExcAt* at)
+{
+	at->code = ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionCode : 0;
+	at->addr = ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionAddress : nullptr;
+	return EXCEPTION_EXECUTE_HANDLER;
+}
+// "at 0B2C3D4E (no module: a call through a bad vtable?)" / "at d3d11.dll+0x1234"; the view's vtable and its module.
+static void LogExc(const char* where, const ExcAt& at, const char* effect, const void* view)
+{
+	void* vt = nullptr;
+	const bool rd = view && SafeReadPtr(view, &vt);
+	const std::string m = VpOverlays::ModuleAt(at.addr);
+	const std::string vm = !view ? std::string("-") : !rd ? std::string("not readable") : VpOverlays::ModuleAt(vt);
+	Log("EXCEPTION 0x%08X in %s at %p (%s) - %s; first view %p, its vtable %p (%s) (thread %u, ticket 0895)", at.code, where, at.addr,
+	    m.c_str(), effect, view, vt, vm.c_str(), GetCurrentThreadId());
+}
+
+static void SafeTraceRtv(const char* what, int idx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv)
+{
+	ExcAt at = {};
+	__try { TraceRtv(what, idx, rtv, dsv); }
+	__except (ExcFilter(GetExceptionInformation(), &at))
+	{
+		AsanAfterSeh();
+		g_traceLeft = 0; InterlockedExchange(&g_traceWanted, 0);
+		LogExc(what[0] == 'c' ? "the trace of a clear" : "the trace of a bind", at, "the trace ends, the composite stays on", rtv);
+	}
+}
+
 static void OnClear(ID3D11RenderTargetView* rtv)
 {
 	g_clearCount++;
-	if (g_traceLeft > 0) TraceRtv("clear", g_clearCount, rtv, nullptr);
+	if (TraceNow()) SafeTraceRtv("clear", g_clearCount, rtv, nullptr);
 	if (g_inserted) return;
 	bool hit = false;
 	if (g_cfg.insert == INS_CLEAR) hit = IsBackBuffer(rtv);
@@ -5214,8 +5791,9 @@ static void OnOMSet(UINT n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthSten
 {
 	g_omsetCount++;
 	ID3D11RenderTargetView* r0 = (n && rtvs) ? rtvs[0] : nullptr;
-	if (g_traceLeft > 0) TraceRtv("omset", g_omsetCount, r0, dsv);
-	bool bb = (g_traceLeft > 0 || g_cfg.insert == INS_OMSET) && IsBackBuffer(r0);
+	const bool tr = TraceNow();
+	if (tr) SafeTraceRtv("omset", g_omsetCount, r0, dsv);
+	bool bb = ((tr && g_traceLeft > 0) || g_cfg.insert == INS_OMSET) && IsBackBuffer(r0);
 	if (bb) g_omsetBbCount++;
 	if (g_cfg.insert != INS_OMSET || !bb) return;
 	if (g_inserted || g_omsetBbCount != g_cfg.nth) return;
@@ -5276,7 +5854,7 @@ static void OnExecAfter(FrameList* f, const Tags& t)
 		t_inComposite = 1; DumpBackBuffer(g_target, g_listShotK); t_inComposite = 0;
 		g_listShotDone = true;
 	}
-	if (g_traceLeft > 0 && !f) Log("trace:   ExecuteCommandList #%d (frame list full)", g_execCount);
+	if (!f && TraceNow()) Log("trace:   ExecuteCommandList #%d (frame list full)", g_execCount);
 	// issue 3203: a frame of the 3D map (the scene clear: back buffer and depth cleared in one list); the load screen has none
 	if ((t.bits & (TAG_CLEAR_BB | TAG_CLEAR_DSV)) == (TAG_CLEAR_BB | TAG_CLEAR_DSV)) g_sceneThisFrame = true;
 	// the clear..3D window, from this list's tags
@@ -5328,13 +5906,42 @@ static void Do_OMSet(PFN_OMSetRT tr, ID3D11DeviceContext* c, UINT n, ID3D11Rende
 {
 	tr(c, n, rtvs, dsv);
 	if (t_inComposite) return;
+	ExcAt at = {};
 	__try
 	{
 		if (c == g_ctx) OnOMSet(n, rtvs, dsv); else OnDefOMSet(c, n, rtvs, dsv);
 		if (g_cfg.bakeTap && c == g_ctx) BakeTap_OnOMSet(c, n, rtvs, dsv);   // epic 3200, issue 3204
 		if (g_cfg.overlayTap) OverlayTap_OnOMSet(c, n, rtvs);   // epic 0167, issue 3703 (verify mode only; one flag test otherwise)
 	}
-	__except (EXCEPTION_EXECUTE_HANDLER) { AsanAfterSeh(); InterlockedExchange(&g_disabled, 1); Log("EXCEPTION 0x%08X in OMSetRenderTargets hook - composite disabled", GetExceptionCode()); }
+	__except (ExcFilter(GetExceptionInformation(), &at))
+	{
+		AsanAfterSeh();
+		// ticket 0895 (7): 0877 (a1)/(a2) had "EXCEPTION 0xC0000096 in OMSetRenderTargets hook - composite disabled" a few
+		// times a game, only with RTSS hooking, and one disabled the composite for the whole process (a grey world even
+		// with Presents arriving). The cause [L, 0895]: RTSS's jump written over the swap chain's Release while our
+		// IsBackBuffer ran it (g_bbViews now keeps the back buffer's reference count out of the handlers). Should one come
+		// anyway: the composite stays on unless kOmsetStorm come within kOmsetStormMs, and the line says where (the address
+		// and module) and what was bound (the view's vtable and its module). The head "EXCEPTION 0x... in
+		// OMSetRenderTargets hook" is kept.
+		const LONG k = InterlockedIncrement(&g_omsetFaults);
+		const DWORD now = GetTickCount();
+		EnterCriticalSection(&g_ctxLock);
+		g_omsetFaultTick[(k - 1) % kOmsetStorm] = now;                // fault j sits at (j - 1) % kOmsetStorm
+		const DWORD oldest = g_omsetFaultTick[k % kOmsetStorm];       // fault k - kOmsetStorm + 1 (k >= kOmsetStorm)
+		LeaveCriticalSection(&g_ctxLock);
+		const bool storm = k >= kOmsetStorm && oldest && now - oldest <= kOmsetStormMs;
+		if (storm) InterlockedExchange(&g_disabled, 1);
+		char effect[200];
+		_snprintf_s(effect, _TRUNCATE, "%s (fault %ld in this process; disabled at %ld within %.0f s)%s",
+		            storm ? "composite disabled" : "the composite stays on", k, kOmsetStorm, kOmsetStormMs / 1000.0,
+		            g_traceWanted ? "; a trace was on" : "");
+		void* v0 = nullptr;
+		if (n && rtvs) SafeReadPtr(rtvs, &v0);
+		char where[160];
+		_snprintf_s(where, _TRUNCATE, "OMSetRenderTargets hook (%s %p, %u views, dsv %p)", c == g_ctx ? "the target's immediate context" : "another context",
+		            c, n, dsv);
+		if (k <= 20 || storm) LogExc(where, at, effect, v0);   // at most 20 lines, and the storm's
+	}
 }
 
 static HRESULT Do_Finish(PFN_Finish tr, ID3D11DeviceContext* c, BOOL restore, ID3D11CommandList** out)
@@ -5378,6 +5985,7 @@ static void Do_Exec(PFN_ExecCL tr, ID3D11DeviceContext* c, ID3D11CommandList* cl
 static void Do_ExecInner(PFN_ExecCL tr, ID3D11DeviceContext* c, ID3D11CommandList* cl, BOOL restore)
 {
 	if (t_inComposite) { tr(c, cl, restore); return; }
+	InterlockedIncrement(&g_ovExecTotal);   // ticket 0877: command lists with no Present (OverlayTick)
 	if (c != g_ctx)
 	{
 		tr(c, cl, restore);
@@ -5553,7 +6161,7 @@ static int ConfigValues(const Config& c, CfgKV* kv)
 	int n = 0;
 #define add(...) CfgAdd(kv, n, __VA_ARGS__)
 	static const char* kCamTest[] = { "", "stall", "corrupt", "late" };
-	static const char* kFault[] = { "", "composite", "present", "exec", "uv" };
+	static const char* kFault[] = { "", "composite", "present", "exec", "uv", "omset" };
 	add("mode", "%s", kModeNames[c.mode]);
 	add("insert", "%s", kInsNames[c.insert]);
 	add("nth", "%d", c.nth);
@@ -5563,6 +6171,7 @@ static int ConfigValues(const Config& c, CfgKV* kv)
 	add("tag_nth", "%d", c.tagNth);
 	add("tag_keep", "%d", c.tagKeep);
 	add("adopt_on_create", "%d", c.adoptOnCreate);
+	add("vtable_hook", "%d", c.vtableHook);   // ticket 0895
 	for (int s = 0; s < SW_COUNT; ++s) { char k[40]; _snprintf_s(k, _TRUNCATE, "hook_%s", kSwNames[s]); add(k, "%d", c.hookSw[s]); }
 	add("timeout_ms", "%u", c.timeoutMs);
 	add("blend", "%s", c.alphaBlend ? "alpha" : "opaque");
@@ -5618,7 +6227,7 @@ static int ConfigValues(const Config& c, CfgKV* kv)
 	add("landmark_box_lead", "%d", c.landmarkBoxLead);
 	add("landmark_box_gain", "%d", c.landmarkBoxGain);
 	add("landmark_box_cap", "%d", c.landmarkBoxCap);
-	add("fault_test", "%s", kFault[c.faultTest >= 0 && c.faultTest <= 4 ? c.faultTest : 0]);
+	add("fault_test", "%s", kFault[c.faultTest >= 0 && c.faultTest <= 5 ? c.faultTest : 0]);
 	add("hook_test", "%s", c.hookTest ? "foreign" : "");
 	add("unit_filter", "%s", kUnitFilterModeNames[c.unitFilter >= 0 && c.unitFilter <= 2 ? c.unitFilter : 0]);   // issue 4752
 	add("model_filter", "%s", kUnitFilterModeNames[c.modelFilter >= 0 && c.modelFilter <= 2 ? c.modelFilter : 0]);   // ticket 4874
@@ -5727,6 +6336,7 @@ static DWORD WINAPI ControlThread(LPVOID)
 	if (g_keepNote[0]) Log("log: %ls", g_keepNote);   // ticket 0747
 	LogConfig("config", c);
 	LogConfigSource("config", c, iniState, iniErr);   // ticket 0490
+	OverlayScan("at load", false);   // ticket 0877 (fork #14): RTSS's module, when it hooked the EXE before this DLL loaded
 	CamValidate();
 	UnitFilter_ControlTick(Log);   // issue 4752: the filter's log before its first hook can fire
 	MH_STATUS st = MH_Initialize();
@@ -5759,10 +6369,15 @@ static DWORD WINAPI ControlThread(LPVOID)
 	}
 
 	DWORD installedAt = GetTickCount();
+	DWORD ovTick = installedAt;   // ticket 0877: the 2 s overlay check
 	bool warned = false, notYet = false;
 	for (;;)
 	{
 		Sleep(500);
+		{
+			const DWORD now = GetTickCount();
+			if (now - ovTick >= 2000) { OverlayTick(now - ovTick); ovTick = now; }
+		}
 		FILETIME t = IniTime();
 		// issue 3308: the proxy's second boot in this process hands out a section of its own through VPSHELL_SECTION; the
 		// composite stays loaded, so it follows the variable as it follows an ini change (the section is re-opened)
@@ -6026,6 +6641,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID)
 		InitializeCriticalSection(&g_clLock);
 		InitializeCriticalSection(&g_recLock);
 		InitializeCriticalSection(&g_depthLock);
+		InitializeCriticalSection(&g_ovLock);   // ticket 0877
 		GetModuleFileNameW(h, g_dir, MAX_PATH);
 		wchar_t* slash = wcsrchr(g_dir, L'\\'); if (slash) slash[1] = 0;
 		_snwprintf_s(g_iniPath, _TRUNCATE, L"%sshell_composite.ini", g_dir);

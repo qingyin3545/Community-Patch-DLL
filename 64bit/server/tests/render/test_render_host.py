@@ -612,12 +612,17 @@ def _bake_ahead_run(rig, **keys):
     return res, host, t
 
 
-def test_no_pacing_wait_while_the_slice_bakes(rig, tmp_path, hidden_desktop, built, exe):
+def test_no_pacing_wait_while_the_slice_bakes(rig, tmp_path, hidden_desktop, built, exe, monkeypatch):
     """Ticket 0414: with bakes pending, a pass whose idle() slice baked goes on to the next pass without the 2 ms pacing
     wait (counted in idle_no_sleep, noted once); render_bake_no_sleep=0 keeps the wait of 3308 after every pass. Counted,
     and one bound in time that a loaded or sanitized machine cannot break: every pass of the second run waits its 2 ms
     timeout (no <base>.Cam is set during the bake-ahead), at least 1 ms on the 1 ms timer, so it takes at least 0.5 ms per
-    bake longer than the first, whose bakes cost the same."""
+    bake longer than the first, whose bakes cost the same.
+    Ticket 0899: with 0882's post-load period on (the default) this rig's one camera gives the fit no gap sample, so both
+    runs bake at its bound of one bake per 250 ms (68.2 s each for 256 bakes, 2026-11-29) and the time bound cannot hold;
+    the period is off here (C5_RENDER_POST_LOAD_FIT=0, the slices this test measures), as for 0703's cases in
+    test_bake_fit.py."""
+    monkeypatch.setenv("C5_RENDER_POST_LOAD_FIT", "0")
     res, host, t = _bake_ahead_run(rig)
     assert host["bake_no_sleep"] == 1, host
     assert "pacing: bakes pending: no pacing wait after a pass whose slice baked (render_bake_no_sleep=1, ticket 0414)" in t

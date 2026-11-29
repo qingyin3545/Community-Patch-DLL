@@ -242,7 +242,20 @@ struct VPFramePublish
 	// notes the value it read before its drain and polls; at a camera whose tapPresent still equals it, no tap was written
 	// since, so it goes straight to decide.
 	volatile int64_t tapPresent;
-	uint32_t reserved[18];
+	// ticket 0875 (from reserved[0..1]; layout and VPFRAME_VERSION unchanged, a composite before it leaves 0): why reqSync is
+	// VPSYNC_CPU (VPFrameSyncWhy) and the failing call's HRESULT / GetLastError; written with reqSync, before reqSeq
+	volatile uint32_t reqSyncWhy;
+	volatile uint32_t reqSyncCode;
+	// ticket 0915 (from reserved[0..4]; layout and VPFRAME_VERSION unchanged, a composite before it leaves 0): the EXE's
+	// Presents counted at the end of each Present, cumulative for the process, each with one interlocked 64-bit write.
+	// drawnFrames: frames that executed at least one command list (the EXE drew something; a Present without any list
+	// redraws nothing: fork #16's multiplayer host, camera block OK for 576 Presents in 10 s and not one list). sceneFrames:
+	// frames that executed the scene-clear list (a map scene). The camera block is OK while the EXE draws nothing, so the
+	// server's install waits count drawnFrames, not Presents.
+	volatile int64_t sceneFrames;
+	volatile int64_t drawnFrames;
+	volatile uint32_t sceneFramesOn;   // 1 = this composite keeps both counters (set when it opens the section)
+	uint32_t reserved[11];
 };
 
 // ---- ring block (writer: server) --------------------------------------------------------------------------------------
@@ -322,6 +335,11 @@ static_assert(offsetof(VPFramePublish, framesDrawn) == 128, "layout");
 static_assert(offsetof(VPFramePublish, hungEnds) == 160, "layout");
 static_assert(offsetof(VPFramePublish, heldSkips) == 168, "layout");
 static_assert(offsetof(VPFramePublish, tapPresent) == 176, "layout");
+static_assert(offsetof(VPFramePublish, reqSyncWhy) == 184, "layout");
+static_assert(offsetof(VPFramePublish, reqSyncCode) == 188, "layout");
+static_assert(offsetof(VPFramePublish, sceneFrames) == 192, "layout");
+static_assert(offsetof(VPFramePublish, drawnFrames) == 200, "layout");
+static_assert(offsetof(VPFramePublish, sceneFramesOn) == 208, "layout");
 static_assert(sizeof(VPFramePublish) == 256, "layout");
 static_assert(offsetof(VPFrameRing, adapterLuid) == 40, "layout");
 static_assert(offsetof(VPFrameRing, srvFenceHandleInExe) == 48, "layout");

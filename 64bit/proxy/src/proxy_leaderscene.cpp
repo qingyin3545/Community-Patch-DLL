@@ -14,6 +14,7 @@
 #include "vp64_options.h"       // ticket 0745: [Proxy] LeaderScenes (ProxyRtInt::ProxyOptions)
 #endif
 #include "proxy_leaderscene.h"
+#include "proxy_u8.h"   // ticket 0920
 #include "proxy_exe.h"  // ticket 4963: the build table (lsc_scene_map)
 #include <windows.h>
 #include <stdarg.h>
@@ -494,7 +495,7 @@ volatile LONG g_demandAsks = 0;
 bool ReadText(const std::string& path, std::string& out)
 {
 	FILE* f = NULL;
-	if (path.empty() || fopen_s(&f, path.c_str(), "rb") != 0 || !f) return false;
+	if (path.empty() || U8::OpenFile(&f, path, "rb") != 0 || !f) return false;  // ticket 0920: UTF-8 path
 	char buf[4096];
 	size_t n;
 	out.clear();

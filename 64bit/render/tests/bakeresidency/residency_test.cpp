@@ -1517,6 +1517,63 @@ C5R_TEST(near_content_change_with_an_empty_pool_rebakes_in_place) {
     CHECK(!n.contentBehind(0));
 }
 
+// Ticket 0908 (server/evidence/0908/near_starve.cpp, case 1; live-terrain-mountain-partial.md 10.4): two held tiles that ask
+// for a 512 pair they cannot get keep request 2 every frame and, farther from the camera than a tile whose content changed,
+// took both up-res places in the EXE's order: the changed tile drew its old pair for good (the half-green raised mountain
+// at a middle camera). A tile whose content is behind now goes first; with no content change the order is the EXE's (the
+// unmet requests go on failing, two per frame).
+C5R_TEST(near_content_change_goes_ahead_of_unmet_size_requests) {
+    NearCaches m;
+    NearCacheOptions o;
+    o.pools.n64 = 0;
+    o.pools.n128 = 0;
+    o.pools.n256 = 16;
+    o.pools.n512 = 2;   // one pair of two textures
+    CHECK_OK(m.init(8, o));
+    for (uint32_t i = 0; i < 4; ++i) m.onBake(i, true, true);   // BC1 baked, visible, with a t8
+    // tiles 0..3 at distances 30, 20, 40, 10 (tile 2 the farthest, tile 3 the nearest), all wanting 256
+    std::vector<NearVisibleTile> v = visRange(0, 4, 200.0f);
+    const float dist[4] = {30, 20, 40, 10};
+    for (uint32_t i = 0; i < 4; ++i) v[i].nearDistance = dist[i];
+    for (int f = 0; f < 4; ++f) m.frame(v.data(), v.size(), true);
+    CHECK_EQ(heldCount(m, 0, 4, 256), 4u);
+    // the camera comes closer: tiles 0..2 want 512; the farthest (2) takes the pool's two textures, 0 and 1 keep request 2
+    for (uint32_t i = 0; i < 3; ++i) v[i].projectedSize = 300.0f;
+    for (int f = 0; f < 3; ++f) m.frame(v.data(), v.size(), true);
+    CHECK_EQ(m.nearSize(2), 512u);
+    CHECK_EQ(m.freeCount(512), 0u);
+    CHECK(m.requested(0) == kNearRebake && m.requested(1) == kNearRebake);
+    CHECK(m.nearSize(0) == 256u && m.nearSize(1) == 256u);
+    // no content change: the EXE's order, the two unmet requests fail every frame
+    NearFrameResult r = m.frame(v.data(), v.size(), true);
+    CHECK_EQ(r.failed, 2u);
+    CHECK(r.upres.empty());
+    CHECK(r.next.empty());
+    // the live change reaches the nearest tile: it is baked again in the first frame (a new 256 pair), ahead of both
+    m.onContentChanged(3);
+    CHECK(m.contentBehind(3));
+    r = m.frame(v.data(), v.size(), true);
+    CHECK(r.upres.size() == 1 && r.upres[0].tile == 3 && r.upres[0].size == 256u);
+    CHECK_EQ(r.failed, 1u);   // the second place: the farther unmet request (tile 0), as before
+    CHECK(!m.contentBehind(3));
+    CHECK(m.drawsNear(3));
+    CHECK_EQ(m.requested(3), kNearHeld);
+    // and the unmet requests are where they were: request 2, their 256 pairs, failing two per frame again
+    r = m.frame(v.data(), v.size(), true);
+    CHECK_EQ(r.failed, 2u);
+    CHECK(r.upres.empty());
+    CHECK(m.requested(0) == kNearRebake && m.requested(1) == kNearRebake);
+    CHECK(m.drawsNear(0) && m.drawsNear(1));
+    // two changed tiles at once: both served in one frame, between themselves in the EXE's order (the farther first)
+    m.onContentChanged(3);
+    m.onContentChanged(1);
+    r = m.frame(v.data(), v.size(), true);
+    CHECK(r.upres.size() == 2 && r.upres[0].tile == 1 && r.upres[1].tile == 3);
+    CHECK_EQ(r.inPlace, 1u);   // tile 1 wants 512 with the pool empty: 0667's in-place bake at its 256
+    CHECK_EQ(r.failed, 0u);
+    CHECK(!m.contentBehind(1) && !m.contentBehind(3));
+}
+
 C5R_TEST(near_release_on_evict_and_bc1_only_bake_and_failed_upres) {
     NearCaches m;
     CHECK_OK(m.init(8, NearCacheOptions()));

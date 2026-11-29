@@ -14,6 +14,7 @@
 #include "proxy_rt_logic.h"     // ProxyLogic::Settings
 #include "proxy_report.h"
 #include "proxy_session.h"
+#include "proxy_u8.h"  // ticket 0920
 #include "vp64_options.h"
 #include <string>
 #include <vector>
@@ -943,11 +944,7 @@ DWORD WINAPI ReportThread(LPVOID)
 	}
 	ProxyReport::Hashed h;
 	h.label = "proxy";
-	{
-		char p[MAX_PATH * 2] = {};
-		GetModuleFileNameA(SelfModule(), p, sizeof(p));
-		h.path = p;
-	}
+	h.path = U8::ModulePath(SelfModule());  // ticket 0920: UTF-8 (was GetModuleFileNameA)
 	in.hashes.push_back(h);
 	if (!s.logPath.empty()) in.tails.push_back(s.logPath);
 	if (s.iniFound) in.copies.push_back(s.iniPath);

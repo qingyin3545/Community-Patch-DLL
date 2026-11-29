@@ -162,14 +162,35 @@ std::string s_strPrefix;          // the body's first bytes (to find the save in
 EndFn s_pfnEnd = NULL;            // ticket 0744: the end at the first deserialization error (remote mode); NULL: none
 bool s_bEnding = false;           // ticket 0744: that end is under way (its fatal record names it)
 
+// Ticket 0920: the system's ANSI code page (the EXE's CP_ACP); this process's own CP_ACP is UTF-8 (its manifest).
+UINT SystemAnsiCodePage()
+{
+	UINT cp = 0;
+	if(GetLocaleInfoW(LOCALE_SYSTEM_DEFAULT, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
+	                  reinterpret_cast<LPWSTR>(&cp), sizeof(cp) / sizeof(wchar_t)) == 0 || cp == 0)
+		cp = 1252;
+	return cp;
+}
+
 std::wstring Wide(const char* s)
 {
 	if(!s || !*s)
 		return std::wstring();
-	const int n = MultiByteToWideChar(CP_ACP, 0, s, -1, NULL, 0);
+	// Ticket 0920: UTF-8 (FindSaveByBody's file, server.exe's code page); a name that is not valid UTF-8 came from the EXE
+	// in its own code page (the pregame's load file name) and is read in the system's ANSI code page, which is the EXE's
+	// (CP_ACP is UTF-8 in this process, so it comes from the system locale: SystemAnsiCodePage).
+	UINT cp = CP_UTF8;
+	DWORD fl = MB_ERR_INVALID_CHARS;
+	int n = MultiByteToWideChar(cp, fl, s, -1, NULL, 0);
+	if(n <= 0)
+	{
+		cp = SystemAnsiCodePage();
+		fl = 0;
+		n = MultiByteToWideChar(cp, fl, s, -1, NULL, 0);
+	}
 	std::wstring w((size_t)(n > 0 ? n : 1), L'\0');
 	if(n > 0)
-		MultiByteToWideChar(CP_ACP, 0, s, -1, &w[0], n);
+		MultiByteToWideChar(cp, fl, s, -1, &w[0], n);
 	w.resize(wcslen(w.c_str()));
 	return w;
 }

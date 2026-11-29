@@ -43,8 +43,9 @@ Steps:
 
 `--civ5save-only` builds just zlib and `<out>/bin/civ5save.exe` (no --src, no DLL), for the container tests.
 
-`--heap-type segment` (ticket 5037, the allocator trial) embeds an application manifest that makes the process heap
-the Segment Heap (`SEGMENT_HEAP_MANIFEST`); the default links no manifest, as before.
+server.exe always embeds an application manifest with the UTF-8 code page (ticket 0920, `UTF8_ACP_MANIFEST`: the paths
+the proxy hands it are UTF-8). `--heap-type segment` (ticket 5037, the allocator trial) adds the Segment Heap to it
+(`SEGMENT_HEAP_MANIFEST`).
 
 `--test-dialog` (issue 2501) builds a TEST server with `/DVP_SERVER_TEST_DIALOG` (`server.exe --test-dialog KINDS`
 shows NULL-owner message boxes after installing the window guard, `--test-no-guard` skips the guard; srv_guard.cpp)
@@ -308,7 +309,7 @@ def main():
                     help='ticket 5037 (allocator trial): "segment" embeds an application manifest with '
                          '<heapType>SegmentHeap</heapType>, so the process heap (and the CRT heap of server.exe and '
                          'the DLL, both /MD) is the Segment Heap (Windows 10 2004 or later); "default" (the default) '
-                         'links no manifest, as before')
+                         'embeds the manifest with the UTF-8 code page only (ticket 0920)')
     ap.add_argument('--quietlock-override', metavar='"WHO: WHY"',
                     help='start although another team holds the quiet-machine lock (emergencies only, '
                          'logged; COMMON rule 16)')
@@ -520,7 +521,8 @@ def main():
     # issue 3301: c5render and the D3D libraries (render/README.md); d3d11, dxgi and d3dcompiler are delay-loaded, so a
     # server with render=0 never loads them (srv_remote_main.cpp binds them up front when the renderer starts, issue 9008)
     lines += [f'"{lp(c5render)}"', f'"{lp(c5r_models_lib(c5render))}"'] + RENDER_LIBS   # epic 0375, issue 4454
-    lines += heap_manifest_link_lines(a.heap_type, sdir, lp, say)   # ticket 5037: the Segment Heap trial
+    # ticket 0920: the UTF-8 code page always; ticket 5037: the Segment Heap trial with --heap-type segment
+    lines += heap_manifest_link_lines(a.heap_type, sdir, lp, say)
     rsp = sdir / 'link_server.rsp'
     rsp.write_text('\n'.join(lines) + '\n', encoding='utf-8')
     started = time.time()
@@ -553,29 +555,40 @@ def main():
     say(f'build_server: OK in {time.perf_counter() - t0:.0f} s: {bin_}')
 
 
-# Ticket 5037: the application manifest of the Segment Heap trial. Only the heap type; no UAC element (/MANIFESTUAC:NO)
-# and no compatibility section, so nothing else about the process changes against a server.exe without a manifest.
-SEGMENT_HEAP_MANIFEST = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+# The application manifest server.exe carries. No UAC element (/MANIFESTUAC:NO) and no compatibility section.
+# Ticket 0920: always the UTF-8 code page (<activeCodePage>UTF-8</activeCodePage>, Windows 10 1903 or later): the proxy
+# hands the server its paths in UTF-8 (server.cfg, the command line, SQLite's file names), and the server's own narrow
+# calls, the x64 DLL's (its log files), the CRT's (fopen) and SQLite's (UTF-8 always) then read them alike. Before it,
+# server.exe had no manifest and ran in the system code page, so a Documents folder with non-ASCII letters ended the
+# server at "cannot open the localization database" (fork #17, Chinese under CP950). On a Windows older than 1903 the
+# element is ignored and the server logs a LOUD line (srv_remote_main.cpp). Ticket 5037: --heap-type segment adds
+# <heapType>SegmentHeap</heapType>.
+MANIFEST_HEAD = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
-      <heapType xmlns="http://schemas.microsoft.com/SMI/2020/WindowsSettings">SegmentHeap</heapType>
-    </windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+'''
+MANIFEST_SEGMENT_HEAP = '''      <heapType xmlns="http://schemas.microsoft.com/SMI/2020/WindowsSettings">SegmentHeap</heapType>
+'''
+MANIFEST_TAIL = '''    </windowsSettings>
   </application>
 </assembly>
 '''
+UTF8_ACP_MANIFEST = MANIFEST_HEAD + MANIFEST_TAIL
+SEGMENT_HEAP_MANIFEST = MANIFEST_HEAD + MANIFEST_SEGMENT_HEAP + MANIFEST_TAIL
 
 
 def heap_manifest_link_lines(heap_type, sdir, lp, say=print):
-    """Ticket 5037: the link lines for --heap-type. 'default' adds nothing (server.exe has no manifest, as before);
-    'segment' writes <sdir>/server.heap.manifest and embeds it (lld-link /MANIFEST:EMBED /MANIFESTINPUT)."""
-    if heap_type == 'default':
-        return []
-    if heap_type != 'segment':
+    """The manifest's link lines (lld-link /MANIFEST:EMBED /MANIFESTINPUT). Ticket 0920: 'default' embeds
+    <sdir>/server.manifest with the UTF-8 code page (server.exe had no manifest before); ticket 5037: 'segment' embeds
+    <sdir>/server.heap.manifest, the same plus the Segment Heap."""
+    if heap_type not in ('default', 'segment'):
         fail(f'internal: unknown heap type {heap_type!r}')
-    man = sdir / 'server.heap.manifest'
-    man.write_text(SEGMENT_HEAP_MANIFEST, encoding='utf-8')
-    say(f'heap type: segment (manifest {man} embedded)')
+    segment = heap_type == 'segment'
+    man = sdir / ('server.heap.manifest' if segment else 'server.manifest')
+    man.write_text(SEGMENT_HEAP_MANIFEST if segment else UTF8_ACP_MANIFEST, encoding='utf-8')
+    say(f'manifest: active code page UTF-8{", heap type segment" if segment else ""} ({man} embedded)')
     return ['/MANIFEST:EMBED', '/MANIFESTUAC:NO', f'"/MANIFESTINPUT:{lp(man)}"']
 
 

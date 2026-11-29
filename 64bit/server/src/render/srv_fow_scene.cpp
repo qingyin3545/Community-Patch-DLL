@@ -34,6 +34,15 @@ const uint32_t kFieldMarginRows = 4;    // HeightGrid::mapH = the DLL's map heig
 // normally, or one that never comes back) still ends the game by D118's route, at 10 s or at the bound.
 const int64_t kInstallPresents = 30;
 const double kInstallSlowFactor = 12.0;
+// Ticket 0915: the camera block is OK while the EXE presents without drawing anything (fork #16's multiplayer host: 576
+// Presents in 10 s after the map's first frame, not one command list executed, so no map scene and no overlay copy, and the
+// count above failed the install). With a composite that counts the frames the EXE drew (FowCompositeCounts::drawnFrames,
+// at least one command list executed) the waits above count drawn frames and start at the first one after the wait's start;
+// Presents without any list are not progress of a load and do not end the wait. Until a drawn frame comes the install waits
+// up to kNoDrawBoundMs of the fog's own time: an outer bound no multiplayer load is expected to reach (30 min), so an EXE that
+// never draws again still ends by D118's route with a popup and a report. Frames drawn without the scene-clear list (a map
+// the composite does not recognise, ticket 0804's class) count as drawn: they still fail at 10 s as before.
+const double kNoDrawBoundMs = 30.0 * 60.0 * 1000.0;
 
 bool Finite(const float* p, int n)
 {
@@ -760,22 +769,78 @@ bool FowScene::admit(const VPShellCamera& cam, uint32_t mapW, uint32_t mapH, con
 			      "pair generation %u (%u views), %lld frames held before",
 			      (long long)cam.frameStamp, m_ownMs - m_firstWantOwnMs, waitedText(nowMs).c_str(), m_w, m_h, m_revealed, m_fogGen,
 			      m_pairGen, m_pairViews, (long long)framesHeld);
+			// ticket 0915: the composite's drawn-frame counters this install used (a live check that they reach the server)
+			if(m_comp.known && m_comp.sceneKnown && m_haveCompBase && m_compBase.sceneKnown)
+				RNote("fog: the composite's frame counters at the install (ticket 0915): %lld frame(s) drawn and %lld map scene(s) since "
+				      "the wait's start (totals %lld drawn, %lld scenes)",
+				      (long long)(m_comp.drawnFrames - m_compBase.drawnFrames), (long long)(m_comp.sceneFrames - m_compBase.sceneFrames),
+				      (long long)m_comp.drawnFrames, (long long)m_comp.sceneFrames);
+			else
+				RNote("fog: the composite's frame counters at the install (ticket 0915): not used (composite %s, counters %s, base %s): "
+				      "the install counted Presents with the camera OK (ticket 0491)",
+				      m_comp.known ? "known" : "unknown", m_comp.sceneKnown ? "kept" : "not kept", m_haveCompBase ? "taken" : "none");
 		}
 		return true;
 	}
 	// ticket 0429: the fog's own time since the first wanted frame (render-thread gaps above stallGapMs not counted);
-	// ticket 0491: installWaitMs ends it only after kInstallPresents map frames of the EXE, else the slow-load bound does
-	if(installing && m_ownMs - m_firstWantOwnMs > m_opt.installWaitMs)
+	// ticket 0491: installWaitMs ends it only after kInstallPresents map frames of the EXE, else the slow-load bound does;
+	// ticket 0915: with a composite that counts the frames the EXE drew (FowCompositeCounts::drawnFrames), those are counted
+	// from the first one after the wait's start; before it (Presents without any command list: a multiplayer host waiting
+	// for the other players' loads) only kNoDrawBoundMs ends the wait
+	const bool byDrawn = installing && m_haveCompBase && m_comp.known && m_comp.sceneKnown && m_compBase.sceneKnown;
+	const int64_t drawn = byDrawn ? m_comp.drawnFrames - m_compBase.drawnFrames : 0;
+	const int64_t scenes = byDrawn ? m_comp.sceneFrames - m_compBase.sceneFrames : 0;
+	const int64_t camPresents = (m_holding ? framesHeld - m_holdFrom : 0) + (held ? 1 : 0);
+	if(byDrawn && drawn > 0 && m_firstDrawnOwnMs < 0)
+	{
+		m_firstDrawnOwnMs = m_ownMs;
+		if(m_notDrawnNoted)
+			RNote("fog: the EXE draws again, %.0f ms of the fog's own wait after the first frame of the map (%lld Presents with the "
+			      "camera OK and no command list before it); the install's %.0f ms wait counts from here (ticket 0915)",
+			      m_ownMs - m_firstWantOwnMs, (long long)camPresents, m_opt.installWaitMs);
+	}
+	if(byDrawn && drawn <= 0)
 	{
 		const double own = m_ownMs - m_firstWantOwnMs;
+		if(own > kNoDrawBoundMs)
+		{
+			char b[700];
+			_snprintf_s(b, sizeof(b), _TRUNCATE,
+			            "%s %.0f ms of the fog's own wait after the first frame of the map (%s) and the EXE drew nothing: %lld Presents with "
+			            "the camera OK and no command list executed, the outer bound of %.0f ms (ticket 0915)",
+			            wait.c_str(), own, waitedText(nowMs).c_str(), (long long)camPresents, kNoDrawBoundMs);
+			fail(b);
+			return false;
+		}
+		if(!m_notDrawnNoted && own > m_opt.installWaitMs)
+		{
+			m_notDrawnNoted = true;
+			RNote("fog: the install's wait passed %.0f ms and the EXE has drawn nothing since the first frame of the map (%lld Presents "
+			      "with the camera OK, no command list executed: in a multiplayer game the EXE draws nothing until every human "
+			      "player has loaded): waiting up to %.0f ms of the fog's own time, then the %.0f ms count from the first drawn "
+			      "frame (ticket 0915) while %s",
+			      m_opt.installWaitMs, (long long)camPresents, kNoDrawBoundMs, m_opt.installWaitMs, wait.c_str());
+		}
+	}
+	else if(installing && (byDrawn ? m_ownMs - m_firstDrawnOwnMs : m_ownMs - m_firstWantOwnMs) > m_opt.installWaitMs)
+	{
+		const double own = byDrawn ? m_ownMs - m_firstDrawnOwnMs : m_ownMs - m_firstWantOwnMs;
 		const double slowMs = m_opt.installWaitMs * kInstallSlowFactor;
-		// the EXE's map frames held since the first wanted frame, this one included (the hold began at that frame)
-		const int64_t presents = (m_holding ? framesHeld - m_holdFrom : 0) + (held ? 1 : 0);
-		char pres[400];
-		_snprintf_s(pres, sizeof(pres), _TRUNCATE,
-		            "%lld map frame(s) presented by the EXE in the wait; the wait ends after %.0f ms once the EXE has presented %lld, "
-		            "else after the slow-load bound of %.0f ms (ticket 0491)",
-		            (long long)presents, m_opt.installWaitMs, (long long)kInstallPresents, slowMs);
+		// the EXE's map frames held since the first wanted frame, this one included (the hold began at that frame); with the
+		// composite's counters (0915) the frames the EXE drew since the wait's start
+		const int64_t presents = byDrawn ? drawn : camPresents;
+		char pres[600];
+		if(byDrawn)
+			_snprintf_s(pres, sizeof(pres), _TRUNCATE,
+			            "%lld frame(s) drawn by the EXE in the wait (%lld of them map scenes, %lld Presents with the camera OK); the wait "
+			            "ends after %.0f ms from the first drawn frame once the EXE has drawn %lld, else after the slow-load bound of "
+			            "%.0f ms (tickets 0491, 0915)",
+			            (long long)drawn, (long long)scenes, (long long)camPresents, m_opt.installWaitMs, (long long)kInstallPresents, slowMs);
+		else
+			_snprintf_s(pres, sizeof(pres), _TRUNCATE,
+			            "%lld map frame(s) presented by the EXE in the wait; the wait ends after %.0f ms once the EXE has presented %lld, "
+			            "else after the slow-load bound of %.0f ms (ticket 0491)",
+			            (long long)presents, m_opt.installWaitMs, (long long)kInstallPresents, slowMs);
 		if(presents >= kInstallPresents || own > slowMs)
 		{
 			const std::string waited = std::to_string((long long)own) + " ms of the fog's own wait after the first frame of the map (" +

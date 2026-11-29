@@ -44,6 +44,28 @@ void AtLeaveUpdate(ICvGameContext1* pContext, ICvGame1* pGame, int iTurn);
 // one line what changed in between. server.cfg feed_load_snapshot=0: off (the snapshot at the first Update, as before).
 // Not taken (no active team, no grid): the first AtLeaveUpdate takes the snapshot whatever the turn says.
 void AfterSetupGraphical(int iPlayer);
+// Ticket 0907 (research/05-graphics-composition/live-terrain-mountain-partial.md 9.7): a plot raised to a mountain during
+// play (CvPlot::setPlotType through Lua, IGE) keeps its terrain and its resource in the DLL until a reload, where
+// CvPlot::Validate turns a mountain plot whose terrain is not mountain into terrain mountain and clears its resource
+// (and feature). The EXE lays the resource's landmark (models and model-ground decal, e.g. Wheat_Random_D) whatever the
+// plot type, so with live terrain the server drew the new mountain under the old wheat. The fix gives the EXE the
+// resource the reload will have, through its own ICvEngineUtility::GameplayPlotStateChange on the existing crossing (no
+// code or data write; D136/D228, MC #23030):
+//   * ReloadResource: the resource to forward in every GameplayPlotStateChange (srv_remote_objects.cpp's override; the
+//     feed records the forwarded value): -1 for a plot of type PLOT_MOUNTAIN whose terrain is not TERRAIN_MOUNTAIN
+//     (Validate's rule; pure getters GetPlotType and GetTerrainType), else iResource. Called on the DLL's threads.
+//   * the relay: when a refresh in AtLeaveUpdate finds a plot's type changed into that state on a plot whose recorded
+//     layout (a GameplayPlotStateChange was seen) still carries a resource, the feed calls the registered relay once with
+//     that layout (srv_remote_objects.cpp: the override, so the rule applies and the record follows): the change that no
+//     layout pass reported (setPlotType without bRebuildGraphics) reaches the EXE too. None registered (the feed's tests):
+//     nothing is sent. The relay returns false when it could not send (no engine utility).
+// On while the feed is on, server.cfg render=1, live_terrain_relay_layout is not 0 (default 1) and the environment's
+// C5_RENDER_LIVE_TERRAIN is not "0" (live terrain's own switch; without live terrain the server draws the old plot, and the
+// EXE keeps stock's look); decided at every snapshot. Off: ReloadResource returns iResource without a DLL call.
+typedef bool (*LayoutRelayFn)(ICvPlot1* pPlot, int iResource, int iImprovement, int iImprovementState, int iRoute,
+                              int iRouteState);
+void SetLayoutRelay(LayoutRelayFn fn);
+int ReloadResource(const ICvPlot1* pPlot, int iResource);
 // Totals for a report (counts per kind, snapshots, refreshes, exceptions caught; the unit feed's totals, issue 4452).
 // Called by SrvRemote::WriteReport (srv_remote_main.cpp) into server-report.txt.
 void WriteTotals(FILE* f);

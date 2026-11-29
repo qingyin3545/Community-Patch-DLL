@@ -24,6 +24,7 @@ volatile LONG g_once = 0;              // 0 nothing yet, 1 a thread is recording
 volatile DWORD g_recordingThread = 0;
 const DWORD kWaitMs = 5000;            // how long another faulting thread waits for the record
 char g_recordPath[MAX_PATH * 2] = "";
+wchar_t g_recordPathW[MAX_PATH * 2] = L"";  // ticket 0920: what the filter opens (made at Install)
 HANDLE g_log = INVALID_HANDLE_VALUE;
 DWORD g_bootThread = 0;
 double (*g_now)() = NULL;
@@ -103,10 +104,10 @@ void ResolveExe()
 {
 	if (g_exeBase) return;
 	g_exeBase = (ULONG_PTR)GetModuleHandleA(NULL);
-	char path[MAX_PATH];
-	const DWORD n = GetModuleFileNameA(NULL, path, MAX_PATH);
-	if (!n || n >= MAX_PATH) return;
-	HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+	static wchar_t path[MAX_PATH * 2];  // ticket 0920: the wide calls (an install folder outside the system code page)
+	const DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH * 2);
+	if (!n || n >= MAX_PATH * 2) return;
+	HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
 	                       FILE_ATTRIBUTE_NORMAL, NULL);
 	if (f == INVALID_HANDLE_VALUE) return;
 	DWORD got = 0;
@@ -191,7 +192,7 @@ void Record(EXCEPTION_POINTERS* ep)
 	DWORD err = 0;
 	if (g_recordPath[0])
 	{
-		HANDLE f = CreateFileA(g_recordPath, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
+		HANDLE f = CreateFileW(g_recordPathW, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
 		                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, NULL);
 		if (f != INVALID_HANDLE_VALUE)
 		{
@@ -483,6 +484,12 @@ bool Install(const char* recordPath, HANDLE log, DWORD bootThread, double (*now)
 	}
 	for (size_t k = 0; k < n; ++k) g_recordPath[k] = recordPath[k];
 	g_recordPath[n] = 0;
+	// ticket 0920: the path is UTF-8 (the proxy's paths, proxy_u8.h); the filter opens its wide form, made here, not in
+	// the filter. Bytes that are not UTF-8 are read in the system code page, as before.
+	g_recordPathW[0] = 0;
+	if (n && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, g_recordPath, -1, g_recordPathW,
+	                              (int)(sizeof(g_recordPathW) / sizeof(g_recordPathW[0]))))
+		MultiByteToWideChar(CP_ACP, 0, g_recordPath, -1, g_recordPathW, (int)(sizeof(g_recordPathW) / sizeof(g_recordPathW[0])));
 	g_log = log;
 	g_bootThread = bootThread;
 	g_now = now;

@@ -34,6 +34,7 @@
 #include "proxy_rt_logic.h"
 #include "proxy_report.h"
 #include "proxy_session.h"
+#include "proxy_u8.h"  // ticket 0920
 #include "proxy_ui_bridge.h"
 #include "proxy_ui_bridge_rt.h"
 #include "proxy_uidraw.h"
@@ -133,12 +134,7 @@ HMODULE SelfModule()
 	return self;
 }
 
-std::string ModuleFile(HMODULE h)
-{
-	char p[MAX_PATH * 2];
-	const DWORD n = GetModuleFileNameA(h, p, sizeof(p));
-	return n > 0 && n < sizeof(p) ? std::string(p) : std::string();
-}
+std::string ModuleFile(HMODULE h) { return U8::ModulePath(h); }  // ticket 0920: UTF-8 (was GetModuleFileNameA)
 
 // This boot's run folder: the newest folder under the run root named for this process (ProxyLogic::RunFolderName:
 // <date>-<time>-<pid>-<n>), as proxy_rt.cpp's ReadConfig/MakeRunFolder place it. "" when none is found.
@@ -153,17 +149,15 @@ std::string FindRunFolder(const ProxyLogic::Settings& s, const std::string& cfgI
 	char tag[32];
 	_snprintf_s(tag, sizeof(tag), _TRUNCATE, "-%lu-", GetCurrentProcessId());
 	std::string best;
-	WIN32_FIND_DATAA fd;
-	HANDLE h = FindFirstFileA((root + "\\*").c_str(), &fd);
-	if (h == INVALID_HANDLE_VALUE) return std::string();
-	do
+	std::vector<U8::Entry> es;
+	if (!U8::List(root + "\\*", es)) return std::string();
+	for (size_t i = 0; i < es.size(); ++i)
 	{
-		const std::string name = fd.cFileName;
-		if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && ProxyLogic::IsRunFolderName(name) &&
-		    name.find(tag) == 15 && name > best)
+		const std::string& name = es[i].name;
+		if ((es[i].attributes & FILE_ATTRIBUTE_DIRECTORY) && ProxyLogic::IsRunFolderName(name) && name.find(tag) == 15 &&
+		    name > best)
 			best = name;
-	} while (FindNextFileA(h, &fd));
-	FindClose(h);
+	}
 	return best.empty() ? std::string() : root + "\\" + best;
 }
 
@@ -200,27 +194,19 @@ void WriteUiDrawReport()
 	in.hashes.push_back(h);
 	std::string cfgIni;
 	std::wstring cfgIniW;
-	if (ProxySession::ConfigIniPath(&cfgIniW))
-	{
-		char a[MAX_PATH * 2];
-		if (WideCharToMultiByte(CP_ACP, 0, cfgIniW.c_str(), -1, a, sizeof(a), NULL, NULL)) cfgIni = a;
-	}
+	if (ProxySession::ConfigIniPath(&cfgIniW)) cfgIni = U8::FromWide(cfgIniW);  // ticket 0920: was CP_ACP
 	const std::string runDir = FindRunFolder(s, cfgIni);
 	if (!s.logPath.empty()) in.tails.push_back(s.logPath);
 	if (!runDir.empty())
 	{
 		in.runDir = runDir;
-		WIN32_FIND_DATAA fd;
-		HANDLE fh = FindFirstFileA((runDir + "\\*.log").c_str(), &fd);
-		if (fh != INVALID_HANDLE_VALUE)
+		std::vector<U8::Entry> es;
+		U8::List(runDir + "\\*.log", es);
+		for (size_t i = 0; i < es.size(); ++i)
 		{
-			do
-			{
-				const std::string p = runDir + "\\" + fd.cFileName;
-				if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && _stricmp(p.c_str(), s.logPath.c_str()) != 0)
-					in.tails.push_back(p);
-			} while (FindNextFileA(fh, &fd));
-			FindClose(fh);
+			const std::string p = runDir + "\\" + es[i].name;
+			if (!(es[i].attributes & FILE_ATTRIBUTE_DIRECTORY) && _stricmp(p.c_str(), s.logPath.c_str()) != 0)
+				in.tails.push_back(p);
 		}
 	}
 	in.copies.push_back(s.iniPath);
