@@ -117,7 +117,7 @@ copy lacking the trial lines]. So a real export with these entries needs those 1
 
 Optional (not added): `perf/quietlock/` (gate.py, linkplace.py). Without it the builders print a warning and run
 without the quiet-machine gate and **without a whole-program link place**; on the workstation the trial therefore
-held one link place itself for the whole build (section 4). Found but outside the release set: the product file
+held one link place itself for the whole build (section 4). *Since 0848 (2026-11-27): `cleanbuild.py --link-place <checkout>/perf/quietlock` hands that folder to `tools/x64-dll/build.py` (`C5_LINKPLACE_DIR`), which holds the place for the DLL link alone; no whole-build wrapper (upstream-export.md 19-20; 0824 had held it from the server step until the DLL link ended).* Found but outside the release set: the product file
 `tools/release/stages/build.py` names `tools/d10/evidence/*/ia-*.patch` (private) and `proxy/tools/shell_manifest.py`,
 so the exported release driver cannot run a take as it stands (not needed by the one command).
 
@@ -130,7 +130,10 @@ the source as "upstream layout" (describe from the DLL repository's git, else `u
 gives up is the one check that `proxy/model/` was generated from these DLL headers: the model is generated from the
 pinned source and committed, so upstream would need either the lock (as a record of the model's source) or the
 model regenerated at build time (`proxy/gen/regen_model.py`, minutes). Until then the build of a DLL source at another
-commit needs `--unlocked`, and the proxy's purity test does not run for it.
+commit needs `--unlocked`, and the proxy's purity test does not run for it. **Done by ticket 0777 (2026-11-27,
+section 12):** without `deps/dll.lock` every builder takes the source as mode `upstream` (no pin), the model is
+regenerated at build time (180 s) and the purity test runs on it; with the lock nothing changed. (Was: "Making it
+optional is small ... not done".)
 
 ## 4. The trial on the workstation (plan 4.6's weaker form) [L, 2026-11-25]
 
@@ -370,7 +373,9 @@ consistently; the DLL, stubs, database and proxy builds take none. A Build Tools
   resolve_src` takes `--unlocked` only for a git source, and a plain copy must match `deps/dll.lock`'s fingerprint (the
   lock pins x64-vp55 a2627c8ac; the pull request's DLL tree is another commit) [C: the message and `resolve_src`]. A
   builder of the upstream repository has a git checkout, so the build ran in a local clone of the package's fork clone
-  checked out at commit 2. Upstream therefore builds with `--unlocked` until the lock is optional (0777).
+  checked out at commit 2. Upstream therefore builds with `--unlocked` until the lock is optional (0777). *Since
+  0777 (2026-11-27, section 12): with the lock removed, a plain copy builds too (mode `upstream`); with the lock
+  present this paragraph still holds.*
 - `cleanbuild.py` (command in runbook 6.9) in that checkout's `64bit/`, one LTO link place held for the whole build:
   **`cleanbuild: OK` in 609 s** (19:49-19:59 EST): tables 1 s / 49 s (both complete), `build_server.py --config release`
   483 s, `shell/build.cmd` 77 s, layout 12 files. SHA-256: DLL `A531273F...B702`, `server.exe` `4C14D408...81B5`, proxy
@@ -381,8 +386,203 @@ consistently; the DLL, stubs, database and proxy builds take none. A Build Tools
   15, `shell_composite.pdb` 230, `vp64helper.pdb` 2), as section 6 and upstream-export.md 1.4 describe.
 - Not done: no comparison with the product build of the same commit (section 5's work), no suites in the export tree.
 
-Sources: this ticket's runs on the workstation, 2026-11-25; logs kept outside the repository during the session
+## 12. The build without `deps/dll.lock` (ticket 0777, 2026-11-27)
+
+Plan 4.5: upstream builds the DLL source beside `64bit/` and needs no pin. Until 0777 four places of the release build
+read the lock (section 3). Now the lock is optional; with it nothing changed.
+
+**Behaviour without the lock** [C: code; tests in `tools/export/tests/test_cleanbuild.py`, 25 of its 38]:
+
+- `tools/x64-dll/build.py resolve_src`: no `deps/dll.lock` -> mode `upstream` (`upstream_source_info`) for any
+  fork-shaped `--src`; no pin (`lock_commit` ''); `head` and `describe` from the DLL repository's git (`git describe
+  --tags --long`, else `No-Tag <head9>`), else `unknown` for both; `dirty` = tracked changes in the build inputs only
+  (the fingerprint's files and folders: in the upstream layout `64bit/` is in the same repository, and a regenerated
+  model there would otherwise mark the DLL dirty); `--unlocked` changes nothing. `CURRENT_GAMECORE_VERSION` is
+  `<describe> Clean|Dirty`, or `unknown Copy` without git. `build-summary.json`'s `deps/dll.lock commit` reads `none
+  (no deps/dll.lock ...)`. Every builder that calls `resolve_src` (build_all, stubs, database, localization, smoke host,
+  server, proxy, classify) gets this.
+- `proxy/gen/toolchain.py resolve_source`: the same (mode `upstream`, head the git HEAD, else `--commit`, else
+  `unknown`), unless `--lock` names a file on purpose (a missing named lock is still refused).
+- `proxy/gen/build_info.py`: `VP_BUILD_DLL_PIN` `none`, `VP_BUILD_SRC` `upstream <head9>[+changes]`; `_lock_commit()`
+  returns '' without the file instead of raising.
+- `proxy/build_proxy.py` step 0b `model` (new; steps reordered: src, model, pure, ...): for an `upstream` source,
+  `proxy/gen/regen_model.py --src <src> --out <out>/model-regen --against-dir proxy/model`; EQUAL keeps the committed
+  model, DIFFERENT copies the five generated files (`interfaces.json`, `slot-proof.json`, `lua.json`, `model.json`,
+  `policy-table.tsv`; the audited purity lists and `consumers.tsv` never) into `proxy/model` with a LOUD line: **the one
+  write into the source tree**, which a builder of upstream sees as a changed model to commit with the DLL change. A
+  stamp in `$C5_MODEL_REGEN_CACHE` (default `C:/c5-64bit-work/cache/model-regen`; cleanbuild: `<out>/cache/model-regen`)
+  keyed by the source fingerprint, `proxy/gen/*.py`, `proxy/model/*` and the two inputs skips the next run. With
+  `--gen` (the server's generated runtime, made from the model before the proxy step) a model that had to change
+  fails the build ("build again"); so `cleanbuild.py` runs `build_proxy.py --model-only` as step 2b before the
+  server. Step 7 (the full purity test) runs for `upstream` sources (only `git-unlocked` skips it), keyed by the
+  source fingerprint.
+- **Purity at an upstream source (option (B), MC-B #18710, 2026-11-27).** The full purity test needs every audited
+  row kept at the source; the lists were audited at the pin (`purity-baseline.json` `audited_at` a2627c8ac). At an
+  `upstream` source (no lock), when `derive_purity.py` drops audited rows and no audited source is given
+  (`C5_PURITY_AUDITED_SRC`), each dropped row is printed LOUD by name and accepted (the safe direction: that call
+  crosses to the server), the full test is recorded `skipped (upstream source drops N audited rows: re-audit at
+  this source)` in `build-proxy.json` `purity_test` (with `dropped_upstream`), and `cleanbuild.json` `purity` and
+  `cleanbuild.log` repeat it. A row the derivation keeps that the lists do not name (an addition) refuses
+  (`derived_additions`). The gate is `resolve_src`'s mode, set only by a missing lock: no option or setting of a
+  build with the lock reaches it; a pinned source that drops rows refuses as before. With no row dropped the full
+  test runs as for a pin. Tests: `UpstreamPurityDrops` (7). *Since 0828 (2026-11-27, section 13): at export-e5-dll-one
+  no row drops any more (the derivation's subset rule), so the full test runs there; option (B) stays for a source
+  that does drop rows.*
+- **The model chain could not run in an export** [C: allow-list; L: the first try, 06:07 EST]: `classify.py` and
+  `extract_lua.py` read `research/sources/boundary-benchmark/results.json` and `verify_slots.py`
+  `tools/x64-dll/evidence/2026-11-10-smoke/run3/interface-slots.tsv`, both `[private]`. The MC's option (a) (#18570):
+  byte copies in `proxy/model/inputs/` (product already; `README.md` names the origins), read from there; the originals
+  stay verbatim and private, the allow-list is unchanged. With the lock, on the 5.5 pin copy
+  (`keep/pins-5.5/src-x64-a2627c8ac`), `regen_model.py` after the move: **EQUAL in 169 s** [L].
+
+**Measured: the time the regeneration adds** [L, workstation, 2026-11-27 06:08-06:11 EST, a plain copy of the fork's
+`export-e5-dll-one` 1cea15013 on F:, the export of this branch beside it, no lock]: **180 s** for the regeneration
+(extract_model 41 s, verify_slots 38 s, extract_lua 96 s, classify 2 s, both generated runtimes 2 s); in the clean
+build's step 2b 157 s on F:, **121 s on C:** (07:46-07:48). The proxy step of the same build then found the stamp:
+**1.1 s** on C: for the check itself (the source fingerprint over 488 files and the hash of `proxy/model`'s 17 MB;
+36.7 s on F:, which was saturated that hour). So the regeneration adds about 2-3 minutes to a clean build without the
+lock (982 s in all on C:, below), and about 1 s to a later build of the same inputs. **The committed model differs from
+that source**: 125 difference lines, all from the record layout of `CvAStar` (fields and size, x86 and x64: the pin's
+pathfinder change is not in the pull request's tree) in `interfaces.json`, `lua.json`, `model.json` (41 each), and 2
+rows of `policy-table.tsv`; `slot-proof.json` and the generated runtime equal. So without the regeneration the
+export's proxy would have been built from a model that does not match the DLL it ships with.
+
+**The clean build of an export without the lock** [L, workstation]:
+
+- **First run, F:** (06:20-07:10 EST, export of 83e188247 beside the plain copy of export-e5-dll-one 1cea15013, the lock
+  removed, one LTO place held by a wrapper for the whole build): every step passed up to the proxy's full purity test
+  (tables 2 s / 58 s, model 157 s, build_all 675 s with the smoke OK, server.exe, civ5save.exe, the proxy DLL and helper
+  linked and checked), which refused: `derive_purity.py` at that source drops **18 audited rows** (13 method:
+  `ICvGameContext1::Get{Civilization,Color,Feature,PlayerColor,Resource,Terrain}Info`, `GetNumResourceInfos`,
+  `ICvGameDeals1::HasMadeProposal`, `ICvPlayer1::GetUnit`, `ICvPlayer2::IsOptionKey`, `ICvUnit1::GetFacingDirection`,
+  `ICvUnit1::IsInvisible`, `ICvGame1::IsOption`; 5 Lua: `City.IsFranchised`, `Game.GetCorporationFounder`,
+  `Player.IsMinorCivDisplayedQuestForPlayer`, `Plot.GetPlotCity`, `Player.GetCapitalCity`), all for one reason: a
+  callee they name (`size`, `begin`, `end`, `find`) has fewer definitions in that tree than at the audit (`size` 12 ->
+  10, `begin`/`end` 16 -> 13, `empty` 9 -> 7, `find` 3 -> 2): the derivation follows callees by name, and the pull
+  request's tree lacks some of x64-vp55's definitions of those names. 0773's PR build never met this, since
+  `--unlocked` skips step 7. This led to option (B) above. 2,996 s in all; the server step 2,522 s (F: saturated).
+- **By hand on that build with (B)** (07:09-07:40, MC-B #18699): proxy OK in 229 s (18 rows LOUD, purity skipped),
+  `shell/build.cmd` 1,148 s, layout 12 files.
+- **The full run, C:** (`C:/c5-64bit-work/0777/`, MC-B #18742; 07:45:41-08:02:03 EST, export of 5d55df3b6 = the
+  branch with (B), check PASS 0 findings, 1,474 files; the lock removed; `perf/quietlock` copied into the trial copy so
+  `build.py` took the one LTO place only for its link): **`cleanbuild: OK` in 982 s**: prerequisites 13 files; tables
+  1 s / 48 s (both complete); model 121 s (regenerated, written); `build_server.py --config release` 689 s (build_all
+  532 s: DLL 426 s with the link 319 s; smoke OK, the DLL says version `unknown Copy`, the plain copy has no git; the
+  proxy 53 s: `[src] no deps/dll.lock: the upstream layout, no pin; no git`, the model stamp 1.1 s, `[pure]` the
+  audited lists hold on the regenerated model, purity `skipped (upstream source drops 18 audited rows: re-audit at this
+  source)` in `cleanbuild.log` and `cleanbuild.json`); `shell/build.cmd` 122 s; layout **12 files**. The proxy's build
+  id: `repo_commit=5d55df3b6... (archive), dll_pin=none, src=upstream unknown`.
+- The x64 DLL is **byte-identical** in both runs (SHA-256 `2CBD9745...`, 16,639,488 B; another folder, another drive):
+  the build is reproducible across folders. `lua51_x64.dll` `30724D6D...` as in section 11. `evidence/9076/pdbcheck.py`
+  on the C: layout: no user, machine, work or repository folder in the 9 shipped binaries (placeholders `VPSRC` only:
+  12 in the DLL, 1 in the proxy); `shell_composite.dll` shows none now (section 6's finding not seen in this build).
+- Not done here: no game run on this layout, no comparison with a product build of the same source. *Corrected
+  2026-11-27 (0827): BUILDING.md sections 2 and 3 now describe both cases (no lock: no `--unlocked`, the model
+  regenerated, dropped purity rows named and the full test skipped; with the lock: `--unlocked` for another commit).*
+  (Replaced: 'BUILDING.md still says only that another commit is built with `--unlocked`'.)
+
+Sources of section 12 (ticket 0777, 2026-11-27): `evidence/0777/` (the C: run's `cleanbuild-C.log`, its proxy step's
+`[src]`/`[model]`/`[pure]`/`[purity-test]` lines `proxy-step-C.txt`, and the two `regen_model.py` reports: the export
+of export-e5-dll-one without the lock and the 5.5 pin with it); the run folders `C:/c5-64bit-work/0777/` and
+`F:/c5-64bit-work/0777/` were removed after the hand-back.
+
+Sources of sections 1-10 (ticket 4706): its runs on the workstation, 2026-11-25; logs kept outside the repository during the session
 (`C:/c5-64bit-work/impl-4706/logs-1711/`, `logs-1748/`, deleted with the scratch at the end); the masked summaries in
 `tools/export/evidence/4706/` (both runs' `cleanbuild.log`, the first run's failures, the set and DLL byte
 comparisons, `statscmp`, the D10 summaries, the PDB counts, the epoch build's line) and its three comparison scripts
 (`set_hashes.py`, `bytediff.py`, `tablediff.py`: names and offsets only, no value of the EXE).
+
+## 13. The 18 purity rows re-audited at the upstream source (ticket 0828, 2026-11-27)
+
+Section 12's first run found 18 audited rows that `derive_purity.py` drops at export-e5-dll-one. They were read again
+at that source: **all 18 stay pure with their audit's reason; none is dropped from the lists.** The derivation now
+keeps them by a general rule (MC-B #18887), and the upstream build runs the full purity test again.
+
+**Why they dropped** [C, 2026-11-27 08:3x EST; `derive` of the committed baseline (`audited_at` a2627c8ac) over a plain
+copy (`git archive`) of fork `export-e5-dll-one` 1cea15013's two source folders against the 5.5 pin copy
+`C:/c5-64bit-work/keep/pins-5.5/src-x64-a2627c8ac`]: 18 of 169 rows dropped, each only on a callee's definition count;
+every citation of all 18 was found with identical text. The definitions missing at 1cea15013 belong to two x64-vp55
+containers that are not in that tree, `CvInlineVector` (CvDangerPlots.h) and `CvReplayTurnData` (CvPlayer.h and .cpp).
+Every remaining definition of the five names hashes the same as at the audit, so 1cea15013's list is a subset of the
+audit's for each name:
+
+| name | at the audit | at 1cea15013 | the definitions not there (lines at a2627c8ac) |
+|---|---|---|---|
+| `size` | 12 | 10 | `CvInlineVector::size` CvDangerPlots.h:53, `CvReplayTurnData::size` CvPlayer.h:182 |
+| `begin` | 16 | 13 | `CvInlineVector::begin` x2 CvDangerPlots.h:48, 50; `CvReplayTurnData::begin` CvPlayer.h:180 |
+| `end` | 16 | 13 | `CvInlineVector::end` x2 CvDangerPlots.h:49, 51; `CvReplayTurnData::end` CvPlayer.h:181 |
+| `empty` | 9 | 7 | `CvInlineVector::empty` CvDangerPlots.h:54; `CvReplayTurnData::empty` CvPlayer.h:183 |
+| `find` | 3 | 2 | `CvReplayTurnData::find` CvPlayer.cpp:43096 |
+
+**The re-audit, row by row** [C, read at 1cea15013]: each call of one of the five names in a row's cited lines, and the
+type of the object it is called on. None of them is a `CvInlineVector` or a `CvReplayTurnData`; every one is a standard
+library container, so the definitions that went away were never reached by these rows, the rest are unchanged, and
+each row's audit reason stands as written in `proxy/model/pure-methods.tsv` or `lua-pure-bindings.tsv`.
+
+| row | calls of the five names in the cited lines (file:line at 1cea15013) | type (declared at) |
+|---|---|---|
+| method `ICvGameContext1::GetCivilizationInfo(CivilizationTypes)` | `m_paCivilizationInfo.size()` CvGlobals.cpp:4130 | `std::vector<CvCivilizationInfo*>` (CvGlobals.h:2713) |
+| method `ICvGameContext1::GetColorInfo(ColorTypes)` | `m_paColorInfo.size()` CvGlobals.cpp:3920 | `std::vector<CvColorInfo*>` (CvGlobals.h:2698) |
+| method `ICvGameContext1::GetFeatureInfo(FeatureTypes)` | `m_paFeatureInfo.size()` CvGlobals.cpp:4102 | `std::vector<CvFeatureInfo*>` (CvGlobals.h:2705) |
+| method `ICvGameContext1::GetNumResourceInfos()` | `m_paResourceInfo.size()` CvGlobals.cpp:4070 | `std::vector<CvResourceInfo*>` (CvGlobals.h:2707) |
+| method `ICvGameContext1::GetPlayerColorInfo(PlayerColorTypes)` | `m_paPlayerColorInfo.size()` CvGlobals.cpp:3941 | `std::vector<CvPlayerColorInfo*>` (CvGlobals.h:2699) |
+| method `ICvGameContext1::GetResourceInfo(ResourceTypes)` | `m_paResourceInfo.size()` CvGlobals.cpp:4082 | `std::vector<CvResourceInfo*>` (CvGlobals.h:2707) |
+| method `ICvGameContext1::GetTerrainInfo(TerrainTypes)` | `m_paTerrainInfo.size()` CvGlobals.cpp:4041 | `std::vector<CvTerrainInfo*>` (CvGlobals.h:2702) |
+| method `ICvGameDeals1::HasMadeProposal(PlayerTypes)` | `m_ProposedDeals.empty()`, `.begin()`, `.end()` CvDealClasses.cpp:5398, 5400 | `DealList` = `vector<CvDeal>` (CvDealClasses.h:283, 357) |
+| method `ICvPlayer1::GetUnit(int)` | `m_items.find()`, `.end()` TContainer.h:140, 142 | `std::tr1::unordered_map<int,T*>` (named in line 140) |
+| method `ICvPlayer2::IsOptionKey(PlayerOptionTypes) const` | `m_aOptions.begin()`, `.end()` CvPlayer.cpp:38722 | `PlayerOptionsVector` = `std::vector<PlayerOptionEntry>` (CvPlayer.h:3640-3641) |
+| method `ICvUnit1::GetFacingDirection(bool) const` | `s_facing.find()`, `.end()`, `s_traced.find()`, `.end()` VP64HiddenEmbark.inl:411-415 | `std::map<unsigned long long, int>`, `std::map<unsigned long long, bool>` (VP64HiddenEmbark.inl:61, 63) |
+| method `ICvUnit1::IsInvisible(TeamTypes, bool) const` | `possibleUnits.begin()`, `.end()` CvUnit.cpp:24158; `m_vInvisibleVisibilityUnitCount.size()` CvPlot.cpp:13214; `m_vInvisibleVisibilityCount.size()` CvPlot.cpp:13298 | `std::vector<std::pair<int,int>>` (named in the line); `vector<pair<TeamTypes,int>>`, `vector<pair<TeamTypes,vector<int>>>` (CvPlot.h:916, 917) |
+| method `ICvGame1::IsOption(GameOptionTypes) const` | `s_GameOptionsHash.find()`, `.end()`, `s_GameOptions.size()` CvPreGame.cpp:965-968 | `HashToOptionMap` = `std::map<uint, uint>` (CvPreGame.cpp:269, 271); `std::vector<CustomOption>` (CvPreGame.cpp:262) |
+| lua `City.IsFranchised` | `m_ActiveCorporations.begin()`, `.end()` CvCorporationClasses.cpp:1737; `m_buildingsThatExistAtLeastOnce.begin()`, `.end()` CvBuildingClasses.cpp:5581 | `CorporationList` = `vector<CvCorporation>` (CvCorporationClasses.h:143, 178); `std::vector<BuildingTypes>` (named in the line) |
+| lua `Game.GetCorporationFounder` | `m_ActiveCorporations.begin()`, `.end()` CvCorporationClasses.cpp:1737 | as above |
+| lua `Player.IsMinorCivDisplayedQuestForPlayer` | `m_QuestsGiven[ePlayer].size()` CvMinorCivAI.cpp:7557 | `QuestListForPlayer` = `vector<CvMinorCivQuest>` (CvMinorCivAI.h:323-324, 835) |
+| lua `Plot.GetPlotCity` | `m_items.find()`, `.end()` TContainer.h:140, 142 | as `GetUnit` |
+| lua `Player.GetCapitalCity` | `m_items.find()`, `.end()` TContainer.h:140, 142 | as `GetUnit` |
+
+**The rule that keeps them: a subset of the audit's definitions** (`proxy/tools/derive_purity.py` `subset_of_audit`,
+`derive`; MC-B #18887 chose it over a hand-kept re-audit file, so no `purity-reaudits.json` exists) [C: code, tests]:
+for each name a row's cited lines call, the row is kept when the source's definitions hash the same as at the audit
+(as before) or are a hash-identical subset of them with at least one left: definitions only removed, none added or
+changed. A definition added, one changed (even when another was removed), or every definition gone drops the row as
+before; the cited-text check is unchanged. A kept row's `report.tsv` reason names each such name (`callee size: 10 of
+the audit's 12 definition(s), all unchanged (subset)`; `-` as before otherwise), and the derivation prints one
+`derive_purity: kept <kind> <key>: ...` line for it. Why it is safe [I]: with definitions only removed, a call can still
+reach only a definition the audit held, or one outside the DLL source (as for the names with no definition in the
+source, section 16.9 of `research/03-dll-engine-boundary/proxy-design.md`); the name-based check never told overloads
+apart, and every definition left is one the audit read. The pinned-source refusal (`build_proxy.py`
+`purity_test_source`) and option (B) of section 12 are unchanged.
+
+**Results** [L, workstation, 2026-11-27]:
+
+- **The pinned product's purity table is byte-for-byte unchanged**: `derive_purity.py --src` the pin copy, the pin DLL
+  `keep/pins-5.5/deps-x64-release/dll/CvGameCore_Expansion2.dll`, `--commit a2627c8ac...`, with main 7094cd02d's and
+  this branch's tool: `purity.tsv` SHA-256 `20b9cfc2...81ef3` both, `report.tsv` equal (`cmp`), 169 kept (140 method,
+  29 Lua), 0 dropped.
+- **At export-e5-dll-one 1cea15013: 169 of 169 kept**, the 18 by the subset rule (one `kept` line each).
+- **`proxy/tools/test_purity.py` in full: 92/92 at the pin and 92/92 at 1cea15013** (main: 71/71 at the pin, 08:35).
+  New checks (cases f-i of section 3): `subset_of_audit` on equal, subset, added, changed and empty lists; (f) one
+  definition of a callee removed (the test picks one alone in its lines, outside the cited files, with a second
+  definition in another such file: `DecrementReference` at both sources) keeps its callers, the report naming the
+  subset; (g) an overload of that name added drops them; (h) one removed and another changed drops them; (i) the only
+  definition of case b's callee removed (`IDInfo`) drops its callers ("none now").
+- **The pinned proxy build is unchanged**: `proxy/build_proxy.py --src <the pin copy> --config release --repo-commit
+  7094cd02d --out C:/c5-64bit-work/0828/pb` from a `git archive` of main 7094cd02d (`--no-purity-test`) and of this
+  branch 9c1821536, the same folder one after the other: proxy DLL SHA-256 **`56e46450...ffcddf` both** (1,695,232 B);
+  the branch's step 7: `92/92 passed in 149 s`, build OK in 234 s.
+- **The upstream proxy build runs the full purity test** (08:56-09:02 EST): a `git archive` of this branch 9c1821536
+  with `deps/dll.lock` removed, `proxy/build_proxy.py --src <plain copy of all of 1cea15013> --config release`:
+  `[src] no deps/dll.lock ... no pin`; `[model]` LOUD, the committed model differs (125 differences, CvAStar, as in
+  section 12), regenerated and written into the copy in 129 s; `[pure]` the lists hold (140 method keys, 29 Lua);
+  step 7 `[purity-test] 92/92 passed in 143 s`, no LOUD drop line; `build-proxy.json` `purity_test` `result: pass`,
+  `dropped_allowed: []`; build OK in 315 s.
+- Other suites: `tools/harness/tests/test_safety_static.py` + `proxy/tests/test_purity_drops.py` 73 passed (58 s);
+  `tools/release/tests/test_take_release_purity.py`, `test_tier_carried.py`, `tools/export/tests/test_cleanbuild.py`
+  62 passed (48 s).
+- Not run: the whole `tools/export/cleanbuild.py` on an export without the lock (its DLL step needs the LTO link,
+  which this ticket did not take). `cleanbuild.json` `purity` and `cleanbuild.log` copy `build-proxy.json`
+  `purity_test` (`purity_record`); on the upstream proxy build's `build-proxy.json` above `purity_record` returns
+  `'pass'`, so its `purity:` line no longer says `skipped` [C, the function run on that file].
+
+Sources of section 13 (ticket 0828): the runs in `C:/c5-64bit-work/0828/` (the two source copies, the derivations, the
+test and build logs), removed after the hand-back; the numbers above are copied from them.

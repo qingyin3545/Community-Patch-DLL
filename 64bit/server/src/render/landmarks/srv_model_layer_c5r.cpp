@@ -42,6 +42,7 @@
 
 #ifdef SRV_MODELS_HAVE_C5R
 #include "srv_models_scene.h"
+#include "srv_model_r5.h"   // ticket 0845
 #include "srv_model_tap.h"
 #include "c5r/landmarks/cpumesh.h"
 #include "c5r/landmarks/draw.h"
@@ -255,6 +256,15 @@ public:
 			if(m.file >= 0 && (size_t)m.file < m_fileSources.size())
 				m_fileSources[(size_t)m.file].insert(SourceOf(m.source));
 		m_prepared.assign(m_lib.files().size(), false);
+		{
+			// ticket 0845: DIAGNOSTIC only (no config or options key): "1" restores R5's old rule for CPU-built records
+			char v[8] = {};
+			const DWORD n = GetEnvironmentVariableA("C5_RENDER_MODELS_R5_CPU_PASSED", v, (DWORD)sizeof(v));
+			m_r5CpuOldRule = n > 0 && n < sizeof(v) && strcmp(v, "1") == 0;
+			if(m_r5CpuOldRule)
+				RNote("LOUD: models: C5_RENDER_MODELS_R5_CPU_PASSED=1 - DIAGNOSTIC: R5 draws a CPU-built record the compositor "
+				      "passed although its key was in the set (ticket 0845's double comes back)");
+		}
 		m_openMs = QpcToMs(Qpc() - q0);
 		return c5r::Status::Ok();
 	}
@@ -398,6 +408,18 @@ public:
 		            (uint32_t)m_cpu.size(), (unsigned long long)(m_cpu.bytes() / 1024), (uint32_t)m_cpuKeys.size(), m_cpuRep.r32,
 		            m_cpuRep.resolved, m_cpuRep.noGeometry, m_cpuRep.badStride, m_cpuRep.textureUnnamed, m_cpuNoTex);
 		std::string out = b;
+		// ticket 0791 (after nogeom=, which log readers parse as it is): taps with any nogeom draw (passed ones included:
+		// the EXE draws those), and the hole: taps and records the compositor DROPPED or HELD whose buffers are not held
+		_snprintf_s(b, sizeof(b), _TRUNCATE, " nogeom_frames=%llu nogeom_dropped_frames=%llu nogeom_dropped=%llu",
+		            (unsigned long long)m_noGeomTaps, (unsigned long long)m_noGeomDroppedTaps, (unsigned long long)m_noGeomDropped);
+		out += b;
+		if(m_r5Cpu.skipped || m_r5Cpu.drawn || m_r5Cpu.holes)   // ticket 0845: only once R5 met such a record
+		{
+			_snprintf_s(b, sizeof(b), _TRUNCATE, " r5cpu skipped=%llu frames=%llu drawn=%llu holes=%llu",
+			            (unsigned long long)m_r5Cpu.skipped, (unsigned long long)m_r5Cpu.skipFrames,
+			            (unsigned long long)m_r5Cpu.drawn, (unsigned long long)m_r5Cpu.holes);
+			out += b;
+		}
 		if(m_bridgeT.seen)   // ticket 0808: only once RoadLayout's placer met a bridge
 		{
 			_snprintf_s(b, sizeof(b), _TRUNCATE,
@@ -421,6 +443,7 @@ public:
 		CpuResolveReport crep;
 		C5R_TRY(resolveCpu(m_cpu, *m_index, f, s, &crep));
 		m_cpuRep = crep;
+		countNoGeometry(f, s, crep);   // ticket 0791
 		{
 			std::vector<CpuDrawItem> drawable;
 			drawable.reserve(s.cpuItems.size());
@@ -464,6 +487,7 @@ public:
 		m_tap.present = (int64_t)f.presentCount;
 		m_tap.complete = f.truncated == 0;
 		m_tap.tappedBits = f.wantBits | f.latchedBits | droppedBits;
+		KeepTapBox(m_tap, f.boxFlags, f.boxCalls, f.box);   // ticket 0792: the landmark cull box (the scene pass uses it)
 		m_offlineBits = f.latchedBits | droppedBits;
 		// ticket 0709 / 0789: per pass (0 scene, 1 reflection with the store), every instance the tap holds on the pass's
 		// target (any flag) and its main camera
@@ -489,13 +513,25 @@ public:
 			std::vector<DrawItem> keep;
 			keep.reserve(s.items.size());
 			for(const DrawItem& it : s.items)
-				if(it.tapDraw < f.draws.size() && drawsAtP(f.draws[it.tapDraw], f, it.instanceCount))
+				if(it.tapDraw < f.draws.size() && drawsAtP(f.draws[it.tapDraw], f, it.instanceCount, false))
 					keep.push_back(it);
 			s.items.swap(keep);
+			// ticket 0845: the hole R5's rule for CPU-built records can leave (srv_model_r5.h): a key whose passed record
+			// R5 left to the EXE in the previous tap and that this tap (the very next Present) holds DROPPED without HELD:
+			// the compositor dropped it in this tap's frame without its hold, and the server did not draw it there
+			if(m_r5Left.left())
+				for(const CpuDrawItem& it : s.cpuItems)
+					if(it.tapDraw < f.draws.size() &&
+					   m_r5Left.isHole((int64_t)f.presentCount, CpuKeyHash(it.key), f.draws[it.tapDraw].flags))
+						m_r5Cpu.holes++;
+			m_r5Left.next((int64_t)f.presentCount);
+			const uint64_t skippedBefore = m_r5Cpu.skipped;
 			std::vector<CpuDrawItem> keepCpu;
 			for(const CpuDrawItem& it : s.cpuItems)
-				if(it.tapDraw < f.draws.size() && drawsAtP(f.draws[it.tapDraw], f, it.instanceCount))
+				if(it.tapDraw < f.draws.size() && drawsAtP(f.draws[it.tapDraw], f, it.instanceCount, true))
 					keepCpu.push_back(it);
+			if(m_r5Cpu.skipped != skippedBefore)
+				m_r5Cpu.skipFrames++;
 			s.cpuItems.swap(keepCpu);
 		}
 		m_scene = std::move(s);
@@ -549,6 +585,8 @@ public:
 		const bool active = storeActive(pass) && target >= 0 && target == ps.target;
 		KeepTap tap = m_tap;
 		tap.ownedBits = m_own.live ? m_own.bits : m_offlineBits;
+		if(pass)
+			tap.boxExact = false;   // ticket 0792: the exact box is the scene walk's (the reflection's store keeps the rebuilt box)
 		if(active)
 		{
 			if(ps.pending)
@@ -578,6 +616,7 @@ public:
 			st->missed = m_missed;
 			st->missedKnown = m_missedKnown;
 			st->missedFrames = m_missedFrames;
+			st->missedLandmarks = m_missedLm;   // ticket 0792
 			st->missedChecked = m_missedChecked;
 		}
 		if(st && active)
@@ -594,6 +633,13 @@ public:
 			st->storeEvicted = ps.keep.evicted();
 			st->storeBytes = (uint64_t)ps.keep.size() * (sizeof(Keep::Entry) + 32) + (pass == 0 ? m_poolBytes : 0);
 			st->storePool = (uint32_t)m_pool.size();
+			const auto& xc = ps.keep.exactCounters();   // ticket 0792
+			st->exactTaps = xc.taps;
+			st->exactRefused = xc.refusedTaps;
+			st->exactOutside = xc.outside;
+			st->exactRemoved = xc.removed;
+			st->exactOutsideMax = xc.outsideMax;
+			st->exactNoEvidence = xc.noEvidence;
 			noteStore(pass, kst, ps.keep.evicted(), !tap.complete);
 		}
 		if((m_scene.items.empty() && m_scene.cpuItems.empty() && !kept) || target < 0)
@@ -684,6 +730,7 @@ public:
 			ps.keptRows.clear();
 		}
 		m_seenDropped.keys.clear();
+		m_r5Left.clear();   // ticket 0845
 		m_haveFrame = false;
 		m_frameTapIds.clear();
 		m_frameKeptIds.clear();
@@ -876,6 +923,34 @@ private:
 	// passes follow) is turned and moved onto our road's crossing of its hex edge (new instance rows appended to the frame's
 	// rows), dropped where our layout draws no road across that edge, or kept as tapped; one bridge per edge and target.
 	// Without a placer nothing changes (RoadLayout 0: the frame as before, byte for byte).
+	// Ticket 0791: the accepted taps with a CPU-built draw whose buffers the store lacks (resolveCpu's noGeometry), and of
+	// those draws the ones the server must draw (the compositor DROPPED or HELD them): those are missing from both
+	// pictures. resolveCpu's rule for a CPU-built draw: an R32 key on the block or material-3 programs no file resolved.
+	void countNoGeometry(const TapFrame& f, const ModelScene& s, const CpuResolveReport& crep)
+	{
+		if(!crep.noGeometry)
+			return;
+		m_noGeomTaps++;
+		std::vector<bool> byFile(f.draws.size(), false);
+		for(const DrawItem& it : s.items)
+			if(it.tapDraw < byFile.size())
+				byFile[it.tapDraw] = true;
+		uint64_t holes = 0;
+		for(size_t i = 0; i < f.draws.size(); ++i)
+		{
+			const TapDraw& d = f.draws[i];
+			if(!(d.key.flags & kWireIndex32) || (d.material != Material::Blocks && d.material != Material::Single) || byFile[i] ||
+			   !ServerDrawsRecord(d.flags))
+				continue;
+			if(!m_cpu.has(GeomKind::Index32, d.key.ib) || !m_cpu.has(GeomKind::Vertex, d.key.vb))
+				holes++;
+		}
+		if(holes)
+		{
+			m_noGeomDroppedTaps++;
+			m_noGeomDropped += holes;
+		}
+	}
 	void placeBridges(ModelScene& s)
 	{
 		for(const CpuDrawItem& it : s.cpuItems)
@@ -1011,6 +1086,8 @@ private:
 			miss++;
 			if(m_ps[0].keep.has(id))
 				m_missedKnown++;
+			if(DrawBit(f.draws[td]) == VPMODE_LANDMARKS)
+				m_missedLm++;   // ticket 0792: of the landmark class (the box under the patch covers it)
 		});
 		m_missedChecked++;
 		m_missed += miss;
@@ -1023,8 +1100,11 @@ private:
 	// the store's rules also a PASSED one (not unhashed) whose key the compositor drops at P: in the identity set of tap
 	// C's setGeneration (the set P's drops use; offline: a key seen dropped since the load) for its class, under a mode
 	// bit the compositor latches for P (live: the server's mode bits; offline: tap C's latch and dropped classes). A
-	// record the EXE draws as well lands on the same pixels; one drawn by neither is the flash.
-	bool drawsAtP(const TapDraw& d, const TapFrame& f, uint32_t instances)
+	// record the EXE draws as well lands on the same pixels; one drawn by neither is the flash. Ticket 0845 (cpuBuilt: a
+	// CpuDrawItem's record): a CPU-built record passed although its key was in the set under a latched bit is left to the
+	// EXE (srv_model_r5.h: the compositor lacked a section entry; under 0788's hold the EXE draws it at P), counted
+	// `skipped`; C5_RENDER_MODELS_R5_CPU_PASSED=1 (diagnostic) draws it as before, counted `drawn` (the double).
+	bool drawsAtP(const TapDraw& d, const TapFrame& f, uint32_t instances, bool cpuBuilt)
 	{
 		if(ServerDrawsRecord(d.flags))   // DROPPED, or HELD (ticket 0788: passed this frame, dropped from the next on)
 			return true;
@@ -1059,9 +1139,25 @@ private:
 		const uint32_t bits = m_own.live ? m_own.bits : m_offlineBits;
 		if(!(bits & bit))
 			return false;
+		if(R5LeavesToExe(d.flags, cpuBuilt))   // ticket 0845
+		{
+			if(!m_r5CpuOldRule)
+			{
+				m_r5Cpu.skipped++;
+				m_r5Left.leave(CpuKeyHash(d.key));
+				return false;
+			}
+			m_r5Cpu.drawn++;
+		}
 		m_tapHandRecs++;
 		m_tapHandInst += instances;
 		return true;
+	}
+	// Ticket 0845: a CPU-built record's key, hashed as the identity set hashes it
+	static uint64_t CpuKeyHash(const WireKey& w)
+	{
+		const VPModelKey k = Wire(w);
+		return VPModelHash64(&k, sizeof(k));
 	}
 	// A constant's content as a pooled block (shared by content across taps; the pool holds weak references)
 	std::shared_ptr<const ConstBlock> pooledConst(const ModelScene& s, uint32_t c,
@@ -1321,6 +1417,7 @@ private:
 	int64_t m_frameTap = 0;
 	bool m_haveFrame = false;
 	uint64_t m_missed = 0, m_missedKnown = 0, m_missedFrames = 0, m_missedChecked = 0;
+	uint64_t m_missedLm = 0;   // ticket 0792: of m_missed, the landmark class
 	bool m_drawAll = false;
 	ResolveReport m_lastReport;
 	double m_openMs = 0;
@@ -1330,6 +1427,17 @@ private:
 	bool m_cpuChanged = false;
 	CpuResolveReport m_cpuRep;
 	uint32_t m_cpuNoTex = 0;
+	uint64_t m_noGeomTaps = 0, m_noGeomDroppedTaps = 0, m_noGeomDropped = 0;   // ticket 0791 (countNoGeometry)
+	// ticket 0845 (drawsAtP, srv_model_r5.h): CPU-built records R5 left to the EXE (skipped, the taps with any) or, with the
+	// diagnostic C5_RENDER_MODELS_R5_CPU_PASSED=1, drew as before (drawn: the double); holes: of the keys left, the ones
+	// the next tap holds DROPPED without HELD; the keys the last accepted tap left and its Present
+	struct R5CpuTotals
+	{
+		uint64_t skipped = 0, skipFrames = 0, drawn = 0, holes = 0;
+	};
+	R5CpuTotals m_r5Cpu;
+	bool m_r5CpuOldRule = false;
+	R5CpuHoles m_r5Left;
 	// ticket 0808: RoadLayout's bridges (the placer of srv_extras.h, published by the roads producer)
 	std::unordered_set<uint64_t> m_bridgeVbs;   // vertex buffers drawn with the bridge's texture (any pass)
 	uint64_t m_bridgeGen = 0;

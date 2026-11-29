@@ -24,7 +24,8 @@
 // Threads: Install and SetComposite on the proxy's boot thread (DllGetGameContext, the EXE's main thread at the front end);
 // a watcher thread every 2 ms (high-resolution timer) runs FarmGuard_OnTick (the EXE check once, the swap under the EXE's
 // registration lock, the burst lines); the guard's hook runs where the EXE calls it (the main thread's queue-B pump).
-// OnUnload (DLL_PROCESS_DETACH, under the loader lock) stops the watcher outside its work and detaches the guard: the hook
+// OnUnload (DLL_PROCESS_DETACH, under the loader lock) stops the watcher in order (ticket 0812: it leaves by itself, never
+// killed) and detaches the guard: the hook
 // stub returns at once until the next proxy boot attaches again. Every line is in vpproxy.log ("farm_guard: ...").
 #pragma once
 
@@ -37,7 +38,7 @@ namespace ProxyFarmGuard
 void Install(const wchar_t* outDir, const wchar_t* iniPath);
 // From ProxyShell::OnBoot after the composite's load (or without one): farm_builder = 0 acts only with the composite.
 void SetComposite(bool loaded);
-// From ProxyShell::OnUnload (under the loader lock). Logs nothing.
+// From ProxyShell::OnUnload (under the loader lock). Logs only a LOUD line of a watcher that does not stop in order.
 void OnUnload();
 
 // ---- for the offline tests (proxy/tests/farm_guard_proxy_test.cpp); the product calls none of these -----------------------

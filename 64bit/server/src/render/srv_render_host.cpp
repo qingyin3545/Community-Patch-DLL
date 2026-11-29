@@ -72,6 +72,15 @@ int g_bakeWarm = 0;
 // c5r::bake::ResidencyOptions::nearCaches, the state-5 bake and the draw from the pair in states 2 and 5 | 0: every tile
 // drawn from its BC1 pair, the picture before 0371). Parsed beside render_bake_warm, as g_bakeWarm. Last parse wins.
 int g_bakeNear = 1;
+// ticket 0749: render_idle_bake_after_load_ms (a whole number 0..3600000: the window of ResidencySourceConfig::
+// idleBakeAfterLoadMs, 0 = off, the idle slices before 0749) and render_idle_bake_after_load_cap_ms (0..100: the cap); absent
+// = -1, the residency's own rule (the environment variables C5_RENDER_IDLE_BAKE_AFTER_LOAD_MS / _CAP_MS, else 60000 and
+// 0). Parsed beside render_test_bake_cpu_ms, as g_bakeNear (HostConfig's header is not 0749's). Last parse wins.
+int g_idleBakeAfterLoadMs = -1;
+double g_idleBakeAfterLoadCapMs = -1;
+// ticket 0822: render_idle_bake_after_load_hold_ms (a whole number 0..3600000: the rest hold of ResidencySourceConfig::
+// idleBakeAfterLoadHoldMs, 0 = off, the slices of 0749); absent = -1 (C5_RENDER_IDLE_BAKE_AFTER_LOAD_HOLD_MS, else 0).
+int g_idleBakeAfterLoadHoldMs = -1;
 // issue 3954: render_fow and render_fow_level, parsed by ParseHostConfig beside render_overlay (HostConfig is in
 // srv_render_host.h, which 3954 does not hold; these move into it when that file is next changed). Last parse wins.
 int g_fow = 1;
@@ -147,6 +156,10 @@ double g_farmIdsWaitMs = 20000;
 int g_roadLayout = 0;
 int g_roadJunction = 0;
 int g_roadJitter = 0;
+// ticket 0807 (MC #19459): render_roadlayout_connection, two digits "RL": the city connections' look under layout 1 or 2
+// (road 0..6, railroad 0..6: RoadConnectionLook and RailConnectionLook in effect unless server.cfg names it; both 0 with
+// layout 0). Into the same slot.
+int g_roadConn[2] = {0, 0};
 // ticket 4553 in the forest scene: render_test_cut_wait_ms (no cut grid this long after the field = an install failure;
 // default 20000, 0: no bound) and render_test_cut_fail=1 (the cut reader's install failure on purpose: exit 5, the report).
 double g_forestCutWaitMs = 20000;
@@ -287,6 +300,11 @@ int g_unitsProjectilePose = 1;
 // unit-combat-server.md 18.43. Into every bundle's render_config; sceneshot replays a bundle without it with 0 (the
 // projectiles are the EXE's effects, no pixel of the server's).
 int g_unitsCityVolley = 1;
+// ticket 0795 (fallback B of 0784): render_units_props (0 default, internal until the owner's D237 check, lead-0673 #18177:
+// no player key | 1: with VP64Options.ini [Renderer] HideTreadEffect = 1 the units' model-effect props of
+// shell/common/vp_walk_effects.h are drawn at the server's figures and the shell drops the EXE's copy); unit-server-scene.md
+// 19.16. Into every bundle's render_config; no server pixel depends on it (the shell draws the props).
+int g_unitsProps = 0;
 // ticket 5058 (rule A): render_units_trigger_city_era (1 default: a Sound $(WEAPON) that a city strikes takes the city's
 // weapon by its owner's era, stock's CITY_EARLY / _MID / _LATE selector, TriggerStreamConfig::cityEra, with the striker
 // weapon on | 0: the rule before 5058, the unit's own); unit-combat-server.md 18.34. Into every bundle's render_config;
@@ -303,6 +321,24 @@ int g_unitsFightAfterWalk = 1;
 // 5062, no name, nothing flown); unit-combat-server.md 18.37. Into every bundle's render_config; sceneshot replays a bundle
 // without it with 0 (the projectile is the EXE's effect, no pixel of the server's).
 int g_unitsTriggerCityShot = 1;
+// ticket 5069 (rule A, W177; a parity fix, D255: no options-file key): render_units_walk_home_nearest (1 default: a
+// participant's survivors are paired once, at its first walk home, with the places of 4742's walk by the least longest
+// walk, as stock's survivors run to the nearest places of their formation, CombatParams::walk_home_nearest | 0: rank i of
+// the survivors -> place i, the rule before 5069); unit-combat-server.md 18.50. Into every bundle's render_config;
+// sceneshot replays a bundle without it (recorded before 5069) with 0.
+int g_unitsWalkHomeNearest = 1;
+// ticket 5068 (rule A, W176; a parity fix, D255: no options-file key): render_units_attacker_step (1 default: in a type 2
+// fight every attacking land figure of a non-rush member charges in phase 3, those without a strike to a rank behind the
+// strikers until the first landing and to the reach after it, CombatParams::attacker_step | 0: only the figures holding a
+// strike move, the rule before 5068); unit-combat-server.md 18.49. Into every bundle's render_config; sceneshot replays a
+// bundle without it (recorded before 5068) with 0.
+int g_unitsAttackerStep = 1;
+// ticket 5063 (rule A, W187; a parity fix, D255: no options-file key): render_units_trigger_city_answer (1 default: a city
+// defender answers a melee attack with its owner era's Eras.CityBombardEffectTag volley at the attacker's dying figures,
+// as stock, AnimRunner::setCityAnswer | 0: the rule before 5063, the deaths at the attacker's hit on the city, no name);
+// unit-combat-server.md 18.51. Into every bundle's render_config; sceneshot replays a bundle without it (recorded before
+// 5063) with 0.
+int g_unitsTriggerCityAnswer = 1;
 // epic 0040, issue 4753 (the epic's host keys, one block per place in this file; srv_units_mode.h, unit-server-scene.md 8.1):
 // render_units_ready_hold_ms (1..600000, default 30000 of step time since ticket 0641, was 2000 of wall time, breakdown O5: a
 // readiness lost while the mode word's unit bit was set may last this long before D125's fatal step; srv_units_mode.h) and render_units_positions (own, the default: the server's own root
@@ -317,9 +353,13 @@ int g_unitsShadow = 1;
 float g_unitsTestOffset[2] = {0, 0};   // ticket 4785: render_test_units_offset=dx,dy (TEST ONLY; UnitsOptions::testOffset)
 // ticket 0796 (rule A; Quick Combat Animations T1, D270, quick-combat-extra.md 11): render_test_units_quick_combat (TEST
 // ONLY; 0 default: every fight at real time | 1: V2, the run-up at 2x, the first strike at 1x, the rest at 3x;
-// UnitsOptions::quickCombat). The player key is T2's ([Extras] QuickCombatAnimations, 0797). Written to render_config;
-// sceneshot reads it (absent = 0, a bundle before 0796). Last parse wins.
+// UnitsOptions::quickCombat). Written to render_config; sceneshot reads it (absent = 0, a bundle before 0796). Last parse
+// wins. Ticket 0797 (T2, D270): the value starts from the player's key, VP64Options.ini [Extras] QuickCombatAnimations as
+// Vp64Opt::QuickCombatAnimationsState gives it (EnableVisualAdditions, ServerRenderer, ServerUnits and ServerCombat = 1, else
+// 0 with its reason); the test key, when server.cfg names it, wins. So render_config records the value in force and the
+// offline player replays it (rule A). g_unitsQuickCombatWhy: the host start's one line ("render host: quick combat ...").
 int g_unitsQuickCombat = 0;
+std::string g_unitsQuickCombatWhy;
 
 const char* kStateNames[] = {"NONE", "STARTING", "READY", "REBUILDING", "FAILED", "STOPPED"};
 const char* kFailNames[] = {"NONE", "ADAPTER", "DEVICE", "RENDERER", "REBUILDS", "EXCEPTION", "SECTION"};
@@ -758,10 +798,14 @@ SceneOptions SceneOpts(const HostConfig& c)
 	o.unitsOpt.triggerTerrain = g_unitsTriggerTerrain != 0;               // ticket 5052 (rule A)
 	o.unitsOpt.triggerProjectilePose = g_unitsProjectilePose != 0;        // ticket 5064 (rule A)
 	o.unitsOpt.triggerCityVolley = g_unitsCityVolley != 0;               // ticket 0742 (rule A)
+	o.unitsOpt.props = g_unitsProps != 0 && SrvOptions().HideTreadEffect() == 1;   // ticket 0795 (internal, default 0)
 	o.unitsOpt.triggerStrikerMelee = g_unitsTriggerStrikerMelee != 0;     // ticket 5055 (rule A)
 	o.unitsOpt.triggerCityEra = g_unitsTriggerCityEra != 0;               // ticket 5058 (rule A)
 	o.unitsOpt.fightAfterWalk = g_unitsFightAfterWalk != 0;               // ticket 5066 (rule A)
 	o.unitsOpt.triggerCityShot = g_unitsTriggerCityShot != 0;             // ticket 5062 (rule A)
+	o.unitsOpt.walkHomeNearest = g_unitsWalkHomeNearest != 0;             // ticket 5069 (rule A)
+	o.unitsOpt.attackerStep = g_unitsAttackerStep != 0;                   // ticket 5068 (rule A)
+	o.unitsOpt.triggerCityAnswer = g_unitsTriggerCityAnswer != 0;         // ticket 5063 (rule A)
 	o.unitsReadyHoldMs = g_unitsReadyHoldMs;   // epic 0040, issue 4753
 	o.unitsPositions = g_unitsPositions;
 	o.unitsShadow = g_unitsShadow;   // ticket 4785
@@ -786,6 +830,9 @@ SceneOptions SceneOpts(const HostConfig& c)
 	o.bake.faults.cpuMs = g_testBakeCpuMs;
 	o.bake.warm = g_bakeWarm != 0;   // issue 0417
 	o.bake.res.nearCaches = g_bakeNear != 0;   // issue 0371
+	o.bake.idleBakeAfterLoadMs = g_idleBakeAfterLoadMs;         // ticket 0749 (-1: the residency's own rule)
+	o.bake.idleBakeAfterLoadCapMs = g_idleBakeAfterLoadCapMs;
+	o.bake.idleBakeAfterLoadHoldMs = g_idleBakeAfterLoadHoldMs;   // ticket 0822
 	o.bake.res.nearOptions.minClass = o.bake.res.sizeClass;   // [0xD90F30]: the near pairs' smallest size is the cache class
 	return o;
 }
@@ -878,10 +925,14 @@ std::map<std::string, std::string> RecorderRenderConfig(const HostConfig& c)
 	m["render_test_units_trigger_terrain"] = std::to_string(g_unitsTriggerTerrain);   // ticket 5052 (rule A): default 1 (MC #11356); absent = 0 in the player (no pixel depends on it)
 	m["render_units_projectile_pose"] = std::to_string(g_unitsProjectilePose);   // ticket 5064 (rule A): default 1; absent = 0 in the player (the projectiles are the EXE's effects)
 	m["render_units_city_volley"] = std::to_string(g_unitsCityVolley);   // ticket 0742 (rule A): default 1; absent = 0 in the player (the projectiles are the EXE's effects)
+	m["render_units_props"] = std::to_string(g_unitsProps);   // ticket 0795: default 0 (internal); absent = 0 in the player (the props are the EXE's effects)
 	m["render_units_trigger_striker_melee"] = std::to_string(g_unitsTriggerStrikerMelee);   // ticket 5055 (rule A): default 1 (MC #11607); absent = 0 in the player (no pixel depends on it)
 	m["render_units_trigger_city_era"] = std::to_string(g_unitsTriggerCityEra);   // ticket 5058 (rule A): default 1; absent = 0 in the player
 	m["render_units_fight_after_walk"] = std::to_string(g_unitsFightAfterWalk);   // ticket 5066 (rule A): default 1; absent = 0 in the player (a bundle before 5066)
 	m["render_units_trigger_city_shot"] = std::to_string(g_unitsTriggerCityShot);   // ticket 5062 (rule A): default 1; absent = 0 in the player
+	m["render_units_walk_home_nearest"] = std::to_string(g_unitsWalkHomeNearest);   // ticket 5069 (rule A): "1" by default; absent = 0 in the player (a bundle before 5069)
+	m["render_units_attacker_step"] = std::to_string(g_unitsAttackerStep);   // ticket 5068 (rule A): "1" by default; absent = 0 in the player (a bundle before 5068)
+	m["render_units_trigger_city_answer"] = std::to_string(g_unitsTriggerCityAnswer);   // ticket 5063 (rule A): "1" by default; absent = 0 in the player (a bundle before 5063)
 	m["render_arc"] = std::to_string(g_arc);   // ticket 0199 part 2: the arc's records are in feed.bin; the player draws them with 1
 	// ticket 0300 part 2: the path's records (kind 4 and 8) are in feed.bin; the player does not draw the path yet (rule A's
 	// key route: a bundle says what its live side drew)
@@ -896,6 +947,10 @@ std::map<std::string, std::string> RecorderRenderConfig(const HostConfig& c)
 	// played with the store off (0709's keep, what its live side drew)
 	if(g_models.any())
 		m["render_models_store"] = g_models.store ? "1" : "0";
+	// ticket 0791 (rule A): the bound of the CPU-built buffers kept after the section freed them, with cities on. A record
+	// only: a replay draws the held buffers of the bundle's model_geom member (the kept ones are held, so they are in it)
+	if(g_models.cities)
+		m["render_models_geom_keep_mb"] = std::to_string(g_models.geomKeepMb);
 	m["render_forest"] = std::to_string(g_forest);   // ticket 0495 (format version 8); the recorder sets it again at the span
 	// ticket 4852: the farm producer (the recorder sets it again at the span, with render_farmfields_state); keep_tap only
 	// when not the default, so a bundle without farm fields carries one key
@@ -910,6 +965,12 @@ std::map<std::string, std::string> RecorderRenderConfig(const HostConfig& c)
 	{   // ticket 4940: the all-connections layout's shape, only with it (a bundle of layout 1 keeps the keys it had)
 		m["render_roadlayout_junction"] = std::to_string(g_roadJunction);
 		m["render_roadlayout_jitter"] = std::to_string(g_roadJitter);
+	}
+	if(g_roadLayout && (g_roadConn[0] || g_roadConn[1]))
+	{   // ticket 0807: only when a connection look is chosen (a bundle without it keeps the keys it had, rule A)
+		char c[8];
+		_snprintf_s(c, sizeof(c), _TRUNCATE, "%d%d", g_roadConn[0], g_roadConn[1]);
+		m["render_roadlayout_connection"] = c;
 	}
 	// ticket 0435: the live device's flag (not a renderer input: the player always creates its device with it); "1" says
 	// the bundle's dumps were drawn byte-stable, so P1 holds at 0:0 for it
@@ -1461,6 +1522,26 @@ bool ReadPublish(Host& h, int64_t& frameId, int64_t& publishQpc, int64_t& deadli
 	return false;
 }
 
+// Ticket 0813: the composite's insertion counters for the fog's install text (FowScene::setComposite, srv_fow_scene.h
+// FowCompositeCounts). frameId and source under the publish block's seqlock; the counters are single aligned 64-bit stores.
+void CompositeToFow(Host& h)
+{
+	FowCompositeCounts c;
+	int64_t q = 0, d = 0;
+	if(h.frame && ReadPublish(h, c.frameId, q, d))
+	{
+		const VPFramePublish* p = VPFRAME_PUBLISH(h.frame);
+		c.known = true;
+		c.source = p->source;
+		c.framesDrawn = p->framesDrawn;
+		c.framesExact = p->framesExact;
+		c.heldSkips = p->heldSkips;
+		c.misses = p->misses;
+		c.waitOffFrames = p->waitOffFrames;
+	}
+	h.scene.fow().setComposite(c);
+}
+
 // One frame: begin, draw, end. False = the device was lost (the caller rebuilds).
 bool DrawFrame(Host& h, const SceneFrame& fr, int64_t wakeQpc)
 {
@@ -1918,6 +1999,7 @@ void Loop(Host& h)
 			if(prepOn && woke == kWokeCamera)
 				h.camPolls++;
 		}
+		CompositeToFow(h);   // ticket 0813: before decide (the fog's install wait reads them)
 		SceneFrame fr;
 		PassTo(h, vppacing::kStDecide);   // ticket 0688 (DrawFrame marks its slot, draw and hand-over)
 		bool drawIt = !tapPass && h.scene.decide(fr);
@@ -2520,6 +2602,14 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 			return bad("render_models_store_max_entries", v, "1024..4194304");
 		g_models.storeMaxEntries = (size_t)n;
 	}
+	// ticket 0791 (D269 step E): the CPU-built meshes' buffers the compositor's geometry section frees are kept by the
+	// server up to render_models_geom_keep_mb (0..4096, default 256; 0 = released when they leave the section)
+	if(!(v = get("render_models_geom_keep_mb")).empty())
+	{
+		if(!ParseInt(v, 0, 4096, n))   // srv_model_geom.h kGeomKeepMbMax
+			return bad("render_models_geom_keep_mb", v, "0..4096");
+		g_models.geomKeepMb = (uint32_t)n;
+	}
 	if(g_models.any() && !srvmodels::MakeModelsScene())
 		return bad(g_models.cities ? "render_cities" : "render_landmarks", "1",
 		           "this program does not link the model module (server/src/render/landmarks/)");
@@ -2553,6 +2643,9 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 		g_roadLayout = rl.on ? rl.value : 0;   // value 2 with EnableVisualAdditions = 0 is off: 0, never 1
 		g_roadJunction = g_roadLayout == 2 ? Vp64Opt::Extra(SrvOptions(), Vp64Opt::kRoadJunction).value : 0;
 		g_roadJitter = g_roadLayout == 2 ? Vp64Opt::Extra(SrvOptions(), Vp64Opt::kRoadJitter).value : 0;
+		const Vp64Opt::Id conn[2] = {Vp64Opt::kRoadConnectionLook, Vp64Opt::kRailConnectionLook};   // ticket 0807
+		for(int k = 0; k < 2; ++k)
+			g_roadConn[k] = Vp64Opt::Extra(SrvOptions(), conn[k]).value;
 	}
 	if(!(v = get("render_roadlayout")).empty())
 	{
@@ -2573,13 +2666,24 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 			return bad("render_roadlayout_jitter", v, "0..7");
 		g_roadJitter = (int)n;
 	}
+	if(!(v = get("render_roadlayout_connection")).empty())
+	{   // ticket 0807
+		if(v.size() != 2 || v[0] < '0' || v[0] > '6' || v[1] < '0' || v[1] > '6')
+			return bad("render_roadlayout_connection", v, "two digits: road look 0..6, railroad look 0..6");
+		for(int k = 0; k < 2; ++k)
+			g_roadConn[k] = v[(size_t)k] - '0';
+	}
 	if(g_roadLayout != 2)
 		g_roadJunction = g_roadJitter = 0;   // the shape belongs to layout 2 only (a bundle of layout 1 never carries it)
+	if(!g_roadLayout)
+		g_roadConn[0] = g_roadConn[1] = 0;   // 0807: drawn by our layout only
 	{
 		srvextras::RoadLayoutChoice rc;
 		rc.layout = g_roadLayout == 2 ? 2 : 1;
 		rc.junction = g_roadJunction;
 		rc.jitter = g_roadJitter;
+		rc.roadConn = g_roadConn[0];   // ticket 0807
+		rc.railConn = g_roadConn[1];
 		srvextras::RoadLayoutChoiceSlot() = rc;
 	}
 	// epic 0431, ticket 4554: render_forest and its test keys (the block comment at g_forest)
@@ -2656,10 +2760,14 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 	g_unitsTriggerTerrain = 1;        // ticket 5052 (rule A): default 1, MC #11356
 	g_unitsProjectilePose = 1;        // ticket 5064 (rule A): default 1
 	g_unitsCityVolley = 1;            // ticket 0742 (rule A): default 1
+	g_unitsProps = 0;                 // ticket 0795: default 0 (internal)
 	g_unitsTriggerStrikerMelee = 1;   // ticket 5055 (rule A): default 1, MC #11607
 	g_unitsTriggerCityEra = 1;        // ticket 5058 (rule A): default 1
 	g_unitsFightAfterWalk = 1;        // ticket 5066 (rule A): default 1
 	g_unitsTriggerCityShot = 1;       // ticket 5062 (rule A): default 1
+	g_unitsWalkHomeNearest = 1;       // ticket 5069 (rule A): default 1
+	g_unitsAttackerStep = 1;          // ticket 5068 (rule A): default 1
+	g_unitsTriggerCityAnswer = 1;     // ticket 5063 (rule A): default 1
 	if(!(v = get("render_units")).empty())
 	{
 		if(v == "1" || v == "0")
@@ -2857,6 +2965,12 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 			return bad("render_units_city_volley", v, "0 or 1");
 		g_unitsCityVolley = v == "1" ? 1 : 0;
 	}
+	if(!(v = get("render_units_props")).empty())   // ticket 0795 (internal)
+	{
+		if(v != "1" && v != "0")
+			return bad("render_units_props", v, "0 or 1");
+		g_unitsProps = v == "1" ? 1 : 0;
+	}
 	if(!(v = get("render_units_trigger_striker_melee")).empty())   // ticket 5055 (rule A)
 	{
 		if(v != "1" && v != "0")
@@ -2880,6 +2994,24 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 		if(v != "1" && v != "0")
 			return bad("render_units_trigger_city_shot", v, "0 or 1");
 		g_unitsTriggerCityShot = v == "1" ? 1 : 0;
+	}
+	if(!(v = get("render_units_walk_home_nearest")).empty())   // ticket 5069 (rule A)
+	{
+		if(v != "1" && v != "0")
+			return bad("render_units_walk_home_nearest", v, "0 or 1");
+		g_unitsWalkHomeNearest = v == "1" ? 1 : 0;
+	}
+	if(!(v = get("render_units_attacker_step")).empty())   // ticket 5068 (rule A)
+	{
+		if(v != "1" && v != "0")
+			return bad("render_units_attacker_step", v, "0 or 1");
+		g_unitsAttackerStep = v == "1" ? 1 : 0;
+	}
+	if(!(v = get("render_units_trigger_city_answer")).empty())   // ticket 5063 (rule A)
+	{
+		if(v != "1" && v != "0")
+			return bad("render_units_trigger_city_answer", v, "0 or 1");
+		g_unitsTriggerCityAnswer = v == "1" ? 1 : 0;
 	}
 	if(!(v = get("render_units_anim")).empty())   // issue 4456
 	{
@@ -2938,12 +3070,19 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 		g_unitsTestOffset[0] = dx;
 		g_unitsTestOffset[1] = dy;
 	}
-	g_unitsQuickCombat = 0;   // ticket 0796 (rule A; TEST ONLY): default 0
+	// ticket 0797 (D270): the player's [Extras] QuickCombatAnimations in force (0 off, 1 V2) and why, then the test key of
+	// 0796 (rule A; TEST ONLY), which wins when server.cfg names it
+	{
+		char qline[400];
+		g_unitsQuickCombat = Vp64Opt::QuickCombatAnimationsState(SrvOptions(), qline, sizeof(qline)) == 1 ? 1 : 0;
+		g_unitsQuickCombatWhy = qline;
+	}
 	if(!(v = get("render_test_units_quick_combat")).empty())
 	{
 		if(v != "0" && v != "1")
 			return bad("render_test_units_quick_combat", v, "0 or 1");
 		g_unitsQuickCombat = v == "1" ? 1 : 0;
+		g_unitsQuickCombatWhy = "render_test_units_quick_combat=" + v + " (a test key) wins over [Extras] QuickCombatAnimations";
 	}
 	if(!(v = get("render_test_shadow_wait_ms")).empty())
 	{
@@ -3061,6 +3200,14 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 	g_testBakeCpuMs = 0;   // issue 0140
 	if(!real("render_test_bake_cpu_ms", 0, 1000, false, g_testBakeCpuMs))
 		return false;
+	// ticket 0749: the idle bakes after a load (g_idleBakeAfterLoadMs); absent = -1
+	g_idleBakeAfterLoadMs = -1;
+	g_idleBakeAfterLoadCapMs = -1;
+	g_idleBakeAfterLoadHoldMs = -1;   // ticket 0822
+	if(!integer("render_idle_bake_after_load_ms", 0, 3600000, g_idleBakeAfterLoadMs) ||
+	   !real("render_idle_bake_after_load_cap_ms", 0, 100, false, g_idleBakeAfterLoadCapMs) ||
+	   !integer("render_idle_bake_after_load_hold_ms", 0, 3600000, g_idleBakeAfterLoadHoldMs))
+		return false;
 	// ticket 0688: the pass's stage timer and its lines (HostConfig::passStats, passLongMs)
 	if(!real("render_pass_long_ms", 0, 10000, false, c.passLongMs))
 		return false;
@@ -3169,6 +3316,9 @@ bool HostStart(const HostConfig& cfg, std::string& why)
 	      cfg.handover.c_str(), cfg.section.c_str(), cfg.textureBase.c_str(), cfg.exe.c_str(), cfg.logPath.c_str(), (int)cfg.depth,
 	      (int)cfg.gpuSync, cfg.testDeviceLostEvery || cfg.testThrowAt || cfg.testAvAt ? " TEST SWITCHES:" : "",
 	      cfg.testDeviceLostEvery ? " device_lost" : "", cfg.testThrowAt ? " throw" : cfg.testAvAt ? " av" : "");
+	// ticket 0797 (D270): the one line of [Extras] QuickCombatAnimations: in force or why not (the start log's extras line
+	// names only the extra's own state; this one adds ServerRenderer, ServerUnits and ServerCombat, or the test key)
+	RNote("render host: quick combat %s: %s", g_unitsQuickCombat == 1 ? "V2" : "off", g_unitsQuickCombatWhy.c_str());
 	if(cfg.bindImports)
 	{
 		std::string bwhy;

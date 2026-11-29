@@ -668,6 +668,139 @@ bool CaseFightCityShot()
 	return true;
 }
 
+// Ticket 5063 (W187; unit-combat-server.md 18.51): a unit attacks a city in melee and the city answers with its owner
+// era's volley, as stock. The product's own path (UnitsHost -> AnimFeed -> FightClock -> AnimRunner's start positions,
+// the defending city at the combat's plot centre -> the core's answer -> the trigger stream's effect routes). Arms: the
+// city owner in era 1 (CITY_BOMBARD_EARLY) and era 3 (CITY_BOMBARD_MID), the key on: every answer shot launched and
+// flown from the city's centre, its landings CityVolley hits, no CityDefence hit; render_units_trigger_city_answer 0
+// (the rule before 5063): nothing named, no launch, no city flight, the deaths unnamed (they route None). Run inside fight_city_flight
+// (its registration in test_scene_units.cpp is outside 5063's files); prints its own fight_city_answer lines.
+bool CaseFightCityAnswer()
+{
+	struct Out
+	{
+		bool open = false, routes = false;
+		uint64_t named = 0, unnamed = 0, volleys = 0, defence = 0, none = 0, flights = 0, hits = 0;
+		uint64_t launches = 0, launchFlights = 0, flown = 0;
+		size_t lines = 0, say = 0;
+	};
+	char tmp[MAX_PATH];
+	GetTempPathA(MAX_PATH, tmp);
+	auto run = [&tmp](int era, bool on, const char* tag) {
+		Out o;
+		g_log.clear();
+		UnitsOptions uo;
+		uo.triggerCityAnswer = on;
+		uo.triggerLog = std::string(tmp) + "c5_5063_w187_" + tag + "_" + std::to_string(GetCurrentProcessId()) + ".log";
+		uo.install = c5r::gamefs::fromUtf8(g_game);
+		{
+			Host h(TestEnvCombat(false, true, true), uo);
+			h.port.players = {Player(0, 3, 5, era), Player(1, 3, 5, 0)};
+			h.u->poll();
+			h.probe->waitPrecheck();
+			if(!h.probe->precheckPassed())
+			{
+				printf("fight_city_answer: %s: the pre-check did not pass\n", tag);
+				return o;
+			}
+			h.port.units = {Rec(1, 2001, 7, 23, 4, cu::kFlagVisible, 0, 100, 2)};
+			h.u->feed(BatchOf({Ev(1, SrvFeed::kUnitCreated, 1, 2001, 7, 0, 23)}));
+			h.u->setDevice(g_dev);
+			Target t;
+			const c5r::heightfield::HeightGrid g = Grid();
+			float cx = 0, cy = 0;
+			cu::plotCentre(g, 2, 2, cx, cy);
+			UnitsCamera cam = LookAt(cx, cy);
+			auto draw = [&]() {
+				t.clear();
+				h.u->drawScene(g_ctx, t.rtv, t.dsv, t.w, t.h, cam, &g);
+				h.t += 1000.0 / 30.0;
+				cam.frameId++;
+			};
+			for(int k = 0; k < 3; ++k)
+				draw();
+			const AnimRunner* r = h.probe->animRunner();
+			srveffects::TriggerStream* ts = h.probe->triggerStream();
+			o.open = r != nullptr;
+			o.routes = ts && ts->routes();
+			if(!r || !o.routes)
+			{
+				printf("fight_city_answer: %s: runner %d, routes %d (%s)\n", tag, r ? 1 : 0, o.routes ? 1 : 0,
+				       ts ? ts->effectsWhy().c_str() : "no trigger stream");
+				return o;
+			}
+			o.say = LogCount("units: city answer (5063): on, 8 era tags");
+			// 2001 (owner 1, on plot 23) attacks the city (owner 0, id 5, on plot 22: x 2, y 2) in melee, as the DLL's
+			// GenerateMeleeCombatInfo makes it for a city: kind 28 with a[0], a[1] = the defending city, the record's plot
+			// the city's; the city retaliates; the attacker takes 60 (deaths planned), the city 30
+			h.port.units = {Rec(1, 2001, 7, 23, 4, cu::kFlagVisible, 60, 100, 4)};
+			SrvFeed::Batch b = BatchOf({});
+			SrvFeed::CombatRecord c;
+			memset(&c, 0, sizeof(c));
+			c.seq = 3;
+			c.kind = SrvFeed::kCityCombat;
+			c.flags = (uint16_t)((kFightFlags & ~SrvFeed::kCombatAttackerAdvances) | SrvFeed::kCombatDefenderRetaliates);
+			c.plot = 22;
+			c.attackerOwner = 1;
+			c.attackerUnit = 2001;
+			c.attackerCity = -1;
+			c.defenderOwner = 0;
+			c.defenderUnit = -1;
+			c.defenderCity = 5;
+			c.finalDamage[0] = 60;
+			c.finalDamage[1] = 30;
+			c.returned = 4246;
+			b.events.push_back(Ev(3, SrvFeed::kCityCombat, 0, 5, (int)b.combats.size(), 0, 22));
+			b.combats.push_back(c);
+			b.events.push_back(Ev(4, SrvFeed::kUnitSetDamage, 1, 2001, 60, 0, 23));
+			h.u->feed(b);
+			for(int k = 0; k < 30 * 8; ++k)   // 8 s: the fight, the volley's flights and landings
+				draw();
+			const srveffects::RouteCounters& rc = ts->routes()->counters();
+			o.named = r->cityAnswersNamed();
+			o.unnamed = r->cityAnswersUnnamed();
+			o.volleys = rc.hitCityVolley;
+			o.defence = rc.hitCityDefence;
+			o.none = rc.hitNone;
+			o.flights = rc.flightsAdded;
+			o.hits = rc.hits;
+			o.launches = rc.cityLaunches;
+			o.launchFlights = rc.cityLaunchFlights;
+			o.flown = rc.hitCityVolleyFlown;
+			o.lines = LogCount(std::string("units: city answer (5063): fight seq 3: city 0/5 era ") + std::to_string(era) + ": " +
+			                   (era <= 1 ? "CITY_BOMBARD_EARLY" : "CITY_BOMBARD_MID"));
+		}
+		DeleteFileA(uo.triggerLog.c_str());
+		return o;
+	};
+	const Out e1 = run(1, true, "era1"), e3 = run(3, true, "era3"), off = run(1, false, "off");
+	auto say = [](const char* tag, const Out& o) {
+		printf("fight_city_answer: %s: named %llu, unnamed %llu (lines %zu, say %zu); routes: hits %llu, city volleys %llu, "
+		       "city defence %llu, none %llu, flights %llu; launches %llu flown %llu, landings flown %llu\n",
+		       tag, (unsigned long long)o.named, (unsigned long long)o.unnamed, o.lines, o.say, (unsigned long long)o.hits,
+		       (unsigned long long)o.volleys, (unsigned long long)o.defence, (unsigned long long)o.none,
+		       (unsigned long long)o.flights, (unsigned long long)o.launches, (unsigned long long)o.launchFlights,
+		       (unsigned long long)o.flown);
+	};
+	say("era 1", e1);
+	say("era 3", e3);
+	say("off", off);
+	EXPECT(e1.open && e1.routes && e3.open && e3.routes && off.open && off.routes);
+	for(const Out* o : {&e1, &e3})
+	{
+		EXPECT(o->named == 1 && o->unnamed == 0 && o->lines == 1 && o->say == 1);
+		// every answer shot flown at its launch; the other flight is the attacker's own (its throw, as in the off arm)
+		EXPECT(o->launches >= 1 && o->launchFlights == o->launches && o->flights == o->launches + off.flights);
+		EXPECT(o->volleys == o->launches && o->flown == o->volleys && o->defence == 0);
+		EXPECT(o->hits == off.hits);   // the same hits (the deaths and the attacker's), only routed and timed otherwise
+	}
+	// off (the rule before 5063): no name, no launch, no city flight; the deaths at the hit on the city are unnamed, so
+	// they route None (CityDefence takes a named city death only)
+	EXPECT(off.named == 0 && off.unnamed == 0 && off.lines == 0 && off.say == 0);
+	EXPECT(off.launches == 0 && off.volleys == 0 && off.defence == 0 && off.none == off.hits);
+	return true;
+}
+
 // Ticket 5062 (W107; unit-combat-server.md 18.37.2-18.37.3): a city's strike is FLOWN only from the city's centre, and the
 // server takes that centre from kind 28's a[3] (the attacking city's plot + 1, srv_remote_feed.cpp OnCombat on the DLL
 // thread). The product's own path, as server.exe runs it: UnitsHost -> AnimFeed (a3) -> FightClock -> AnimRunner (the
@@ -803,7 +936,7 @@ bool CaseFightCityFlight()
 	EXPECT(noPlot.named == 1 && noPlot.centres == 0 && noPlot.noCentre == 1 && noPlot.lines == 1);
 	EXPECT(noPlot.volleys == 0 && noPlot.none >= 1 && noPlot.flights == 0);
 	EXPECT(off.named == 0 && off.centres == 0 && off.noCentre == 0 && off.volleys == 0 && off.flights == 0);
-	return true;
+	return CaseFightCityAnswer();   // ticket 5063: the defending city's answer on the same path
 }
 
 // 4783 (W33, C1; MC #8906): a database with the VisKillStrength columns: the controller's open names C1's rule, once, in

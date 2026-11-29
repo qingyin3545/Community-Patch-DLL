@@ -29,6 +29,9 @@ shader disassembly text, no bytes of the EXE or of the game's files. Marks: `[C]
 - *2026-11-16 (ticket 0340): the FOWLevel-3 particles are drawn by the server, a look-alike of FluidParticles from a
   static description (section 10), within the pre-stated tolerances of stock's sprite count, coverage, mean alpha and
   drift at two huge-map cameras (10.3).*
+- *2026-11-28 (ticket 0865, fork issue #9): the server's fog also follows the EXE-side whole-map fog (`FOW_SetAll`: IGE+'s
+  Reveal map / Cover map, the '~' debug panel's Reveal All), through the proxy's Lua bridge as an override layer over the
+  DLL's plot states (section 13).*
 
 ## 2. The stock frame: what draws the fog of war, from what (task 3951)
 
@@ -475,6 +478,8 @@ writes `0xD90F94`; that code is not a defined function in the project]).
   (`GetActiveTeam() < 0` reads fog 0 = unexplored for every plot until the next refresh) [C].
 - `OnFowChanged` ignores the `bSetAll` argument for the plot table (patches only (x, y)); the DLL never sends
   `bSetAll = true` (its only call passes false) [C], while the EXE's handler does honour it (3.2). Harmless today.
+  *(2026-11-28, ticket 0865: the whole-map events come from the EXE side, `FOW_SetAll`; the server now takes them from the
+  proxy's Lua bridge as an override layer, 13.5; a DLL setAll event ends that override.)*
 
 ### 3.10 P11 and P14 statically
 
@@ -565,6 +570,9 @@ What stock draws for the fog of war has four parts; the server builds each from 
   0 -> unexplored, 2 -> visible (section 3.2, the HexFOWStateChanged mode byte). The DLL re-sends every plot at an
   active-player change (3.9), so no per-team data and no new feed field are needed: **no change to `srv_feed.h` or
   `srv_remote_feed.cpp`**, so the parity pair (done D) tests only that the fog does not disturb the game.
+  *2026-11-28 (ticket 0865): a show-all view that only the EXE knows of (`FOW_SetAll`, whole-map `HexFOWStateChanged`) never
+  reaches the DLL, so these inputs miss it; section 13. Fixed by the bridge's kind-9 record and the fog scene's override layer
+  (13.5).*
 - **Window**: the overlay pair's `OverlayFrame::overlayProj[v]`, `numViews` (0167's tap, frame N-1 with its texels):
   mask and overlay share the window, as in stock. Plot range per view: the plots whose 1.40x hexagon meets the window,
   **stock's own rule**, which is narrower than the window (rim plots read (0, 0, 0, 0), 2.2): 3952 reads the drawn
@@ -3020,3 +3028,235 @@ presents as the reporter plays (`--timing` uncapped). Outputs (not in git): `C:/
 (`L1.*`, `L2.*`, `marks.tsv`, `live0692.log`, `L1.pacing.json`, `L2.pacing.json`). Scripts:
 `server/evidence/0692/live0692.sh`, `wide0692.py`, `an0692.py`; runbook 4.17.
 
+## 13. A whole-map reveal on the EXE side leaves the server's fog (ticket 0865, fork issue #9, 2026-11-28)
+
+(impl-0865, account B, 2026-11-28 11:48-12:18 EST.) [L] c5h-55-a (profile mods55, VP 5.5, EXE build 26577625, on F:),
+the 0.1b5 VP 5.5 release installer (SHA-256 c49187ee...) for the patch arm and its removal for the stock arm, a copy of
+REL55-TINY_0008 (Polynesia, turn 8, 30 of 2016 plots revealed), mods cp,vp,eui, Vibrant Textures. Pictures DIAGNOSTIC,
+local only (`C:/c5-64bit-work/0865/ev-c5h-55-a/`). Kit and recipe: `server/evidence/0865/README.md`.
+
+### 13.1 What the reporter does, and what stock and the patch draw
+
+The reporter's answer on the fork (2026-11-28 16:56 UTC): it is the temporary show-all view of InGame Editor+ (its
+show-map mode) or of the '~' debug panel's Reveal All; closing the panel brings the normal fog back.
+
+| Reveal path | DLL reveal state | Stock (patch removed) | Patch (0.1b5) |
+|---|---|---|---|
+| IGE+ "Reveal map" (`IGE_Controller_Fog.lua` HideFog: `FOW_SetAll(0)`, `Game.UpdateFOW(true)`, `UI.RequestMinimapBroadcast()`) | unchanged (30 revealed before and after) | world and minimap show the whole map | **only the EXE's minimap shows it; the server keeps every cloud (the defect)** |
+| IGE+ "Cover map" (RestoreFog: `FOW_SetAll(1)`, `UpdateFog()` on every plot, the same two calls) | unchanged | the save's fog back | the save's fog (nothing had changed) |
+| FireTuner Map panel "Reveal/Refresh Map" (`install/Debug/Map.ltp`: `SetRevealed` false then true and `ChangeVisibilityCount` on every plot, no flush) | 2016 revealed, 2016 visible | not run | the server's fog clears |
+| `Game.ToggleDebugMode()` | unchanged (debug reads revealed) | not run | the server's fog clears |
+
+- `FOW_SetAll` is one of the EXE's own Lua globals (`live-terrain.md`, the EXE's Lua globals); `type(FOW_SetAll)` is
+  `function` in the InGame state with and without the patch. What it does inside the EXE is not traced; from the
+  listener below it raises the whole-map event; its argument is the DLL's FogOfWarModeTypes, so IGE's 1 is "every plot
+  unexplored" [C, 13.4] *(corrected 2026-11-28; was: IGE uses 1 as "every plot seen" [I])*.
+- A Lua listener on `Events.HexFOWStateChanged` in the InGame state (`server/evidence/0865/listen.lua`) counts exactly
+  one event for `FOW_SetAll(0)`: hex (0, 0), fowType 2, isWholeMap true; and 2017 more for Cover map (the whole-map
+  event and one per plot from the DLL's `UpdateFog`), with the patch on and off alike. Lua listeners get (hexPos,
+  fowType: 0 unexplored, 1 seen, 2 visible, isWholeMap); stock's `CityBannerManager.lua` and `UnitFlagManager.lua`
+  handle isWholeMap themselves.
+
+### 13.2 Root cause
+
+The server's plot states come only from the DLL (3.9: the snapshot of `GetActiveFogOfWarMode` and `GameplayFOWChanged`
+in `server/src/remote/srv_remote_feed.cpp`, 5.2), while stock's FluidFOW follows the EXE's `HexFOWStateChanged` stream,
+whole-map entries included (3.2, the "all plots" byte). A show-all view that only the EXE knows of (`FOW_SetAll`, or
+events raised from Lua) never reaches the DLL, so nothing reaches the server. The DLL never sends `bSetAll` (3.9), so a
+whole-map event always comes from the EXE side.
+
+### 13.3 The fix route (step 2 of 0865; MC #20659, #20664)
+
+The narrow form: the proxy's Lua bridge (`proxy/src/proxy_ui_bridge.h`) listens to `Events.HexFOWStateChanged` and posts
+the whole-map events only, as a new record kind; the server keeps them as an EXE-side override layer in its fog that a
+later per-plot DLL event clears for that plot, and that the server's plot-table re-reads do not wipe; D255 parity,
+no key. The risk to test: the order against the DLL's own events (IGE's Cover map: the whole-map event, then one event
+per plot), since the DLL's events reach the server directly and the bridge's record when the EXE handles the event. The
+faithful form (mirror every `HexFOWStateChanged` in the EXE's order, about 2,000 records per whole-map burst) only on the
+MC's or the Architect's word. As built: 13.5. *(2026-11-28, MC-B #20762: "a later load" of the brief reads as the
+table's re-reads; a new game or a save load clears the override, as stock's per-game FluidFOW init does, 3.2.)*
+
+### 13.4 What `FOW_SetAll` takes, and what the '~' panel's Reveal All is [C, the stock UI Lua]
+
+- `FOW_SetAll`'s argument is the DLL's `FogOfWarModeTypes`, as the stock `Assets/UI/InGame/DebugMenu.lua` says beside
+  each call: 0 OFF (Reveal All, the '~' panel's `FOW_RevealAll_Button`: `FOW_SetAll(0)` then `Game.UpdateFOW(false)`),
+  1 UNEXPLORED (HideAll, not wired), 2 NOVIS (ExploredAll, not wired). So the debug panel's Reveal All is the same
+  whole-map path as IGE's Reveal map; IGE's Cover map (`FOW_SetAll(1)`) first makes **every plot unexplored** and then
+  restores each from the DLL by `Plot:UpdateFog()`. *(Corrects 13.1's "IGE uses 1 as every plot seen [I]", 2026-11-28.)*
+- The Lua listeners' fowType is the other numbering: 0 BlackFog (unexplored), 1 GreyFog (seen), 2 WhiteFog (visible)
+  (`UnitFlagManager.lua`, `CityBannerManager.lua`); `FOW_SetAll(0)` arrives as fowType 2 (13.1 [L]).
+- `Game.UpdateFOW(b)` is the DLL's `CvGame::setFOW(b)`, a flag; it sends no plot event (the DLL source at the pin).
+
+### 13.5 The fix as built (ticket 0865 step 2, impl-0865b, 2026-11-28) [C code and tests]
+
+- **The proxy** (`proxy/src/proxy_ui_bridge.{h,cpp}`, the glue `proxy_ui_bridge_rt.cpp`): a fog install
+  (`UiBridge::ConfigureFog`, always on in `Init`, D255: no key) adds one listener of `Events.HexFOWStateChanged` to the
+  InGame context (a raise through any context's Events reaches it, so IGE's own context is covered).
+  - An event with isWholeMap true posts **record kind 9** (`kKindFowWhole`) at once, inside the EXE's raise: a[0] =
+    fowType (0, 1, 2), a[1] = 1, a[2], a[3] = the hex's x, y (0 when unreadable).
+  - **Kind 10** (`kKindFowPlot`, added after the stock run of 13.6 showed that the EXE raises its fog events from a queue):
+    after a whole-map event, the **first per-plot event of each plot** in the EXE's raise order posts one record: a[0] =
+    fowType, a[1] = 0, a[2], a[3] = the hex (grid x = hex x + (hex y >> 1), 3.2). A bitmap of the plots posted since the
+    last whole-map event (grid 256 x 256; a plot outside it is posted every time) keeps it to one record per plot per
+    whole-map event; before the first whole-map event of a generation nothing is posted. Not the faithful form of 13.3
+    (that one mirrors every event); MC-B's yes, the MC's answer: see the ticket.
+  - Every Lua read is protected (the hex through `lua_pcall`); an event on another thread than the main thread posts
+    nothing (counted, the first three logged): the post needs the ui channel's thread. Install line `ui bridge: gen N:
+    fog: Events.HexFOWStateChanged listener added (fog only)`; the stats line gains `; fog: whole-map records ..., per-plot
+    events ..., plot records ... (outside the bitmap ..., unreadable ...)`. With no server attached nothing is armed.
+- **The server**: the records go through `SrvRemote::UiRec` unchanged (`kKindFowWhole = 9`, `kKindFowPlot = 10` named in
+  `srv_remote.h`; the report's tally counts them under "other", as kind 8) into the feed as `kUiMirror` flags 9 / 10
+  (`srv_feed.h`). The fog scene (`server/src/render/srv_fow_scene.{h,cpp}`, `onBatch`) keeps an **override layer**: per
+  plot a flag "takes the override's state". Rules, applied in feed order inside a batch: kind 9 sets every plot's flag
+  and the state (fowType 2 visible, 1 seen, 0 unexplored); a per-plot `kFowChanged` (not setAll) or a kind 10 clears that
+  plot's flag (the plot follows the DLL's table again; kind 10's hex is mapped to the grid plot, x wrapped); a DLL setAll
+  event (the DLL sends none, 3.9) and `kLoadBegin` (a new game, a save load: stock's per-game init 3.2) clear all; the
+  table's re-reads (the load snapshot, the per-turn re-read, an overflow, a sequence gap, dropped events) keep it; when
+  the last flag clears, the override ends. `readTable` makes the states as `override ? state : stateFromFowBits(fow)`,
+  so the mask, the clouds, the model fog hand-over, the units' and the extras' plot states all take it (stock's FluidFOW
+  grid feeds the same draws). Log lines: `fog: an EXE-side whole-map fog event (fowType N, ...)` and `fog: the EXE-side
+  whole-map fog state ends (<why>; ...) (ticket 0865: records, bad, plot records, plot clears, load clears)`, the first 20
+  of each; a fowType outside 0-2 is LOUD (the first three) and ignored. The fog totals line is unchanged (the scene's
+  totals line is a 2,048-byte buffer that is already full).
+- **The order**: the DLL's per-plot events reach the server's feed while the calls are served; the EXE raises the
+  whole-map event and then each plot's event later, from its queue (13.6 [L]); so for IGE's Cover map the feed holds the
+  DLL's 4,160 events, then kind 9, then the 4,160 kind 10: the end is the DLL's table, as stock's. Had the EXE raised the
+  events inside the calls, the record would come first and the DLL's events would clear the plots; both orders end right.
+  Kind 9 alone (the narrow form) would leave every plot unexplored after Cover map, and also after **every load**: the
+  EXE raises one whole-map fowType-0 event of its own at a load's end (13.6).
+- **Tests** [C, 2026-11-28]: `proxy/tests/ui_bridge` (173/173, clang -m32 and MSVC ASan): the fog-only install, the
+  listener in InGame, per-plot events before a whole-map one not posted, IGE's Reveal map (one kind-9 record) and Cover
+  map raised at once (the record, then each DLL call and its plot's kind-10 record) and through a queue as the EXE does
+  (the DLL calls first, then kind 9 and one kind 10 per plot), a plot posted once, outside the bitmap every time, an
+  unreadable hex or fowType, a negative hex x, a new whole-map event starting again, a load, another thread, the stats
+  line, asked for after an install, a stale listener, the event missing (an install failure, not retried).
+  `server/tests/render/fow` (39/39 with the game folder set) cases `exe_whole_map_override` (reveal, the mask rebuilt with
+  no clouds, the re-reads keep it, a per-plot event gives the plot back, a second reveal, a load ends it, bad fowTypes
+  LOUD once, fowType 1, a DLL setAll ends it, a path-node record leaves the fog alone, the counters' line) and
+  `exe_whole_map_order` (Cover map in one drain and in two, half the plots' events, the opposite order covers every plot,
+  the EXE's queue order with kind 10 in two drains and in one, kind 10 without an override, a negative hex x).
+- **Every builder and rule A** [L, 2026-11-28, `server/evidence/0865/allb_0865.sh`]: on the final head (server+proxy and
+  shell builds on F:, pin 8459e414d): ui_bridge 9/9 (173 checks, clang -m32 and ASan), `run_ui_record_test` OK, `run_feed_test`
+  OK, `test_proxy_rt` 240/240, run_all fow-scene PASS, the units tests (7 passed), units extras 14/14, unitfeed, farm fields,
+  unit shadow, sceneshot `--smoke`, `build_render_tests` OK; run_all fow-scene PASS and offline-equals-live PASS 18/0
+  (`--sb-timeout-scale 2`, 710 s). On the narrow head (kind 9 only, the same scene code but the kind-10 branch):
+  render-host 283/0, scenebundle-py 39/0, overlay, shadow-ice, water and forest scenes PASS (MC-B #20938: not rerun).
+- **Scene bundles (rule A)**: the recorder records every drained batch, kind-9 and kind-10 records included, so a replay
+  applies them as live does; a bundle whose recording starts while an override is on does not carry the override (the
+  plot table only): a gap of the recorder, named here, not closed (no bundle of the library has one).
+
+### 13.6 Live (step 2): the EXE raises its fog events from a queue; stock against the fix
+
+(impl-0865b, account B, 2026-11-28 14:09-14:16 EST.) [L] c5h-55-mpk, **the modpack form** (profile modpack55, VP 5.5,
+EXE build 26577625), a copy of MPK55-STD-T0019 as C5H-0865B-MPK55 (turn 20, 80 x 52 = 4,160 plots), no mod list,
+`config.ini` `DebugPanel = 1` for the run (backed up by SHA-256, put back by hash), its `[DisableSystems]` keys at 0.
+Pictures DIAGNOSTIC, local only (`C:/c5-64bit-work/0865b/live/ev-c5h-55-mpk/`). Kit: `server/evidence/0865/live_0865.sh`.
+
+- **Stock (patch off, the instance's own -ia DLL)**: IGE's Reveal map clears the world and the minimap; its Cover map
+  (`FOW_SetAll(1)`, then `UpdateFog` on every plot) ends at the save's fog; the '~' panel's **Reveal All** (the tilde key,
+  then the button) clears the world (one whole-map event, fowType 2). **Closing the panel (the tilde key again) does not
+  bring the fog back** in stock: the map stays revealed until per-plot events come (the reporter wrote that closing the
+  panel restores the fog; not so on this build) [L].
+- **The EXE raises no fog event inside the call** [L]: a counter on `Events.HexFOWStateChanged` read 0 right after
+  `FOW_SetAll(1)` and 0 after 4,160 `Plot:UpdateFog()` calls, run on the main thread (`order_main.lua`: a one-shot job on
+  the next `LocalMachineAppUpdate`), and read 4,161 (1 whole-map, then 4,160 per-plot; the last one plot (79, 51) as hex
+  (54, 51)) a frame later. The same from the Lua channel's thread (`order_chan.lua`). So the EXE queues both kinds and
+  raises them later, in call order (the whole-map one first). For the narrow form this means the DLL's 4,160
+  `kFowChanged` reach the server's feed during the calls, and the bridge's whole-map record only at the raise, after
+  them: the record would cover every plot and Cover map would end with the whole map unexplored. Hence kind 10 (13.5).
+  Not traced: whether a real button click (not inside an event's raise) is also queued [I: the same queue].
+- The per-plot hex of the event is the EXE's hex: grid x = hex x + (hex y >> 1) (plot (79, 51) came as (54, 51)) [L],
+  as 3.2's handler converts it.
+- **The EXE raises one whole-map event of its own at a load's end** [L]: with the bridge installed (49.6 s after the
+  start), the first whole-map raise it saw was fowType 0 at 52.2 s, before any reveal of the run (vpproxy.log `whole-map
+  call 1: ... fowType number 0`); [I] the EXE's per-game init raising "every plot unexplored" before the plots' own events.
+- **A D28 dev layout is not the server's picture**: `provision.py set-proxy` lays the proxy and the x64 DLL only (no shell
+  composite), so the EXE draws the world with its own FluidFOW and the server does not render (no `render.log`); a run
+  there (14:43-14:45, the narrow-form build) only showed that the kind-9 record reaches the server (`server.log` `ui
+  records: #1 kind 9`). The patch's arm needs the product layout (`lay.py prep` with a shell composite, runbook 3.3).
+- In that D28 run the EXE's minimap after Cover map showed most of the map unexplored, while stock's minimap kept the
+  whole map [L, one picture each, DIAGNOSTIC]; not followed here (the EXE's minimap and the proxy's 0727 minimap fog, not
+  this ticket's files).
+- **The modpack instance cannot show the product's picture** [L]: on c5h-55-mpk with the product layout (lay.py through
+  `server/evidence/0865/laympk.py`, 16:18-16:22) the composite logged `hook IDXGISwapChain::Present: target ... is in
+  steam_api.dll, not in d3d11.dll/dxgi.dll - NOT hooked` and, 120 s later, `WARNING: ... no Present seen`; render.log stayed
+  `terrain state=NO_CAMERA` and the world grey. The fix's records were all there (below); the pictures came from c5h-55-c.
+- **The patch arm on the product layout** (impl-0865b, 16:27-16:33 EST) [L]: c5h-55-c (profile mods55, VP 5.5, EXE build
+  26577625, C:), a copy of REL55-TINY_0008 (turn 8, 2,016 plots, 30 revealed), the server and proxy of the final head
+  (`build_server.py` on the pin 8459e414d) and a shell build of the same head, laid by lay.py (`server/evidence/0865/
+  product_0865.sh`), `config.ini` `DebugPanel = 1` for the run (put back by hash). Pictures DIAGNOSTIC, local
+  (`C:/c5-64bit-work/0865b/live/ev-c5h-55-c/`).
+  - After the load the explored plots are drawn explored (clouds over the rest): the bridge saw the EXE's own whole-map
+    event (fowType 0) 2 s after its install and posted 30 kind-10 records (the 30 revealed plots' own raises); render.log
+    `records 2, ..., plot records 30` at the next end.
+  - IGE's Reveal map (on the main thread): the server's clouds are gone, as stock's.
+  - IGE's Cover map: the save's fog again. The feed: the DLL's 2,016 `kFowChanged` (they ended the reveal's override:
+    `plot clears 2046`), then kind 9 fowType 0, then 2,016 kind-10 records (server.log record #1000 at 78.420 s, #2000 at
+    78.480 s), the override ended `every plot had a per-plot event after it` 42 ms after kind 9 in render.log.
+  - The '~' panel's Reveal All (tilde key, the button): the clouds are gone; after the tilde key again the map stays
+    revealed, as in stock. One capture 4 s after that key was all grey and the next, 10 s later, normal (not followed).
+  - render.log: no LOUD line. The same traffic on c5h-55-mpk (4,160 plots): load 25 kind-10 records, Cover map 4,160 in
+    about 0.25 s.
+- **Cost (MC #20917 (c))** [L on Standard and Tiny; I for Huge]: kind 10 flows only after a whole-map event: at a load
+  one record per plot the EXE raises after its own whole-map event (the revealed plots: 25 on the Standard turn-20 save,
+  30 on the Tiny turn-8 save), and at IGE's Cover map one per plot (4,160 / 2,016). The server received them about
+  55-60 us apart (Standard: #1000 to #4000 in 168 ms; Tiny: #1000 to #2000 in 60 ms), which includes the EXE's own raise
+  of each event to every Lua listener. A Huge map (128 x 80 = 10,240 plots) would add at most about 0.6 s at a load
+  whose every plot is revealed, and the same for a Cover map, linearly [I]; a load with N revealed plots, about N x 60 us.
+  The bridge's own listener time is counted in its stats line (`after-whole-map listener time`), which these runs did
+  not reach (it comes every 3,600 Updates) [not measured].
+
+### 13.7 Not verified
+
+VP 5.4.8 was not run (5.5 only); a Huge map was not run (13.6 cost [I]); the bridge's own listener time was not read live;
+a real InGame Editor+ button click was not run (no instance with IGE was free: its calls were run on the main thread at a
+`LocalMachineAppUpdate`, as its code makes them, and the '~' panel's real button was clicked); whether a click outside an
+event's raise is also queued by the EXE [I: the same queue]; the EXE's minimap after Cover map under the D28 layout (13.6)
+was not followed; a scene bundle recorded while an override is on does not carry it (13.5).
+
+### 13.8 A load ends the game: the load's own whole-map event hides the first table (ticket 0868, 0.1b5h2 take, 2026-11-28)
+
+Found by the h2 take's D162 journey release-large-55 (product route, installer-laid h2 = main 776a98ee7, c5h-55-c,
+mods55, EXE 26577625, save HI-4506-LARGE-SCENE-55, 87x59, turn 200), 2026-11-28 21:55 EST: the server ended the game at
+the load, exit 5, code render-fog, "fog of war: no revealed plot in the table (no fog bits: the active team below 0?)
+10001 ms of the fog's own wait after the first frame of the map ... 90 map frame(s) presented by the EXE in the wait".
+
+**Cause [C: srv_fow_scene.cpp at 776a98ee7; L: the runs below].** At a load the EXE raises its whole-map
+`Events.HexFOWStateChanged` with fowType 0 (unexplored; stock's FluidFOW reset of its own grid), which 0865's bridge
+forwards (kind 10). It arrives AFTER the load's kLoadBegin (the only event besides per-plot events that ends the
+override, `onBatch`) and BEFORE the server's first plot-table read of the load. `onBatch` turns the override on, and
+`readTable` applies "an override taken before this table covers every plot of this one", so every plot is Unexplored and
+`m_revealed` is 0 although the DLL's table holds the save's revealed plots. A plot leaves the override only at its next
+per-plot event (DLL kFowChanged, or the EXE's per-plot record). The install wait sees "no revealed plot in the table", and
+ticket 0491's bound (10 s once the EXE has presented 30 map frames) ends the game when those events come late.
+
+**The runs [L].** Run folders under `.../Logs/VP64/run/`:
+| run | build | first table read | install |
+|---|---|---|---|
+| c5h-55-a 20261128-124740-35936-1 | 0.1b5h1 (no 0865) | 87x59, generation 1, **2216 revealed** | after 7154 ms, 2216 revealed, generation 1 |
+| c5h-55-c 20261128-210502-38128-1 | h2, m43 variant | whole-map fowType 0 event in the same ms; **0 revealed** | after 11317 ms (the EXE had presented 3 frames in 10 s, so the wait went on): 1169 revealed, fog generation 8 |
+| c5h-55-c 20261128-215257-38260-1 | h2, std | the same; 0 revealed | FAILED at 10001 ms, 90 frames presented, still generation 1, 0 revealed |
+
+So it is a timing race only in when the game ends; the hidden table is every time. The passing run also shows the
+second consequence [I from the counts]: at its install 1169 of the save's 2216 revealed plots were uncovered, so the rest
+were drawn unexplored (black) until their own per-plot events.
+
+**Fix routes** (the MC's and the owner's call, posted on 0868 #21682/#21687): (a) take no EXE whole-map UNEXPLORED event
+as an override during a load (from kLoadBegin to the load's first Update): stock's FluidFOW reset at a load is not a
+player's reveal or cover; (b) the install counts revealed plots from the DLL's table, not the overridden states; (c) end
+the override at the load's snapshot re-read at the first Update. (a) is the narrowest.
+
+### 13.9 The fix as built: route (a) (ticket 0897, impl-0868, 2026-11-28) [C code and tests; L live]
+
+`FowScene` keeps `m_inLoad`: true from the session's start and from every kLoadBegin, false at the fog's first drawn
+frame of that load (the decide path that draws: the install, or the end of an in-play hold). A whole-map record with
+fowType 0 while `m_inLoad` is the load's own FluidFOW reset: counted (`exeWholeLoadResets`), noted ("... during a load,
+before the fog's first frame of it: the load's own fog reset, not an override; the DLL's table stands (ticket 0897; N so
+far)", up to 20), no override. fowType 1 and 2, and every record after the load's first frame, are 0865's as merged (13.5).
+The end of a load is the first DRAWN frame rather than the first Update because the server sees the map's frames, not the
+EXE's turn loop, and no player can press a Cover map before the map is drawn [I]. The fog's 1 s line gains `loadresets=N`
+once N > 0. Offline: `test_fow_scene.cpp` case `exe_whole_map_load_reset` (the first load before any table, a later load
+with a table, Cover and Reveal after the load's first frame, fowType 2 during a load) and `exe_whole_map_order`'s load steps
+updated. Live on c5h-55-c with the h2 layout and the fixed server.exe, a copy of HI-4506-LARGE-SCENE-55: the load's record
+1 ignored, "plot table 87x59 (generation 1, 2216 plots revealed)", installed after 6394 ms with 2216 revealed; an in-game
+reload's record 2 ignored, revealed 2216; no fatal (server/evidence/0897/acceptance.txt).

@@ -22,6 +22,7 @@ import pytest
 HERE = Path(__file__).resolve().parent
 X64 = HERE.parent
 REPO = X64.parents[1]
+IN_EXPORT = not (REPO / "tracker").is_dir()   # ticket 0857: the exported 64bit/ folder (no tracker/)
 
 
 def _load(name, path):
@@ -78,7 +79,10 @@ def test_the_repository_lock_parses():
     # deps/dll.lock either has no profile yet or a well-formed one (a hand edit must not break every release-pgo build)
     lp = b.lock_profile()
     if lp is not None:
-        assert len(lp["sha256"]) == 64 and lp["bytes"] > 0 and lp["file"]
+        assert len(lp["sha256"]) == 64 and lp["bytes"] > 0
+        if IN_EXPORT and lp["file"] is None and "is not set" in (lp.get("file_problem") or ""):
+            return   # ticket 0857: an export has no deps/local-settings.ini, so pgo_dir is unset; the line itself parsed
+        assert lp["file"], lp.get("file_problem")
 
 
 def test_train_writes_lock_lines_that_build_reads(tmp_path):
@@ -126,6 +130,8 @@ def test_the_repository_locks_carry_no_machine_path():
     if m:
         assert m.group(1).startswith(("<", "%")), m.group(0)
     for name in ("dll.lock", "i0.lock"):
+        if IN_EXPORT and not (REPO / "deps" / name).is_file():
+            continue   # ticket 0857: deps/i0.lock (the 32-bit DLL's pin) is not exported
         text = (REPO / "deps" / name).read_text(encoding="utf-8")
         assert not re.search(r"[A-Za-z]:[/\\]Users[/\\]", text, re.I), name
 

@@ -78,9 +78,21 @@ roadsx::LayoutOptions ProductRoadStyle()
 	return o;   // every other parameter at the generator's default (leafCurve 14, subStep 2.5, stubLength 16, priority 0.7)
 }
 
+void ConnectionLookOf(int value, float& width, bool& lanes)
+{
+	// the owner's three widths beside stock's, and two lanes at 1x, 1.5x and 1.75x (ticket 0807, MC #19459)
+	static const float kWidth[7] = {1.0f, 1.25f, 1.5f, 1.75f, 1.0f, 1.5f, 1.75f};
+	const int v = (std::min)(6, (std::max)(0, value));
+	width = kWidth[v];
+	lanes = v >= 4;
+}
+
 roadsx::LayoutOptions RoadStyleFor(const RoadLayoutChoice& c)
 {
 	roadsx::LayoutOptions o = ProductRoadStyle();
+	// ticket 0807: the city connections' look, under either layout
+	ConnectionLookOf(c.roadConn, o.connectionWidth[0], o.connectionLanes[0]);
+	ConnectionLookOf(c.railConn, o.connectionWidth[1], o.connectionLanes[1]);
 	if(c.layout != 2)
 		return o;   // layout 1 (and anything else: the tidy layout)
 	o.connect = roadsx::Connect::All;   // part 1 (c7c6738a1): every pair of neighbouring route plots joined
@@ -93,13 +105,25 @@ roadsx::LayoutOptions RoadStyleFor(const RoadLayoutChoice& c)
 
 std::string RoadLayoutChoiceText(const RoadLayoutChoice& c)
 {
-	if(c.layout != 2)
-		return "layout 1 (tidy, variant (e))";
+	std::string s;
 	const roadsx::LayoutOptions o = RoadStyleFor(c);
-	char b[128];
-	_snprintf_s(b, sizeof(b), _TRUNCATE, "layout 2 (all connections), junction %s, jitter %d", roadsx::junctionName(o.junction),
-	            (int)o.lineJitter);
-	return b;
+	if(c.layout != 2)
+		s = "layout 1 (tidy, variant (e))";
+	else
+	{
+		char b[128];
+		_snprintf_s(b, sizeof(b), _TRUNCATE, "layout 2 (all connections), junction %s, jitter %d", roadsx::junctionName(o.junction),
+		            (int)o.lineJitter);
+		s = b;
+	}
+	if(c.roadConn || c.railConn)
+	{   // ticket 0807: only when a connection look is chosen (the line stays as it was otherwise)
+		char b[160];
+		_snprintf_s(b, sizeof(b), _TRUNCATE, "; city connections: roads %.2fx%s, railroads %.2fx%s", o.connectionWidth[0],
+		            o.connectionLanes[0] ? " two lanes" : "", o.connectionWidth[1], o.connectionLanes[1] ? " two lanes" : "");
+		s += b;
+	}
+	return s;
 }
 
 bool RoadMapFromTable(const std::vector<SrvFeed::PlotRecord>& rec, uint32_t width, uint32_t height, bool wrapX,
@@ -498,7 +522,7 @@ void RoadLayoutProducer::Produce(const Job& j, Result& r)
 	const double t1 = NowMs();
 	std::shared_ptr<roadsx::RoadFootprint> fp(new roadsx::RoadFootprint());
 	fp->setFrame(j.ox, j.oy);
-	r.footprintSt = fp->build(j.in, r.decals, j.worldRect, j.margin);
+	r.footprintSt = fp->build(j.in, r.decals, j.worldRect, j.margin, &j.style);   // 0807: the connections' drawn width
 	r.footprintMs = NowMs() - t1;
 	if(r.footprintSt.ok())
 		r.footprint = std::move(fp);

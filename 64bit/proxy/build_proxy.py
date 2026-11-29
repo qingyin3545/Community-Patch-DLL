@@ -1,19 +1,30 @@
 """Build the x86 proxy DLL (epic 2300, task 2302) in one command.
 
     python proxy/build_proxy.py --out <dir> --src <fork source> [--gen <generated dir>] [--config release|debug]
-                                [--unlocked] [--jobs N] [--repo-commit <commit>]
+                                [--unlocked] [--jobs N] [--repo-commit <commit>] [--model-only]
 
 The proxy is `CvGameCore_Expansion2.dll` for the 32-bit EXE: x86, clang-cl -m32 in the VS 2008 environment (VC9
 headers, msvcr90, C++11 language at most), the DLL's include dirs and defines (proxy/gen/toolchain.py), exporting only
 DllGetGameContext and importing lua51_Win32.dll like the real DLL (the engine's Lua module is used).
 
 Steps (each logged to <out>/build-proxy.log; summary in <out>/build-proxy.json):
+1. src      --src is checked against deps/dll.lock through tools/x64-dll/build.py resolve_src (as server/build_server.py
+            does): a git checkout at the locked commit or a plain copy whose source fingerprint matches. Without
+            deps/dll.lock (ticket 0777: an export built in the upstream layout) any DLL source, mode 'upstream', no pin.
+0b. model   ticket 0777, only for an 'upstream' source: proxy/model is generated from the pinned source and committed,
+            so without the lock it is regenerated from the DLL headers of --src (proxy/gen/regen_model.py into
+            <out>/model-regen, a few minutes); when it differs, the five generated files (MODEL_FILES) are copied into
+            proxy/model (LOUD: the one write into this folder; commit them), so steps 0, 2 and 7 and the server's
+            generated runtime use the model of this source. A pass is a stamp in $C5_MODEL_REGEN_CACHE (else
+            C:/c5-64bit-work/cache/model-regen) keyed by the source fingerprint, proxy/gen and proxy/model: the next
+            build of the same inputs skips it. With --gen (the server's generated runtime, made before this step) a
+            model that had to change fails the build: build again, the model is current then (tools/export/cleanbuild.py
+            runs --model-only before the server for that reason). --model-only: steps 1 and 0b, then exit.
 0. pure     proxy/tools/gen_pure_list.py --check (issue 2801; since issue 3503): the build fails when proxy/src holds a
             compiled purity list, when the audited lists (proxy/model/pure-methods.tsv, lua-pure-bindings.tsv) are
             malformed or no longer match proxy/model/purity-baseline.json, or name a method or Lua function the model
             lacks. The lists themselves reach the proxy as purity.tsv at run time (proxy-design section 16.9).
-1. src      --src is checked against deps/dll.lock through tools/x64-dll/build.py resolve_src (as server/build_server.py
-            does): a git checkout at the locked commit or a plain copy whose source fingerprint matches.
+            (Run after steps 1 and 0b since ticket 0777, so it checks the model of the source.)
 2. gen      python proxy/gen/gen_runtime.py --out <out>/gen --hooks-proxy proxy/src --hooks-server server/src/remote,
             unless --gen names a directory the generator already wrote (the server build passes its own so both sides
             share one schema hash).
@@ -47,8 +58,13 @@ Steps (each logged to <out>/build-proxy.log; summary in <out>/build-proxy.json):
             C:/c5-64bit-work/cache/purity-test/ ($C5_PURITY_TEST_CACHE); about 110 s then, 0 s otherwise. Not run for
             an --unlocked source off the pin (rows drop there; the release driver's purity stage covers it), nor
             where VS 2022 is missing (LOUD); --no-purity-test leaves it out (LOUD). A failed check fails the build.
-Offline. Outputs only under --out (outside the repository), and step 7's pass stamp in its cache folder. Exit 0 on success, 1 on failure with a last line
-`build_proxy: FAILED: <reason>`.
+            It runs for an 'upstream' source (ticket 0777), on the model step 0b made for it, keyed by its fingerprint;
+            when the derivation at such a source drops audited rows (the lists were audited at another commit), each
+            is LOUD and accepted (the safe direction: the call crosses to the server) and the full test is recorded
+            as skipped, since it needs every row kept; a pinned source that drops rows still fails as before.
+Offline. Outputs only under --out (outside the repository), step 7's pass stamp in its cache folder, and (0b only, an
+'upstream' source whose model differs) the five generated files of proxy/model. Exit 0 on success, 1 on failure with a
+last line `build_proxy: FAILED: <reason>`.
 """
 import argparse
 import concurrent.futures
@@ -68,6 +84,7 @@ REPO = HERE.parent
 sys.path.insert(0, str(HERE / 'gen'))
 import toolchain as tc  # noqa: E402
 import build_info  # noqa: E402  proxy/gen/build_info.py (issue 2704)
+from repo_path import inside_repo  # noqa: E402  proxy/gen/repo_path.py (ticket 0830)
 
 X64 = REPO / 'tools' / 'x64-dll'
 _spec = importlib.util.spec_from_file_location('x64build', X64 / 'build.py')
@@ -152,6 +169,10 @@ class BuildError(Exception):
     pass
 
 
+class _ModelOnly(Exception):
+    """--model-only: the run ends after step 0b (ticket 0777)."""
+
+
 def repo_identity(repo, repo_commit=None):
     """Issue 2801: the repo field of the build id. Returns (commit text or None, note). None: the repository has .git
     and build_info.py's git values stand. Without .git: --repo-commit, else the first word of <repo>/.repo-commit, else
@@ -204,6 +225,20 @@ def check_pure_list():
         raise BuildError('the purity lists do not hold (gen_pure_list.py --check: %s)' % out)
 
 
+# One-off 9087 (D286): the proxy's code for one Vox Populi release only, chosen by the DLL source it is built against,
+# never by a setting: a define per DLL feature this build's source lacks. Without such a feature (a 5.5 source) the list
+# is empty and the compiler arguments are those of before 9087, so a 5.5 build's bytes do not change.
+#   VP64_DLL_NO_EXE_TABLE   the DLL registers no Lua `Exe` table (VP 5.4.8: no Lua/CvLuaExe.cpp; upstream #13379 and
+#                           #13406 added it for 5.5): the proxy leaves out its replacement table (proxy_lua.cpp, ticket
+#                           0765) and ProxyUiDraw's Lua answers (proxy_uidraw.h).
+DLL_FEATURES = (('VP64_DLL_NO_EXE_TABLE', 'CvGameCoreDLL_Expansion2/Lua/CvLuaExe.cpp'),)
+
+
+def dll_source_defines(src):
+    """The defines of DLL_FEATURES whose file the DLL source `src` does not have (one-off 9087)."""
+    return [d for d, f in DLL_FEATURES if not (Path(src) / f).is_file()]
+
+
 EXEBUILD_INCLUDE = REPO / 'exebuild' / 'include'
 EMIT_HEADER = REPO / 'tools' / 'exebuild' / 'emit_header.py'
 
@@ -219,12 +254,116 @@ def emit_exe_tables(gen_dir):
         raise BuildError('the EXE address header (tools/exebuild/emit_header.py): %s' % out)
 
 
+# Ticket 0777: step 0b, the model of a source taken without deps/dll.lock (mode 'upstream').
+REGEN_MODEL = HERE / 'gen' / 'regen_model.py'
+MODEL_DIR = Path(tc.MODEL_DIR)   # one-off 9087: the VP release's model folder (proxy/model unless C5_VP_RELEASE)
+MODEL_FILES = ('interfaces.json', 'slot-proof.json', 'lua.json', 'model.json', 'policy-table.tsv')  # regen_model.FILES
+# The model chain's fixed data (classify.py and extract_lua.py BENCH, verify_slots.py SMOKE; byte copies of the
+# originals in research/sources/ and tools/x64-dll/evidence/, which the export keeps private): a missing one is named
+# before anything runs.
+REGEN_DATA = ('proxy/model/inputs/boundary-benchmark-results.json', 'proxy/model/inputs/smoke-interface-slots.tsv')
+MODEL_CACHE_ENV = 'C5_MODEL_REGEN_CACHE'
+MODEL_CACHE_DEFAULT = Path('C:/c5-64bit-work/cache/model-regen')
+
+
+def _folded_sha(p):
+    return hashlib.sha256(Path(p).read_bytes().replace(b'\r\n', b'\n')).digest()
+
+
+def model_key(src_fingerprint, repo=REPO):
+    """SHA-256 over proxy/gen/*.py, every file of proxy/model, the REGEN_DATA files there are (CRLF folded) and the
+    DLL source's fingerprint: equal keys mean the model in proxy/model is the regeneration of this source."""
+    repo = Path(repo)
+    files = sorted({p for pat in ('proxy/gen/*.py', 'proxy/model/*', tc.vp_release.model_rel() + '/*')
+                    for p in repo.glob(pat) if p.is_file()} |
+                   {repo / d for d in REGEN_DATA if (repo / d).is_file()})
+    h = hashlib.sha256()
+    for p in files:
+        h.update(p.relative_to(repo).as_posix().encode() + b'\0' + _folded_sha(p))
+    h.update(('src ' + str(src_fingerprint)).encode())
+    return h.hexdigest(), len(files)
+
+
+def ensure_model(src, info, out, gen_given, env=None, run=None, repo=None):
+    """Step 0b (ticket 0777). Pinned sources (any mode but 'upstream'): the committed model, nothing run. An
+    'upstream' source: proxy/gen/regen_model.py on --src unless a stamp says the model is already this source's; when
+    it differs the five generated files are copied into <repo>/proxy/model. Sets info['fingerprint']. run: a test hook
+    for the subprocess (gets the command, returns (rc, text)); repo: another tree (tests). Returns the summary record;
+    raises BuildError."""
+    env = os.environ if env is None else env
+    repo = Path(repo or REPO)
+    model_dir = repo / tc.vp_release.model_rel()   # one-off 9087: proxy/model unless C5_VP_RELEASE
+    if info.get('mode') != x64build.UPSTREAM:
+        log('[model] the committed %s: %s pins the source it was generated from'
+            % (tc.vp_release.model_rel(), x64build._lock_rel(x64build.DLL_LOCK)))
+        return {'result': 'committed (pinned source)'}
+    t = time.perf_counter()
+    fp, nsrc = x64build.fingerprint_dir(src)
+    info['fingerprint'] = fp
+    key, nfiles = model_key(fp, repo)
+    cache = Path(env.get(MODEL_CACHE_ENV) or MODEL_CACHE_DEFAULT)
+    stamp = cache / (key + '.json')
+    if stamp.is_file():
+        secs = round(time.perf_counter() - t, 1)
+        log('[model] no deps/dll.lock: proxy/model is the regeneration of this source (source fingerprint %s..., %d '
+            'files; key %s, stamp %s; %.1f s)' % (fp[:16], nsrc, key[:16], stamp, secs))
+        return {'result': 'current (stamp)', 'key': key, 'stamp': str(stamp), 'fingerprint': fp, 'seconds': secs}
+    missing = [d for d in REGEN_DATA if not (repo / d).is_file()]
+    if missing:
+        raise BuildError('no deps/dll.lock, so the proxy model must be regenerated from the DLL source, and the model '
+                         'chain lacks its input(s) %s (ticket 0777)' % ', '.join(missing))
+    work = Path(out) / 'model-regen'
+    shutil.rmtree(work, ignore_errors=True)
+    cmd = [sys.executable, '-I', str(repo / 'proxy' / 'gen' / 'regen_model.py'), '--src', str(src), '--out',
+           str(work), '--against-dir', str(model_dir)]
+    log('[model] no deps/dll.lock: regenerating the proxy model from %s (%s)' % (src, ' '.join(cmd[2:])))
+    if run is None:
+        cp = subprocess.run(cmd, capture_output=True, text=True, errors='replace', timeout=3600)
+        rc, text = cp.returncode, cp.stdout + cp.stderr
+    else:
+        rc, text = run(cmd)
+    LOG.append(text)
+    secs = round(time.perf_counter() - t, 1)
+    if rc not in (0, 1):
+        print(text[-3000:])
+        raise BuildError('proxy/gen/regen_model.py on %s exited %d after %.0f s (report %s, logs %s)'
+                         % (src, rc, secs, work / 'model-report.txt', work / 'logs'))
+    written = []
+    if rc == 1:
+        for f in MODEL_FILES:
+            shutil.copyfile(work / 'model' / f, model_dir / f)
+            written.append(f)
+        ndiff = re.search(r'DIFFERENT \((\d+)\)', text)
+        log('[model] LOUD: the committed model differs from this DLL source (%s difference(s), %s): the regenerated '
+            '%s copied into %s; commit them with this source' % (ndiff.group(1) if ndiff else '?',
+                                                                 work / 'model-report.txt', ', '.join(written),
+                                                                 model_dir))
+        key, nfiles = model_key(fp, repo)
+    else:
+        log('[model] the committed model equals the regeneration from this DLL source (%s)'
+            % (work / 'model-report.txt'))
+    rec = {'result': 'regenerated, %s' % ('written' if written else 'equal'), 'written': written, 'seconds': secs,
+           'key': key, 'files': nfiles, 'fingerprint': fp, 'src_files': nsrc, 'src': str(src),
+           'when': time.strftime('%Y-%m-%d %H:%M:%S')}
+    cache.mkdir(parents=True, exist_ok=True)
+    (cache / (key + '.json')).write_text(json.dumps(rec, indent=1) + '\n', encoding='utf-8')
+    rec['stamp'] = str(cache / (key + '.json'))
+    log('[model] regenerated in %.0f s; stamp %s' % (secs, rec['stamp']))
+    if written and gen_given:
+        raise BuildError('the proxy model was regenerated and differs from the one the generated runtime given by '
+                         '--gen was made from: build again (the model is current now; tools/export/cleanbuild.py runs '
+                         'build_proxy.py --model-only before the server build for this reason)')
+    return rec
+
+
 PURITY_TEST = HERE / 'tools' / 'test_purity.py'
 # The files the full purity test's verdict depends on (issue 0480): the model (lists, baseline, the regen section's
 # files), the tools, the loader and its unit test, the model generator.
 PURITY_INPUTS = ['proxy/model/*', 'proxy/tools/derive_purity.py', 'proxy/tools/gen_pure_list.py', 'proxy/tools/test_purity.py',
                  'proxy/tools/rt_tests/purity_unit.cpp', 'proxy/src/proxy_purity.cpp', 'proxy/src/proxy_purity.h',
                  'proxy/gen/*.py']
+if not tc.vp_release.is_default():   # one-off 9087: the release's own model folder (lists, baseline, generated files)
+    PURITY_INPUTS.insert(1, tc.vp_release.model_rel() + '/*')
 PURITY_CACHE_DEFAULT = Path('C:/c5-64bit-work/cache/purity-test')
 
 
@@ -285,13 +424,67 @@ def derive_dropped(src, dll, scratch, run=None):
     return rows
 
 
-def purity_test_source(src, dll, scratch, env=None, run=None):
+# The rows the audited lists put into purity.tsv (as proxy/tools/test_purity.py LISTED): file, kind, key column, verdicts.
+LISTED = (('pure-methods.tsv', 'method', 'key', ('pure', 'neutral')),
+          ('lua-pure-bindings.tsv', 'lua', 'binding', ('pure',)))
+
+
+def listed_rows(model_dir):
+    """{(kind, key)} of the audited lists in model_dir (test_purity.py listed_rows)."""
+    out = set()
+    for fname, kind, key_col, keep in LISTED:
+        rows = (Path(model_dir) / fname).read_text(encoding='utf-8').replace('\r\n', '\n').split('\n')
+        head = rows[0].split('\t')
+        ki, vi = head.index(key_col), head.index('verdict')
+        for r in rows[1:]:
+            f = r.split('\t')
+            if len(f) > max(ki, vi) and f[vi].strip() in keep and not (kind == 'method' and f[ki].startswith('kRt_')):
+                out.add((kind, f[ki].strip()))
+    return out
+
+
+def derived_additions(scratch, model_dir):
+    """Ticket 0777 (MC-B #18710 condition 2): [(kind, key)] the derivation at the source keeps or writes into
+    purity.tsv although the audited lists do not name them (an addition, never accepted)."""
+    out = Path(scratch) / 'derive-at-pin'
+    listed = listed_rows(model_dir)
+    got = set()
+    rep = out / 'report.tsv'
+    for ln in rep.read_text(encoding='utf-8', errors='replace').splitlines()[1:]:
+        f = ln.split('\t')
+        if len(f) >= 3 and f[2] == 'kept':
+            got.add((f[0], f[1]))
+    pur = out / 'purity.tsv'
+    if pur.is_file():
+        got |= {tuple(ln.split('\t', 1)) for ln in pur.read_text(encoding='utf-8', errors='replace').splitlines()
+                if ln.startswith(('method\t', 'lua\t'))}
+    return sorted(got - listed)
+
+
+def purity_test_source(src, dll, scratch, env=None, run=None, upstream=False, model_dir=None):
     """(source for the full test, its identity suffix, dropped rows): src when the pin drops no audited row; else the
-    audited source, when every dropped row is in the allow-list (one LOUD line each). BuildError otherwise."""
+    audited source, when every dropped row is in the allow-list (one LOUD line each). BuildError otherwise.
+    upstream (ticket 0777: a source taken without deps/dll.lock): without an audited source given (AUDITED_SRC_ENV),
+    dropped rows are accepted, one LOUD line each (the safe direction: those calls cross to the server; the audited
+    lists were made at another commit), and the source returned is None: the full test cannot hold there. A row the
+    derivation keeps that the lists do not name (an addition) still refuses (derived_additions). model_dir: the lists'
+    folder (default proxy/model; tests).
+    The gate is the mode, which resolve_src sets only when deps/dll.lock is absent: no argument or setting of a build
+    with the lock reaches this path (a pinned source with a drop refuses as before)."""
     env = os.environ if env is None else env
     dropped = derive_dropped(src, dll, scratch, run)
     if not dropped:
         return src, '', []
+    if upstream and not (env.get(AUDITED_SRC_ENV) and Path(env.get(AUDITED_SRC_ENV)).is_dir()):
+        added = derived_additions(scratch, model_dir or MODEL_DIR)
+        if added:
+            raise BuildError('the derivation at this source (no deps/dll.lock) keeps %d row(s) the audited lists do not '
+                             'name: %s; only dropped rows are accepted for such a source, never additions'
+                             % (len(added), ', '.join('%s %s' % a for a in added)))
+        for kind, key, why in dropped:
+            log('[purity-test] LOUD: this source (no deps/dll.lock) drops the audited %s row %s (%s): accepted, the '
+                'call crosses to the server' % (kind, key, why))
+        return None, '', dropped
     allow_file = env.get(ALLOWED_DROPS_ENV, '')
     allowed = read_allowed_drops(allow_file) if allow_file else set()
     for kind, key, why in dropped:
@@ -336,9 +529,19 @@ def full_purity_test(src, info, dll, out, skip):
         return {'result': 'skipped (no VS 2022)'}
     scratch = out / 'purity-test'
     # ticket 0574: a pin that drops audited rows is tested on the audited source, allowed rows only
-    test_src, ident, dropped = purity_test_source(src, dll, out / 'purity-derive')
+    test_src, ident, dropped = purity_test_source(src, dll, out / 'purity-derive',
+                                                  upstream=info.get('mode') == x64build.UPSTREAM)
     dropped_rec = ['%s %s' % (k, n) for k, n, _ in dropped]
-    key, nfiles = purity_inputs_key(str(info.get('head') or info.get('lock_commit') or info.get('note')) + ident)
+    if test_src is None:   # ticket 0777: an upstream source that drops audited rows
+        log('[purity-test] LOUD: not run: this source (no deps/dll.lock) drops %d audited row(s) of the lists made at '
+            'another commit; re-audit the purity lists at this source to test them in full (the derivation, step 0 '
+            'and the lists\' check ran)' % len(dropped))
+        return {'result': 'skipped (upstream source drops %d audited rows: re-audit at this source)' % len(dropped),
+                'dropped_upstream': dropped_rec}
+    # ticket 0777: an 'upstream' source is named by its fingerprint (its HEAD may be 'unknown' or have changes)
+    who = ('upstream ' + info['fingerprint']) if info.get('fingerprint') else \
+        str(info.get('head') or info.get('lock_commit') or info.get('note'))
+    key, nfiles = purity_inputs_key(who + ident)
     cache = Path(os.environ.get('C5_PURITY_TEST_CACHE') or PURITY_CACHE_DEFAULT)
     stamp = cache / (key + '.json')
     if stamp.is_file():
@@ -511,6 +714,8 @@ def main():
                     help='this repository\'s commit when it is a copy without .git (an archive; issue 2801)')
     ap.add_argument('--no-purity-test', action='store_true',
                     help='leave out step 7, the full purity test (issue 0480; logged LOUD)')
+    ap.add_argument('--model-only', action='store_true',
+                    help='steps 1 and 0b only: the proxy model of a source without deps/dll.lock (ticket 0777)')
     ap.add_argument('--quietlock-override', metavar='"WHO: WHY"',
                     help='start although another team holds the quiet-machine lock (emergencies only, '
                          'logged; COMMON rule 16)')
@@ -527,15 +732,13 @@ def main():
         _launch_gate.require('a proxy build (proxy/build_proxy.py)', a.quietlock_override)
     t_all = time.perf_counter()
     out = a.out.resolve()
-    if str(out).lower().startswith(str(REPO).lower() + os.sep):
+    if inside_repo(out):   # ticket 0830: the repository folder itself is inside too (was a '+ os.sep' prefix test)
         print('build_proxy: FAILED: --out must be outside the repository', flush=True)
         return 1
     out.mkdir(parents=True, exist_ok=True)
     summary = {'started': time.strftime('%Y-%m-%d %H:%M:%S'), 'config': a.config, 'steps': {}}
     try:
         log('build_proxy.py %s, config %s, out %s' % (summary['started'], a.config, out))
-        # 0. pure (issue 2801)
-        check_pure_list()
         # 1. src
         try:
             info = x64build.resolve_src(a.src, a.unlocked)
@@ -544,6 +747,19 @@ def main():
         src = Path(info['src'])
         log('[src] %s: %s' % (src, info.get('note', info.get('mode', ''))))
         summary['src'] = {'path': str(src), 'mode': info.get('mode'), 'note': info.get('note')}
+        src_defs = dll_source_defines(src)   # one-off 9087: [] for a VP 5.5 source
+        if src_defs or not tc.vp_release.is_default():
+            log('[src] %s; DLL source defines: %s' % (tc.vp_release.label(), ' '.join(src_defs) or 'none'))
+            summary['src'].update(vp_release=tc.vp_release.release(), dll_source_defines=src_defs)
+        # 0b. model (ticket 0777): the model of a source without deps/dll.lock
+        summary['model'] = ensure_model(src, info, out, a.gen is not None)
+        if a.model_only:
+            summary['result'] = 'ok (model only)'
+            log('build_proxy: OK (model only) in %.0f s: %s' % (time.perf_counter() - t_all,
+                                                                summary['model']['result']))
+            raise _ModelOnly()
+        # 0. pure (issue 2801)
+        check_pure_list()
 
         # 2. gen
         if a.gen:
@@ -605,7 +821,7 @@ def main():
         summary['build_id'] = bvals
         log('[build id] %s: %s' % (bpath, ', '.join('%s=%s' % (k[9:].lower(), v) for k, v in bvals.items())))
         aflags = tc.ARCH_ARGS['x86'] + ['/MD', '/EHsc', '/Zc:wchar_t', '-msse3', '-Wno-everything'] + opt + dbg + repro + \
-            ['/D' + d for d in tc.DEFINES] + ['/I' + str(src / i) for i in tc.INCLUDES] + \
+            ['/D' + d for d in tc.DEFINES] + ['/D' + d for d in src_defs] + ['/I' + str(src / i) for i in tc.INCLUDES] + \
             ['/I' + str(obj / 'buildinfo'), '/I' + str(REPO / 'proxy' / 'src'), '/I' + str(REPO / 'proxy' / 'include'),
              '/I' + str(REPO / 'ipc' / 'include'), '/I' + str(gen / 'common'), '/I' + str(gen / 'proxy'),
              '/I' + str(REPO / 'options' / 'include'),  # one-off 9042: the options file
@@ -684,6 +900,8 @@ def main():
         summary['result'] = 'ok'
         log('build_proxy: OK in %.0f s: %s sha256 %s size %d mtime %s'
             % (time.perf_counter() - t_all, dll, info['sha256'], info['size'], info['mtime']))
+        rc = 0
+    except _ModelOnly:
         rc = 0
     except BuildError as e:
         summary['result'] = 'FAILED: %s' % e

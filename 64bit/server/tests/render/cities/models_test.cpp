@@ -10,6 +10,7 @@
 #include "landmarks/srv_model_tap.h"
 #include "landmarks/srv_models_scene.h"
 #include "landmarks/srv_model_geom.h"
+#include "landmarks/srv_model_r5.h"   // ticket 0845
 #include "cities/srv_models_mode.h"
 #include "feed/srv_feed.h"
 
@@ -587,9 +588,23 @@ static void CaseGeomReader()
 	CHECK(!r.poll(l) && !l.holdsGeometry(VPMGEOM_KIND_VERTEX, y->hash));
 	s.hdr()->seq++;
 	CHECK(r.poll(l) && l.holdsGeometry(VPMGEOM_KIND_VERTEX, y->hash));
-	// released: the compositor freed the index buffer's entry (the EXE no longer draws it)
+	// ticket 0791: the compositor freed the index buffer's entry: kept (still held, counted), not released, and the
+	// layer's held set did not change (poll false: nothing to republish)
 	s.free(0);
-	CHECK(r.poll(l) && !l.holdsGeometry(VPMGEOM_KIND_INDEX32, hi) && l.holdsGeometry(VPMGEOM_KIND_VERTEX, hv) && r.counters().released == 1);
+	CHECK(!r.poll(l) && l.holdsGeometry(VPMGEOM_KIND_INDEX32, hi) && l.holdsGeometry(VPMGEOM_KIND_VERTEX, hv));
+	CHECK(r.counters().released == 0 && r.counters().kept == 1 && r.counters().keptNow == 1 &&
+	      r.counters().keptBytes == ib.size() && r.counters().keptBytesMax == ib.size() && r.counters().returned == 0);
+	CHECK(l.releases == 0);
+	// another generation without it: kept once, not counted again
+	s.hdr()->generation++;
+	r.poll(l);
+	CHECK(r.counters().kept == 1 && r.counters().keptNow == 1 && l.holdsGeometry(VPMGEOM_KIND_INDEX32, hi));
+	// the compositor copies it again (the EXE draws the wall again; same content, same hash) into another slot: returned,
+	// no new copy, no longer kept
+	const int addsBefore = l.adds;
+	CHECK(s.put(5, VPMGEOM_KIND_INDEX32, 32768, ib, 4) == hi);
+	CHECK(!r.poll(l) && l.adds == addsBefore && r.counters().returned == 1 && r.counters().keptNow == 0 &&
+	      r.counters().keptBytes == 0 && r.counters().keptBytesMax == ib.size() && r.counters().added == 3);
 	// a header that does not hold: nothing read
 	s.hdr()->seq++;
 	s.hdr()->version = 99;
@@ -597,6 +612,78 @@ static void CaseGeomReader()
 	s.hdr()->seq++;
 	const size_t before = l.held.size();
 	CHECK(!r.poll(l) && l.held.size() == before && r.counters().refusedBounds == 2);
+}
+
+// Ticket 0791: the bound of the kept buffers (render_models_geom_keep_mb) and 0 = the old rule (released at once)
+static void CaseGeomKeepBound()
+{
+	std::vector<uint8_t> a(4 * 1000), b(20 * 100), c(32 * 100), d(4 * 300);
+	for(size_t i = 0; i < a.size(); ++i)
+		a[i] = (uint8_t)(i * 3 + 1);
+	for(size_t i = 0; i < b.size(); ++i)
+		b[i] = (uint8_t)(i * 5 + 2);
+	for(size_t i = 0; i < c.size(); ++i)
+		c[i] = (uint8_t)(i * 11 + 3);
+	for(size_t i = 0; i < d.size(); ++i)
+		d[i] = (uint8_t)(i * 17 + 4);
+	{
+		// keepBytes 0: released when they leave the section (4879's rule)
+		GeomLayer l;
+		GeomSection s;
+		ModelGeomReader r(s.pid, 0);
+		CHECK(r.keepBytes() == 0);
+		const uint64_t ha = s.put(0, VPMGEOM_KIND_INDEX32, 0, a, 4);
+		CHECK(r.poll(l) && l.holdsGeometry(VPMGEOM_KIND_INDEX32, ha));
+		s.free(0);
+		CHECK(r.poll(l) && !l.holdsGeometry(VPMGEOM_KIND_INDEX32, ha) && r.counters().released == 1 && r.counters().kept == 0 &&
+		      l.releases == 1);
+		// copied again: a new add (the gap 0791 removes: the server held nothing in between)
+		const int adds = l.adds;
+		s.put(1, VPMGEOM_KIND_INDEX32, 8192, a, 4);
+		CHECK(r.poll(l) && l.adds == adds + 1 && r.counters().returned == 0);
+	}
+	{
+		// a bound of 6,000 bytes: a (4,000) and b (2,000) fit; c (3,200) leaves next and the oldest (a) goes
+		GeomLayer l;
+		GeomSection s;
+		ModelGeomReader r(s.pid, 6000);
+		const uint64_t ha = s.put(0, VPMGEOM_KIND_INDEX32, 0, a, 4);
+		const uint64_t hb = s.put(1, VPMGEOM_KIND_VERTEX, 8192, b, 20);
+		const uint64_t hc = s.put(2, VPMGEOM_KIND_VERTEX, 16384, c, 32);
+		const uint64_t hd = s.put(3, VPMGEOM_KIND_INDEX32, 32768, d, 4);
+		CHECK(r.poll(l) && l.held.size() == 4);
+		s.free(0);
+		CHECK(!r.poll(l) && r.counters().keptBytes == a.size() && r.counters().keptEvicted == 0);
+		s.free(1);
+		CHECK(!r.poll(l) && r.counters().keptBytes == a.size() + b.size() && r.counters().keptNow == 2);
+		CHECK(r.takeNote().empty());
+		s.free(2);
+		CHECK(r.poll(l));   // a released: the held set changed
+		CHECK(!l.holdsGeometry(VPMGEOM_KIND_INDEX32, ha) && l.holdsGeometry(VPMGEOM_KIND_VERTEX, hb) &&
+		      l.holdsGeometry(VPMGEOM_KIND_VERTEX, hc) && l.holdsGeometry(VPMGEOM_KIND_INDEX32, hd));
+		CHECK(r.counters().keptEvicted == 1 && r.counters().released == 1 && r.counters().keptNow == 2 &&
+		      r.counters().keptBytes == b.size() + c.size() && r.counters().keptBytesMax == a.size() + b.size());   // max after the bound
+		const std::string note = r.takeNote();
+		CHECK(note.find("render_models_geom_keep_mb") != std::string::npos);
+		// one note only, however many evictions follow
+		s.free(3);
+		r.poll(l);
+		CHECK(r.counters().keptEvicted == 2 && r.takeNote().empty() && !l.holdsGeometry(VPMGEOM_KIND_VERTEX, hb));
+		CHECK(r.counters().keptBytes == c.size() + d.size() && r.counters().keptBytes <= 6000);
+		// a kept buffer the layer released itself (an offline load, a new layer) is forgotten, its bytes with it
+		l.releaseGeometry(VPMGEOM_KIND_VERTEX, hc);
+		s.hdr()->generation++;
+		r.poll(l);
+		CHECK(r.counters().keptBytes == d.size() && r.counters().keptNow == 1 && r.counters().keptEvicted == 2);
+		// a buffer bigger than the whole bound: kept, then released at once with the older ones (the bound holds)
+		std::vector<uint8_t> big(4 * 2000, 9);
+		big[4] = 1;
+		const uint64_t hbig = s.put(4, VPMGEOM_KIND_INDEX32, 65536, big, 4);
+		CHECK(r.poll(l) && l.holdsGeometry(VPMGEOM_KIND_INDEX32, hbig));
+		s.free(4);
+		CHECK(r.poll(l) && !l.holdsGeometry(VPMGEOM_KIND_INDEX32, hbig) && !l.holdsGeometry(VPMGEOM_KIND_INDEX32, hd));
+		CHECK(r.counters().keptBytes == 0 && r.counters().keptNow == 0 && r.counters().keptEvicted == 4);
+	}
 }
 
 static void CaseSetPublish()
@@ -719,6 +806,28 @@ struct ModeRig
 		{
 			poll(c, l, freshFrame, stepMs / 2);
 			frame(c, l, freshFrame, stepMs / 2);
+		}
+	}
+	// ticket 0874: totalMs of drawn frames stepMs apart (the map view: the server draws every EXE frame), and totalMs of
+	// polls without a drawn frame (the strategic view: the server HIDDEN draws nothing); both stop at a failure
+	void frames(double totalMs, bool c, bool l, double stepMs = 16)
+	{
+		std::string why;
+		while(totalMs > 0 && !w.failed(why))
+		{
+			const double s = totalMs < stepMs ? totalMs : stepMs;
+			frame(c, l, true, s);
+			totalMs -= s;
+		}
+	}
+	void polls(double totalMs, bool c, bool l, double stepMs = 33)
+	{
+		std::string why;
+		while(totalMs > 0 && !w.failed(why))
+		{
+			const double s = totalMs < stepMs ? totalMs : stepMs;
+			poll(c, l, true, s);
+			totalMs -= s;
 		}
 	}
 };
@@ -1079,9 +1188,9 @@ static void CaseModeOpenBounds()
 		}
 		m.w.onOpenEnd(true, nullptr, m.t);
 		m.frame(false, false, true, 1);
-		m.poll(false, false, true, 29000);
+		m.frames(29000, false, false);   // ticket 0874: drawn-frame time (was a poll of 29 s: wall time)
 		CHECK(!m.w.failed(why));
-		m.poll(false, false, true, 1001);
+		m.frames(1001, false, false);
 		CHECK(m.w.failed(why) && why.find("render_models_install_ms=30000") != std::string::npos &&
 		      why.find("later of the load's first drawn frame and the model layer's open") != std::string::npos &&
 		      why.find("open after 40000 ms") != std::string::npos && m.w.counters(0).installFatal == 1);
@@ -1145,9 +1254,9 @@ static void CaseModeOpenBounds()
 		m.t += Ms(100);
 		m.w.onOpenEnd(true, nullptr, m.t);
 		m.frame(false, false);
-		m.poll(false, false, true, 29900);
+		m.frames(29900, false, false);   // ticket 0874: drawn-frame time
 		CHECK(!m.w.failed(why));
-		m.poll(false, false, true, 200);
+		m.frames(200, false, false);
 		CHECK(m.w.failed(why) && why.find("render_models_install_ms") != std::string::npos &&
 		      why.find("open after 100 ms") != std::string::npos && m.w.counters(0).installFatal == 1);
 	}
@@ -1165,21 +1274,23 @@ static void CaseModeOpenBounds()
 		m.w.attach(&m.block);
 		CHECK(m.w.openCounters().state == ModelOpenCounters::kOpen);
 		m.frame(false, false);
-		m.poll(false, false, true, 29000);
+		m.frames(29000, false, false);   // ticket 0874: drawn-frame time
 		CHECK(!m.w.failed(why));
-		m.poll(false, false, true, 1001);
+		m.frames(1001, false, false);
 		CHECK(m.w.failed(why) && why.find("render_models_install_ms") != std::string::npos);
 	}
 }
+
+static void CaseModeInstallHidden();   // ticket 0874
 
 static void CaseModeInstallBound()
 {
 	ModeRig m(true, false);
 	m.frame(false, false);
-	m.poll(false, false, true, 20000);
+	m.frames(20000, false, false);   // ticket 0874: drawn-frame time (was a poll of 20 s: wall time)
 	std::string why;
 	CHECK(!m.w.failed(why));
-	m.poll(false, false, true, 10001);
+	m.frames(10001, false, false);
 	CHECK(m.w.failed(why) && why.find("render_models_install_ms") != std::string::npos && m.w.counters(0).installFatal == 1);
 	// ticket 4885: the open has not begun (no game database copy): the bound from the load's first drawn frame, saying so
 	CHECK(why.find("open has not begun") != std::string::npos);
@@ -1191,9 +1302,164 @@ static void CaseModeInstallBound()
 	ModeRig m3(true, false);
 	m3.w.setBounds(500, 2000, 0);
 	m3.frame(false, false);
-	m3.poll(false, false, true, 600000);
-	CHECK(!m3.w.failed(why));
-	CaseModeOpenBounds();   // ticket 4885
+	m3.frames(600000, false, false, 100);
+	CHECK(!m3.w.failed(why) && m3.w.installCounters().frameMs == 0);
+	CaseModeOpenBounds();     // ticket 4885
+	CaseModeInstallHidden();  // ticket 0874
+}
+
+// Ticket 0874 (fork issue #12's second report, 2026-11-28): a reload straight into the strategic view ended the game 30 s
+// later with the install text. The strategic view asks for no world picture (camera NOT_MAP, the server HIDDEN: no drawn
+// frame), and the bit can be set only at a drawn frame, so the install bound now counts drawn-frame time: a stretch
+// without drawn frames costs at most kModelsInstallFrameGapMs; a module that never gets ready in the map view still ends.
+static const char* const kInstallText =
+    "models: cities: the option is on but the module was not ready within render_models_install_ms=30000 of the later of "
+    "the load's first drawn frame and the model layer's open (open after 11440 ms; then the identity set, the compositor's "
+    "verdict, tap frames, renderer): the server cannot draw them (D118)";
+
+static void OpenLayer(ModeRig& m, double openMs)
+{
+	m.w.onOpenBegin(m.t);
+	m.t += Ms(openMs);
+	m.w.onOpenEnd(true, nullptr, m.t);
+}
+
+static void CaseModeInstallHidden()
+{
+	std::string why;
+	// (a) the reporter's path: the layer opened at the first load (11440 ms); a reload, its first drawn frames, then the
+	// strategic view (polls only) for 120 s, four times the bound: no fatal step; back in the map view the bit is set
+	{
+		ModeRig m(true, false);
+		OpenLayer(m, 11440);
+		m.frames(5000, true, false);
+		CHECK(m.w.bits() == VPMODE_CITIES);
+		m.w.onLoadBegin(m.t);
+		m.t += Ms(20000);              // the load screen: no frame, no poll
+		m.frames(500, false, false);   // the load's first drawn frames, the set not yet applied
+		m.polls(120000, false, false); // the strategic view
+		CHECK(!m.w.failed(why) && m.w.phase(0) == ModelModeWriter::kStarting && m.w.counters(0).installFatal == 0);
+		m.frame(false, false);         // back in the map view: the gap is said and counted as 250 ms
+		const ModelInstallCounters& ic = m.w.installCounters();
+		CHECK(ic.gaps == 1 && ic.maxGapMs > 120000 && ic.hiddenMs > 119700 && ic.hiddenMs < 120100 && ic.frameMs < 800);
+		CHECK(Has(m.lines, "no drawn frame for 1200") && Has(m.lines, "as in the strategic view"));
+		m.frames(200, true, false);
+		CHECK(!m.w.failed(why) && m.w.bits() == VPMODE_CITIES && m.w.phase(0) == ModelModeWriter::kLive);
+		char line[2048] = {};
+		m.w.appendLine(line, sizeof(line));
+		CHECK(strstr(line, " | install frame_ms=") != nullptr && strstr(line, " gaps=1 ") != nullptr);
+	}
+	// (b) a real stall in the map view still ends the game, with the reporter's text exactly, 30 s of drawn frames after the
+	// later start; nothing was hidden
+	{
+		ModeRig m(true, false);
+		OpenLayer(m, 11440);
+		m.w.onLoadBegin(m.t);
+		m.frame(false, false);
+		const int64_t t0 = m.t;
+		m.frames(29990, false, false, 33);
+		CHECK(!m.w.failed(why));
+		m.frames(100, false, false, 33);
+		CHECK(m.w.failed(why) && why == kInstallText && m.w.counters(0).installFatal == 1 &&
+		      m.w.phase(0) == ModelModeWriter::kFailed && m.block.word == 0);
+		const double wall = (double)(m.t - t0) * 1000.0 / (double)srvrender::QpcFreq();
+		CHECK(wall > 30000 && wall < 30040 && m.w.installCounters().hiddenMs == 0 && m.w.installCounters().gaps == 0);
+		CHECK(Has(m.lines, "the install bound ran out: 300") && Has(m.lines, "0 ms without a drawn frame not counted"));
+	}
+	// (c) the same stall split by hidden stretches longer than the bound (map 9.8 s, strategic view 60 s, three times): the
+	// map time adds up (3 x 9.8 s + 3 x 250 ms > 30 s), so it still ends, with the same text
+	{
+		ModeRig m(true, false);
+		OpenLayer(m, 11440);
+		m.w.onLoadBegin(m.t);
+		m.frame(false, false);
+		for(int k = 0; k < 3 && !m.w.failed(why); ++k)
+		{
+			m.frames(9800, false, false);
+			m.polls(60000, false, false);
+		}
+		CHECK(!m.w.failed(why));   // the last hidden stretch is counted only at the next drawn frame
+		m.frame(false, false);
+		CHECK(m.w.failed(why) && why == kInstallText && m.w.installCounters().gaps == 3 &&
+		      m.w.installCounters().hiddenMs > 179000);
+	}
+	// (d) a stall of the server itself (no poll, no frame for 5 s) costs 250 ms, like a hidden stretch
+	{
+		ModeRig m(true, false);
+		OpenLayer(m, 100);
+		m.frame(false, false);
+		m.frames(1000, false, false);
+		m.t += Ms(5000);
+		m.frame(false, false);
+		CHECK(!m.w.failed(why) && m.w.installCounters().frameMs > 1249 && m.w.installCounters().frameMs < 1251);
+	}
+	// (e) the open not begun yet (no game database copy) and the player in the strategic view: no fatal step; in the map
+	// view the pre-open text after 30 s of frames
+	{
+		ModeRig m(true, false);
+		m.frame(false, false);
+		m.polls(90000, false, false);
+		m.frame(false, false);
+		CHECK(!m.w.failed(why));
+		m.frames(29800, false, false);
+		CHECK(m.w.failed(why) && why.find("open has not begun within render_models_install_ms=30000") != std::string::npos);
+	}
+	// (f) the open ends while the player is in the strategic view: the clock starts at the open's end, the frames before it
+	// do not count
+	{
+		ModeRig m(true, false);
+		m.frame(false, false);
+		m.frames(20000, false, false);   // pre-open frames: counted toward the pre-open bound
+		m.w.onOpenBegin(m.t);
+		m.polls(15000, false, false);
+		m.w.onOpenEnd(true, nullptr, m.t);
+		CHECK(m.w.installCounters().frameMs == 0);
+		m.polls(60000, false, false);
+		m.frames(29000, false, false);
+		CHECK(!m.w.failed(why) && m.w.installCounters().frameMs > 29000 && m.w.installCounters().frameMs < 29300);
+		m.frames(1000, false, false);
+		CHECK(m.w.failed(why) && why.find("open after 15000 ms") != std::string::npos);
+	}
+	// (g) landmarks take the same path: cities set, landmarks never ready in the map view: the strategic view does not
+	// count, the map time ends it naming landmarks
+	{
+		ModeRig m(true, true);
+		OpenLayer(m, 11440);
+		m.frame(false, false);
+		m.frames(1000, true, false);
+		CHECK(m.w.bits() == VPMODE_CITIES);
+		m.polls(120000, true, false);
+		m.frame(true, false);
+		CHECK(!m.w.failed(why) && m.w.bits() == VPMODE_CITIES);
+		m.frames(29000, true, false);
+		CHECK(m.w.failed(why) && why.find("models: landmarks: the option is on") != std::string::npos &&
+		      m.w.counters(1).installFatal == 1 && m.w.counters(0).installFatal == 0);
+	}
+	// (h) a live bit in the strategic view (ready, the tap running and every frame read: fresh): no loss for 120 s, as
+	// before (the hold bound acts only on a loss)
+	{
+		ModeRig m(true, true);
+		OpenLayer(m, 100);
+		m.frame(true, true);
+		CHECK(m.w.bits() == (VPMODE_CITIES | VPMODE_LANDMARKS));
+		m.polls(120000, true, true);
+		m.frame(true, true);
+		CHECK(!m.w.failed(why) && m.w.bits() == (VPMODE_CITIES | VPMODE_LANDMARKS) && m.w.counters(0).losses == 0 &&
+		      m.w.counters(1).losses == 0);
+	}
+	// (i) a new load in the strategic view starts the clock again (counters zero), the bound from the new first frame
+	{
+		ModeRig m(true, false);
+		OpenLayer(m, 100);
+		m.frame(false, false);
+		m.frames(25000, false, false);
+		m.polls(10000, false, false);
+		m.w.onLoadBegin(m.t);
+		CHECK(m.w.installCounters().frameMs == 0 && m.w.installCounters().gaps == 0);
+		m.frame(false, false);
+		m.frames(25000, false, false);
+		CHECK(!m.w.failed(why));
+	}
 }
 
 // ---- the module with a stand-in layer ----
@@ -1996,6 +2262,60 @@ static void CaseSceneGeometryMember()
 	CHECK(!s2->loadGeometry({ib}).ok() && s2->heldSetHash() == 0);   // no database: the layer never opens
 }
 
+// Ticket 0791: the module hands ModelsOptions::geomKeepMb to its geometry reader; a buffer the section frees stays held by
+// the layer and is counted on the store's line (geomkeep ...); 0 = released as before
+static void CaseSceneGeomKeep()
+{
+	for(int pass = 0; pass < 2; ++pass)
+	{
+		const uint32_t mb = pass == 0 ? 1u : 0u;
+		std::unique_ptr<ModelsScene> s = MakeModelsScene();
+		ModelsOptions o;
+		o.cities = true;
+		o.installMs = 3000;
+		o.noFrameMs = 300;
+		o.holdMs = 600;
+		o.geomKeepMb = mb;
+		s->configure(o);
+		VPShellMode block;
+		memset((void*)&block, 0, sizeof(block));
+		s->attachMode(&block);
+		GeomLayer* l = new GeomLayer();
+		s->setLayer(std::unique_ptr<ModelLayer>(l));
+		s->setDevice((ID3D11Device*)(uintptr_t)1);   // the fake layer never touches it
+		s->setDatabase(L"db", 1);
+		GeomSection g;
+		s->setExePid(g.pid);
+		std::vector<uint8_t> ib(4 * 270);
+		for(size_t i = 0; i < ib.size(); ++i)
+			ib[i] = (uint8_t)(i * 7 + pass);
+		const uint64_t hi = g.put(0, VPMGEOM_KIND_INDEX32, 0, ib, 4);
+		for(int i = 0; i < 5 && !l->holdsGeometry(VPMGEOM_KIND_INDEX32, hi); ++i)
+		{
+			s->poll(srvrender::Qpc());
+			Sleep(2);
+		}
+		CHECK(l->holdsGeometry(VPMGEOM_KIND_INDEX32, hi));
+		g.free(0);
+		s->poll(srvrender::Qpc());
+		char line[2048] = {};
+		s->storeLine(line, sizeof(line));
+		printf("  %s\n", strstr(line, " geomkeep") ? strstr(line, " geomkeep") : "(no geomkeep)");
+		if(mb)
+		{
+			CHECK(l->holdsGeometry(VPMGEOM_KIND_INDEX32, hi) && l->releases == 0);
+			CHECK(strstr(line, " geomkeep bound_mb=1 kept=1 now=1 kb=1 max_kb=1 returned=0 evicted=0") != nullptr);
+		}
+		else
+		{
+			CHECK(!l->holdsGeometry(VPMGEOM_KIND_INDEX32, hi) && l->releases == 1);
+			CHECK(strstr(line, " geomkeep bound_mb=0 kept=0 now=0 kb=0") != nullptr);
+		}
+		s->line(line, sizeof(line));
+		CHECK(strstr(line, " geom open=1") != nullptr && strstr(line, " geomkeep") == nullptr);
+	}
+}
+
 static void CaseSceneFileImage()
 {
 	VPShellMode block;
@@ -2567,6 +2887,135 @@ static TestKeep::Seen StoreSeen(uint64_t id, float x, float y, float camX, int p
 	return s;
 }
 
+// Ticket 0792: a tap with the exact landmark box of its header (KeepTapBox): box 0 the inner integer box x0, y0, x1, y1
+static KeepTap ExactTap(int64_t present, float x0, float y0, float x1, float y1, uint32_t calls = 1, uint32_t flags = VPMTAP_BOX_VALID,
+                        uint32_t owned = ~0u)
+{
+	KeepTap t = StoreTap(present, true, ~0u, owned);
+	const int16_t b[2][4] = {{(int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1}, {0, 0, 0, 0}};
+	KeepTapBox(t, flags, calls, b);
+	return t;
+}
+// The exact box (ticket 0792, srv_models_scene.h): the header's words (one call, valid, not incomplete, not clamped, two
+// views); R3 inside the exact box for the landmark class only, the guard band; a tap whose landmark sighting lies outside
+// its box is refused as exact; the first entry after a far jump (an instance seen in a sweep tap, far from the camera of
+// its tap) drawn the frame it enters, which the rebuilt box cannot do; the option off
+static void StoreExactBox(const KeepOptions& so, const GroundBox& a)
+{
+	const uint32_t LM = VPMODE_LANDMARKS, CI = VPMODE_CITIES;
+	// (9) the header's words
+	{
+		const int16_t b[2][4] = {{-100, -50, 300, 400}, {-8291, -50, -7891, 400}};
+		KeepTap t;
+		KeepTapBox(t, VPMTAP_BOX_VALID, 1, b);
+		CHECK(t.boxExact && t.boxViews == 1 && t.box[0].ok && t.box[0].x0 == -100.0f && t.box[0].y1 == 400.0f);
+		CHECK(ExactBoxOutside(t, 0.0f, 0.0f) == -50.0f && ExactBoxOutside(t, 350.0f, 0.0f) == 50.0f);
+		KeepTapBox(t, VPMTAP_BOX_VALID | VPMTAP_BOX_TWO_VIEWS | VPMTAP_BOX_PATCHED | VPMTAP_BOX_SWEEP, 1 | (3u << 16), b);
+		CHECK(t.boxExact && t.boxViews == 2 && ExactBoxOutside(t, -8000.0f, 0.0f) < 0.0f && ExactBoxOutside(t, -4000.0f, 0.0f) > 0.0f);
+		KeepTapBox(t, VPMTAP_BOX_VALID, 2, b);   // two snapshots in the frame: which one the walk used is not known
+		CHECK(!t.boxExact);
+		KeepTapBox(t, VPMTAP_BOX_VALID, 0, b);   // the node is the EXE's own (landmark_box=0)
+		CHECK(!t.boxExact);
+		KeepTapBox(t, VPMTAP_BOX_VALID | VPMTAP_BOX_INCOMPLETE, 1, b);
+		CHECK(!t.boxExact);
+		KeepTapBox(t, VPMTAP_BOX_VALID | VPMTAP_BOX_CLAMPED, 1, b);
+		CHECK(!t.boxExact);
+		KeepTapBox(t, 0, 1, b);
+		CHECK(!t.boxExact && ExactBoxOutside(t, 0.0f, 0.0f) == FLT_MAX);
+	}
+	const float ex0 = a.x0 - 400.0f, ex1 = a.x1 + 400.0f, ey0 = a.y0 - 100.0f, ey1 = a.y1 + 100.0f;   // the EXE's box, wider
+	const float outX = a.x1 + 200.0f;   // outside the camera's rebuilt box, inside the exact box
+	// (10) R3 by the exact box: a landmark lacked out there is removed after two complete exact taps; a city instance (the
+	// rebuilt box) and a landmark without an exact box are kept
+	{
+		TestKeep k;
+		k.configure(so);
+		StoreCommit(k, ExactTap(100, ex0, ey0, ex1, ey1), {1, 2}, 0.0f, {StoreSeen(1, outX, 0.0f, 0.0f, 11, LM), StoreSeen(2, outX, 1.0f, 0.0f, 22, CI)});
+		StoreCommit(k, ExactTap(101, ex0, ey0, ex1, ey1), {}, 0.0f, {});
+		KeepStats st;
+		std::vector<uint64_t> ids = StoreSelect(k, ExactTap(101, ex0, ey0, ex1, ey1), {}, 0.0f, 250.0f, &st);
+		CHECK(ids.size() == 1 && ids[0] == 1 && st.absent == 1);   // absent inside the exact box (on screen at P: the camera moved 250 toward it): bridged
+		StoreCommit(k, ExactTap(102, ex0, ey0, ex1, ey1), {}, 0.0f, {});
+		CHECK(k.size() == 1 && k.has(2) && !k.has(1) && k.removed() == 1 && k.exactCounters().removed == 1 && k.exactCounters().taps == 3);
+		TestKeep k0;
+		k0.configure(so);
+		StoreCommit(k0, StoreTap(100), {1}, 0.0f, {StoreSeen(1, outX, 0.0f, 0.0f, 11, LM)});
+		StoreCommit(k0, StoreTap(101), {}, 0.0f, {});
+		StoreCommit(k0, StoreTap(102), {}, 0.0f, {});
+		CHECK(k0.size() == 1 && k0.removed() == 0 && k0.exactCounters().taps == 0);
+	}
+	// (11) the guard band: an instance 20 units inside the exact box's edge is neither: no removal, no absent bridging
+	{
+		TestKeep k;
+		k.configure(so);
+		StoreCommit(k, ExactTap(100, ex0, ey0, ex1, ey1), {1}, 0.0f, {StoreSeen(1, ex1 - 20.0f, 0.0f, 0.0f, 11, LM)});
+		for(int64_t p = 101; p <= 104; ++p)
+			StoreCommit(k, ExactTap(p, ex0, ey0, ex1, ey1), {}, 0.0f, {});
+		KeepStats st;
+		CHECK(k.size() == 1 && k.removed() == 0 && StoreSelect(k, ExactTap(104, ex0, ey0, ex1, ey1), {}, 0.0f, 400.0f, &st).empty() && st.candidates == 1);   // on screen at P (camera 400), neither absent nor a re-entry
+	}
+	// (12) a landmark sighting outside the tap's exact box by more than the guard: the tap is refused as exact (counted) and
+	// R3 uses the rebuilt box (the instance out at `outX` is not refuted by that tap)
+	{
+		TestKeep k;
+		k.configure(so);
+		StoreCommit(k, ExactTap(100, ex0, ey0, ex1, ey1), {1}, 0.0f, {StoreSeen(1, outX, 0.0f, 0.0f, 11, LM)});
+		StoreCommit(k, ExactTap(101, ex0, ey0, ex1, ey1), {5}, 0.0f, {StoreSeen(5, ex1 + 80.0f, 0.0f, 0.0f, 55, LM)});
+		StoreCommit(k, ExactTap(102, ex0, ey0, ex1, ey1), {5}, 0.0f, {StoreSeen(5, ex1 + 80.0f, 0.0f, 0.0f, 55, LM)});
+		CHECK(k.has(1) && k.removed() == 0 && k.exactCounters().refusedTaps == 2 && k.exactCounters().outside == 2 &&
+		      k.exactCounters().outsideMax >= 79.0f);
+	}
+	// (13) the first entry after a far jump: seen once in a sweep tap whose exact box reached x = 5000 (the camera at 0),
+	// then taps at camera 0 whose exact box is the camera's own; the camera jumps to x = 5000: the store draws it in that
+	// frame. Without the exact box (the rebuilt boxes) it is not drawn: last seen as far outside its camera's box as now.
+	{
+		const float sweepX = 5000.0f;
+		TestKeep k;
+		k.configure(so);
+		StoreCommit(k, ExactTap(100, ex0, ey0, sweepX + 500.0f, ey1), {1}, 0.0f, {StoreSeen(1, sweepX, 0.0f, 0.0f, 11, LM)});
+		StoreCommit(k, ExactTap(101, ex0, ey0, ex1, ey1), {}, 0.0f, {});
+		KeepStats st;
+		std::vector<uint64_t> ids = StoreSelect(k, ExactTap(101, ex0, ey0, ex1, ey1), {}, 0.0f, sweepX, &st);
+		CHECK(ids.size() == 1 && ids[0] == 1 && st.reentry == 1 && k.removed() == 0);
+		TestKeep k0;
+		k0.configure(so);
+		StoreCommit(k0, StoreTap(100), {1}, 0.0f, {StoreSeen(1, sweepX, 0.0f, 0.0f, 11, LM)});
+		StoreCommit(k0, StoreTap(101), {}, 0.0f, {});
+		CHECK(StoreSelect(k0, StoreTap(101), {}, 0.0f, sweepX).empty());
+		// a class the EXE draws at P: nothing (the ownership rule holds for exact entries too)
+		CHECK(StoreSelect(k, ExactTap(101, ex0, ey0, ex1, ey1, 1, VPMTAP_BOX_VALID, CI), {}, 0.0f, sweepX).empty());
+	}
+	// (14) the option off (C5_RENDER_MODELS_EXACT_BOX=0): the rebuilt box as before
+	{
+		KeepOptions o = so;
+		o.exactBox = false;
+		TestKeep k;
+		k.configure(o);
+		StoreCommit(k, ExactTap(100, ex0, ey0, ex1, ey1), {1}, 0.0f, {StoreSeen(1, outX, 0.0f, 0.0f, 11, LM)});
+		StoreCommit(k, ExactTap(101, ex0, ey0, ex1, ey1), {}, 0.0f, {});
+		StoreCommit(k, ExactTap(102, ex0, ey0, ex1, ey1), {}, 0.0f, {});
+		CHECK(k.has(1) && k.removed() == 0 && k.exactCounters().taps == 0);
+		CHECK(so.exactBox && so.exactGuard == 48.0f);
+	}
+	// (15) a tap whose header says INCOMPLETE (a draw passed without a record for a bound) is no evidence: two of them lack
+	// an instance inside the camera's box and nothing is removed; the instance is drawn as absent; a complete tap counts
+	{
+		TestKeep k;
+		k.configure(so);
+		const float ix = a.x0 + 50.0f;
+		StoreCommit(k, StoreTap(100), {1}, 0.0f, {StoreSeen(1, ix, 0.0f, 0.0f, 11, LM)});
+		for(int64_t p = 101; p <= 103; ++p)
+			StoreCommit(k, ExactTap(p, ex0, ey0, ex1, ey1, 1, VPMTAP_BOX_VALID | VPMTAP_BOX_INCOMPLETE), {}, 0.0f, {});
+		const KeepTap inc = ExactTap(103, ex0, ey0, ex1, ey1, 1, VPMTAP_BOX_VALID | VPMTAP_BOX_INCOMPLETE);
+		CHECK(!inc.evidence && !inc.boxExact && k.size() == 1 && k.removed() == 0 && k.exactCounters().noEvidence == 3);
+		KeepStats st;
+		CHECK(StoreSelect(k, inc, {}, 0.0f, 0.0f, &st).size() == 1 && st.absent == 1);
+		StoreCommit(k, StoreTap(104), {}, 0.0f, {});
+		StoreCommit(k, StoreTap(105), {}, 0.0f, {});
+		CHECK(k.size() == 0 && k.removed() == 1);
+	}
+}
+
 // The store's rules (srv_models_scene.h, CulledKeep with KeepOptions::store): the options; no age bound; R3 (removal
 // after refuteTaps complete taps that lack an instance inside their box and tapped its class; a sighting resets it; a cut
 // tap or an untapped class is no evidence); (f) an absent instance drawn while the count is below refuteTaps, at a still
@@ -2697,6 +3146,7 @@ static void CaseStoreRule()
 		CHECK(k.size() == 1 && k.removed() == 0 && StoreSelect(k, StoreTap(102), {}, 0.0f, 0.0f).empty() &&
 		      StoreSelect(k, StoreTap(102, false), {}, 0.0f, 0.0f).empty());
 	}
+	StoreExactBox(so, a);   // ticket 0792
 	printf("  entry %u bytes (int payload)\n", (unsigned)sizeof(TestKeep::Entry));
 }
 
@@ -2891,6 +3341,111 @@ static void CaseServerDrawsHeld()
 		CHECK(ServerDrawsRecord((uint8_t)f) == ((f & 0x21u) != 0));
 }
 
+// Ticket 0845 (city-renderer.md 13.12): R5 leaves to the EXE a CPU-built record the compositor passed although its key was in
+// the set under a latched bit (its section entry missing). A model of one CPU-built key in the set, latched, over frames
+// whose section has or lacks its two entries, written from unit_filter.cpp's ModelDraw (4879's drop rule: droppable only
+// with both entries; 0788's hold: the first droppable frame after one that was not is HELD, i.e. passed and recorded HELD).
+// The EXE draws a frame's draw unless it is DROPPED; the server draws frame P from tap P - 1: a DROPPED or HELD record, or by
+// R5 a passed one of a key in the set, unless R5LeavesToExe. A double: both draw frame P (by R5's passed record: `doubles`;
+// by a DROPPED or HELD record of tap P - 1 while the EXE draws P: `dropDoubles`, the frame the entry is freed, which is not
+// R5's and stays); a hole: neither.
+struct R5Model
+{
+	int doubles = 0, dropDoubles = 0, holes = 0, holeFrame = -1;
+	int counted = 0;   // the layer's counter (R5CpuHoles, `r5cpu holes=`) over the same taps
+};
+static R5Model RunR5Model(const std::vector<int>& entries, bool hold)
+{
+	R5Model m;
+	std::vector<uint8_t> flags(entries.size(), 0);
+	for(size_t t = 0; t < entries.size(); ++t)
+	{
+		const bool droppable = entries[t] != 0;
+		const bool before = t > 0 && entries[t - 1] != 0;   // droppable in the frame before (HoldSeenBefore)
+		flags[t] = !droppable ? (uint8_t)0 : (hold && !before) ? (uint8_t)VPMTAP_DRAW_HELD : (uint8_t)VPMTAP_DRAW_DROPPED;
+	}
+	// the layer's order per accepted tap (accept): holes of the new tap, next(), then the keys R5 leaves to the EXE
+	R5CpuHoles trk;
+	const uint64_t key = 0x0845u;
+	for(size_t t = 0; t < entries.size(); ++t)
+	{
+		if(trk.isHole((int64_t)(1000 + t), key, flags[t]))
+			m.counted++;
+		trk.next((int64_t)(1000 + t));
+		if(R5LeavesToExe(flags[t], true))
+			trk.leave(key);
+	}
+	for(size_t p = 1; p < entries.size(); ++p)
+	{
+		const bool exe = !(flags[p] & VPMTAP_DRAW_DROPPED);
+		const uint8_t c = flags[p - 1];
+		const bool server = ServerDrawsRecord(c) || !R5LeavesToExe(c, true);   // a passed record: R5 (key in the set, latched)
+		if(exe && server)
+			(ServerDrawsRecord(c) ? m.dropDoubles : m.doubles)++;
+		if(!exe && !server)
+		{
+			m.holes++;
+			m.holeFrame = (int)p;
+		}
+	}
+	return m;
+}
+static void CaseR5CpuPassed()
+{
+	// the predicate: only a CPU-built record without DROPPED / HELD / NOT_IN_SET / BIT_OFF / UNHASHED (DEFERRED is no reason)
+	CHECK(R5LeavesToExe(0, true));
+	CHECK(R5LeavesToExe(VPMTAP_DRAW_DEFERRED, true));
+	CHECK(!R5LeavesToExe(VPMTAP_DRAW_NOT_IN_SET, true));   // a key joining the set: R5's hand-over, as on main
+	CHECK(!R5LeavesToExe(VPMTAP_DRAW_BIT_OFF, true));
+	CHECK(!R5LeavesToExe(VPMTAP_DRAW_UNHASHED, true));
+	CHECK(!R5LeavesToExe(VPMTAP_DRAW_HELD, true));
+	CHECK(!R5LeavesToExe(VPMTAP_DRAW_DROPPED, true));
+	for(unsigned f = 0; f < 256; ++f)
+	{
+		CHECK(!R5LeavesToExe((uint8_t)f, false));   // a key a model file holds: R5 exactly as on main, every flag byte
+		CHECK(R5LeavesToExe((uint8_t)f, true) == ((f & 0x3Du) == 0));
+	}
+	// the section frees the entry at frame 3 and has it again from frame 7 (0791's case: the key stays in the set)
+	const std::vector<int> e = {1, 1, 1, 0, 0, 0, 0, 1, 1, 1};
+	const R5Model on = RunR5Model(e, true);
+	CHECK(on.doubles == 0);   // main: 4 (frames 4-7: the EXE passes or holds the draw, R5 drew tap 3-6's passed record)
+	CHECK(on.holes == 0);
+	CHECK(on.dropDoubles == 1);   // frame 3: tap 2's DROPPED record and the EXE's passed draw (as on main)
+	// a refusal `full` from the first frame on (never an entry), then copied at frame 5
+	const R5Model full = RunR5Model({0, 0, 0, 0, 0, 1, 1, 1}, true);
+	CHECK(full.doubles == 0);   // main: 5
+	CHECK(full.holes == 0);
+	CHECK(full.dropDoubles == 0);
+	// the cost, written down: with the hold off (C5_SHELL_MODEL_HOLD=0, diagnostic; or no hold slot, g_holdFull) the entry's
+	// return frame is dropped at once and lacks the mesh (main: no hole, 3 doubles)
+	const R5Model off = RunR5Model(e, false);
+	CHECK(off.doubles == 0);
+	CHECK(off.holes == 1 && off.holeFrame == 7);
+	CHECK(off.dropDoubles == 1);
+	// the counter proven: it counts exactly the model's holes
+	CHECK(on.counted == on.holes && full.counted == full.holes && off.counted == off.holes && off.counted == 1);
+	{
+		R5CpuHoles h;
+		h.next(10);
+		h.leave(7);
+		CHECK(h.isHole(11, 7, VPMTAP_DRAW_DROPPED));
+		CHECK(h.isHole(11, 7, VPMTAP_DRAW_DROPPED | VPMTAP_DRAW_DEFERRED));
+		CHECK(!h.isHole(11, 7, VPMTAP_DRAW_HELD));                         // held: the EXE draws it
+		CHECK(!h.isHole(11, 7, VPMTAP_DRAW_DROPPED | VPMTAP_DRAW_HELD));
+		CHECK(!h.isHole(11, 7, 0));                                        // passed again: the EXE draws it
+		CHECK(!h.isHole(11, 8, VPMTAP_DRAW_DROPPED));                      // another key
+		CHECK(!h.isHole(12, 7, VPMTAP_DRAW_DROPPED));                      // not the next Present: not paired
+		CHECK(!h.isHole(10, 7, VPMTAP_DRAW_DROPPED));
+		h.next(11);
+		CHECK(h.left() == 0 && !h.isHole(12, 7, VPMTAP_DRAW_DROPPED));    // only the last tap's keys
+		h.leave(7);
+		h.clear();
+		CHECK(h.left() == 0 && !h.isHole(12, 7, VPMTAP_DRAW_DROPPED));    // a load forgets them
+	}
+	printf("r5_cpu_passed: hold on doubles=%d drop_doubles=%d holes=%d; full doubles=%d holes=%d; hold off doubles=%d holes=%d (frame %d)\n",
+	       on.doubles, on.dropDoubles, on.holes, full.doubles, full.holes, off.doubles, off.holes, off.holeFrame);
+}
+
 static void CaseSelftestFail() { CHECK(1 == 2); }
 
 int main(int argc, char** argv)
@@ -2915,6 +3470,8 @@ int main(int argc, char** argv)
 	                   {"scene_full_path", CaseSceneFullPath},
 	                   {"scene_liveness_without_units", CaseSceneLivenessWithoutUnits},
 	                   {"geom_reader", CaseGeomReader},
+	                   {"geom_keep_bound", CaseGeomKeepBound},   // ticket 0791
+	                   {"scene_geom_keep", CaseSceneGeomKeep},   // ticket 0791
 	                   {"scene_set_refused", CaseSceneSetRefused},
 	                   {"scene_failures", CaseSceneFailures},
 	                   {"scene_file_image", CaseSceneFileImage},
@@ -2933,6 +3490,7 @@ int main(int argc, char** argv)
 	                   {"scene_store_ownership", CaseSceneStoreOwnership},
 	                   {"scene_cut_tap", CaseSceneCutTap},
 	                   {"server_draws_held", CaseServerDrawsHeld},   // ticket 0788
+	                   {"r5_cpu_passed", CaseR5CpuPassed},           // ticket 0845
 	                   {"selftest_fail", CaseSelftestFail}};
 	if(argc < 2)
 	{

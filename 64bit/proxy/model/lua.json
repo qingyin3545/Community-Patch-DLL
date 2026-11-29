@@ -1,9 +1,9 @@
 {
  "generated_by": "proxy/gen/extract_lua.py",
- "generated_at": "2026-11-25T19:09:03-05:00",
+ "generated_at": "2026-11-28T01:13:04-05:00",
  "source": {
-  "fork_path": "C:/c5-64bit-work/0765/src-x64",
-  "commit": "a2627c8ac15610499a45614d2c5a3242ddbb4ee1"
+  "fork_path": "C:/c5-64bit-work/0854/fork",
+  "commit": "8459e414dd4d3c166ec89d16a27f299a910958c0"
  },
  "counts": {
   "raw_grep_Method_tokens": 3491,
@@ -248,73 +248,73 @@
    "tus": [
     [
      "CvLuaArea.cpp",
-     186348544,
+     186217741,
      109624
     ],
     [
      "CvLuaCity.cpp",
-     191667900,
+     191512140,
      110924
     ],
     [
      "CvLuaDeal.cpp",
-     187655799,
+     187523760,
      111292
     ],
     [
      "CvLuaExe.cpp",
-     186147874,
+     186017731,
      109550
     ],
     [
      "CvLuaFractal.cpp",
-     186169161,
+     186038910,
      109554
     ],
     [
      "CvLuaGame.cpp",
-     190029826,
+     189878761,
      110656
     ],
     [
      "CvLuaLeague.cpp",
-     187802345,
+     187670493,
      110091
     ],
     [
      "CvLuaMap.cpp",
-     186431209,
+     186298921,
      109653
     ],
     [
      "CvLuaPlayer.cpp",
-     207606447,
+     207419252,
      115916
     ],
     [
      "CvLuaPlot.cpp",
-     189002808,
+     188853996,
      110132
     ],
     [
      "CvLuaTeam.cpp",
-     187519758,
+     187384484,
      109938
     ],
     [
      "CvLuaTeamTech.cpp",
-     186406258,
+     186275614,
      109618
     ],
     [
      "CvLuaUnit.cpp",
-     191364934,
+     191212591,
      111810
     ]
    ],
    "note": "x86 configuration only; clang text AST streamed, not stored; [TU, AST bytes, methods in TU]"
   },
-  "preprocessed_mb_total": 293.1,
+  "preprocessed_mb_total": 293.0,
   "lua_api_form": {
    "form": "master_luaex",
    "types": {
@@ -80197,7 +80197,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17910,
+   "line": 17919,
    "wrapper": null,
    "calls": [
     {
@@ -80355,7 +80355,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12344,
+   "line": 12353,
    "wrapper": null,
    "calls": [
     {
@@ -80462,7 +80462,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12370,
+   "line": 12379,
    "wrapper": null,
    "calls": [
     {
@@ -80569,7 +80569,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13765,
+   "line": 13774,
    "wrapper": null,
    "calls": [
     {
@@ -81549,7 +81549,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17812,
+   "line": 17821,
    "wrapper": null,
    "calls": [
     {
@@ -82950,7 +82950,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17667,
+   "line": 17676,
    "wrapper": null,
    "calls": [
     {
@@ -83394,7 +83394,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17569,
+   "line": 17578,
    "wrapper": null,
    "calls": [
     {
@@ -84043,7 +84043,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18721,
+   "line": 18730,
    "wrapper": null,
    "calls": [
     {
@@ -84236,7 +84236,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13736,
+   "line": 13745,
    "wrapper": null,
    "calls": [
     {
@@ -84620,7 +84620,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18516,
+   "line": 18525,
    "wrapper": null,
    "calls": [
     {
@@ -84679,7 +84679,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18564,
+   "line": 18573,
    "wrapper": null,
    "calls": [
     {
@@ -85410,7 +85410,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13285,
+   "line": 13294,
    "wrapper": null,
    "calls": [
     {
@@ -85469,7 +85469,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13235,
+   "line": 13244,
    "wrapper": null,
    "calls": [
     {
@@ -85528,7 +85528,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13183,
+   "line": 13192,
    "wrapper": null,
    "calls": [
     {
@@ -85587,7 +85587,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13209,
+   "line": 13218,
    "wrapper": null,
    "calls": [
     {
@@ -85712,7 +85712,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13260,
+   "line": 13269,
    "wrapper": null,
    "calls": [
     {
@@ -86087,7 +86087,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18355,
+   "line": 18364,
    "wrapper": null,
    "calls": [
     {
@@ -86146,7 +86146,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18378,
+   "line": 18387,
    "wrapper": null,
    "calls": [
     {
@@ -86205,7 +86205,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18492,
+   "line": 18501,
    "wrapper": null,
    "calls": [
     {
@@ -86264,7 +86264,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18540,
+   "line": 18549,
    "wrapper": null,
    "calls": [
     {
@@ -86691,7 +86691,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18446,
+   "line": 18455,
    "wrapper": null,
    "calls": [
     {
@@ -87118,7 +87118,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19499,
+   "line": 19508,
    "wrapper": null,
    "calls": [
     {
@@ -87177,7 +87177,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18028,
+   "line": 18037,
    "wrapper": null,
    "calls": [
     {
@@ -87246,7 +87246,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17915,
+   "line": 17924,
    "wrapper": "CvPlayer::CountAllFeature",
    "calls": [
     {
@@ -87308,7 +87308,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17917,
+   "line": 17926,
    "wrapper": "CvPlayer::CountAllImprovement",
    "calls": [
     {
@@ -87376,7 +87376,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17919,
+   "line": 17928,
    "wrapper": "CvPlayer::CountAllPlotType",
    "calls": [
     {
@@ -87438,7 +87438,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17921,
+   "line": 17930,
    "wrapper": "CvPlayer::CountAllResource",
    "calls": [
     {
@@ -87500,7 +87500,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17923,
+   "line": 17932,
    "wrapper": "CvPlayer::CountAllTerrain",
    "calls": [
     {
@@ -87562,7 +87562,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17916,
+   "line": 17925,
    "wrapper": "CvPlayer::CountAllWorkedFeature",
    "calls": [
     {
@@ -87624,7 +87624,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17918,
+   "line": 17927,
    "wrapper": "CvPlayer::CountAllWorkedImprovement",
    "calls": [
     {
@@ -87686,7 +87686,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17920,
+   "line": 17929,
    "wrapper": "CvPlayer::CountAllWorkedPlotType",
    "calls": [
     {
@@ -87748,7 +87748,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17922,
+   "line": 17931,
    "wrapper": "CvPlayer::CountAllWorkedResource",
    "calls": [
     {
@@ -87810,7 +87810,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17924,
+   "line": 17933,
    "wrapper": "CvPlayer::CountAllWorkedTerrain",
    "calls": [
     {
@@ -88164,7 +88164,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18769,
+   "line": 18778,
    "wrapper": null,
    "calls": [
     {
@@ -88291,7 +88291,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12395,
+   "line": 12404,
    "wrapper": null,
    "calls": [
     {
@@ -88485,7 +88485,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18935,
+   "line": 18944,
    "wrapper": null,
    "calls": [
     {
@@ -88544,7 +88544,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18920,
+   "line": 18929,
    "wrapper": null,
    "calls": [
     {
@@ -88609,7 +88609,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18206,
+   "line": 18215,
    "wrapper": null,
    "calls": [
     {
@@ -88983,7 +88983,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18777,
+   "line": 18786,
    "wrapper": null,
    "calls": [
     {
@@ -89284,7 +89284,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18928,
+   "line": 18937,
    "wrapper": null,
    "calls": [
     {
@@ -89701,7 +89701,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18739,
+   "line": 18748,
    "wrapper": null,
    "calls": [
     {
@@ -89843,7 +89843,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17508,
+   "line": 17517,
    "wrapper": null,
    "calls": [
     {
@@ -89902,7 +89902,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17518,
+   "line": 17527,
    "wrapper": null,
    "calls": [
     {
@@ -89969,7 +89969,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17527,
+   "line": 17536,
    "wrapper": null,
    "calls": [
     {
@@ -90290,7 +90290,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19074,
+   "line": 19083,
    "wrapper": null,
    "calls": [
     {
@@ -90447,7 +90447,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19013,
+   "line": 19022,
    "wrapper": null,
    "calls": [
     {
@@ -90891,7 +90891,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13136,
+   "line": 13145,
    "wrapper": null,
    "calls": [
     {
@@ -91183,7 +91183,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17579,
+   "line": 17588,
    "wrapper": null,
    "calls": [
     {
@@ -91980,7 +91980,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18336,
+   "line": 18345,
    "wrapper": "CvPlayer::GetBlastGAP",
    "calls": [
     {
@@ -92042,7 +92042,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18337,
+   "line": 18346,
    "wrapper": "CvPlayer::GetBlastTourism",
    "calls": [
     {
@@ -92104,7 +92104,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18338,
+   "line": 18347,
    "wrapper": "CvPlayer::GetBlastTourismTurns",
    "calls": [
     {
@@ -93370,7 +93370,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17133,
+   "line": 17142,
    "wrapper": null,
    "calls": [
     {
@@ -94548,7 +94548,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17178,
+   "line": 17187,
    "wrapper": null,
    "calls": [
     {
@@ -94626,7 +94626,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17193,
+   "line": 17202,
    "wrapper": null,
    "calls": [
     {
@@ -94754,7 +94754,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18276,
+   "line": 18285,
    "wrapper": null,
    "calls": [
     {
@@ -94942,7 +94942,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18324,
+   "line": 18333,
    "wrapper": null,
    "calls": [
     {
@@ -95292,7 +95292,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13096,
+   "line": 13105,
    "wrapper": null,
    "calls": [
     {
@@ -95791,7 +95791,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17823,
+   "line": 17832,
    "wrapper": null,
    "calls": [
     {
@@ -95929,7 +95929,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19528,
+   "line": 19537,
    "wrapper": null,
    "calls": [
     {
@@ -96043,7 +96043,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18714,
+   "line": 18723,
    "wrapper": null,
    "calls": [
     {
@@ -96106,7 +96106,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18706,
+   "line": 18715,
    "wrapper": null,
    "calls": [
     {
@@ -96432,7 +96432,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17759,
+   "line": 17768,
    "wrapper": null,
    "calls": [
     {
@@ -96746,7 +96746,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13520,
+   "line": 13529,
    "wrapper": null,
    "calls": [
     {
@@ -97007,7 +97007,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18652,
+   "line": 18661,
    "wrapper": null,
    "calls": [
     {
@@ -97062,7 +97062,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18637,
+   "line": 18646,
    "wrapper": null,
    "calls": [
     {
@@ -97575,7 +97575,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17003,
+   "line": 17012,
    "wrapper": null,
    "calls": [
     {
@@ -97661,7 +97661,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17015,
+   "line": 17024,
    "wrapper": null,
    "calls": [
     {
@@ -97747,7 +97747,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 16994,
+   "line": 17003,
    "wrapper": null,
    "calls": [
     {
@@ -97886,7 +97886,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 16690,
+   "line": 16699,
    "wrapper": null,
    "calls": [
     {
@@ -98093,7 +98093,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18820,
+   "line": 18829,
    "wrapper": null,
    "calls": [
     {
@@ -98154,7 +98154,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18334,
+   "line": 18343,
    "wrapper": "CvPlayer::GetDiscoverScience",
    "calls": [
     {
@@ -98465,7 +98465,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19650,
+   "line": 19659,
    "wrapper": null,
    "calls": [
     {
@@ -98704,7 +98704,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13747,
+   "line": 13756,
    "wrapper": null,
    "calls": [
     {
@@ -98927,7 +98927,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17216,
+   "line": 17225,
    "wrapper": null,
    "calls": [
     {
@@ -99141,7 +99141,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17370,
+   "line": 17379,
    "wrapper": null,
    "calls": [
     {
@@ -99348,7 +99348,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18833,
+   "line": 18842,
    "wrapper": null,
    "calls": [
     {
@@ -99423,7 +99423,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18956,
+   "line": 18965,
    "wrapper": null,
    "calls": [
     {
@@ -99500,7 +99500,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18942,
+   "line": 18951,
    "wrapper": null,
    "calls": [
     {
@@ -99577,7 +99577,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18999,
+   "line": 19008,
    "wrapper": null,
    "calls": [
     {
@@ -99648,7 +99648,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13088,
+   "line": 13097,
    "wrapper": null,
    "calls": [
     {
@@ -99703,7 +99703,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13144,
+   "line": 13153,
    "wrapper": null,
    "calls": [
     {
@@ -99870,7 +99870,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18047,
+   "line": 18056,
    "wrapper": null,
    "calls": [
     {
@@ -100009,7 +100009,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13616,
+   "line": 13625,
    "wrapper": null,
    "calls": [
     {
@@ -100358,7 +100358,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13653,
+   "line": 13662,
    "wrapper": null,
    "calls": [
     {
@@ -100562,7 +100562,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13533,
+   "line": 13542,
    "wrapper": null,
    "calls": [
     {
@@ -101560,7 +101560,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13714,
+   "line": 13723,
    "wrapper": null,
    "calls": [
     {
@@ -102566,7 +102566,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13507,
+   "line": 13516,
    "wrapper": null,
    "calls": [
     {
@@ -104087,7 +104087,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18454,
+   "line": 18463,
    "wrapper": null,
    "calls": [
     {
@@ -104142,7 +104142,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18501,
+   "line": 18510,
    "wrapper": null,
    "calls": [
     {
@@ -104197,7 +104197,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18549,
+   "line": 18558,
    "wrapper": null,
    "calls": [
     {
@@ -104252,7 +104252,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19568,
+   "line": 19577,
    "wrapper": null,
    "calls": [
     {
@@ -105719,7 +105719,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13559,
+   "line": 13568,
    "wrapper": null,
    "calls": [
     {
@@ -106056,7 +106056,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13422,
+   "line": 13431,
    "wrapper": null,
    "calls": [
     {
@@ -106691,7 +106691,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17979,
+   "line": 17988,
    "wrapper": "CvPlayer::GetHappinessFromVassals",
    "calls": [
     {
@@ -106747,7 +106747,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13438,
+   "line": 13447,
    "wrapper": "CvPlayer::GetHappinessFromWarsWithMajors",
    "calls": [
     {
@@ -107594,7 +107594,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12707,
+   "line": 12716,
    "wrapper": null,
    "calls": [
     {
@@ -108773,7 +108773,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18810,
+   "line": 18819,
    "wrapper": null,
    "calls": [
     {
@@ -110766,7 +110766,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17691,
+   "line": 17700,
    "wrapper": null,
    "calls": [
     {
@@ -111805,7 +111805,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18604,
+   "line": 18613,
    "wrapper": null,
    "calls": [
     {
@@ -111972,7 +111972,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17892,
+   "line": 17901,
    "wrapper": null,
    "calls": [
     {
@@ -112595,7 +112595,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18284,
+   "line": 18293,
    "wrapper": null,
    "calls": [
     {
@@ -113013,7 +113013,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13606,
+   "line": 13615,
    "wrapper": null,
    "calls": [
     {
@@ -113076,7 +113076,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13596,
+   "line": 13605,
    "wrapper": null,
    "calls": [
     {
@@ -113139,7 +113139,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18019,
+   "line": 18028,
    "wrapper": null,
    "calls": [
     {
@@ -113208,7 +113208,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19313,
+   "line": 19322,
    "wrapper": "CvPlayer::GetMilitaryAirMight",
    "calls": [
     {
@@ -113264,7 +113264,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19319,
+   "line": 19328,
    "wrapper": "CvPlayer::GetMilitaryLandMight",
    "calls": [
     {
@@ -113320,7 +113320,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12466,
+   "line": 12475,
    "wrapper": null,
    "calls": [
     {
@@ -113705,7 +113705,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19307,
+   "line": 19316,
    "wrapper": "CvPlayer::GetMilitarySeaMight",
    "calls": [
     {
@@ -113761,7 +113761,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19736,
+   "line": 19745,
    "wrapper": null,
    "calls": [
     {
@@ -115860,7 +115860,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18056,
+   "line": 18065,
    "wrapper": null,
    "calls": [
     {
@@ -116038,7 +116038,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13776,
+   "line": 13785,
    "wrapper": null,
    "calls": [
     {
@@ -116462,7 +116462,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13694,
+   "line": 13703,
    "wrapper": null,
    "calls": [
     {
@@ -117027,7 +117027,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12458,
+   "line": 12467,
    "wrapper": null,
    "calls": [
     {
@@ -117096,7 +117096,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12438,
+   "line": 12447,
    "wrapper": null,
    "calls": [
     {
@@ -117165,7 +117165,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12419,
+   "line": 12428,
    "wrapper": null,
    "calls": [
     {
@@ -117234,7 +117234,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12428,
+   "line": 12437,
    "wrapper": null,
    "calls": [
     {
@@ -117303,7 +117303,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12448,
+   "line": 12457,
    "wrapper": null,
    "calls": [
     {
@@ -117372,7 +117372,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18755,
+   "line": 18764,
    "wrapper": null,
    "calls": [
     {
@@ -117664,7 +117664,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18298,
+   "line": 18307,
    "wrapper": null,
    "calls": [
     {
@@ -117733,7 +117733,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18306,
+   "line": 18315,
    "wrapper": null,
    "calls": [
     {
@@ -118187,7 +118187,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13269,
+   "line": 13278,
    "wrapper": null,
    "calls": [
     {
@@ -118376,7 +118376,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13219,
+   "line": 13228,
    "wrapper": null,
    "calls": [
     {
@@ -118431,7 +118431,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13167,
+   "line": 13176,
    "wrapper": null,
    "calls": [
     {
@@ -118486,7 +118486,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13151,
+   "line": 13160,
    "wrapper": null,
    "calls": [
     {
@@ -118541,7 +118541,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13192,
+   "line": 13201,
    "wrapper": null,
    "calls": [
     {
@@ -118983,7 +118983,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18268,
+   "line": 18277,
    "wrapper": null,
    "calls": [
     {
@@ -119038,7 +119038,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18261,
+   "line": 18270,
    "wrapper": null,
    "calls": [
     {
@@ -119355,7 +119355,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13244,
+   "line": 13253,
    "wrapper": null,
    "calls": [
     {
@@ -119410,7 +119410,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19294,
+   "line": 19303,
    "wrapper": "CvPlayer::getNumMilitaryAirUnits",
    "calls": [
     {
@@ -119466,7 +119466,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19300,
+   "line": 19309,
    "wrapper": "CvPlayer::getNumMilitaryLandUnits",
    "calls": [
     {
@@ -119522,7 +119522,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19288,
+   "line": 19297,
    "wrapper": "CvPlayer::getNumMilitarySeaUnits",
    "calls": [
     {
@@ -119713,7 +119713,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18248,
+   "line": 18257,
    "wrapper": null,
    "calls": [
     {
@@ -119784,7 +119784,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12411,
+   "line": 12420,
    "wrapper": null,
    "calls": [
     {
@@ -120890,7 +120890,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17346,
+   "line": 17355,
    "wrapper": null,
    "calls": [
     {
@@ -121038,7 +121038,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17679,
+   "line": 17688,
    "wrapper": null,
    "calls": [
     {
@@ -121107,7 +121107,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19489,
+   "line": 19498,
    "wrapper": null,
    "calls": [
     {
@@ -121375,7 +121375,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12334,
+   "line": 12343,
    "wrapper": null,
    "calls": [
     {
@@ -121444,7 +121444,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12326,
+   "line": 12335,
    "wrapper": null,
    "calls": [
     {
@@ -121513,7 +121513,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12318,
+   "line": 12327,
    "wrapper": null,
    "calls": [
     {
@@ -121582,7 +121582,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17358,
+   "line": 17367,
    "wrapper": null,
    "calls": [
     {
@@ -122697,7 +122697,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13960,
+   "line": 13969,
    "wrapper": null,
    "calls": [
     {
@@ -125590,7 +125590,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 16799,
+   "line": 16808,
    "wrapper": null,
    "calls": [
     {
@@ -125771,7 +125771,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18340,
+   "line": 18349,
    "wrapper": null,
    "calls": [
     {
@@ -125826,7 +125826,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18363,
+   "line": 18372,
    "wrapper": null,
    "calls": [
     {
@@ -125881,7 +125881,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13891,
+   "line": 13900,
    "wrapper": null,
    "calls": [
     {
@@ -126006,7 +126006,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13873,
+   "line": 13882,
    "wrapper": null,
    "calls": [
     {
@@ -126326,7 +126326,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13058,
+   "line": 13067,
    "wrapper": null,
    "calls": [
     {
@@ -126555,7 +126555,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13126,
+   "line": 13135,
    "wrapper": null,
    "calls": [
     {
@@ -126728,7 +126728,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13812,
+   "line": 13821,
    "wrapper": null,
    "calls": [
     {
@@ -126805,7 +126805,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13793,
+   "line": 13802,
    "wrapper": null,
    "calls": [
     {
@@ -126953,7 +126953,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13859,
+   "line": 13868,
    "wrapper": null,
    "calls": [
     {
@@ -127120,7 +127120,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13845,
+   "line": 13854,
    "wrapper": null,
    "calls": [
     {
@@ -127184,7 +127184,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13830,
+   "line": 13839,
    "wrapper": null,
    "calls": [
     {
@@ -127752,7 +127752,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18573,
+   "line": 18582,
    "wrapper": null,
    "calls": [
     {
@@ -127807,7 +127807,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18589,
+   "line": 18598,
    "wrapper": null,
    "calls": [
     {
@@ -127862,7 +127862,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18619,
+   "line": 18628,
    "wrapper": null,
    "calls": [
     {
@@ -128798,7 +128798,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13703,
+   "line": 13712,
    "wrapper": null,
    "calls": [
     {
@@ -129040,7 +129040,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18674,
+   "line": 18683,
    "wrapper": null,
    "calls": [
     {
@@ -130115,7 +130115,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17205,
+   "line": 17214,
    "wrapper": null,
    "calls": [
     {
@@ -130598,7 +130598,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19209,
+   "line": 19218,
    "wrapper": null,
    "calls": [
     {
@@ -130764,7 +130764,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17735,
+   "line": 17744,
    "wrapper": null,
    "calls": [
     {
@@ -130833,7 +130833,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19146,
+   "line": 19155,
    "wrapper": null,
    "calls": [
     {
@@ -131027,7 +131027,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12785,
+   "line": 12794,
    "wrapper": null,
    "calls": [
     {
@@ -131230,7 +131230,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12503,
+   "line": 12512,
    "wrapper": null,
    "calls": [
     {
@@ -131363,7 +131363,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18477,
+   "line": 18486,
    "wrapper": null,
    "calls": [
     {
@@ -131418,7 +131418,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18525,
+   "line": 18534,
    "wrapper": null,
    "calls": [
     {
@@ -133204,7 +133204,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17936,
+   "line": 17945,
    "wrapper": null,
    "calls": [
     {
@@ -133265,7 +133265,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17927,
+   "line": 17936,
    "wrapper": null,
    "calls": [
     {
@@ -133470,7 +133470,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18858,
+   "line": 18867,
    "wrapper": null,
    "calls": [
     {
@@ -133940,7 +133940,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13546,
+   "line": 13555,
    "wrapper": null,
    "calls": [
     {
@@ -134052,7 +134052,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13572,
+   "line": 13581,
    "wrapper": null,
    "calls": [
     {
@@ -134575,7 +134575,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17968,
+   "line": 17977,
    "wrapper": "CvPlayer::GetScoreFromMilitarySize",
    "calls": [
     {
@@ -134631,7 +134631,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17963,
+   "line": 17972,
    "wrapper": "CvPlayer::GetScoreFromMinorAllies",
    "calls": [
     {
@@ -135135,7 +135135,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17973,
+   "line": 17982,
    "wrapper": "CvPlayer::GetScoreFromVassals",
    "calls": [
     {
@@ -135481,7 +135481,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18431,
+   "line": 18440,
    "wrapper": null,
    "calls": [
     {
@@ -135924,7 +135924,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17156,
+   "line": 17165,
    "wrapper": "CvPlayer::GetSpyIdentificationChance",
    "calls": [
     {
@@ -135986,7 +135986,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17162,
+   "line": 17171,
    "wrapper": "CvPlayer::GetSpyKillChance",
    "calls": [
     {
@@ -136048,7 +136048,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17168,
+   "line": 17177,
    "wrapper": null,
    "calls": [
     {
@@ -136124,7 +136124,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17150,
+   "line": 17159,
    "wrapper": "CvPlayer::GetSpyPoints",
    "calls": [
     {
@@ -136244,7 +136244,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18291,
+   "line": 18300,
    "wrapper": null,
    "calls": [
     {
@@ -137669,7 +137669,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17109,
+   "line": 17118,
    "wrapper": null,
    "calls": [
     {
@@ -137747,7 +137747,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17089,
+   "line": 17098,
    "wrapper": null,
    "calls": [
     {
@@ -138670,7 +138670,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18332,
+   "line": 18341,
    "wrapper": "CvPlayer::GetTradeGold",
    "calls": [
     {
@@ -138795,7 +138795,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17800,
+   "line": 17809,
    "wrapper": null,
    "calls": [
     {
@@ -140043,7 +140043,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18333,
+   "line": 18342,
    "wrapper": "CvPlayer::GetTradeWLTKDTurns",
    "calls": [
     {
@@ -140304,7 +140304,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13365,
+   "line": 13374,
    "wrapper": null,
    "calls": [
     {
@@ -140430,7 +140430,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13341,
+   "line": 13350,
    "wrapper": null,
    "calls": [
     {
@@ -140540,7 +140540,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13332,
+   "line": 13341,
    "wrapper": null,
    "calls": [
     {
@@ -140603,7 +140603,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13375,
+   "line": 13384,
    "wrapper": null,
    "calls": [
     {
@@ -140666,7 +140666,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13385,
+   "line": 13394,
    "wrapper": null,
    "calls": [
     {
@@ -140792,7 +140792,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18335,
+   "line": 18344,
    "wrapper": "CvPlayer::GetTreatiseCulture",
    "calls": [
     {
@@ -141061,7 +141061,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18386,
+   "line": 18395,
    "wrapper": null,
    "calls": [
     {
@@ -143115,7 +143115,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12911,
+   "line": 12920,
    "wrapper": null,
    "calls": [
     {
@@ -143302,7 +143302,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13294,
+   "line": 13303,
    "wrapper": null,
    "calls": [
     {
@@ -144148,7 +144148,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18095,
+   "line": 18104,
    "wrapper": null,
    "calls": [
     {
@@ -144217,7 +144217,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17995,
+   "line": 18004,
    "wrapper": null,
    "calls": [
     {
@@ -144298,7 +144298,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18145,
+   "line": 18154,
    "wrapper": null,
    "calls": [
     {
@@ -144359,7 +144359,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18153,
+   "line": 18162,
    "wrapper": null,
    "calls": [
     {
@@ -144414,7 +144414,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18115,
+   "line": 18124,
    "wrapper": null,
    "calls": [
     {
@@ -144483,7 +144483,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18075,
+   "line": 18084,
    "wrapper": null,
    "calls": [
     {
@@ -144552,7 +144552,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18065,
+   "line": 18074,
    "wrapper": null,
    "calls": [
     {
@@ -144621,7 +144621,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18105,
+   "line": 18114,
    "wrapper": null,
    "calls": [
     {
@@ -144690,7 +144690,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18085,
+   "line": 18094,
    "wrapper": null,
    "calls": [
     {
@@ -144759,7 +144759,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18125,
+   "line": 18134,
    "wrapper": null,
    "calls": [
     {
@@ -144828,7 +144828,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18136,
+   "line": 18145,
    "wrapper": null,
    "calls": [
     {
@@ -144966,7 +144966,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18220,
+   "line": 18229,
    "wrapper": null,
    "calls": [
     {
@@ -145404,7 +145404,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17875,
+   "line": 17884,
    "wrapper": null,
    "calls": [
     {
@@ -145859,7 +145859,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12556,
+   "line": 12565,
    "wrapper": null,
    "calls": [
     {
@@ -145951,7 +145951,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12654,
+   "line": 12663,
    "wrapper": null,
    "calls": [
     {
@@ -146062,7 +146062,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12639,
+   "line": 12648,
    "wrapper": null,
    "calls": [
     {
@@ -146488,7 +146488,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18849,
+   "line": 18858,
    "wrapper": null,
    "calls": [
     {
@@ -146555,7 +146555,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17945,
+   "line": 17954,
    "wrapper": null,
    "calls": [
     {
@@ -146677,7 +146677,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17985,
+   "line": 17994,
    "wrapper": null,
    "calls": [
     {
@@ -147047,7 +147047,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18191,
+   "line": 18200,
    "wrapper": "CvPlayer::HasAnyDomesticTradeRoute",
    "calls": [
     {
@@ -147103,7 +147103,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18199,
+   "line": 18208,
    "wrapper": "CvPlayer::HasAnyHolyCity",
    "calls": [
     {
@@ -147159,7 +147159,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18192,
+   "line": 18201,
    "wrapper": "CvPlayer::HasAnyInternationalTradeRoute",
    "calls": [
     {
@@ -147215,7 +147215,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18168,
+   "line": 18177,
    "wrapper": "CvPlayer::HasAnyNaturalWonder",
    "calls": [
     {
@@ -147271,7 +147271,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18184,
+   "line": 18193,
    "wrapper": "CvPlayer::HasAnyReligion",
    "calls": [
     {
@@ -147327,7 +147327,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18193,
+   "line": 18202,
    "wrapper": "CvPlayer::HasAnyTradeRoute",
    "calls": [
     {
@@ -147383,7 +147383,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18194,
+   "line": 18203,
    "wrapper": "CvPlayer::HasAnyTradeRouteWith",
    "calls": [
     {
@@ -147445,7 +147445,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18163,
+   "line": 18172,
    "wrapper": "CvPlayer::HasAnyWonder",
    "calls": [
     {
@@ -147570,7 +147570,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18160,
+   "line": 18169,
    "wrapper": "CvPlayer::HasBelief",
    "calls": [
     {
@@ -147632,7 +147632,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18161,
+   "line": 18170,
    "wrapper": "CvPlayer::HasBuilding",
    "calls": [
     {
@@ -147694,7 +147694,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18162,
+   "line": 18171,
    "wrapper": "CvPlayer::HasBuildingClass",
    "calls": [
     {
@@ -147849,7 +147849,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18201,
+   "line": 18210,
    "wrapper": "CvPlayer::HasCapturedHolyCity",
    "calls": [
     {
@@ -148048,7 +148048,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18667,
+   "line": 18676,
    "wrapper": null,
    "calls": [
     {
@@ -148103,7 +148103,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18202,
+   "line": 18211,
    "wrapper": "CvPlayer::HasEmbassyWith",
    "calls": [
     {
@@ -148165,7 +148165,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18186,
+   "line": 18195,
    "wrapper": "CvPlayer::HasEnhancedReligion",
    "calls": [
     {
@@ -148282,7 +148282,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18469,
+   "line": 18478,
    "wrapper": null,
    "calls": [
     {
@@ -148337,7 +148337,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18200,
+   "line": 18209,
    "wrapper": "CvPlayer::HasHolyCity",
    "calls": [
     {
@@ -148399,7 +148399,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18173,
+   "line": 18182,
    "wrapper": "CvPlayer::HasIdeology",
    "calls": [
     {
@@ -148461,7 +148461,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18169,
+   "line": 18178,
    "wrapper": "CvPlayer::HasNaturalWonder",
    "calls": [
     {
@@ -148592,7 +148592,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18183,
+   "line": 18192,
    "wrapper": "CvPlayer::HasPantheon",
    "calls": [
     {
@@ -148726,7 +148726,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18172,
+   "line": 18181,
    "wrapper": "CvPlayer::HasPolicyBranch",
    "calls": [
     {
@@ -148788,7 +148788,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18174,
+   "line": 18183,
    "wrapper": "CvPlayer::HasProject",
    "calls": [
     {
@@ -148850,7 +148850,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18167,
+   "line": 18176,
    "wrapper": "CvPlayer::HasReachedEra",
    "calls": [
     {
@@ -148967,7 +148967,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13322,
+   "line": 13331,
    "wrapper": null,
    "calls": [
     {
@@ -149038,7 +149038,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17722,
+   "line": 17731,
    "wrapper": null,
    "calls": [
     {
@@ -149107,7 +149107,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18185,
+   "line": 18194,
    "wrapper": "CvPlayer::HasReligion",
    "calls": [
     {
@@ -149238,7 +149238,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18408,
+   "line": 18417,
    "wrapper": null,
    "calls": [
     {
@@ -149293,7 +149293,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18189,
+   "line": 18198,
    "wrapper": "CvPlayer::HasSpecialist",
    "calls": [
     {
@@ -149355,7 +149355,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18188,
+   "line": 18197,
    "wrapper": "CvPlayer::HasSpecialistSlot",
    "calls": [
     {
@@ -149417,7 +149417,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17537,
+   "line": 17546,
    "wrapper": null,
    "calls": [
     {
@@ -149486,7 +149486,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18401,
+   "line": 18410,
    "wrapper": null,
    "calls": [
     {
@@ -149602,7 +149602,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18190,
+   "line": 18199,
    "wrapper": "CvPlayer::HasTech",
    "calls": [
     {
@@ -149664,7 +149664,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18171,
+   "line": 18180,
    "wrapper": "CvPlayer::HasTenet",
    "calls": [
     {
@@ -149726,7 +149726,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18198,
+   "line": 18207,
    "wrapper": "CvPlayer::HasTrait",
    "calls": [
     {
@@ -149788,7 +149788,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17846,
+   "line": 17855,
    "wrapper": "CvPlayer::hasTurnTimerExpired",
    "calls": [
     {
@@ -149844,7 +149844,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18195,
+   "line": 18204,
    "wrapper": "CvPlayer::HasUnit",
    "calls": [
     {
@@ -149906,7 +149906,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18196,
+   "line": 18205,
    "wrapper": "CvPlayer::HasUnitClass",
    "calls": [
     {
@@ -149968,7 +149968,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17852,
+   "line": 17861,
    "wrapper": null,
    "calls": [
     {
@@ -150045,7 +150045,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18164,
+   "line": 18173,
    "wrapper": "CvPlayer::HasWonder",
    "calls": [
     {
@@ -150205,7 +150205,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18762,
+   "line": 18771,
    "wrapper": null,
    "calls": [
     {
@@ -150646,7 +150646,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13443,
+   "line": 13452,
    "wrapper": null,
    "calls": [
     {
@@ -150701,7 +150701,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19479,
+   "line": 19488,
    "wrapper": null,
    "calls": [
     {
@@ -151437,7 +151437,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13497,
+   "line": 13506,
    "wrapper": null,
    "calls": [
     {
@@ -151500,7 +151500,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13114,
+   "line": 13123,
    "wrapper": null,
    "calls": [
     {
@@ -151555,7 +151555,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13024,
+   "line": 13033,
    "wrapper": null,
    "calls": [
     {
@@ -151788,7 +151788,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18175,
+   "line": 18184,
    "wrapper": "CvPlayer::IsAtPeace",
    "calls": [
     {
@@ -151844,7 +151844,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18176,
+   "line": 18185,
    "wrapper": "CvPlayer::IsAtPeaceAllMajors",
    "calls": [
     {
@@ -151900,7 +151900,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18177,
+   "line": 18186,
    "wrapper": "CvPlayer::IsAtPeaceAllMinors",
    "calls": [
     {
@@ -151956,7 +151956,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18178,
+   "line": 18187,
    "wrapper": "CvPlayer::IsAtPeaceWith",
    "calls": [
     {
@@ -152018,7 +152018,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18179,
+   "line": 18188,
    "wrapper": "CvPlayer::IsAtWar",
    "calls": [
     {
@@ -152074,7 +152074,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18180,
+   "line": 18189,
    "wrapper": "CvPlayer::IsAtWarAnyMajor",
    "calls": [
     {
@@ -152130,7 +152130,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18181,
+   "line": 18190,
    "wrapper": "CvPlayer::IsAtWarAnyMinor",
    "calls": [
     {
@@ -152186,7 +152186,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18182,
+   "line": 18191,
    "wrapper": "CvPlayer::IsAtWarWith",
    "calls": [
     {
@@ -152516,7 +152516,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13402,
+   "line": 13411,
    "wrapper": null,
    "calls": [
     {
@@ -152898,7 +152898,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13480,
+   "line": 13489,
    "wrapper": null,
    "calls": [
     {
@@ -153028,7 +153028,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18165,
+   "line": 18174,
    "wrapper": "CvPlayer::IsCivilization",
    "calls": [
     {
@@ -153090,7 +153090,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17834,
+   "line": 17843,
    "wrapper": "CvPlayer::isConnected",
    "calls": [
     {
@@ -153146,7 +153146,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18187,
+   "line": 18196,
    "wrapper": "CvPlayer::IsConnectedTo",
    "calls": [
     {
@@ -153340,7 +153340,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17027,
+   "line": 17036,
    "wrapper": null,
    "calls": [
     {
@@ -153742,7 +153742,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13453,
+   "line": 13462,
    "wrapper": null,
    "calls": [
     {
@@ -154241,7 +154241,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18872,
+   "line": 18881,
    "wrapper": null,
    "calls": [
     {
@@ -154364,7 +154364,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18986,
+   "line": 18995,
    "wrapper": null,
    "calls": [
     {
@@ -154598,7 +154598,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13302,
+   "line": 13311,
    "wrapper": null,
    "calls": [
     {
@@ -154661,7 +154661,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13725,
+   "line": 13734,
    "wrapper": null,
    "calls": [
     {
@@ -154934,7 +154934,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13463,
+   "line": 13472,
    "wrapper": null,
    "calls": [
     {
@@ -155005,7 +155005,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19458,
+   "line": 19467,
    "wrapper": null,
    "calls": [
     {
@@ -155242,7 +155242,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12289,
+   "line": 12298,
    "wrapper": null,
    "calls": [
     {
@@ -155335,7 +155335,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12311,
+   "line": 12320,
    "wrapper": null,
    "calls": [
     {
@@ -155754,7 +155754,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18166,
+   "line": 18175,
    "wrapper": "CvPlayer::IsInEra",
    "calls": [
     {
@@ -155816,7 +155816,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19508,
+   "line": 19517,
    "wrapper": null,
    "calls": [
     {
@@ -156683,7 +156683,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17778,
+   "line": 17787,
    "wrapper": null,
    "calls": [
     {
@@ -156947,7 +156947,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17840,
+   "line": 17849,
    "wrapper": "CvPlayer::isObserver",
    "calls": [
     {
@@ -157074,7 +157074,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17789,
+   "line": 17798,
    "wrapper": null,
    "calls": [
     {
@@ -157143,7 +157143,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18423,
+   "line": 18432,
    "wrapper": null,
    "calls": [
     {
@@ -157277,7 +157277,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19469,
+   "line": 19478,
    "wrapper": null,
    "calls": [
     {
@@ -159773,7 +159773,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13312,
+   "line": 13321,
    "wrapper": null,
    "calls": [
     {
@@ -160133,7 +160133,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19423,
+   "line": 19432,
    "wrapper": null,
    "calls": [
     {
@@ -160188,7 +160188,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19406,
+   "line": 19415,
    "wrapper": null,
    "calls": [
     {
@@ -160243,7 +160243,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19389,
+   "line": 19398,
    "wrapper": null,
    "calls": [
     {
@@ -160298,7 +160298,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19372,
+   "line": 19381,
    "wrapper": null,
    "calls": [
     {
@@ -160353,7 +160353,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19355,
+   "line": 19364,
    "wrapper": null,
    "calls": [
     {
@@ -160408,7 +160408,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19440,
+   "line": 19449,
    "wrapper": null,
    "calls": [
     {
@@ -160739,7 +160739,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19325,
+   "line": 19334,
    "wrapper": null,
    "calls": [
     {
@@ -160994,7 +160994,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17547,
+   "line": 17556,
    "wrapper": null,
    "calls": [
     {
@@ -161063,7 +161063,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17558,
+   "line": 17567,
    "wrapper": null,
    "calls": [
     {
@@ -161326,7 +161326,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17064,
+   "line": 17073,
    "wrapper": null,
    "calls": [
     {
@@ -161461,7 +161461,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17042,
+   "line": 17051,
    "wrapper": null,
    "calls": [
     {
@@ -161564,7 +161564,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13395,
+   "line": 13404,
    "wrapper": null,
    "calls": [
     {
@@ -161627,7 +161627,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13412,
+   "line": 13421,
    "wrapper": null,
    "calls": [
     {
@@ -161885,7 +161885,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13586,
+   "line": 13595,
    "wrapper": null,
    "calls": [
     {
@@ -161948,7 +161948,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18007,
+   "line": 18016,
    "wrapper": null,
    "calls": [
     {
@@ -162211,7 +162211,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12628,
+   "line": 12637,
    "wrapper": null,
    "calls": [
     {
@@ -162396,7 +162396,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17035,
+   "line": 17044,
    "wrapper": null,
    "calls": [
     {
@@ -162459,7 +162459,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18037,
+   "line": 18046,
    "wrapper": null,
    "calls": [
     {
@@ -162591,7 +162591,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18699,
+   "line": 18708,
    "wrapper": null,
    "calls": [
     {
@@ -162654,7 +162654,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18691,
+   "line": 18700,
    "wrapper": null,
    "calls": [
     {
@@ -163266,7 +163266,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12606,
+   "line": 12615,
    "wrapper": null,
    "calls": [
     {
@@ -163333,7 +163333,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12587,
+   "line": 12596,
    "wrapper": null,
    "calls": [
     {
@@ -163394,7 +163394,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12597,
+   "line": 12606,
    "wrapper": null,
    "calls": [
     {
@@ -163455,7 +163455,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12572,
+   "line": 12581,
    "wrapper": null,
    "calls": [
     {
@@ -163546,7 +163546,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 12616,
+   "line": 12625,
    "wrapper": null,
    "calls": [
     {
@@ -164060,7 +164060,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18659,
+   "line": 18668,
    "wrapper": null,
    "calls": [
     {
@@ -164119,7 +164119,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18643,
+   "line": 18652,
    "wrapper": null,
    "calls": [
     {
@@ -164238,7 +164238,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19691,
+   "line": 19700,
    "wrapper": null,
    "calls": [
     {
@@ -164323,7 +164323,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13756,
+   "line": 13765,
    "wrapper": null,
    "calls": [
     {
@@ -164382,7 +164382,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18978,
+   "line": 18987,
    "wrapper": null,
    "calls": [
     {
@@ -164447,7 +164447,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18970,
+   "line": 18979,
    "wrapper": null,
    "calls": [
     {
@@ -164817,7 +164817,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18461,
+   "line": 18470,
    "wrapper": null,
    "calls": [
     {
@@ -164876,7 +164876,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18508,
+   "line": 18517,
    "wrapper": null,
    "calls": [
     {
@@ -164935,7 +164935,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18556,
+   "line": 18565,
    "wrapper": null,
    "calls": [
     {
@@ -164994,7 +164994,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19589,
+   "line": 19598,
    "wrapper": null,
    "calls": [
     {
@@ -165444,7 +165444,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18415,
+   "line": 18424,
    "wrapper": null,
    "calls": [
     {
@@ -165503,7 +165503,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19518,
+   "line": 19527,
    "wrapper": null,
    "calls": [
     {
@@ -165747,7 +165747,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18610,
+   "line": 18619,
    "wrapper": null,
    "calls": [
     {
@@ -165806,7 +165806,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19777,
+   "line": 19786,
    "wrapper": null,
    "calls": [
     {
@@ -166102,7 +166102,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13276,
+   "line": 13285,
    "wrapper": null,
    "calls": [
     {
@@ -166161,7 +166161,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13226,
+   "line": 13235,
    "wrapper": null,
    "calls": [
     {
@@ -166220,7 +166220,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13174,
+   "line": 13183,
    "wrapper": null,
    "calls": [
     {
@@ -166279,7 +166279,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13158,
+   "line": 13167,
    "wrapper": null,
    "calls": [
     {
@@ -166338,7 +166338,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13199,
+   "line": 13208,
    "wrapper": null,
    "calls": [
     {
@@ -166463,7 +166463,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13251,
+   "line": 13260,
    "wrapper": null,
    "calls": [
     {
@@ -166841,7 +166841,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 16925,
+   "line": 16934,
    "wrapper": null,
    "calls": [
     {
@@ -167041,7 +167041,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18347,
+   "line": 18356,
    "wrapper": null,
    "calls": [
     {
@@ -167100,7 +167100,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18370,
+   "line": 18379,
    "wrapper": null,
    "calls": [
     {
@@ -167298,7 +167298,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18580,
+   "line": 18589,
    "wrapper": null,
    "calls": [
     {
@@ -167357,7 +167357,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18595,
+   "line": 18604,
    "wrapper": null,
    "calls": [
     {
@@ -167416,7 +167416,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18627,
+   "line": 18636,
    "wrapper": null,
    "calls": [
     {
@@ -167481,7 +167481,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18681,
+   "line": 18690,
    "wrapper": null,
    "calls": [
     {
@@ -167613,7 +167613,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18484,
+   "line": 18493,
    "wrapper": null,
    "calls": [
     {
@@ -167672,7 +167672,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18532,
+   "line": 18541,
    "wrapper": null,
    "calls": [
     {
@@ -167731,7 +167731,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19431,
+   "line": 19440,
    "wrapper": null,
    "calls": [
     {
@@ -167790,7 +167790,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19414,
+   "line": 19423,
    "wrapper": null,
    "calls": [
     {
@@ -167849,7 +167849,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19397,
+   "line": 19406,
    "wrapper": null,
    "calls": [
     {
@@ -167908,7 +167908,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19380,
+   "line": 19389,
    "wrapper": null,
    "calls": [
     {
@@ -167967,7 +167967,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19363,
+   "line": 19372,
    "wrapper": null,
    "calls": [
     {
@@ -168026,7 +168026,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19448,
+   "line": 19457,
    "wrapper": null,
    "calls": [
     {
@@ -168222,7 +168222,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19336,
+   "line": 19345,
    "wrapper": null,
    "calls": [
     {
@@ -168281,7 +168281,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 19346,
+   "line": 19355,
    "wrapper": null,
    "calls": [
     {
@@ -168472,7 +168472,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18438,
+   "line": 18447,
    "wrapper": null,
    "calls": [
     {
@@ -168591,7 +168591,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18316,
+   "line": 18325,
    "wrapper": null,
    "calls": [
     {
@@ -168658,7 +168658,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18393,
+   "line": 18402,
    "wrapper": null,
    "calls": [
     {
@@ -168855,7 +168855,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 17954,
+   "line": 17963,
    "wrapper": null,
    "calls": [
     {
@@ -169066,7 +169066,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18731,
+   "line": 18740,
    "wrapper": null,
    "calls": [
     {
@@ -169200,7 +169200,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 18747,
+   "line": 18756,
    "wrapper": null,
    "calls": [
     {
@@ -169553,7 +169553,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13922,
+   "line": 13931,
    "wrapper": null,
    "calls": [
     {
@@ -169622,7 +169622,7 @@
    "instance_type": "CvPlayerAI",
    "self": true,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaPlayer.cpp",
-   "line": 13934,
+   "line": 13943,
    "wrapper": null,
    "calls": [
     {

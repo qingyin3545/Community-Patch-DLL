@@ -127,8 +127,12 @@ HWND FindGameWindow();
 // it is called from the keeper's thread. An empty prefix starts nothing. Returns one line for the boot's log.
 typedef void (*TitleLogFn)(const char* line);
 std::string StartTitleKeeper(const std::string& prefixUtf8, unsigned everyMs, TitleLogFn log);
-// Stops the keeper (safe without one, and under the loader lock: it logs nothing): waits up to 1.5 s for the tick in
-// progress, then ends the thread. The title stays as it is.
+// Ticket 0812 (proxy_thread_stop.h): before the loader lock (from Shutdown): signals the keeper and waits up to 2 s for
+// its thread to end; if it does not, the image is pinned with one LOUD line (to log). Returns one line for the boot's
+// log (empty without a keeper). The title stays as it is.
+std::string StopTitleKeeperOrderly();
+// The same at the unload, under the loader lock (safe without a keeper; it logs only a LOUD line): waits up to 2 s for
+// the thread to leave by ExitThread; never kills it (a thread still inside its tick then is left suspended).
 void StopTitleKeeper();
 // One line: ticks, changes (the first and the re-applications), failures.
 std::string TitleKeeperStatus();

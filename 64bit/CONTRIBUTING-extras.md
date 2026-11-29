@@ -14,7 +14,7 @@ aims to draw the same picture as the unpatched game, pixel for pixel. An extra i
 from that picture:
 
 - it changes **only what is drawn**: never the game's rules, its state, its saves, or anything sent between
-  multiplayer players;
+  multiplayer players (the one exception is the third category below, Gameplay changes);
 - it is switched by **one line** in `VP64Options.ini`, in the section `[Extras]`;
 - with its line off, the picture is exactly what it was before the extra existed.
 
@@ -25,11 +25,13 @@ switch **and** its own line are both on. A category switch that is off wins over
 |---|---|---|---|
 | Bugfixes | `EnableBugfixes` | `1` (on) | Fixes for things the game draws wrongly: roads with loops, buildings standing on a road. Names start with `Fix`. |
 | Visual additions | `EnableVisualAdditions` | `0` (off) | New visual polish that the game does not have. The installer asks the player whether they want these. |
+| Gameplay changes | `EnableGameplayChanges` | `0` (off) | Changes to how the game plays (what the AI does and when) that the game does not have. The installer does not ask about them: each is its own unticked box under "Gameplay changes". |
 
-A third category, `EnableGameplayChanges`, is **reserved**. It would hold changes to rules or saved state, or anything
-else that is not display-only. It does not exist: the patch has no such switch, and no such extra is accepted until
-its design (a marker in saves, a rule for multiplayer players) has been worked out and agreed. The name is reserved so
-that the word "gameplay" keeps that meaning.
+The third category, **Gameplay changes**, is the one exception to "only what is drawn": its extras change what the
+game decides, by design, and a game with one on plays differently from the same game without it. Its first member is
+`DeferAIDiplomacy` (`docs/OPTIONS.md`). This guide is written for the other two categories, and rule E1 below does not
+apply to a gameplay change. Do not start one without asking first in an issue (section 7): a gameplay change is taken
+in only when the maintainer has agreed its design, including what it does to saves and to multiplayer players.
 
 Experiments are extras whose names start with `Experiment`. They belong to the category of what they show, are always
 off by default, and are never approved under that name: an experiment that is accepted is renamed when it becomes a
@@ -41,7 +43,8 @@ feature.
   an ordinary fix with no option: the server's goal is the unpatched picture.
 - **A crash or a freeze**, also one that the unpatched game has. Fix it without a flag.
 - **Anything that changes the game**: rules, balance, AI, what the player can know, saves, multiplayer messages. That
-  belongs in the game DLL or a mod, not in the patch's extras.
+  belongs in the game DLL or a mod, not in the patch's extras, unless the maintainer has agreed it as a gameplay
+  change (section 1).
 - **A change to the game's user interface** (screens, popups, the minimap). The patch leaves the interface to the
   game.
 - **A performance option** that does not change the picture. Such options live in the `[Renderer]` or
@@ -66,7 +69,7 @@ Every extra follows these twelve rules. They apply to the project's own extras e
 | E11 | **Messages go one way.** An extra may receive messages from the game DLL (section 4); it never calls into the DLL and never reads a DLL object from the render thread. | The renderer's code is compiled without the DLL's headers, so a call does not build; review (2.6). |
 | E12 | **One extra per pull request,** with its flag, its document entry, its pictures and its E1 result. | Review, with the pull request template (section 7). |
 
-Two consequences for testing. Comparisons with the unpatched game set **both** category switches to 0, because bugfixes
+Two consequences for testing. Comparisons with the unpatched game set **every** category switch to 0, because bugfixes
 are on by default and so the default picture differs from the unpatched one on purpose. A player's normal game runs
 with the defaults.
 

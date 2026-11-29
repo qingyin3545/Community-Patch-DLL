@@ -7,6 +7,10 @@
 // AVX2 VMOVNTDQA) fills a 64-byte streaming-load buffer per line and serves the rest of the line from it: 2.4-11.6 GB/s on
 // the same memory in 0757's bench, with the same bytes. A load is a load: what lands in the destination is what memcpy
 // would have copied. On cached memory streaming loads are ordinary loads (and slower than memcpy), so only the tail uses this.
+// Ticket 0878 (2026-11-28): the direct maps' read at Unmap uses it too (unit_filter.cpp g_directLevel). On AMD the memory
+// the EXE writes directly (constant buffers among it) is write-combined: fork #13's report read it at 104 MB/s with memcpy.
+// On NVIDIA those maps are mostly constant buffers in cached memory, where the cost is the fence and the loop's set-up per
+// map (research/05-graphics-composition/frame-cost-exe-side.md section 9).
 //
 // TailReadLevel() reads the CPU once (CPUID, XGETBV); TailRead(level, dst, src, n) copies n bytes:
 //   TAILREAD_COPY   memcpy (a CPU without SSE4.1, or the test key's 0)
@@ -16,7 +20,8 @@
 // The destination may have any alignment (the shadow is realloc'd: 8 bytes on x86). The fence orders the loads after the
 // forward's write-combined stores to other pages of the same buffer (the design's choice: under 1 us; 0757 7.5 lists it as
 // not proven necessary). The source must stay readable for [src, src + n) only: no load reaches outside it.
-// Used by unit_filter.cpp and by shell/tests/unit_filter_host.cpp --tailread (shell/tests/test_unit_filter_tailread.py).
+// Used by unit_filter.cpp and by shell/tests/unit_filter_host.cpp --tailread and --directread
+// (shell/tests/test_unit_filter_tailread.py).
 #pragma once
 #include <immintrin.h>
 #include <intrin.h>

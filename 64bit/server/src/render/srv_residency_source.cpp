@@ -268,6 +268,55 @@ ResidencySource::ResidencySource(const ResidencySourceConfig& c) : m_cfg(c)
 		else if(k > 0)
 			m_fitBadEnv = true;
 	}
+	// ticket 0749: ResidencySourceConfig::idleBakeAfterLoadMs, else C5_RENDER_IDLE_BAKE_AFTER_LOAD_MS, else
+	// kIdleAfterLoadDefaultMs; the TEST ONLY cap and hold from their variables. A value a variable cannot take is named in
+	// init's line and the default stays.
+	{
+		auto env = [this](const char* name, double lo, double hi, bool whole, double* out) -> bool {
+			char e[32] = {};
+			const DWORD k = GetEnvironmentVariableA(name, e, sizeof(e));
+			if(k == 0)
+				return false;
+			if(k < sizeof(e) && ParseIdleAfterLoadMs(e, lo, hi, whole, out))
+				return true;
+			const size_t n = strlen(m_ialBad);
+			_snprintf_s(m_ialBad + n, sizeof(m_ialBad) - n, _TRUNCATE, "%s%s", n ? ", " : "", name);
+			return false;
+		};
+		m_ial.windowMs = kIdleAfterLoadDefaultMs;
+		strcpy_s(m_ialSource, "the default");
+		double v = 0;
+		if(m_cfg.idleBakeAfterLoadMs >= 0 && m_cfg.idleBakeAfterLoadMs <= kIdleAfterLoadMaxMs)
+		{
+			m_ial.windowMs = m_cfg.idleBakeAfterLoadMs;
+			strcpy_s(m_ialSource, "render_idle_bake_after_load_ms");
+		}
+		else if(env("C5_RENDER_IDLE_BAKE_AFTER_LOAD_MS", 0, kIdleAfterLoadMaxMs, true, &v))
+		{
+			m_ial.windowMs = v;
+			strcpy_s(m_ialSource, "C5_RENDER_IDLE_BAKE_AFTER_LOAD_MS, a test switch");
+		}
+		if(m_cfg.idleBakeAfterLoadCapMs >= 0 && m_cfg.idleBakeAfterLoadCapMs <= kIdleAfterLoadMaxCapMs)
+			m_ial.capMs = m_cfg.idleBakeAfterLoadCapMs;
+		else if(env("C5_RENDER_IDLE_BAKE_AFTER_LOAD_CAP_MS", 0, kIdleAfterLoadMaxCapMs, false, &v))
+			m_ial.capMs = v;
+		if(env("C5_RENDER_IDLE_BAKE_AFTER_LOAD_MOVING_MS", 0, kIdleAfterLoadMaxHoldMs, true, &v))   // ticket 0822's rename
+			m_ial.holdMs = v;
+		// ticket 0822: the rest hold: ResidencySourceConfig::idleBakeAfterLoadHoldMs, else
+		// C5_RENDER_IDLE_BAKE_AFTER_LOAD_HOLD_MS, else kIdleAfterLoadRestHoldDefaultMs (0 = off)
+		m_ial.restHoldMs = kIdleAfterLoadRestHoldDefaultMs;
+		strcpy_s(m_ialHoldSource, "the default");
+		if(m_cfg.idleBakeAfterLoadHoldMs >= 0 && m_cfg.idleBakeAfterLoadHoldMs <= kIdleAfterLoadMaxRestHoldMs)
+		{
+			m_ial.restHoldMs = m_cfg.idleBakeAfterLoadHoldMs;
+			strcpy_s(m_ialHoldSource, "render_idle_bake_after_load_hold_ms");
+		}
+		else if(env("C5_RENDER_IDLE_BAKE_AFTER_LOAD_HOLD_MS", 0, kIdleAfterLoadMaxRestHoldMs, true, &v))
+		{
+			m_ial.restHoldMs = v;
+			strcpy_s(m_ialHoldSource, "C5_RENDER_IDLE_BAKE_AFTER_LOAD_HOLD_MS, a test switch");
+		}
+	}
 	// ticket 0712: ResidencySourceConfig::prepAhead, else C5_RENDER_PREP_AHEAD (0, 1), else 0 (off until the laptop series);
 	// C5_RENDER_PREP_VERIFY=1 (TEST ONLY) checks every hit against the inline computation
 	m_prepMode = 0;
@@ -613,6 +662,21 @@ c5r::Status ResidencySource::init(ID3D11Device* dev, ID3D11DeviceContext* ctx)
 		      "it is expected to end %.1f ms before the next camera, one bake at the latest %.0f ms after the last admitted slice",
 		      m_fitMode, m_fitMode == 0 ? "off: the slices before 0703" : m_fitMode == 1 ? "while the camera moves" : "always",
 		      kBakeFitMarginMs, kBakeFitMaxDeferMs);
+	// ticket 0749
+	if(m_ialBad[0])
+		RNote("LOUD: residency: idle bakes after a load: %s: not a value it can take; the default is used (ticket 0749)", m_ialBad);
+	if(m_ial.on())
+		RNote("residency: idle bakes after a load: on (%s; ticket 0749): for %.0f ms from a load's first drawn frame an idle slice "
+		      "gets at most %.1f ms while the camera moves (a moving frame within %.0f ms)%s",
+		      m_ialSource, m_ial.windowMs, m_ial.capMs, m_ial.holdMs, m_ial.capMs <= 0 ? ": no background bake starts then" : "");
+	else
+		RNote("residency: idle bakes after a load: off (%s; ticket 0749): the idle slices as before", m_ialSource);
+	if(m_ial.restHoldMs > 0)   // ticket 0822
+		RNote("residency: idle bakes after a load: rest hold on (%s; ticket 0822): for %.0f ms from the window's start an idle "
+		      "slice gets at most %.1f ms at rest too%s", m_ialHoldSource, m_ial.restHoldMs, m_ial.capMs,
+		      m_ial.on() ? "" : " (no window: it does nothing)");
+	else
+		RNote("residency: idle bakes after a load: rest hold off (%s; ticket 0822)", m_ialHoldSource);
 	return st;
 }
 
@@ -704,6 +768,7 @@ void ResidencySource::onField(ID3D11Device* dev, const c5r::heightfield::HeightG
 	m_heldStyleNoted = false;
 	m_drawnSinceField = false;
 	m_fitGapOpen = false;   // ticket 0703: the gap across a load is not a camera gap
+	ialNote(m_ial.onField(loadSeq, QpcToMs(Qpc())));   // ticket 0749: a new load arms the window
 	// issue 4305: the same field again (tiles kept) with other styles: those tiles are baked again
 	if(sameSize && stylesBefore.size() == m_tileStyle.size())
 		for(size_t i = 0; i < m_tileStyle.size(); ++i)
@@ -1187,6 +1252,12 @@ void ResidencySource::idle(ID3D11DeviceContext* ctx, double budgetMs)
 	if(m_ok && m_field && m_res.hasField() && !aheadHeld())
 	{
 		m_bakeKind = m_inSettle ? kKindSettle : kKindIdle;   // ticket 0712
+		if(m_ial.on() && !m_inSettle)   // ticket 0749: capped while the camera moves in the window after a load
+		{
+			IdleAfterLoadWindow::Event e = IdleAfterLoadWindow::kNone;
+			budgetMs = m_ial.cap(budgetMs, QpcToMs(Qpc()), m_drawnSinceField, m_inSettle, m_fitMovingMs, &e);
+			ialNote(e);
+		}
 		if(m_inSettle || m_fitMode == 0)   // ticket 0703: the offline players and mode 0 as before
 			m_res.idle(ctx, budgetMs);
 		else
@@ -1225,6 +1296,26 @@ double BakeFitBudget(double budgetMs, double nowMs, double readyMs, double gapMs
 	if(why)
 		*why = w;
 	return use;
+}
+
+// ---- ticket 0749: the idle bakes after a load (srv_bake_idle.h, ResidencySourceConfig::idleBakeAfterLoadMs) -----------
+void ResidencySource::ialNote(IdleAfterLoadWindow::Event e)
+{
+	if(e == IdleAfterLoadWindow::kOpened)
+		RNote("residency: idle bakes after load seq %u: window open for %.0f ms (ticket 0749)", m_ial.seq, m_ial.windowMs);
+	else if(e == IdleAfterLoadWindow::kClosedEnd || e == IdleAfterLoadWindow::kClosedLoad)
+	{
+		RNote("residency: idle bakes after load seq %u: window closed (%s) after %.0f ms: %lld of %lld idle slices capped while "
+		      "the camera moved (ticket 0749)",
+		      m_ial.lastClosedSeq, e == IdleAfterLoadWindow::kClosedEnd ? "its end" : "a new load", m_ial.lastClosedAfterMs,
+		      (long long)m_ial.lastClosedCapped, (long long)m_ial.lastClosedCalls);
+		if(m_ial.restHoldMs > 0)   // ticket 0822
+			RNote("residency: idle bakes after load seq %u: %lld idle slices held at rest by the rest hold (ticket 0822)",
+			      m_ial.lastClosedSeq, (long long)m_ial.lastClosedHeld);
+	}
+	else if(e == IdleAfterLoadWindow::kRestHoldEnd)   // ticket 0822
+		RNote("residency: idle bakes after load seq %u: rest hold ended after %.0f ms: %lld idle slices held at rest (ticket 0822)",
+		      m_ial.seq, m_ial.lastHoldAfterMs, (long long)m_ial.lastHoldHeld);
 }
 
 double ResidencySource::FitRing::pct(double p) const

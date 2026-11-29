@@ -5,12 +5,18 @@
   own check (desktops.check_desktop) unless C5_HARNESS_INTERACTIVE_DESKTOP carries the MC's permission.
 - As in tools/harness/tests/conftest.py, every subprocess.run made during a test goes through
   desktops.check_command first. tools/harness/ is not modified; its modules are imported.
+- A copy of this folder without tools/harness/tests/desktops.py (the published `64bit/` folder) gets the
+  local stand-in below (`_desktops_standin`, the same hidden desktop and the same refusals, for the names these tests
+  use), registered as the module `desktops` before shellrun imports it; one warning line says so. With the harness
+  file present nothing changes: shellrun imports it.
 Run: `python -m pytest shell/tests` from the repository root (Python 3.11, without -I), after `cmd /c shell\\build.cmd`.
 """
 import ctypes
 import os
 import subprocess
 import sys
+import threading
+import types
 from ctypes import wintypes
 from pathlib import Path
 
@@ -18,9 +24,122 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+HARNESS_DESKTOPS = HERE.parents[1] / "tools" / "harness" / "tests" / "desktops.py"
+
+
+def _desktops_standin():
+    """The parts of tools/harness/tests/desktops.py that shell/tests use, for a folder that does not carry it: a desktop
+    this process creates (HiddenDesktop), a thread attached to it (on_desktop), and the refusal to start anything on the
+    interactive desktop (check_desktop, check_command) unless C5_HARNESS_INTERACTIVE_DESKTOP="MC permission: <text>"."""
+    m = types.ModuleType("desktops")
+    m.__file__ = __file__
+    m.PERMISSION_ENV = "C5_HARNESS_INTERACTIVE_DESKTOP"
+    m.PERMISSION_PREFIX = "MC permission:"
+    m.INTERACTIVE_NAMES = ("", "default", "winsta0\\default", "input")
+    m.GENERIC_ALL = 0x10000000
+    m.REAL = {}
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    u.CreateDesktopW.restype = wintypes.HANDLE
+    u.CreateDesktopW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                 ctypes.c_void_p]
+    u.OpenDesktopW.restype = wintypes.HANDLE
+    u.OpenDesktopW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    u.SetThreadDesktop.restype = wintypes.BOOL
+    u.SetThreadDesktop.argtypes = [wintypes.HANDLE]
+    u.CloseDesktop.argtypes = [wintypes.HANDLE]
+
+    class InteractiveDesktopRefused(RuntimeError):
+        """A test tried to start a process on the interactive desktop without permission."""
+
+    def permission(env=None):
+        v = ((env if env is not None else os.environ).get(m.PERMISSION_ENV) or "").strip()
+        ok = v.lower().startswith(m.PERMISSION_PREFIX.lower()) and v[len(m.PERMISSION_PREFIX):].strip()
+        return v if ok else None
+
+    def check_desktop(desktop, what="a stand-in", env=None):
+        if (desktop is None or str(desktop).strip().lower() in m.INTERACTIVE_NAMES) and not permission(env):
+            raise InteractiveDesktopRefused(
+                "refusing to start %s on the interactive desktop (desktop=%r): the tests use a hidden desktop; "
+                "only with permission: set %s=\"%s <who, when, why>\"" % (what, desktop, m.PERMISSION_ENV,
+                                                                          m.PERMISSION_PREFIX))
+
+    def check_command(cmd, env=None):
+        """A stand-in (stand_in*.exe) is never started directly; a `bg_helper32 launch` must name a hidden desktop."""
+        if isinstance(cmd, (str, bytes)):
+            import shlex
+            parts = shlex.split(cmd.decode() if isinstance(cmd, bytes) else cmd, posix=False)
+        else:
+            parts = [str(x) for x in cmd]
+        if not parts:
+            return
+        exe = os.path.basename(parts[0].strip('"')).lower()
+        if exe.startswith("bg_helper32") and len(parts) > 1 and parts[1].lower() == "launch":
+            desk = None
+            if "--desktop" in parts:
+                i = parts.index("--desktop")
+                desk = parts[i + 1] if i + 1 < len(parts) else None
+            check_desktop(desk, "a process (bg_helper32 launch)", env)
+        elif exe.startswith("stand_in"):
+            check_desktop(None, "%s started directly" % exe, env)
+
+    def on_desktop(name, fn, *a, timeout=600.0, **kw):
+        box = {}
+
+        def body():
+            h = u.OpenDesktopW(name, 0, False, m.GENERIC_ALL)
+            if not h or not u.SetThreadDesktop(h):
+                box["exc"] = OSError("cannot attach to desktop %s: %d" % (name, ctypes.get_last_error()))
+                return
+            try:
+                box["r"] = fn(*a, **kw)
+            except BaseException as e:  # noqa: BLE001 - handed to the caller
+                box["exc"] = e
+
+        t = threading.Thread(target=body, daemon=True)
+        t.start()
+        t.join(timeout)
+        if t.is_alive():
+            raise TimeoutError("%s did not finish on desktop %s within %.0f s" % (getattr(fn, "__name__", fn), name,
+                                                                                  timeout))
+        if "exc" in box:
+            raise box["exc"]
+        return box.get("r")
+
+    class HiddenDesktop:
+        """A desktop this process creates and holds; closed by close()."""
+
+        def __init__(self, prefix="C5T"):
+            self.name = "%s_%d_%d" % (prefix, os.getpid(), id(self) & 0xFFFF)
+            self.handle = u.CreateDesktopW(self.name, None, None, 0, m.GENERIC_ALL, None)
+            if not self.handle:
+                raise OSError("CreateDesktopW(%s) failed: %d (nothing was started)" % (self.name,
+                                                                                      ctypes.get_last_error()))
+
+        def run(self, fn, *a, timeout=600.0, **kw):
+            return on_desktop(self.name, fn, *a, timeout=timeout, **kw)
+
+        def close(self):
+            if self.handle:
+                u.CloseDesktop(self.handle)
+                self.handle = None
+
+    for f in (InteractiveDesktopRefused, permission, check_desktop, check_command, on_desktop, HiddenDesktop):
+        setattr(m, f.__name__, f)
+    return m
+
+
+STANDIN_WARNING = None
+if not HARNESS_DESKTOPS.is_file() and "desktops" not in sys.modules:
+    sys.modules["desktops"] = _desktops_standin()
+    STANDIN_WARNING = ("shell/tests: warning: tools/harness/tests/desktops.py not found; using the conftest's own "
+                       "hidden-desktop stand-in")
+
+
+def pytest_report_header(config):
+    return STANDIN_WARNING
 
 import shellrun  # noqa: E402
-import desktops  # noqa: E402  (put on sys.path by shellrun)
+import desktops  # noqa: E402  (put on sys.path by shellrun, or the stand-in above)
 
 
 @pytest.fixture(autouse=True)

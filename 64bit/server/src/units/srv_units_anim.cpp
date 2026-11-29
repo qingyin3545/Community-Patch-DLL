@@ -2051,6 +2051,7 @@ public:
 		params.defender_step = r_.m_defenderStep;   // ticket 5061 (rule A): the host's or the bundle's choice
 		params.victory_needs_word = r_.m_victoryNeedsWord;   // ticket 5059 (rule A): the host's or the bundle's choice
 		params.type2_phase2 = r_.m_type2Phase2;   // ticket 5067 S1 (rule A): the host's or the bundle's choice
+		params.walk_home_nearest = r_.m_walkHomeNearest;   // ticket 5069 (rule A): the host's or the bundle's choice
 		// ticket 5062 (rule A): a city's own strike flies its owner era's projectile VisEffect, as stock (research
 		// unit-combat-server.md 18.37); off, or the era or its tag not known: no name, the rule before 5062
 		if(r_.m_cityShot && f.rec.attackerCity >= 0)
@@ -2072,6 +2073,49 @@ public:
 				r_.m_lastCityShot = params.city_effect;
 			}
 		}
+		// ticket 5063 (rule A): a city DEFENDER answers a melee attack with its owner era's volley, as stock (research
+		// unit-combat-server.md 18.38, 18.51); a ranged attack gets none; off, or the era or its tag not known: no name,
+		// the rule before 5063 (the core checks the attack again)
+		else if(r_.m_cityAnswer && f.rec.defenderCity >= 0 && f.rec.attackerCity < 0 &&
+		        (f.rec.flags & SrvFeed::kCombatRanged) == 0)
+		{
+			int32_t era = -1;
+			if(r_.m_eraCore && f.rec.defenderOwner >= 0)
+			{
+				const std::vector<SrvFeed::PlayerRecord>& ps = r_.m_eraCore->players();
+				const size_t o = (size_t)f.rec.defenderOwner;
+				if(o < ps.size() && ps[o].player == f.rec.defenderOwner)
+					era = ps[o].era;
+			}
+			params.city_effect = r_.cityBombardTag(era);
+			const uint64_t n = params.city_effect.empty() ? ++r_.m_cityAnswersUnnamed : ++r_.m_cityAnswersNamed;
+			if(n <= 10)   // the first ten of each, then counted only (plain lines: the scene says them)
+				r_.m_cityLines.push_back("units: city answer (5063): fight seq " + std::to_string(f.seq) + ": city " +
+				                         std::to_string(f.rec.defenderOwner) + "/" + std::to_string(f.rec.defenderCity) +
+				                         " era " + std::to_string(era) + ": " +
+				                         (params.city_effect.empty() ? std::string("no name (the rule before 5063)")
+				                                                     : params.city_effect));
+			// W190 (research 18.51.3): a named answer whose fight has no start positions (live: the attacker was not
+			// placed in the frame before) still flies, from the city's plot centre at the attacker's root (its plot centre
+			// when the EXE gave no root); its figures keep their slots, as every fight without positions. One plain line
+			// for the first ten; neither found (no grid, no plot, no unit input): not flown, the rule before W190
+			if(!run->positioned && !params.city_effect.empty())
+			{
+				std::string aim;
+				const bool aimed = answerAim(in, *run, aim);
+				if(aimed)
+					r_.m_cityAnswersAimed++;
+				else
+					r_.m_cityAnswersNoPositions++;
+				if(r_.m_cityAnswersAimed + r_.m_cityAnswersNoPositions <= 10)
+					r_.m_cityLines.push_back("units: city answer (5063): fight seq " + std::to_string(f.seq) + ": no start positions (" +
+					                         (run->noPositions.empty() ? std::string("not known") : run->noPositions) + "): " +
+					                         (aimed ? "its volley flies from the city's centre at the attacker's " + aim
+					                                : "its volley is not flown (" + aim + ")"));
+			}
+		}
+		params.city_answer = r_.m_cityAnswer;   // ticket 5063 (rule A): the host's or the bundle's choice
+		params.attacker_step = r_.m_attackerStep;   // ticket 5068 (rule A): the host's or the bundle's choice
 		const ca::CombatStatus cs = run->run.start(in, run->att, run->def, run->others, *run->clips, params, &fb_);
 		if(!cs.ok())
 		{
@@ -2271,7 +2315,58 @@ private:
 		size_t builtMoves = 0, builtSteps = 0;                // the result's size at the last build
 		std::shared_ptr<const ca::FightMotion> motion;
 		bool released = false;                                // ticket 0796: an attacker's Transfer trigger seen (rate)
+		std::string noPositions;                              // ticket 5063 (W190): why a fight started without positions
 	};
+
+	// Ticket 5063 (W190, research 18.51.3): the centres a city's answer needs when the fight has no start positions: the
+	// defending city at the combat's plot centre, the attacking unit at its root (has_root) or else its plot's centre. Both
+	// or neither (why); the figures get no positions, so the core's motion rules see an unplaced fight as before.
+	bool answerAim(const ca::CombatInput& in, Run& run, std::string& why)
+	{
+		if(!r_.m_grid || !r_.m_width)
+		{
+			why = "no height grid or map width";
+			return false;
+		}
+		float cx = 0, cy = 0;
+		const c5r::Status cs = in.plot >= 0 ? cu::plotCentre(*r_.m_grid, in.plot % (int32_t)r_.m_width, in.plot / (int32_t)r_.m_width, cx, cy)
+		                                    : c5r::Status::fail(c5r::Err::BadLayout, "the combat has no plot");
+		if(!cs.ok())
+		{
+			why = "the defending city: " + cs.str();
+			return false;
+		}
+		const cu::UnitInput* u = r_.m_ctl.unitInput(in.attacker.owner, in.attacker.unit);
+		if(!u)
+		{
+			why = "the attacker's unit input is not known";
+			return false;
+		}
+		float ax = 0, ay = 0;
+		if(u->has_root && std::isfinite(u->root_x) && std::isfinite(u->root_y))
+		{
+			ax = u->root_x;
+			ay = u->root_y;
+			why = "root";
+		}
+		else
+		{
+			const c5r::Status as = cu::plotCentre(*r_.m_grid, u->plot_x, u->plot_y, ax, ay);
+			if(!as.ok())
+			{
+				why = "the attacker's plot: " + as.str();
+				return false;
+			}
+			why = "plot centre";
+		}
+		run.def.has_centre = true;
+		run.def.centre_x = cx;
+		run.def.centre_y = cy;
+		run.att.has_centre = true;
+		run.att.centre_x = ax;
+		run.att.centre_y = ay;
+		return true;
+	}
 
 	// Issue 4724: start positions of both sides: a unit side from its last drawn placement input (the frozen view, as the
 	// frame before the start placed it) through combatPositions on this frame's grid; a city defender at its plot centre.
@@ -2281,6 +2376,11 @@ private:
 		bool ok = r_.m_grid && r_.m_motionPlace && r_.m_width;
 		bool failed = false;
 		std::string why;
+		// ticket 5063 (W190): the quiet reasons too, for the city answer's plain line (no other use; nothing changes)
+		if(!ok)
+			run.noPositions = !r_.m_grid ? "no height grid this frame"
+			                  : !r_.m_motionPlace ? "no fight placement (" + r_.m_motionWhy + ")"
+			                                      : "no map width";
 		for(int s = 0; s < 2 && ok; ++s)
 		{
 			const ca::CombatSide& cs = s ? in.defender : in.attacker;
@@ -2327,6 +2427,7 @@ private:
 					ok = false;
 					failed = true;
 					why = std::string(s ? "the defending city" : "the attacking city") + " (plot " + std::to_string(in.plot) + "): " + ps.str();
+					run.noPositions = why;
 					break;
 				}
 				u.has_centre = true;
@@ -2338,6 +2439,16 @@ private:
 			if(pi == r_.m_placeIn.end())
 			{
 				ok = false;   // not placed in the frame before (culled, fogged, not drawn): no positions, not an error
+				run.noPositions = std::string(s ? "the defender" : "the attacker") + " (" + std::to_string(cs.owner) + ", " +
+				                  std::to_string(cs.unit) + ") was not placed in the frame before";
+				// ticket 5063 (W191, research 18.51.4): its last placement request, for the follow-up's trigger data
+				auto tr = r_.m_placeTrace.find(UnitKeyOf(cs.owner, cs.unit));
+				run.noPositions += "; frame " + std::to_string(r_.m_seq) + ", named now " +
+				                   (r_.m_fightFlags.count(UnitKeyOf(cs.owner, cs.unit)) ? "yes" : "no") + ", last request " +
+				                   (tr == r_.m_placeTrace.end()
+				                        ? std::string("none")
+				                        : "frame " + std::to_string(tr->second.seq) + " (named " + (tr->second.named ? "yes" : "no") +
+				                              ", art " + (tr->second.art ? "yes" : "no") + ")");
 				break;
 			}
 			const c5r::Status ps = ca::combatPositions(r_.m_formations, *r_.m_grid, pi->second, u);
@@ -2346,6 +2457,7 @@ private:
 				ok = false;
 				failed = true;
 				why = "unit (" + std::to_string(cs.owner) + ", " + std::to_string(cs.unit) + "): " + ps.str();
+				run.noPositions = why;
 			}
 		}
 		// issue 4726: the other participants from their placement inputs too; one not placed the frame before (culled,
@@ -2477,6 +2589,14 @@ public:
 		if(!q.unit)
 			return r_.m_fightPlace->place(q, out);
 		const int64_t key = UnitKeyOf(q.unit->player, q.unit->id);
+		{
+			// ticket 5063 (W191, research 18.51.4): the unit's last request, read only by the line of a named answer
+			// whose fight has no start positions (the first ten), to show why its attacker was not recorded
+			AnimRunner::PlaceTrace& tr = r_.m_placeTrace[key];
+			tr.seq = r_.m_seq;
+			tr.named = r_.m_fightFlags.count(key) != 0;
+			tr.art = q.art != nullptr;
+		}
 		if(q.art && r_.m_fightFlags.count(key))
 		{
 			// as the module's placement forms its input (render/src/units/draw_steps.cpp)

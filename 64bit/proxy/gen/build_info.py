@@ -4,7 +4,8 @@
     write_header(<dir>, srcinfo, config)    # srcinfo: tools/x64-dll/build.py resolve_src's dict
 
 Fields: this repository's commit (git rev-parse --short=9 HEAD), whether it has tracked changes (dirty=1; untracked files
-are not counted), the DLL pin (deps/dll.lock `commit`, 9 digits), the --src mode (git, git-unlocked with its HEAD, copy),
+are not counted), the DLL pin (deps/dll.lock `commit`, 9 digits; `none` for a source taken without the lock, ticket
+0777), the --src mode (git, git-unlocked with its HEAD, copy, upstream with its HEAD or `unknown`),
 the build config and a build time that repeats (issue 0115: SOURCE_DATE_EPOCH, else the commit time). The SHA-256 of the binary itself is computed at run time (vp_buildid.h): a hash
 cannot be embedded in the file it hashes. Python standard library only.
 
@@ -27,8 +28,22 @@ def _git(*args):
         return None
 
 
-def _lock_commit():
-    for line in (REPO / 'deps' / 'dll.lock').read_text(encoding='utf-8').splitlines():
+def _default_lock():
+    """deps/dll.lock, or the lock of the VP release C5_VP_RELEASE names (one-off 9087, tools/x64-dll/vp_release.py)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('vp_release', REPO / 'tools' / 'x64-dll' / 'vp_release.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.dll_lock()
+
+
+def _lock_commit(lock=None):
+    """deps/dll.lock's `commit` (one-off 9087: the C5_VP_RELEASE release's lock); '' without the file (ticket 0777: an
+    export in the upstream layout has no pin)."""
+    lock = Path(lock) if lock else _default_lock()
+    if not lock.is_file():
+        return ''
+    for line in lock.read_text(encoding='utf-8').splitlines():
         k, _, v = line.partition('=')
         if k.strip() == 'commit':
             return v.strip()
@@ -49,13 +64,15 @@ def values(srcinfo=None, config='unknown'):
     head = _git('rev-parse', '--short=9', 'HEAD') or 'unknown'
     status = _git('status', '--porcelain', '--untracked-files=no')
     dirty = 'unknown' if status is None else ('1' if status else '0')
-    pin = (srcinfo or {}).get('lock_commit') or _lock_commit()
+    upstream = (srcinfo or {}).get('mode') == 'upstream'
+    # ticket 0777: a source taken without deps/dll.lock records no pin ('none'), even if a lock appears later
+    pin = 'none' if upstream else ((srcinfo or {}).get('lock_commit') or _lock_commit() or 'unknown')
     src = 'unknown'
     if srcinfo:
         src = srcinfo.get('mode', 'unknown')
-        if src == 'git-unlocked':
+        if src in ('git-unlocked', 'upstream'):
             src += ' %s%s' % ((srcinfo.get('head') or '?')[:9], '+changes' if srcinfo.get('dirty') else '')
-    return {'VP_BUILD_REPO_COMMIT': head, 'VP_BUILD_REPO_DIRTY': dirty, 'VP_BUILD_DLL_PIN': pin[:9] or 'unknown',
+    return {'VP_BUILD_REPO_COMMIT': head, 'VP_BUILD_REPO_DIRTY': dirty, 'VP_BUILD_DLL_PIN': pin[:9],
             'VP_BUILD_SRC': src, 'VP_BUILD_CONFIG': config, 'VP_BUILD_TIME': build_time()}
 
 

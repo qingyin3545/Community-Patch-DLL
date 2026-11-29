@@ -610,13 +610,19 @@ public:
 	// render_units_defender_step; the player's from a bundle's render_config (absent: false).
 	void setDefenderStep(bool v) { m_defenderStep = v; }
 	bool defenderStep() const { return m_defenderStep; }
+	// Ticket 5069 (rule A, W177): CombatParams::walk_home_nearest for the fights this runner starts (true, the default:
+	// the survivors walk home to their places by stock's pairing, unit-combat-server.md 18.50; false: rank i -> place i,
+	// the rule before 5069). The host's render_units_walk_home_nearest; the player's from a bundle's render_config
+	// (absent: false).
+	void setWalkHomeNearest(bool v) { m_walkHomeNearest = v; }
+	bool walkHomeNearest() const { return m_walkHomeNearest; }
 	// Ticket 5062 (rule A, W98): a city's own ranged strike names CombatParams::city_effect, the era's projectile VisEffect
 	// as stock (Eras.CityBombardEffectTag of the city owner's current era, the DLL's CvCity::GetCityBombardEffectTag; read
 	// at open, the era from the core's player record): the effect routes then fly it as a CityVolley and start its
 	// ProjectileEnd child, and the EXE plays both VisEffects' SoundEffects (the shot and the miss; research
 	// unit-combat-server.md 18.37). True, the default: render_units_trigger_city_shot 1; false: no name, the rule before
 	// 5062 byte for byte (the player's from a bundle's render_config, absent: false). Only a city ATTACKER is named: a
-	// city's answer in a melee keeps its empty name (route CityDefence, not this ticket's). The era comes from useCore's
+	// city's answer in a melee keeps its empty name here (route CityDefence; ticket 5063 names it, setCityAnswer). The era comes from useCore's
 	// player records (no core, or the era not known: no name, counted).
 	void setCityShot(bool v) { m_cityShot = v; }
 	bool cityShot() const { return m_cityShot; }
@@ -637,6 +643,24 @@ public:
 	// 0685 (diagnostic): with C5_RENDER_UNITS_WALK_LOG=1 (read at open) one line per move / turn / arrive / place / remove
 	// of a followed unit and per turning unit per frame; the scene says them with the frame's QPC time. Off: nothing.
 	std::vector<std::string> takeWalkLines() { std::vector<std::string> v; v.swap(m_walkLines); return v; }
+	// Ticket 5068 (rule A, W176): CombatParams::attacker_step for the fights this runner starts (true, the default: in a
+	// type 2 fight every attacking figure charges in phase 3, those without a strike to a rank behind the strikers,
+	// unit-combat-server.md 18.49; false: only the figures holding a strike move, the rule before 5068). The host's
+	// render_units_attacker_step; the player's from a bundle's render_config (absent: false).
+	void setAttackerStep(bool v) { m_attackerStep = v; }
+	bool attackerStep() const { return m_attackerStep; }
+	// Ticket 5063 (rule A, W187): a city DEFENDER answers a melee attack with its own volley, as stock (unit-combat-
+	// server.md 18.38, 18.51): the fight names CombatParams::city_effect by the defending owner's era (the 5062 tag and
+	// era look-up) and takes CombatParams::city_answer; the routes fly the volley as the city's own strike (CityVolley,
+	// 0742's launches). True, the default: render_units_trigger_city_answer 1; false: no name for a city defender and
+	// city_answer off, the rule before 5063 byte for byte (the player's from a bundle's render_config, absent: false). A
+	// ranged attack is not named (stock's city answers none). The era not known or its tag NULL: no name, counted.
+	void setCityAnswer(bool v) { m_cityAnswer = v; }
+	bool cityAnswer() const { return m_cityAnswer; }
+	uint64_t cityAnswersNamed() const { return m_cityAnswersNamed; }      // melee fights on a city named (5063)
+	uint64_t cityAnswersUnnamed() const { return m_cityAnswersUnnamed; }  // ... left unnamed: era or tag unknown
+	uint64_t cityAnswersAimed() const { return m_cityAnswersAimed; }      // W190: named, no start positions, aimed (18.51.3)
+	uint64_t cityAnswersNoPositions() const { return m_cityAnswersNoPositions; }  // ... and not aimed (not flown)
 	const c5m::StringDatabase* strings() const { return m_strings.get(); }   // issue 4728: the stream's bone poser
 	// Ticket 0796 (Quick Combat Animations T1, D270 V2; quick_combat.h): every fight this runner starts plays at the rule's
 	// rates (the run-up at q.pre_rate, the first strike to its landing plus q.react at 1x, the rest at q.rate): the fight
@@ -682,6 +706,13 @@ private:
 	bool returningKey(int64_t key) const;
 	std::map<int64_t, Motion> m_motions;                         // issue 4724: per unit
 	std::map<int64_t, c5r::units::PlacementInput> m_placeIn;     // issue 4724: the last drawn placement input of a fighter
+	struct PlaceTrace                                            // ticket 5063 (W191, research 18.51.4): a unit's last
+	{                                                            // placement request, for the line of a named answer
+		uint64_t seq = 0;                                        // without start positions (the follow-up's trigger data)
+		bool named = false;                                      // the hold named it then (m_fightFlags)
+		bool art = false;                                        // the request carried its art
+	};
+	std::map<int64_t, PlaceTrace> m_placeTrace;                  // ticket 5063 (W191): per unit key
 	std::unique_ptr<c5r::units::PlacementSource> m_modulePlace;  // issue 4724
 	std::unique_ptr<c5r::unitanim::FightPlacement> m_fightPlace; // issue 4724
 	std::unique_ptr<c5r::units::PlacementSource> m_motionPlace;  // issue 4724: the source the renderer calls
@@ -720,6 +751,7 @@ private:
 	bool m_victoryNeedsWord = true;                           // ticket 5059 (setVictoryNeedsWord)
 	bool m_type2Phase2 = true;                                // ticket 5067 S1 (setType2Phase2; on, MC #12907)
 	bool m_cityShot = true;                                   // ticket 5062 (setCityShot)
+	bool m_walkHomeNearest = true;                            // ticket 5069 (setWalkHomeNearest; on)
 	const UnitsCore* m_eraCore = nullptr;                     // ticket 5062 (useCore): the city owner's era
 	std::vector<std::string> m_cityTags;                      // ticket 5062: Eras.CityBombardEffectTag by ID ("" = NULL)
 	uint64_t m_cityShotsNamed = 0, m_cityShotsUnnamed = 0;    // ticket 5062
@@ -728,6 +760,11 @@ private:
 	std::vector<std::string> m_cityLines;                     // ticket 5062 (W107): plain lines, the scene says them
 	bool m_walkLog = false;                                   // 0685 (diagnostic): C5_RENDER_UNITS_WALK_LOG=1
 	std::vector<std::string> m_walkLines;                     // 0685 (diagnostic): the scene says them
+	bool m_attackerStep = true;                               // ticket 5068 (setAttackerStep; on)
+	bool m_cityAnswer = true;                                 // ticket 5063 (setCityAnswer; on)
+	uint64_t m_cityAnswersNamed = 0, m_cityAnswersUnnamed = 0;   // ticket 5063
+	uint64_t m_cityAnswersNoPositions = 0;                       // ticket 5063 (W190): named answers without start positions, not aimed
+	uint64_t m_cityAnswersAimed = 0;                             // ticket 5063 (W190): ... aimed at the centres (answerAim)
 	bool m_open = false;
 	std::unique_ptr<c5r::units::GameFilesProvider> m_provider;
 	std::unique_ptr<c5m::StringDatabase> m_strings;

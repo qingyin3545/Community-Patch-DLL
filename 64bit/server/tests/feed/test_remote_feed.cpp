@@ -1102,7 +1102,7 @@ static void TestRollingFinds()
 	CHECK(RollFoundLines() == 1);
 	char want[240];
 	snprintf(want, sizeof(want), "feed: plots found changed at turn %d: by the plot-state path 0 (x,y: ), by the rolling "
-	                             "refresh 1 (x,y: 2,3); rolling 8 plots read in ", g_rollTurn);
+	                             "refresh 1 (x,y: 2,3), by the plot message 0 (x,y: ); rolling 8 plots read in ", g_rollTurn);
 	CHECK(LogCount(want) == 1);
 	CHECK(LogCount("LOUD") == 0);
 	// every position: a change anywhere is found within 5 LeaveUpdates, wherever the cursor stands
@@ -1287,8 +1287,13 @@ static void TestRollingOffAndNegative()
 		buf[n] = 0;
 		fclose(f);
 	}
-	CHECK(strstr(buf, "feed: on; events pushed ") && strstr(buf, ", no map ") && strstr(buf, ", bad grid ") &&
-	      !strstr(buf, "rolling"));
+	// ticket 0656: the paths' numbers are on their own line ("feed plot paths ..."); the first line keeps its form
+	const char* first = strstr(buf, "feed: on; events pushed ");
+	const char* firstEnd = first ? strchr(first, '\n') : nullptr;
+	const char* rolling = strstr(buf, "rolling");
+	CHECK(first && firstEnd && strstr(buf, ", no map ") && strstr(buf, ", bad grid ") &&
+	      !(rolling && rolling > first && rolling < firstEnd) &&
+	      strstr(buf, "feed plot paths (4914, 0656): rolling refresh "));
 	g_context.map = nullptr;
 	g_cfgRoll = INT32_MIN;
 }
@@ -1315,7 +1320,8 @@ static void TestStatePath()
 	CHECK(Changed(Drained(), 12));
 	char want[200];
 	snprintf(want, sizeof(want), "feed: plots found changed at turn %d: by the plot-state path 1 (x,y: 5,1), by the "
-	                             "rolling refresh 0 (x,y: ); rolling 0 plots read in ", g_rollTurn);
+	                             "rolling refresh 0 (x,y: ), by the plot message 0 (x,y: ); rolling 0 plots read in ",
+	         g_rollTurn);
 	CHECK(LogCount(want) == 1);
 	// a plot-state change with no getter change: read, no line
 	SrvRemoteFeed::OnPlotStateChange(&g_map.plots[12], -1, -1, 0, 0, 0);   // a road appears: layout only
@@ -1328,16 +1334,135 @@ static void TestStatePath()
 	SrvRemoteFeed::OnPlotStateChange(&g_map.plots[3], -1, -1, 0, -1, 0);
 	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
 	CHECK(Changed(Drained(), 3) && SrvFeed::GetPlot(3, r) && r.plotType == 1);
-	CHECK(LogCount("by the plot-state path 1 (x,y: 3,0), by the rolling refresh 0 (x,y: ); rolling 8 plots read") == 1);
+	CHECK(LogCount("by the plot-state path 1 (x,y: 3,0), by the rolling refresh 0 (x,y: ), by the plot message 0 (x,y: ); "
+	               "rolling 8 plots read") == 1);
 	// one by each path in the same LeaveUpdate: one line with both
 	g_map.plots[9].plotType = 0;    // (2,1) inside the next pass (8-15), no notification
 	g_map.plots[30].plotType = 0;   // (2,4) outside it, named by a plot-state change
 	SrvRemoteFeed::OnPlotStateChange(&g_map.plots[30], -1, -1, 0, -1, 0);
 	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
-	CHECK(LogCount("by the plot-state path 1 (x,y: 2,4), by the rolling refresh 1 (x,y: 2,1);") == 1 &&
+	CHECK(LogCount("by the plot-state path 1 (x,y: 2,4), by the rolling refresh 1 (x,y: 2,1), by the plot message 0") == 1 &&
 	      RollFoundLines() == 2);
 	// before any table (a load before the first snapshot): the mark is dropped with the dirty list at the snapshot
 	Balanced("state-path-9712 rolling");
+	g_context.map = nullptr;
+	g_cfgRoll = INT32_MIN;
+}
+
+static std::string TotalsText()
+{
+	FILE* f = tmpfile();
+	if (!f) return std::string();
+	SrvRemoteFeed::WriteTotals(f);
+	rewind(f);
+	std::string s;
+	char buf[512];
+	while (fgets(buf, sizeof(buf), f)) s += buf;
+	fclose(f);
+	return s;
+}
+
+// Ticket 0656: the DLL's render message kind 1002 (OnPlotChangedMessage, called by the export VP64RenderEvent) marks its
+// plot dirty: a terrain-only change (equal plot type; no layout update in the DLL, so no GameplayPlotStateChange) is
+// re-read at the very next LeaveUpdate with the rolling refresh off, and the per-update line credits the plot message;
+// duplicates read once; a plot both the message and the plot-state path named is credited once, to the message; with the
+// rolling refresh on the message's plot is not counted again by the rolling pass; negatives: plot -1, a plot past the
+// grid, the feed off, a message before a snapshot
+static void TestMessagePath()
+{
+	g_test = "message-path-0656";
+	long long taken0 = -1, found0 = -1;   // the report's totals before (the feed's counters live across tests)
+	{
+		const std::string t = TotalsText();
+		const size_t at = t.find("plot messages ");
+		CHECK(at != std::string::npos && sscanf(t.c_str() + at, "plot messages %lld taken, %lld found", &taken0, &found0) == 2);
+	}
+	RollStart(7, 5, 0);
+	g_map.plots[12].terrain = 1;   // (5,1) terrain 2 to 1, plot type unchanged: the I3 case a yield need not report
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);   // no path named it: nothing read (K 0)
+	SrvFeed::PlotRecord r;
+	CHECK(g_map.reads.empty() && SrvFeed::GetPlot(12, r) && r.terrain == 2);
+	SrvRemoteFeed::OnPlotChangedMessage(12);
+	SrvRemoteFeed::OnPlotChangedMessage(12);   // a water/land flip sends two for one plot: one read
+	CHECK(g_map.reads.empty());                // the entry makes no DLL call
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	CHECK(g_map.reads.size() == 1 && g_map.reads[0] == 12);
+	CHECK(SrvFeed::GetPlot(12, r) && r.terrain == 1 && r.plotType == 2);
+	CHECK(Changed(Drained(), 12));
+	char want[240];
+	snprintf(want, sizeof(want), "feed: plots found changed at turn %d: by the plot-state path 0 (x,y: ), by the rolling "
+	                             "refresh 0 (x,y: ), by the plot message 1 (x,y: 5,1); rolling 0 plots read in ", g_rollTurn);
+	CHECK(LogCount(want) == 1);
+	snprintf(want, sizeof(want), "plot message %lld, rolling ", found0 + 1);   // the line's running total
+	CHECK(LogCount(want) == 1);
+	// a message for a plot whose record is unchanged: read, no line
+	SrvRemoteFeed::OnPlotChangedMessage(12);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	CHECK(g_map.reads.size() == 2 && RollFoundLines() == 1);
+	// the message and the plot-state path name the same plot in one Update: one read, credited to the message
+	g_map.plots[20].plotType = 1;   // (6,2) flat to hills
+	SrvRemoteFeed::OnPlotChangedMessage(20);
+	SrvRemoteFeed::OnPlotStateChange(&g_map.plots[20], -1, -1, 0, -1, 0);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	CHECK(g_map.reads.size() == 3 && g_map.reads[2] == 20);
+	CHECK(LogCount("by the plot-state path 0 (x,y: ), by the rolling refresh 0 (x,y: ), by the plot message 1 (x,y: 6,2)")
+	      == 1);
+	// the plot-state mark of that plot was cleared with it: a later layout-only call finds nothing to credit
+	SrvRemoteFeed::OnPlotStateChange(&g_map.plots[20], -1, -1, 0, 0, 0);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	CHECK(RollFoundLines() == 2);
+	// negatives: plot -1 and a plot past the grid (35 of 35 plots) read nothing and log nothing
+	const size_t readsBefore = g_map.reads.size();
+	SrvRemoteFeed::OnPlotChangedMessage(-1);
+	SrvRemoteFeed::OnPlotChangedMessage(35);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	CHECK(g_map.reads.size() == readsBefore && g_map.outside == 0 && RollFoundLines() == 2);
+	// the feed off: the message is not taken (no mark survives into a later Update)
+	g_map.plots[5].terrain = 2;
+	SrvFeed::SetEnabled(false);
+	SrvRemoteFeed::OnPlotChangedMessage(5);
+	SrvFeed::SetEnabled(true);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	CHECK(g_map.reads.size() == readsBefore && SrvFeed::GetPlot(5, r) && r.terrain == 0);
+	// the totals line of the report: messages taken (12 x 3, 20, 35; -1 and the feed-off one are not) and found (12, 20)
+	{
+		const std::string t = TotalsText();
+		const size_t at = t.find("plot messages ");
+		long long taken1 = -1, found1 = -1;
+		CHECK(t.find("feed plot paths (4914, 0656): rolling refresh ") != std::string::npos && at != std::string::npos &&
+		      sscanf(t.c_str() + at, "plot messages %lld taken, %lld found", &taken1, &found1) == 2);
+		CHECK(taken1 - taken0 == 5 && found1 - found0 == 2);
+	}
+	// the cost line at the turn change names the path's count (the rolling refresh on, so the line is written)
+	Balanced("message-path-0656");
+	RollStart(7, 5, 8);
+	g_map.plots[3].terrain = 4;   // (3,0) inside the first rolling pass (plots 0-7)
+	SrvRemoteFeed::OnPlotChangedMessage(3);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	CHECK(Changed(Drained(), 3) && SrvFeed::GetPlot(3, r) && r.terrain == 4);
+	CHECK(LogCount("by the plot-state path 0 (x,y: ), by the rolling refresh 0 (x,y: ), by the plot message 1 (x,y: 3,0); "
+	               "rolling 8 plots read") == 1);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn + 1);   // the turn change
+	snprintf(want, sizeof(want), "feed: rolling refresh in turn %d: 1 passes, 8 plots read, 0 found, ", g_rollTurn);
+	int costLines = 0;
+	for (const std::string& s : g_log)
+		if (s.find(want) != std::string::npos &&
+		    s.find("; the plot-state path found 0; the plot-message path found 1") != std::string::npos)
+			++costLines;
+	CHECK(costLines == 1);
+	// a message before a snapshot (a load's): its mark goes with the snapshot's dirty list, never credited later
+	g_map.plots[4].terrain = 5;
+	SrvRemoteFeed::OnPlotChangedMessage(4);
+	g_cfgRoll = 0;
+	g_rollTurn += 10;
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);   // a jump: the snapshot reads plot 4 as it is now
+	CHECK(SrvFeed::GetPlot(4, r) && r.terrain == 5);
+	Drained();
+	g_map.reads.clear();
+	const int linesAt = RollFoundLines();
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	CHECK(g_map.reads.empty() && RollFoundLines() == linesAt);
+	Balanced("message-path-0656 rolling");
 	g_context.map = nullptr;
 	g_cfgRoll = INT32_MIN;
 }
@@ -1594,6 +1719,7 @@ int main()
 	TestRollingSnapshotReset();
 	TestRollingOffAndNegative();
 	TestStatePath();                // MC #9712: MarkDirty in OnPlotStateChange
+	TestMessagePath();              // ticket 0656: the DLL's plot message (render-event kind 1002)
 	TestLoadSnapshot();             // ticket 0529: the plot snapshot under the load screen
 	TestLoadSnapshotNotReached();
 	TestLoadSnapshotRefused();

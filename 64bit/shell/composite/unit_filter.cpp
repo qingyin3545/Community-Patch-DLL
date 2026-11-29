@@ -16,6 +16,7 @@
 #include "unit_programs.h"
 #include "shell_model_scene.h"
 #include "tail_read.h"   // ticket 0758: the tail's streaming-load read
+#include "landmark_box.h"   // ticket 0792: the landmark cull box in the tap's header
 
 #pragma comment(lib, "bcrypt.lib")
 
@@ -325,7 +326,20 @@ static int g_mHold = 1;                     // ticket 0788: 1 the hold of a newl
 static int g_tailLevel = TAILREAD_COPY, g_tailCpu = TAILREAD_COPY;
 static bool g_tailVerify, g_tailKeySet;
 static char g_tailNote[128];                // ticket 0758: a CONFIG ERROR or capped-level line (logged at the first Present)
-static volatile LONG g_mActive;             // any of the three
+// ticket 0878: how OnUnmap reads a DIRECT map's bytes from the driver's pointer (the same TAILREAD_* levels). The EXE wrote
+// them there itself (constant buffers, WRITE_NO_OVERWRITE and WRITE maps, a full open-map table, model_map_cache=0). On AMD
+// that memory is write-combined (fork #13's report: about 4,050 direct maps a present read at 104 MB/s, 12-14 ms a present,
+// research/08-performance/frame-rate-phase2.md 4.2); a streaming load gives the same bytes there 5-30x faster. On cached
+// memory (NVIDIA's constant buffers) it is slower than memcpy for the small maps (150 against 25 ns for 256-352 B, bench
+// 2026-11-28), so the read is chosen per map by the memory's protection (DirectIsWc: VirtualQuery's PAGE_WRITECOMBINE or
+// PAGE_NOCACHE, remembered per buffer and per context): streaming loads there, memcpy on cached memory. The level once at
+// the init: the CPU's best by default; model_direct_stream (TEST ONLY) = 0 (memcpy everywhere: the read before 0878),
+// sse41, avx2 (that level on write-combined memory), all (the CPU's best on every direct map, cached ones too), verify (as
+// all, and every direct read read again with memcpy and compared: direct_diff)
+static int g_directLevel = TAILREAD_COPY;
+static bool g_directVerify, g_directKeySet, g_directAll;
+static char g_directNote[128];              // ticket 0878: a CONFIG ERROR or capped-level line (logged at the first Present)
+static volatile LONG g_mActive;            // any of the three
 static uint32_t g_filterState2 = 0xFFFFFFFFu;
 static volatile LONGLONG g_mDrawQpc, g_mPubQpc;   // the tap's time in the draws and in the publication
 static bool g_mUnableLogged[2];
@@ -363,6 +377,30 @@ static void ReadKey(const wchar_t* key, wchar_t* out, DWORD n)
 	wchar_t* sl = wcsrchr(dir, L'\\'); if (sl) sl[1] = 0;
 	wchar_t ini[MAX_PATH]; _snwprintf_s(ini, _TRUNCATE, L"%sshell_composite.ini", dir);
 	GetPrivateProfileStringW(L"composite", key, L"", out, n, ini);
+}
+
+// tickets 0758 and 0878: a streaming-read key (model_tail_stream, model_direct_stream; TEST ONLY): unset / auto / 1 = the
+// CPU's best (g_tailCpu, read before), 0 = memcpy, sse41 / avx2 = that level at most the CPU's best (a capped request is
+// noted), verify = the CPU's best and every read compared with memcpy's; anything else = a CONFIG ERROR note and auto
+static void StreamKey(const wchar_t* key, int& level, bool& verify, bool& set, char* note, size_t noteCap,
+                      const char* values = "auto, 0, sse41, avx2 or verify")
+{
+	wchar_t v[64];
+	ReadKey(key, v, 64);
+	level = g_tailCpu;
+	verify = false;
+	set = v[0] != 0;
+	if (!v[0] || !_wcsicmp(v, L"auto") || !wcscmp(v, L"1")) set = false;
+	else if (!wcscmp(v, L"0")) level = TAILREAD_COPY;
+	else if (!_wcsicmp(v, L"verify")) verify = true;
+	else if (!_wcsicmp(v, L"sse41") || !_wcsicmp(v, L"avx2"))
+	{
+		const int want = !_wcsicmp(v, L"avx2") ? TAILREAD_AVX2 : TAILREAD_SSE41;
+		level = want < g_tailCpu ? want : g_tailCpu;
+		if (want > g_tailCpu)
+			_snprintf_s(note, noteCap, _TRUNCATE, "%ls=%ls: this CPU has %s at most: %s", key, v, kTailReadNames[g_tailCpu], kTailReadNames[level]);
+	}
+	else { set = false; _snprintf_s(note, noteCap, _TRUNCATE, "CONFIG ERROR %ls='%ls' (%s): auto", key, v, values); }
 }
 
 // ticket 0597: model_geom_kb -> g_geomDataBytes (see above); the test's bytes:<n> wins
@@ -500,20 +538,12 @@ static BOOL CALLBACK InitOnce(PINIT_ONCE, PVOID, PVOID*)
 	else if (!_wcsicmp(v, L"verify")) g_mapCache = 2;
 	else { g_mapCache = 1; _snprintf_s(g_mapCacheNote, _TRUNCATE, "CONFIG ERROR model_map_cache='%ls' (0, 1 or verify): 1", v); }
 	g_tailCpu = TailReadLevel();   // ticket 0758 (see g_tailLevel)
-	g_tailLevel = g_tailCpu;
-	ReadKey(L"model_tail_stream", v, 64);
-	g_tailKeySet = v[0] != 0;
-	if (!v[0] || !_wcsicmp(v, L"auto") || !wcscmp(v, L"1")) g_tailKeySet = false;
-	else if (!wcscmp(v, L"0")) g_tailLevel = TAILREAD_COPY;
-	else if (!_wcsicmp(v, L"verify")) g_tailVerify = true;
-	else if (!_wcsicmp(v, L"sse41") || !_wcsicmp(v, L"avx2"))
-	{
-		const int want = !_wcsicmp(v, L"avx2") ? TAILREAD_AVX2 : TAILREAD_SSE41;
-		g_tailLevel = want < g_tailCpu ? want : g_tailCpu;
-		if (want > g_tailCpu)
-			_snprintf_s(g_tailNote, _TRUNCATE, "model_tail_stream=%ls: this CPU has %s at most: %s", v, kTailReadNames[g_tailCpu], kTailReadNames[g_tailLevel]);
-	}
-	else { g_tailKeySet = false; _snprintf_s(g_tailNote, _TRUNCATE, "CONFIG ERROR model_tail_stream='%ls' (auto, 0, sse41, avx2 or verify): auto", v); }
+	StreamKey(L"model_tail_stream", g_tailLevel, g_tailVerify, g_tailKeySet, g_tailNote, sizeof(g_tailNote));
+	ReadKey(L"model_direct_stream", v, 64);   // ticket 0878: "all" is this key's own value (see g_directAll); the rest as the tail's
+	if (!_wcsicmp(v, L"all")) { g_directLevel = g_tailCpu; g_directAll = true; g_directKeySet = true; }
+	else StreamKey(L"model_direct_stream", g_directLevel, g_directVerify, g_directKeySet, g_directNote, sizeof(g_directNote),
+	               "auto, 0, sse41, avx2, all or verify");
+	if (g_directVerify) g_directAll = true;
 	ReadKey(L"unit_filter_table", v, MAX_PATH);
 	if (v[0])
 	{
@@ -1035,7 +1065,8 @@ static void InterestAdd(void* res, uint32_t bytes)
 // old/oldBytes/oldCap (verify only): [0, bytes) as the direct path reads it, from the driver's memory after the forward
 struct Shadow { void* volatile res; volatile LONG ci; uint8_t* data; uint32_t bytes, cap, epoch; volatile LONG version;
 	uint8_t* stage; uint32_t stageCap; ULONG_PTR* pages; uint8_t* old; uint32_t oldBytes, oldCap;
-	uint32_t lastPages, lastMapBytes; uint8_t lastCached; };   // verify diagnostics: the last Unmap's written pages, length, path
+	uint32_t lastPages, lastMapBytes; uint8_t lastCached;   // verify diagnostics: the last Unmap's written pages, length, path
+	void* rgnRes; uint32_t rgnWc; };   // ticket 0878: DirectIsWc's answer for this buffer (rgnRes == res: asked)
 static const unsigned kShadows = 1024;
 static Shadow g_sh[kShadows];
 static SRWLOCK g_shLock = SRWLOCK_INIT;
@@ -1065,6 +1096,12 @@ static volatile LONGLONG g_fwdBytes, g_fwdQpc, g_stageBytes, g_verifyBytes, g_un
 // memcpy (tail_vkb) and the runs whose bytes differed (tail_diff, must stay 0)
 static volatile LONGLONG g_tailQpc, g_tailVBytes;
 static volatile LONG g_tailDiff;
+// ticket 0878: the direct maps' reads: map_direct_wc (direct maps whose pointer lies in write-combined or uncached memory,
+// by VirtualQuery's protection flags), direct_kb (bytes read from the driver's pointer), direct_ms (the direct maps' whole
+// Unmap work, inside copy_ms: no extra clock read), and with model_direct_stream=verify direct_vkb / direct_diff
+static volatile LONG g_mapDirectWc, g_directDiff, g_directVq;   // direct_vq: VirtualQuery calls (the region caches' misses)
+static volatile LONGLONG g_directBytes, g_directQpc, g_directVBytes;
+static volatile LONG g_directWcLogged, g_directCachedLogged;
 // verify only: every read of a copy into a record compared with the direct path's copy of the same bytes (the driver's
 // memory read after the forward): rec_kb compared, rec_diff reads that differ, rec_noold reads with no direct copy to compare
 static volatile LONG g_recDiff, g_recNoOld;
@@ -1310,9 +1347,12 @@ static void Forward(UfOpenMap& m)
 }
 
 // ticket 0758, model_tail_stream=verify (TEST ONLY): a tail run read again from the driver with memcpy (today's read before
-// 0758) and compared with what the streaming read put into the shadow
-static void TailVerify(const uint8_t* got, const uint8_t* driver, uint32_t n, const void* res, uint32_t at)
+// 0758) and compared with what the streaming read put into the shadow. Ticket 0878: the same for a direct map's read
+// (model_direct_stream=verify: what "direct", its level and counters)
+static void TailVerify(const uint8_t* got, const uint8_t* driver, uint32_t n, const void* res, uint32_t at, const char* what = "tail",
+                       int level = -1, volatile LONG* diff = &g_tailDiff, volatile LONGLONG* vbytes = &g_tailVBytes)
 {
+	if (level < 0) level = g_tailLevel;
 	uint8_t buf[4096];
 	for (uint32_t o = 0; o < n; o += sizeof(buf))
 	{
@@ -1322,13 +1362,36 @@ static void TailVerify(const uint8_t* got, const uint8_t* driver, uint32_t n, co
 		{
 			uint32_t j = 0;
 			while (j < k && buf[j] == got[o + j]) ++j;
-			if (InterlockedIncrement(&g_tailDiff) <= 8)
-				ULOG("model_filter: verify: tail read differs: res %p at %u (run %u+%u, %s): streaming %02X, memcpy %02X", res, at + o + j, at, n,
-				     kTailReadNames[g_tailLevel], got[o + j], buf[j]);
+			if (InterlockedIncrement(diff) <= 8)
+				ULOG("model_filter: verify: %s read differs: res %p at %u (run %u+%u, %s): streaming %02X, memcpy %02X", what, res, at + o + j, at, n,
+				     kTailReadNames[level], got[o + j], buf[j]);
 			break;
 		}
 	}
-	InterlockedExchangeAdd64(&g_tailVBytes, (LONGLONG)n);
+	InterlockedExchangeAdd64(vbytes, (LONGLONG)n);
+}
+
+// ticket 0878: is a direct map's pointer in write-combined or uncached memory (PAGE_WRITECOMBINE / PAGE_NOCACHE)? It picks
+// the read (streaming loads there, memcpy on cached memory; the bytes are the same either way, so a wrong answer costs
+// time only), counts map_direct_wc and logs two lines once (the first of each kind with its protection). Asked once per
+// buffer and context (its shadow): a buffer's memory kind is fixed when the driver creates it, and its renames come from
+// the same kind [I]. A region cache was tried first and missed about 14 times a present on the laptop (5 contexts, many
+// constant-buffer regions, live verify job 20261128-172748-d6fe): VirtualQuery costs 1-42 us there. direct_vq counts the
+// calls.
+static bool DirectIsWc(Shadow* sh, const void* p, uint32_t bytes)
+{
+	if (sh->rgnRes == sh->res) return sh->rgnWc != 0;
+	MEMORY_BASIC_INFORMATION mi = {};
+	InterlockedIncrement(&g_directVq);
+	sh->rgnRes = sh->res;
+	sh->rgnWc = 0;
+	if (!VirtualQuery(p, &mi, sizeof(mi))) return false;
+	const bool wc = (mi.Protect & (PAGE_WRITECOMBINE | PAGE_NOCACHE)) != 0;
+	sh->rgnWc = wc;
+	if (!InterlockedExchange(wc ? &g_directWcLogged : &g_directCachedLogged, 1))
+		ULOG("model_filter: direct maps: the first %s one: protect 0x%lX type 0x%lX region %u KB, %u bytes read; read with %s", wc ? "write-combined/uncached" : "cached",
+		     mi.Protect, mi.Type, (unsigned)(mi.RegionSize / 1024), bytes, kTailReadNames[wc || g_directAll ? g_directLevel : TAILREAD_COPY]);
+	return wc;
 }
 
 static void OnUnmap(ID3D11DeviceContext* c, ID3D11Resource* r)
@@ -1359,7 +1422,18 @@ static void OnUnmap(ID3D11DeviceContext* c, ID3D11Resource* r)
 			}
 			if (sh->cap >= m.bytes)
 			{
-				memcpy(sh->data, m.data, m.bytes);
+				if (m.data != driver) memcpy(sh->data, m.data, m.bytes);   // a cached map: the staging (ordinary memory)
+				else
+				{
+					// ticket 0878: a direct map: the driver's memory, which the EXE wrote itself. On write-combined or uncached
+					// memory streaming loads where the CPU has them (tail_read.h: MFENCE, then MOVNTDQA / VMOVNTDQA), else
+					// memcpy; the same bytes either way, the same thread, order and place in the hook
+					const bool wc = DirectIsWc(sh, driver, m.bytes);
+					if (wc) InterlockedIncrement(&g_mapDirectWc);
+					TailRead(wc || g_directAll ? g_directLevel : TAILREAD_COPY, sh->data, driver, m.bytes);
+					if (g_directVerify) TailVerify(sh->data, driver, m.bytes, r, 0, "direct", g_directLevel, &g_directDiff, &g_directVBytes);
+					InterlockedExchangeAdd64(&g_directBytes, m.bytes);
+				}
 				// ticket 0719: a cached map's pages the EXE did not write, inside the part the draws have read so far ([0, need)),
 				// come from the driver's memory as before (the EXE's draws read up to 512 bytes past what a map wrote, live
 				// 2026-11-24 verify launch: the GPU then reads the driver's older bytes, and so must the record)
@@ -1406,7 +1480,9 @@ static void OnUnmap(ID3D11DeviceContext* c, ID3D11Resource* r)
 				InterlockedExchangeAdd64(&g_copyBytes, m.bytes);
 			}
 		}
-		InterlockedExchangeAdd64(&g_copyQpc, QpcNow() - t0);
+		const int64_t dt = QpcNow() - t0;
+		InterlockedExchangeAdd64(&g_copyQpc, dt);
+		if (m.data == driver) InterlockedExchangeAdd64(&g_directQpc, dt);   // ticket 0878: direct_ms (the same clock reads)
 		m.res = nullptr;
 		return;
 	}
@@ -2903,6 +2979,24 @@ static void DropSet()
 	SetRetire(old);
 }
 
+// ticket 0792: true when a family draw was passed without a record for a bound since the last call (a buffer not copied,
+// the byte budget, no memory, a constant too big or a bound, a mismatch, a CPU-built mesh without its geometry): the
+// frame is then no evidence that an instance inside the landmark box is absent (VPMTAP_BOX_INCOMPLETE)
+static uint32_t g_incompleteSeen;
+static bool IncompleteSinceLast()
+{
+	uint32_t sum = 0;
+	const LONG n = g_nCtx;
+	for (LONG i = 0; i < n; ++i)
+	{
+		const volatile uint32_t* c = g_ctxs[i].mc;
+		sum += c[MC_NOSHADOW] + c[MC_BUDGET] + c[MC_NOMEM] + c[MC_MISMATCH] + c[MC_BOUND] + c[MC_CPU_NOGEOM];
+	}
+	const bool moved = sum != g_incompleteSeen;
+	g_incompleteSeen = sum;
+	return moved;
+}
+
 // write the frame just ended into its slot, then the control block
 static void Publish(const UnitFilterEnv& e, uint32_t latchedBits, uint32_t wantBits)
 {
@@ -2943,6 +3037,12 @@ static void Publish(const UnitFilterEnv& e, uint32_t latchedBits, uint32_t wantB
 	h->setGeneration = g_set ? g_set->generation : 0;
 	h->latchedBits = latchedBits; h->wantBits = wantBits;
 	h->dropped[0] = nd ? f.dropped[0] : 0; h->dropped[1] = nd ? f.dropped[1] : 0; h->passedTapped = nd ? f.passedTapped : 0; h->truncated = truncated;
+	{   // ticket 0792: the landmark cull box of this frame (landmark_box.cpp read it at this Present)
+		uint32_t bf = 0, bc = 0; int16_t bx[2][4];
+		LandmarkBox_TapBox(&bf, bx, &bc);
+		if (IncompleteSinceLast() && bf) bf |= VPMTAP_BOX_INCOMPLETE;
+		h->boxFlags = bf; memcpy(h->box, bx, sizeof(h->box)); h->boxCalls = bc;
+	}
 	if (nd) memcpy(v + drawOff, f.d, (size_t)nd * sizeof(VPModelTapDraw));
 	if (nr) memcpy(v + rowOff, f.r, (size_t)nr * 16);
 	if (nk) memcpy(v + constOff, f.k, (size_t)nk * sizeof(VPModelTapConst));
@@ -3069,6 +3169,8 @@ static void ModelOnPresent(const UnitFilterEnv& e, uint32_t word, bool live, uin
 			}
 		}
 	}
+	// ticket 0792: the landmark box widens only while the server draws the class (latched and droppable)
+	LandmarkBox_SetOwned((drop & VPMODE_LANDMARKS) != 0 && ((w2 >> VPFILTER2_LANDMARKS_SHIFT) & VPFILTER_STATE_MASK) == VPFILTER_CAN_DROP);
 	if (w2 != g_filterState2)
 	{
 		ULOG("model_filter: filterState2 0x%X (cities: %s%s; landmarks: %s%s) at present %lld", w2,
@@ -3316,6 +3418,12 @@ void UnitFilter_OnPresent(const UnitFilterEnv& env)
 			ULOG("model_filter: tail read: %s (this CPU: %s)%s", kTailReadNames[g_tailLevel], kTailReadNames[g_tailCpu],
 			     g_tailVerify ? "; model_tail_stream=verify - TEST ONLY: every tail run is read again with memcpy and compared"
 			     : g_tailKeySet ? "; model_tail_stream - TEST ONLY: the level forced" : "");
+			if (g_directNote[0]) ULOG("model_filter: %s", g_directNote);   // ticket 0878
+			ULOG("model_filter: direct read: %s (this CPU: %s)%s", kTailReadNames[g_directLevel], kTailReadNames[g_tailCpu],
+			     g_directVerify ? "; model_direct_stream=verify - TEST ONLY: every direct map read with it (cached memory too), read again with memcpy and compared"
+			     : g_directAll ? "; model_direct_stream=all - TEST ONLY: every direct map read with it (cached memory too)"
+			     : g_directKeySet ? "; model_direct_stream - TEST ONLY: the level forced (on write-combined/uncached memory; memcpy on cached)"
+			     : "; on write-combined/uncached memory, memcpy on cached");
 		if (g_geomTestFull || g_geomTestMaxBytes || g_geomTestChanged)
 			ULOG("model_filter: LOUD: model_geom_test=%s - TEST ONLY: the geometry section %s", g_geomTestFull ? "full" : g_geomTestChanged ? "changed" : "oversize",
 			     g_geomTestFull ? "never has room" : g_geomTestChanged ? "reads every copy as changed" : "refuses buffers over the test size");
@@ -3410,9 +3518,11 @@ static void LogSum(void (*log)(const char*, ...), const char* what, const UfSum&
 struct MfSum { uint32_t mc[MC_COUNT]; uint32_t bufInit, bufNoInit, texInit, texNoInit, texNoId, published, setReads, truncated, unacked,
 	placeMiss, budgetFail, omFull, shFull, intFull, clFull, clStale, resFull, rbNew, rbHashed, rbFailed, rbFull, rbNotKeyable, rbPending, writeCleared,
 	mapCached, mapDirect, stageFail, wwFail, verifyBad, latePages, recDiff, recNoOld,   // ticket 0719
-	tailDiff;   // ticket 0758
+	tailDiff,   // ticket 0758
+	mapDirectWc, directDiff, directVq;   // ticket 0878
 	uint64_t rbBytes, hashBytes, hashQpc, copyBytes, copyQpc, drawQpc, pubQpc, fwdBytes, fwdQpc, verifyBytes, unwrittenBytes, recBytes, tailBytes,
-	tailQpc, tailVBytes; };   // ticket 0758
+	tailQpc, tailVBytes,   // ticket 0758
+	directBytes, directQpc, directVBytes; };   // ticket 0878
 static void MSum(MfSum& s)
 {
 	memset(&s, 0, sizeof(s));
@@ -3429,6 +3539,7 @@ static void MSum(MfSum& s)
 	s.latePages = g_latePages; s.recDiff = g_recDiff; s.recNoOld = g_recNoOld;
 	s.fwdBytes = g_fwdBytes; s.fwdQpc = g_fwdQpc; s.verifyBytes = g_verifyBytes; s.unwrittenBytes = g_unwrittenBytes; s.recBytes = g_recBytes; s.tailBytes = g_tailBytes;
 	s.tailDiff = g_tailDiff; s.tailQpc = g_tailQpc; s.tailVBytes = g_tailVBytes;   // ticket 0758
+	s.mapDirectWc = g_mapDirectWc; s.directDiff = g_directDiff; s.directVq = g_directVq; s.directBytes = g_directBytes; s.directQpc = g_directQpc; s.directVBytes = g_directVBytes;   // ticket 0878
 }
 static void MLog(void (*log)(const char*, ...), const char* what, const MfSum& s, const UfSum& u, double el)
 {
@@ -3450,7 +3561,8 @@ static void MLog(void (*log)(const char*, ...), const char* what, const MfSum& s
 	    "tex_noinit=%u tex_noid=%u hash_kb=%llu hash_ms=%.2f copy_kb=%llu copy_ms=%.2f draw_ms=%.2f publish_ms=%.2f place_miss=%u budget_fail=%u "
 	    "om_full=%u sh_full=%u int_full=%u cl_full=%u cl_stale=%u res_full=%u lost=%u rb_new=%u rb_hashed=%u rb_failed=%u rb_full=%u rb_notkeyable=%u rb_pending=%u rb_kb=%llu write_cleared=%u "
 	    "map_cache=%d map_cached=%u map_direct=%u fwd_kb=%llu fwd_ms=%.2f unwritten_kb=%llu tail_kb=%llu stage_kb=%llu stage_fail=%u ww_fail=%u verify_kb=%llu "
-	    "verify_bad=%u late_pages=%u rec_kb=%llu rec_diff=%u rec_noold=%u tail_read=%s tail_ms=%.3f tail_vkb=%llu tail_diff=%u progs %s",
+	    "verify_bad=%u late_pages=%u rec_kb=%llu rec_diff=%u rec_noold=%u tail_read=%s tail_ms=%.3f tail_vkb=%llu tail_diff=%u "
+	    "map_direct_wc=%u direct_kb=%llu direct_ms=%.3f direct_read=%s%s direct_vq=%u direct_vkb=%llu direct_diff=%u progs %s",
 	    what, el, g_mDropBits, g_mTapBits, g_mTapAll, (LONG)ModelsOff(), ModelsOff() ? " off_why=" : "", ModelsOff() ? (g_exc ? "exception" : g_moffWhy) : "",
 	    g_mpath2, fs2, t ? t->generation : 0u, t ? t->count : 0u, g_setResult, s.setReads, s.published, (unsigned long long)g_frameSeq, s.truncated, s.unacked,
 	    g_mFramesUnable[0], g_mFramesUnable[1], mc, s.bufInit, s.bufNoInit, s.texInit, s.texNoInit, s.texNoId,
@@ -3460,7 +3572,9 @@ static void MLog(void (*log)(const char*, ...), const char* what, const MfSum& s
 	    g_mapCache, s.mapCached, s.mapDirect, (unsigned long long)(s.fwdBytes / 1024), (double)s.fwdQpc * 1000.0 / f, (unsigned long long)(s.unwrittenBytes / 1024), (unsigned long long)(s.tailBytes / 1024),
 	    (unsigned long long)(g_stageBytes / 1024), s.stageFail, s.wwFail, (unsigned long long)(s.verifyBytes / 1024), s.verifyBad, s.latePages,
 	    (unsigned long long)(s.recBytes / 1024), s.recDiff, s.recNoOld, kTailReadNames[g_tailLevel], (double)s.tailQpc * 1000.0 / f,
-	    (unsigned long long)(s.tailVBytes / 1024), s.tailDiff, progs);
+	    (unsigned long long)(s.tailVBytes / 1024), s.tailDiff,
+	    s.mapDirectWc, (unsigned long long)(s.directBytes / 1024), (double)s.directQpc * 1000.0 / f, kTailReadNames[g_directLevel],   // ticket 0878
+	    g_directAll ? "/all" : "", s.directVq, (unsigned long long)(s.directVBytes / 1024), s.directDiff, progs);
 }
 static void ModelStatsLines(void (*log)(const char*, ...), double el, const UfSum& cur, const UfSum& d)
 {
@@ -3477,6 +3591,7 @@ static void ModelStatsLines(void (*log)(const char*, ...), double el, const UfSu
 	dd.fwdBytes = c.fwdBytes - prev.fwdBytes; dd.fwdQpc = c.fwdQpc - prev.fwdQpc; dd.verifyBytes = c.verifyBytes - prev.verifyBytes;   // ticket 0719
 	dd.unwrittenBytes = c.unwrittenBytes - prev.unwrittenBytes; dd.recBytes = c.recBytes - prev.recBytes; dd.tailBytes = c.tailBytes - prev.tailBytes;
 	dd.tailQpc = c.tailQpc - prev.tailQpc; dd.tailVBytes = c.tailVBytes - prev.tailVBytes;   // ticket 0758
+	dd.directBytes = c.directBytes - prev.directBytes; dd.directQpc = c.directQpc - prev.directQpc; dd.directVBytes = c.directVBytes - prev.directVBytes;   // ticket 0878
 	MLog(log, "1s", dd, d, el);
 	MLog(log, "totals", c, cur, el);
 	prev = c;

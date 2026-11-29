@@ -11,7 +11,9 @@
             to --dll's SHA-256; negative control: the comparison fails against a list copy with a row removed; on a
             scratch copy of the DLL sources (CvGameCoreDLL_Expansion2/, CvGameCoreDLLUtil/) with a seeded change: (a) a cited line changed drops its rows, and only rows citing it or calling the function;
             (b) a callee's body changed (a function that no row cites, only calls) drops exactly the rows calling it;
-            (c) a macro changed drops its callers; (d) comments only and (e) lines moved drop nothing.
+            (c) a macro changed drops its callers; (d) comments only and (e) lines moved drop nothing; the subset rule
+            (ticket 0828): (f) one definition of a callee removed keeps its callers, the report naming the subset;
+            (g) a definition added, (h) one removed and another changed, (i) the only definition removed drop them.
 4. refuse   derive_purity.py exit 2 and nothing written for: no --src, --src not a DLL tree, --dll missing, --dll not a PE
             file, a bad --commit, the baseline missing, not JSON, of another format, a malformed citation, a TSV row
             changed since the baseline, a TSV row without a baseline entry, a baseline entry the TSVs lack, a TSV with an
@@ -21,6 +23,8 @@
 6. regen    proxy/gen/regen_model.py's verdict (3502, 2026-11-14): the same tree under another commit and a longer source
             path (AST and preprocessed sizes) are EQUAL, a model difference is DIFFERENT. `--only regen` runs this
             section alone (no --src, --dll).
+7. scratch  the --scratch guard (ticket 0829): the repository and folders inside it refused, a sibling whose name only
+            starts with the repository folder's name accepted (resolved paths, a parent test). Runs in every mode.
 Exit 0 only when every check passed (none is skipped: --no-asan fails the run). Outputs only under --scratch.
 """
 import argparse
@@ -40,6 +44,8 @@ sys.path.insert(0, str(REPO / 'proxy' / 'gen'))
 sys.path.insert(0, str(HERE))
 import toolchain as tc  # noqa: E402
 import derive_purity as dp  # noqa: E402
+import repo_path  # noqa: E402  proxy/gen/repo_path.py (ticket 0830: the one inside-the-repository check)
+from repo_path import inside_repo  # noqa: E402
 
 SRC = REPO / 'proxy' / 'src'
 RT = HERE / 'rt_tests'
@@ -226,7 +232,7 @@ def disagreement(got, want):
 
 
 def test_derive(s, src, dll):
-    model = REPO / 'proxy' / 'model'
+    model = Path(tc.MODEL_DIR)   # one-off 9087: proxy/model unless C5_VP_RELEASE
     doc = json.loads((model / 'purity-baseline.json').read_text(encoding='utf-8'))
     entries = {(e['kind'], e['key']): e for e in doc['entries']}
     listed = listed_rows(model)
@@ -371,10 +377,121 @@ def test_derive(s, src, dll):
         edit(cp_dir / cit['path'], lambda t: '// moved by test_purity.py\n\n\n\n\n' + t)
     run_case('e-moved', seed_move, set(), '-')
 
+    # (f)-(i) the subset rule (ticket 0828, MC-B #18887): a callee's definitions only removed (a hash-identical subset of
+    # the audit's, one left at least) keep the row, the report naming the callee; a definition added, or one removed
+    # and another changed, or every definition removed, drops it. The name: a callee some rows call with two or more
+    # definitions in the copy, one of them alone in its block of lines (from its declaration line to its closing
+    # brace) in a file no row cites, so that deleting the block removes exactly that one definition, and another in a
+    # second file no row cites (for case h).
+    test_subset_rule(s, src, dll, cp_dir, tree, where, callers, cited, entries, doc, run_case, pick)
+
+
+class _OneFile:
+    """A one-file tree for dp.index_definitions (the subset cases check a seeded deletion on its file alone)."""
+
+    def __init__(self, rel, text):
+        self.files, self._t = [rel], text
+
+    def text(self, _rel):
+        return self._t
+
+
+def _block(text, off):
+    """(start, end) of the definition whose '{' is at off: its declaration line's start to its closing brace."""
+    st = dp.strip_code(text)
+    f = dp.function_at(st, off)
+    if f is None:
+        return None
+    return f[1], dp.match_brace(st, off) + 1
+
+
+def _delete_block(text, off):
+    """The text with the definition at off deleted, its newlines kept (the lines of the file do not move)."""
+    a, b = _block(text, off)
+    return text[:a] + re.sub(r'[^\n]', '', text[a:b]) + text[b:]
+
+
+def test_subset_rule(s, src, dll, cp_dir, tree, where, callers, cited, entries, doc, run_case, once):
+    check('derive f: subset_of_audit: equal, a strict subset, an addition, a change, none left',
+          dp.subset_of_audit(['a', 'b'], ['a', 'b']) and dp.subset_of_audit(['a'], ['a', 'b']) and
+          not dp.subset_of_audit(['a', 'b', 'c'], ['a', 'b']) and not dp.subset_of_audit(['a', 'x'], ['a', 'b']) and
+          not dp.subset_of_audit([], ['a']) and dp.subset_of_audit([], []) and
+          not dp.subset_of_audit(['a', 'a'], ['a', 'b']))
+    idx = dp.index_definitions(tree)
+    pick = None
+    for n in sorted(callers, key=lambda n: (len(callers[n]), n)):
+        locs = where.get(n, [])
+        if len(locs) < 2 or not n[0].isalpha() or n.isupper() or idx.get(n) != doc['definitions'].get(n):
+            continue
+        for rel, off in locs:
+            if rel in cited or not any(r2 != rel and r2 not in cited for r2, _o in locs):   # (h) needs another file
+                continue
+            text = tree.text(rel)
+            if _block(text, off) is None:
+                continue
+            before = dp.index_definitions(_OneFile(rel, text))
+            after = dp.index_definitions(_OneFile(rel, _delete_block(text, off)))
+            gone = [h for h in before.get(n, []) if h not in after.get(n, [])]
+            if len(gone) == 1 and len(after.get(n, [])) == len(before[n]) - 1 and \
+                    all(after.get(m) == v for m, v in before.items() if m != n):
+                pick = (n, rel, off)
+                break
+        if pick:
+            break
+    if not check('derive f: a callee with two or more definitions, one deletable alone outside the cited files',
+                 pick is not None):
+        return
+    n, rel, off = pick
+    rows = callers[n]
+
+    def seed_removed():
+        edit(cp_dir / rel, lambda t: _delete_block(t, off))
+    run_case('f-removed(%s)' % n, seed_removed, set(), '-')
+    rp = report_rows(s / ('derive-f-removed(%s)' % n) / 'report.tsv')
+    check('derive f: the report names the subset for each of the %d row(s) calling %s' % (len(rows), n),
+          rows and all(k in rp and rp[k][0] == 'kept' and ('callee %s:' % n) in rp[k][1] and 'subset' in rp[k][1]
+                       for k in rows), '; '.join('%s: %s' % (k[1], rp.get(k)) for k in sorted(rows))[:600])
+
+    # (g) a definition added: a new overload of the same name at the end of the same file
+    def seed_added():
+        edit(cp_dir / rel, lambda t: t + '\nstatic int %s(int iSeeded0828, int iSeeded0828b) { return iSeeded0828; }\n'
+             % n)
+    run_case('g-added(%s)' % n, seed_added, rows, 'callee %s:' % n)
+
+    # (h) one removed and another changed: not a subset
+    other = next(((r2, o2) for r2, o2 in where[n] if r2 != rel and r2 not in cited), None)
+
+    def seed_removed_changed():
+        edit(cp_dir / rel, lambda t: _delete_block(t, off))
+        r2, o2 = other
+
+        def f(t):
+            assert dp.strip_code(t)[o2] == '{'
+            return t[:o2 + 1] + ' int iSeeded0828 = 1; (void)iSeeded0828; ' + t[o2 + 1:]
+        edit(cp_dir / r2, f)
+    if check('derive h: a second definition of %s in another file' % n, other is not None):
+        run_case('h-removed-changed(%s)' % n, seed_removed_changed, rows, 'not all of them the audit\'s')
+
+    # (i) every definition removed: the callee of case (b), defined once
+    if once:
+        orel, ooff = where[once][0]
+        o_rows = callers[once]
+        otext = tree.text(orel)
+        ob, oa = dp.index_definitions(_OneFile(orel, otext)), dp.index_definitions(_OneFile(orel, _delete_block(otext,
+                                                                                                                 ooff)))
+        if not check('derive i: deleting the one definition of %s removes nothing else' % once,
+                     once not in oa and all(oa.get(m) == v for m, v in ob.items() if m != once)):
+            return
+
+        def seed_none():
+            edit(cp_dir / orel, lambda t: _delete_block(t, ooff))
+        run_case('i-none-left(%s)' % once, seed_none, o_rows, 'callee %s: %d definition(s) at the audit, none now'
+                 % (once, len(doc['definitions'][once])))
+
 
 # ---------------------------------------------------------------------------------------------- 4 refusals
 def test_refusals(s, src, dll):
-    model = REPO / 'proxy' / 'model'
+    model = Path(tc.MODEL_DIR)   # one-off 9087: proxy/model unless C5_VP_RELEASE
 
     def refused(name, argv, expect, model_dir=None):
         out = s / 'refused-out'
@@ -550,6 +667,43 @@ def test_regen(s):
           any('interfaces[0].methods[0].slot' in x for x in diffs), (diffs, info))
 
 
+# The inside-the-repository sites (ticket 0830): each one refuses its --out/--scratch/--run through repo_path.inside_repo
+# and none keeps the old forms (a '+ os.sep' prefix test let the repository folder itself through; an is_relative_to
+# without resolve let '..' through). Files absent from an upstream export are not counted against it.
+REPO_PATH_SITES = ('proxy/build_proxy.py', 'proxy/tools/hutest/build_hutest.py', 'proxy/tools/run_proxy_game.py',
+                   'proxy/tools/test_purity.py', 'proxy/tests/thread_stop/test_thread_stop.py',
+                   'proxy/tools/test_dbfp.py', 'proxy/tools/test_policy_table.py', 'server/tools/test_game_over.py',
+                   'tools/d10/run_d10.py')
+OLD_FORMS = re.compile(r"startswith\(str\(REPO\)[^)]*\)\s*\+\s*os\.sep|is_relative_to\(str\(REPO\)")
+
+
+def test_scratch_guard():
+    """Tickets 0829, 0830: the shared guard (proxy/gen/repo_path.py) refuses the repository and folders inside it,
+    accepts siblings; every site uses it."""
+    sib = REPO.parent / (REPO.name + '-out')
+    check('scratch: the helper\'s repository is this repository', Path(repo_path.REPO) == REPO, repo_path.REPO)
+    check('scratch: the repository folder itself is refused', inside_repo(REPO))
+    check('scratch: the repository folder itself with a trailing separator or forward slashes is refused',
+          inside_repo(str(REPO) + os.sep) and inside_repo(str(REPO).replace('\\', '/')))
+    check('scratch: a folder inside the repository is refused', inside_repo(REPO / 'proxy' / 'x' / '..' / 'y'))
+    check('scratch: a folder inside the repository in other case is refused',
+          inside_repo(Path(str(REPO / 'proxy').swapcase())) and inside_repo(str(REPO).swapcase()))
+    check('scratch: a path that leaves through a sibling and comes back in by .. is refused',
+          inside_repo(sib / '..' / REPO.name / 'proxy'))
+    check('scratch: a sibling whose name starts with the repository folder\'s name is accepted',
+          not inside_repo(sib) and not inside_repo(sib / 'purity-test'), sib)
+    check('scratch: a path that starts inside and leaves by .. to a sibling is accepted',
+          not inside_repo(REPO / 'proxy' / '..' / '..' / sib.name))
+    check('scratch: the repository\'s parent is accepted', not inside_repo(REPO.parent))
+    other = ('Z:' if REPO.drive.upper() != 'Z:' else 'Y:') + '\\c5-scratch'
+    check('scratch: a path on another drive is accepted', not inside_repo(other), other)
+    found = [s for s in REPO_PATH_SITES if (REPO / s).is_file()]
+    bad = [s for s in found if 'inside_repo(' not in (REPO / s).read_text(encoding='utf-8', errors='replace') or
+           OLD_FORMS.search((REPO / s).read_text(encoding='utf-8', errors='replace'))]
+    check('scratch: every inside-the-repository site present (%d of %d) uses repo_path.inside_repo, none an old form'
+          % (len(found), len(REPO_PATH_SITES)), found and not bad, bad)
+
+
 def main():
     global VERBOSE
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -562,10 +716,11 @@ def main():
     a = ap.parse_args()
     VERBOSE = a.v
     s = Path(a.scratch).resolve()
-    if str(s).lower().startswith(str(REPO).lower()):
+    if inside_repo(s):
         print('test_purity: --scratch must be outside the repository')
         return 2
     s.mkdir(parents=True, exist_ok=True)
+    test_scratch_guard()
     if a.only == 'regen':
         test_regen(s)
         failed = [n for n, ok in RESULTS if not ok]

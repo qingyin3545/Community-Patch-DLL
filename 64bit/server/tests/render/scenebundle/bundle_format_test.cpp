@@ -2386,6 +2386,64 @@ static void TestFarmConfig()
 	printf("ok   ticket 4852: render_farmfields and its state in render_config (%u checks so far)\n", (unsigned)g_pass);
 }
 
+// Ticket 0807: render_roadlayout_connection ("RL": road look 0..6, railroad look 0..6; MC #19459) is taken only with
+// render_roadlayout 1 or 2; any other form or value, or the key without the layout, is refused.
+static void TestRoadConnectionConfig()
+{
+	struct Bundle
+	{
+		const char* name;
+		const char* layout;   // render_roadlayout, nullptr: absent
+		const char* conn;     // render_roadlayout_connection, nullptr: absent
+		Refusal want;
+	} bundles[] = {
+	    {"conn_ok_1", "1", "64", Refusal::None},
+	    {"conn_ok_2", "2", "06", Refusal::None},
+	    {"conn_absent_ok", "1", nullptr, Refusal::None},
+	    {"neg_conn_without_layout", nullptr, "10", Refusal::BadValue},
+	    {"neg_conn_layout_0", "0", "10", Refusal::BadValue},
+	    {"neg_conn_road", "1", "70", Refusal::BadValue},
+	    {"neg_conn_rail", "1", "07", Refusal::BadValue},
+	    {"neg_conn_digit", "1", "0a", Refusal::BadValue},
+	    {"neg_conn_short", "1", "3", Refusal::BadValue},
+	    {"neg_conn_long", "1", "310", Refusal::BadValue},
+	};
+	for(const Bundle& b : bundles)
+	{
+		std::wstring d = Dir(b.name);
+		Writer w;
+		bool ok = w.open(d).ok();
+		ok = ok && w.appendStart("frames.bin", MemberKind::Frames).ok() && w.appendStart("cameras.bin", MemberKind::CameraBlocks).ok();
+		for(int f = 0; f < 3; ++f)
+		{
+			FrameRecord r = MakeFrame(f, "");
+			r.flags &= ~kFrameDumped;
+			VPShellCamera c = MakeCamera(f);
+			ok = ok && w.append("frames.bin", &r, sizeof(r)).ok() && w.append("cameras.bin", &c, sizeof(c)).ok();
+		}
+		Manifest m = BaseManifest();
+		m.firstFrameId = 100;
+		m.frameCount = 3;
+		if(b.layout)
+			m.renderConfig["render_roadlayout"] = b.layout;
+		if(b.layout && strcmp(b.layout, "0") != 0)
+			m.renderConfig["render_roadlayout_state"] = "rl1 4 4 0 0";   // the producer's input (else MissingMember)
+		if(b.conn)
+			m.renderConfig["render_roadlayout_connection"] = b.conn;
+		CHECK(w.finish(m).ok() && ok, "%s not written", b.name);
+		CheckResult r;
+		if(b.want == Refusal::None)
+			CHECK(CheckBundle(d, &r).ok(), "%s refused: %s", b.name, r.line().c_str());
+		else
+		{
+			CHECK(!CheckBundle(d, &r).ok() && r.refusal == b.want, "%s: %s, expected %s", b.name, r.line().c_str(), RefusalName(b.want));
+			CHECK(r.line().find("render_roadlayout_connection") != std::string::npos, "%s: the refusal does not name the key: %s", b.name,
+			      r.line().c_str());
+		}
+	}
+	printf("ok   ticket 0807: render_roadlayout_connection in render_config (%u checks so far)\n", (unsigned)g_pass);
+}
+
 static void TestParticlesMember()
 {
 	CHECK(kFormatVersion == 11 && std::string(MemberKindName(MemberKind::FogParticles)) == "fog_particles", "format version 8, kind fog_particles");
@@ -3484,6 +3542,7 @@ int wmain(int argc, wchar_t** argv)
 	TestParticlesMember();   // ticket 0403
 	TestForestNearMembers();   // ticket 0495
 	TestFarmConfig();          // ticket 4852
+	TestRoadConnectionConfig();   // ticket 0807
 	TestShadowUnitMask();      // ticket 4749 (format version 10)
 	TestWaterFrames();         // ticket 0622 (format version 11)
 	TestWriter();

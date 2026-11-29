@@ -1,7 +1,8 @@
 """Marshalling classification, per-call policy, cost projection; assembles proxy/model/model.json (epic 2100).
 
 Inputs : proxy/model/interfaces.json (extract_model.py), proxy/model/lua.json (extract_lua.py),
-         proxy/model/slot-proof.json (verify_slots.py), research/sources/boundary-benchmark/results.json,
+         proxy/model/slot-proof.json (verify_slots.py), proxy/model/inputs/boundary-benchmark-results.json (a copy of
+         research/sources/boundary-benchmark/results.json),
          the DLL fork's sources (which engine methods the DLL calls).
          proxy/model/consumers.tsv (issue 3303: who consumes a DLL -> engine call; a bad row stops the run, exit 2).
 Outputs: proxy/model/model.json (the single machine-readable model), proxy/model/policy-table.tsv (one row per
@@ -41,8 +42,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import toolchain as tc  # noqa: E402
 from marshal_types import classify_method  # noqa: E402
 
-MODEL_DIR = os.path.join(tc.PROXY, 'model')
-BENCH = os.path.join(tc.REPO, r'research\sources\boundary-benchmark\results.json')
+MODEL_DIR = tc.MODEL_DIR   # one-off 9087: the release's model folder (proxy/model unless C5_VP_RELEASE)
+# Ticket 0777: a byte copy of research/sources/boundary-benchmark/results.json beside the model, so the model chain
+# also runs in an export (proxy/model/inputs/README.md)
+BENCH = os.path.join(tc.SHARED_MODEL_DIR, 'inputs', 'boundary-benchmark-results.json')
 X64_BUILD = os.path.join(tc.REPO, 'tools', 'x64-dll', 'build.py')   # resolve_src: the deps/dll.lock check
 
 # ---------------------------------------------------------------------------------------------- costs
@@ -378,7 +381,7 @@ def project(bench, pol_by_key, lua_policy):
 
 
 # ---------------------------------------------------------------------------------------------- main
-CONSUMERS = os.path.join(MODEL_DIR, 'consumers.tsv')
+CONSUMERS = os.path.join(tc.SHARED_MODEL_DIR, 'consumers.tsv')   # one-off 9087: shared by every release
 CONSUMER_VALUES = ('exe', 'renderer', 'both')
 
 

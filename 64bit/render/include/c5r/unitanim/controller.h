@@ -220,6 +220,12 @@ public:
     // rate not above 0 or no entry: real time, the rule before 0796. clearRates() drops every entry.
     void setRate(const UnitKey& k, double rate) { if (rate > 0 && rate != 1.0) rates_[k] = rate; else rates_.erase(k); }
     void clearRates() { rates_.clear(); }
+    // 0798 (additive): the rate setRate gave the unit (1 without an entry): its triggers' offsets and durations in the
+    // last apply() are in its clip seconds, this many per real second (the trigger emitter's real-time conversion).
+    double rateOf(const UnitKey& k) const {
+        auto it = rates_.find(k);
+        return it == rates_.end() ? 1.0 : it->second;
+    }
 
     const std::vector<FigureProgram>& programs() const { return programs_; }
     const std::vector<TriggerEvent>& triggers() const { return triggers_; }

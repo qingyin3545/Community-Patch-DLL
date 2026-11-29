@@ -19,6 +19,12 @@ commits and product SHA-256 equal). take_release.py also checks it at the tier's
 recorded result of an earlier take would not pass (`again()`), prints the D162 line in its summary, and `--owner-check`
 answers it for a hand-out. Other takes keep the behaviour below (report only).
 
+**Ticket 0837: a thin build never passes as the product.** Beta 5's first take was thin by accident (no compositor) and
+both product journeys passed on it. So owner_check() refuses D162 for a build whose outputs carry no `composite_sha256`
+(shell_config absent or thin; THIN_WHY), and the installer-installed layout (installed_layout()) is refused, nothing
+played, unless `shell_composite.dll` beside the proxy has the build's `composite_sha256`. The stage-laid layout of steps
+1-4 never lays the compositor (diagnostic only, ticket 0671 below); D162 still refuses a thin build played there.
+
 **Without --for-owner it reports, it does not gate** (the decision was open until D162): a journey that
 fails is in the report and the outputs (`verdict`), and the stage is still `ok`; when the journeys cannot be played at
 all (no free instance, a start save missing) the stage is `skipped` with the reason, which the tier also counts as
@@ -197,6 +203,10 @@ D162 = ('D162 (the owner, 2026-11-16): no build goes to the owner to play before
         'product and stock')
 # the product files of a build whose SHA-256 the stage records, as the build stage's x64_hashes name them
 PRODUCT_FILES = {'proxy_dll': f'proxy/bin/{DLL}', 'x64_dll': f'bin/{DLL}', 'server': 'bin/server.exe'}
+# ticket 0837: the compositor the installer lays beside the proxy (shell_config i2/i3); a build without one is thin
+COMPOSITE = 'shell_composite.dll'
+THIN_WHY = ('the build has no compositor (no composite_sha256 in its outputs: shell_config absent or thin): a thin build '
+            'is not the shipped product and cannot pass a product journey (ticket 0837)')
 USER_DEFAULT = "Documents\\My Games\\Sid Meier's Civilization 5"
 STOP_HOOK = 'tools.harness.turns:stop_readiness'
 
@@ -375,6 +385,17 @@ def installed_layout(b: dict, user: Path) -> dict:
         elif got != want[role]:
             res['why'].append(f'{p.name} ({role}) is {got[:16] + "..." if got else "missing"}, the build\'s is '
                               f'{want[role][:16]}...')
+    # ticket 0837: the product route is played on the shipped product only, i.e. with the build's compositor
+    cf = cp / COMPOSITE
+    res['composite_sha256'] = sha256_file(cf).lower() if cf.is_file() else None
+    wc = composite_hash(b)
+    res['composite_want'] = wc
+    if not wc:
+        res['why'].append(THIN_WHY)
+    elif res['composite_sha256'] != wc:
+        got = res['composite_sha256']
+        res['why'].append(f'{COMPOSITE} (the compositor) is {got[:16] + "..." if got else "missing"}, the build\'s is '
+                          f'{wc[:16]}... (ticket 0837: no product route without the build\'s compositor)')
     fb, ini = cp / 'CvGameCore_Expansion2_x86.dll', cp / 'vpproxy.ini'
     res['fallback_sha256'] = sha256_file(fb).lower() if fb.is_file() else None
     res['ini_sha256'] = sha256_file(ini).lower() if ini.is_file() else None
@@ -1420,6 +1441,13 @@ def product_hashes(b: dict) -> dict:
     return out
 
 
+def composite_hash(b: dict | None) -> str | None:
+    """Ticket 0837: the compositor's SHA-256 (lower case) a build stage's outputs record (shell_config i2/i3), else None
+    (a thin build)."""
+    h = (b or {}).get('composite_sha256')
+    return str(h).lower() if h else None
+
+
 def candidate_from(b: dict) -> dict:
     keep_keys = ('x64_commit', 'i0_commit', 'x64_layout', 'proxy_dll', 'i0ia_dll', 'tools_commit')
     c = {k: b.get(k) for k in keep_keys if b.get(k)}
@@ -1486,6 +1514,8 @@ def owner_check(entry: dict | None, build: dict | None) -> dict:
             why.append('the build has no product hashes to compare')
         elif diff:
             why.append(f'played on other bytes: {", ".join(diff)} differ from the build\'s')
+    if build is not None and not composite_hash(build):
+        why.append(THIN_WHY)          # ticket 0837: whatever the journeys said, a thin build is not for the owner
     res = {'decision': 'D162', 'allowed': not why, 'verdict': v, 'status': status, 'report': o.get('report'),
            'why': why}
     if layout_words(o):
@@ -1721,7 +1751,7 @@ def _restore(ctx, name, undo, installed_out=None) -> dict:
         lay = installed_out.get('layout') or {}
         if lay.get('user'):
             again_ = installed_layout(ctx.outputs('build'), Path(lay['user']))
-            for k in ('sha256', 'fallback_sha256', 'ini_sha256'):
+            for k in ('sha256', 'composite_sha256', 'fallback_sha256', 'ini_sha256'):
                 if again_.get(k) != lay.get(k):
                     errors.append(f'installed layout changed by the run: {k} {again_.get(k)} (was {lay.get(k)})')
                     left.append(f'installed layout {k}')

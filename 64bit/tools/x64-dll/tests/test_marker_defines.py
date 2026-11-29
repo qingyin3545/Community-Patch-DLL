@@ -18,6 +18,10 @@ import pytest
 HERE = Path(__file__).resolve().parent
 X64 = HERE.parent
 REPO = X64.parent.parent
+# Ticket 0857: the exported 64bit/ folder (no tracker/) carries no perf/speedkit/ (the project's own build kits); there
+# the tests of its scripts skip, naming it. In this repository a missing file still fails (COMMON rule 9).
+needs_speedkit = pytest.mark.skipif(not (REPO / "tracker").is_dir() and not (REPO / "perf" / "speedkit").is_dir(),
+                                    reason="an export: perf/speedkit/ (the project's build kits) is not exported")
 
 
 def _load(name, path):
@@ -110,6 +114,7 @@ def test_never_in_predefs_and_never_the_verify_defines():
     assert not any(x in d for d in given for x in ("_VERIFY", "_STATS", "_SPOIL"))
 
 
+@needs_speedkit
 def test_defineoff_builds_with_the_opt_out():
     tree = ast.parse((REPO / "perf" / "speedkit" / "defineoff.py").read_text(encoding="utf-8"))
     envs = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "dict"
@@ -120,6 +125,7 @@ def test_defineoff_builds_with_the_opt_out():
         assert kw.get("VP64_MARKER_DEFINES") == "'0'", ast.unparse(n)
 
 
+@needs_speedkit
 def test_build_as_pin_runs_build_py_with_the_opt_out(monkeypatch, tmp_path):
     sys.path.insert(0, str(REPO / "perf" / "speedkit"))
     sys.path.insert(0, str(X64))

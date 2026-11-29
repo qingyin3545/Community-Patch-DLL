@@ -38,7 +38,7 @@ README notes the overlay is "only injected into Steam-launched games".
 ## 2. The general rule for a product (GATES condition 2)
 
 "Vtable patching fights inline hookers (Steam overlay; likely also RTSS, Discord, capture tools)." The
-CreateSwapChain step-aside fixed the one case seen. For a product:
+CreateSwapChain step-aside fixed the one case seen. *(2026-11-28, ticket 0877: RTSS confirmed by a player to break the inline hooks too: the world stays grey; section 7.)* For a product:
 
 - use **inline hooks** (MinHook v1.3.4 source is at `%USERPROFILE%\tools\minhook-v1.3.4`, commit
   c3fcafdc10146beb5919319d0683e44e3c30d537; not built yet), **or**
@@ -186,6 +186,70 @@ was restored by hash afterwards.
 | D3D debug layer, RenderDoc alongside | not run | do not combine RenderDoc and the helper in one session |
 | `ResizeBuffers1`, `ClearView`, `OMSetRenderTargetsAndUnorderedAccessViews`, `ResolveSubresource` insertion; UAV / stream-out state restore | not implemented | still not implemented after 3006: a back-buffer bind through `OMSetRenderTargetsAndUnorderedAccessViews` is not tagged |
 | Inline hooks (3006) next to the Steam overlay, RenderDoc, other hookers | stand-in only; live 2026-11-11 (3008) only next to the harness's focus guard (user32/win32u inline hooks): no conflict in three launches; the Goldberg test instances have no Steam overlay. **Steam overlay, thin client (no compositor), issue 0323 [L, 2026-11-15, laptop's own Steam install, `installer-notes.md` 10.3]:** in a game Steam itself started, the overlay is injected into the EXE (`GameOverlayRenderer.dll`) **and into `server.exe`** (`GameOverlayRenderer64.dll`; Steam's `logs\gameoverlay_renderer.txt`: "Current process: server.exe ... GameID = 8930"), and `gameoverlayui64.exe` connects to the EXE's pid. 10 turns, save, load and exit ran with both injected, no crash, no FALLBACK, no D125 report. **Shift+Tab opened and closed the overlay once at the main menu (mods active) and once in game**: the overlay was drawn, and after it closed the picture was normal; no crash, no D125 report (`installer-notes.md` 10.4; DIAGNOSTIC pictures in the laptop's Visual Checks store, issue 0323). This is the live overlay check that 0031 waits for, **for the thin client only** | RenderDoc's wrapper objects would put targets outside d3d11/dxgi: refused and logged, so expect no composite under RenderDoc. The compositor (`ServerRenderer = 1`) next to the Steam overlay is still not run |
+
+## 7. RivaTuner Statistics Server (RTSS) leaves the world grey (fork issue #14, ticket 0877, 2026-11-28)
+
+**What happened [C from the player's report; L by the reporter].** Fork issue #14 (0.1b5h1, VP 5.5 with EUI, NVIDIA RTX
+4070 Ti SUPER, driver 32.0.16.1088, Windows 10 19045, two 2560x1440 displays at 60 Hz and 144 Hz): with the patch on,
+every new game showed a plain grey world. The reporter found the cause: RTSS was running; with it closed the game draws
+normally. A CivFanatics player met the same. The report's newest run (`20261128-123427-...`, 91 s) is the grey world
+itself, not a menu-only run: the proxy's Update hook saw its first `ICvGame1::Update` at 65 s and 198 Updates after it,
+so a game was running. In the same game:
+
+- `shell_composite.log`: the compositor adopted the game's swap chain at its first Present (2560x1440, windowed, flip
+  flags 0x2) and logged `Present #0`, then **no other Present for the rest of the game**: about 79,000
+  `ExecuteCommandList` calls in 72 s on the main thread with the frame trace never closed (`frame list full`), and the
+  end line `pacing totals: why=exit presents=1 world_updates=0`. So the EXE went on drawing and presenting (the player
+  saw a picture), but its Presents no longer reached the compositor's detour: no insertion of the server's world, no
+  camera after the first frame (`camera: status - -> INCONSISTENT` at Present #0, never again), and the server drew
+  nothing (`render.log`: `terrain state=NO_CAMERA`, server-report `render: ... draws 0`). With the EXE's own world draws
+  switched off by the patch, what is left is the grey of the cleared frame under the interface.
+- **The hooks found someone there first [C].** The compositor's hook lines give each target's first five bytes before
+  MinHook wrote its own jump. Every d3d11 target began `8B FF 55 8B EC` (or `68 ..`, unhooked), but dxgi's
+  `IDXGISwapChain::Present` (`dxgi.dll+0x70950`), `Present1` (`+0x70810`) and `ResizeBuffers` (`+0x2DFA0`) already
+  began with `E9` jumps, to `0x0AE56570`, `0x0AE55EF0` and `0x0AE56F00`: three functions within 0x1100 bytes of each
+  other, one foreign module, hooking exactly the three calls an on-screen display needs. `IDXGIFactory::CreateSwapChain`
+  (`+0x65A20`) and `CreateSwapChainForHwnd` (`+0x66280`) began with jumps to `0x70ED004A` and `0x70ED008A`: 0x40 apart at
+  the start of a 64 KB allocation, the relay page of a second hook engine (which product it is: not known [I]). The
+  destinations are decoded from the logged bytes (`VpOverlays::JumpDest`, checked by session_unit's case "E9 rel32
+  decoded as in the report").
+- **How RTSS takes the Present back [I, not reproduced: no RTSS on our machines].** MinHook over an `E9` prologue
+  copies the foreign jump into our trampoline (case (c) of section 2: game -> our detour -> RTSS -> dxgi), and that
+  worked for Present #0. After that first Present the game's Presents bypassed our detour, which fits RTSS rewriting
+  its own jump over the prologue (re-installing its hook once it sees the swap chain present), so the chain became
+  game -> RTSS -> dxgi. A vtable hook would show the same symptom; the bytes say inline. Whether RTSS also injects
+  into `server.exe` (RTSSHooks64.dll) is not known [I]; the server presents nothing, so it would not change the picture.
+- **The old run folders** (5 more, 11:54-12:30 player time) would hold the same `presents=1` pattern if RTSS was
+  running each time; the report attaches only the newest (0861's rule), and the newest was enough here.
+
+**Detection (ticket 0877) [C by test, 2026-11-28; the shell part waits for 0866].** Header `shell/common/vp_overlays.h`
+(included by path in every part; kernel32 only, the snapshot functions by name; no path in any line):
+- tables of the known hook modules (RTSSHooks.dll / RTSSHooks64.dll grave; the Steam overlay, Discord, OBS, NVIDIA,
+  Epic, Special K, ReShade, Fraps, Bandicam, Nahimic named; file names from the products' public documentation, not
+  each checked on a machine [I]) and programs (RTSS.exe, RTSSHooksLoader(64).exe grave; MSIAfterburner.exe named), and a
+  graphics DLL (d3d11, dxgi, d3d9, d3d10*) loaded from outside the Windows system folder named as a wrapper;
+- `LoadedModules` (this process, GetModuleHandleW), `LoadedModulesOf(pid)` (a module snapshot with 32-bit modules: the
+  64-bit server reads the EXE's; live on the stand-in 2026-11-28 [L]), `RunningPrograms` (a process snapshot);
+- `LoudText`: `LOUD: overlay: RivaTuner Statistics Server (RTSS) is hooked into <process> (<module>): with it the
+  64-bit patch's world stays grey; close RivaTuner Statistics Server (and MSI Afterburner, which starts it) ... or set
+  RTSS's Application detection level to None for CivilizationV_DX11.exe and server.exe (fork issue #14)` (the RTSS
+  setting is the product's per-program switch [I: from its documentation, not tried]);
+- `JumpDest` / `JumpChain` / `FirstForeignModule`: where a function's first instruction jumps (E9, EB, FF 25, push/ret,
+  mov rax/jmp rax) and into which module, for the compositor's hook lines and a check that our Present jump is still
+  ours.
+
+Where it is used now: `server.log` at kRt_Boot (`overlay: in server.exe: ...`, `overlay: in the EXE (pid N): ...`, the
+LOUD line when RTSS is in either; `srv_exe_crash.cpp` NoteBoot), the server's and the proxy's error reports
+(`[system]`: `overlays in this process (...)`, `overlay programs running: ...`), and `vp64helper status` / `report`
+(`research/06-tooling-and-workflows/diagnostic-report.md` section 8). **Not yet: the compositor** (`shell_composite.cpp`,
+held by 0866): planned there are the scan at load and at adoption with the LOUD line in `shell_composite.log`, the
+module a foreign prologue jump lands in on each hook line, a 2 s check that each enabled hook's first instruction
+still jumps to our detour (LOUD once per target when it does not: the direct sign of RTSS's take-back), and a LOUD
+line when command lists keep running with no Present.
+
+**Not done, needs the owner's yes:** running RTSS on a test machine (a third-party binary) to confirm the take-back
+and to try coexistence (re-hooking over RTSS's jump when the check above fires, or adopting the Present through
+RTSS's chain). Asked on 0877 (2026-11-28).
 
 Sources: `research/sources/shell-gates/GATES.md` (Gate 3: bugs found and fixed live, verdict conditions 2-4,
 Gate 1 instrument notes), `compositor-README.md` (Composite DLL, limitations), `alloc-trace-README.md` ("Why not the

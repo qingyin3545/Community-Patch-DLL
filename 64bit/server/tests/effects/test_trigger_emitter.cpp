@@ -1486,9 +1486,201 @@ static void testCityEra5058()
 	CHECK(sink.bad == 0);
 }
 
+// 0798 (Quick Combat Animations T3, EmitterParams::quickSounds): a unit whose clip clock runs at a rate above 1 has its
+// Sound triggers taken in real seconds and its one-shots thinned per (player, unit, script) to their 1x density.
+static TriggerIn TR(int fig, int ec, const char* ev, double offset, double rate, double dur = 0)
+{
+	TriggerIn t = T(1, 10, fig, 100 + (uint64_t)fig, TrigType::Sound, ec, ev, offset, dur);
+	t.rate = (float)rate;
+	return t;
+}
+
+static size_t SoundStarts(const MemSink& s)
+{
+	return s.of(VPTRIG_SOUND_START).size();
+}
+
+static void testQuickSounds0798()
+{
+	CHECK(EmitterParams().quickSounds);
+	// (1) one figure, one script, one trigger per frame at 3x: the first sent, then one in three (frames 1, 4, 7)
+	{
+		Rig r;
+		r.begin();
+		r.em->fightStarted(F(7, 501, 1, 10, 2, 20));
+		r.em->triggers({TR(0, 1100, "AS3D_ONE", 0.0, 3.0)});
+		r.em->endFrame();
+		for(int k = 1; k < 9; ++k)
+			r.step({TR(0, 1100, "AS3D_ONE", 0.0, 3.0)});
+		const std::vector<VPTrigRecord> s = r.sink.of(VPTRIG_SOUND_START);
+		CHECK(s.size() == 3);
+		if(s.size() == 3)
+			CHECK(s[0].frameId == 1 && s[1].frameId == 4 && s[2].frameId == 7);
+		CHECK(r.em->counters().rated == 9 && r.em->counters().thinned == 6);
+		CHECK(r.sink.bad == 0);
+	}
+	// (2) twelve figures in one frame at 3x: one credit per unit and script, so figures 0, 3, 6, 9 are sent (a crowd's
+	// cry as dense as at 1x), and the same a frame later (12, 15, 18, 21 of the 24); another script its own credit; the
+	// other unit its own
+	{
+		Rig r;
+		r.begin();
+		r.em->fightStarted(F(7, 501, 1, 10, 2, 20));
+		std::vector<TriggerIn> v;
+		for(int fig = 0; fig < 12; ++fig)
+			v.push_back(TR(fig, 1200, "AS3D_HIT_$(WEAPON)", 0.01 * fig, 3.0));
+		r.em->triggers(v);
+		r.em->endFrame();
+		const std::vector<VPTrigRecord> s = r.sink.of(VPTRIG_SOUND_START);
+		CHECK(s.size() == 4);
+		if(s.size() == 4)
+			CHECK(s[0].figure == 0 && s[1].figure == 3 && s[2].figure == 6 && s[3].figure == 9);
+		r.step(v);
+		CHECK(SoundStarts(r.sink) == 8 && r.em->counters().thinned == 16);
+		r.step({TR(0, 1100, "AS3D_ONE", 0.0, 3.0)});
+		CHECK(SoundStarts(r.sink) == 9);
+		TriggerIn o = TR(0, 1200, "AS3D_HIT_$(WEAPON)", 0.0, 3.0);
+		o.player = 2;
+		o.unit = 20;
+		r.step({o});
+		CHECK(SoundStarts(r.sink) == 10);
+	}
+	// (2b) quickFigureGap: a figure whose last of the script went out under 0.1 s ago passes its turn (the credit stays),
+	// and the next figure's crossing takes it
+	{
+		Rig r;
+		r.begin();
+		r.em->fightStarted(F(7, 501, 1, 10, 2, 20));
+		r.em->triggers({TR(0, 1100, "AS3D_ONE", 0.0, 3.0)});
+		r.em->endFrame();
+		r.step({TR(0, 1100, "AS3D_ONE", 0.0, 3.0), TR(0, 1100, "AS3D_ONE", 0.01, 3.0), TR(0, 1100, "AS3D_ONE", 0.02, 3.0),
+		        TR(1, 1100, "AS3D_ONE", 0.03, 3.0)});
+		const std::vector<VPTrigRecord> s = r.sink.of(VPTRIG_SOUND_START);
+		CHECK(s.size() == 2 && r.em->counters().thinned == 3);
+		if(s.size() == 2)
+			CHECK(s[0].figure == 0 && s[1].figure == 1 && s[1].frameId == 2);
+		EmitterParams p;
+		CHECK(p.quickFigureGap == 0.1);
+	}
+	// (3) at rate 1 (and with a rate not above 1 or not finite) nothing is thinned; with quickSounds off neither
+	for(double rate : {1.0, 0.5, 0.0, -2.0, nan("")})
+	{
+		Rig r;
+		r.begin();
+		r.em->fightStarted(F(7, 501, 1, 10, 2, 20));
+		r.em->endFrame();
+		for(int k = 0; k < 6; ++k)
+			r.step({TR(0, 1100, "AS3D_ONE", 0.0, rate)});
+		CHECK(SoundStarts(r.sink) == 6 && r.em->counters().rated == 0 && r.em->counters().thinned == 0);
+	}
+	{
+		EmitterParams off;
+		off.quickSounds = false;
+		Rig r(off);
+		r.begin();
+		r.em->fightStarted(F(7, 501, 1, 10, 2, 20));
+		r.em->endFrame();
+		for(int k = 0; k < 6; ++k)
+			r.step({TR(0, 1100, "AS3D_ONE", 0.0, 3.0)});
+		CHECK(SoundStarts(r.sink) == 6 && r.em->counters().rated == 0 && r.em->counters().thinned == 0);
+	}
+	// (4) a sound at 1x between the rated ones spends the credit as the rule at rate 1 does:
+	// 3x sent, 3x thinned, 1x sent (credit 0), 3x thinned, 3x thinned, 3x sent
+	{
+		Rig r;
+		r.begin();
+		r.em->fightStarted(F(7, 501, 1, 10, 2, 20));
+		r.em->endFrame();
+		const double rates[6] = {3, 3, 1, 3, 3, 3};
+		const bool sent[6] = {true, false, true, false, false, true};
+		for(int k = 0; k < 6; ++k)
+		{
+			const size_t before = SoundStarts(r.sink);
+			r.step({TR(0, 1100, "AS3D_ONE", 0.0, rates[k])});
+			CHECK((SoundStarts(r.sink) == before + 1) == sent[k]);
+		}
+	}
+	// (5) the credits start fresh with the unit's next fight
+	{
+		Rig r;
+		r.begin();
+		r.em->fightStarted(F(7, 501, 1, 10, 2, 20));
+		r.em->triggers({TR(0, 1100, "AS3D_ONE", 0.0, 3.0)});
+		r.em->endFrame();
+		r.step({TR(0, 1100, "AS3D_ONE", 0.0, 3.0)}, {E(7, 501, FightEnd::Natural)});   // thinned, then the fight ends
+		CHECK(SoundStarts(r.sink) == 1);
+		r.begin();
+		r.em->fightStarted(F(8, 502, 1, 10, 2, 20));
+		r.em->triggers({TR(0, 1100, "AS3D_ONE", 0.0, 3.0)});
+		r.em->endFrame();
+		CHECK(SoundStarts(r.sink) == 2);
+	}
+	// (6) lateness in real seconds: a trigger 0.06 clip s into a 3x frame of 1/30 s was crossed 0.02 real s into it
+	{
+		Rig r;
+		r.begin();
+		r.em->fightStarted(F(7, 501, 1, 10, 2, 20));
+		r.em->triggers({TR(0, 1100, "AS3D_ONE", 0.06, 3.0)});
+		r.em->endFrame();
+		const std::vector<VPTrigRecord> s = r.sink.of(VPTRIG_SOUND_START);
+		CHECK(s.size() == 1 && fabsf(s[0].late - (float)(kDt - 0.02)) < 1e-5f);
+		EmitterParams off;
+		off.quickSounds = false;
+		Rig o(off);
+		o.begin();
+		o.em->fightStarted(F(7, 501, 1, 10, 2, 20));
+		o.em->triggers({TR(0, 1100, "AS3D_ONE", 0.06, 3.0)});
+		o.em->endFrame();
+		const std::vector<VPTrigRecord> so = o.sink.of(VPTRIG_SOUND_START);
+		CHECK(so.size() == 1 && so[0].late == 0.0f);   // the rule before 0798: clip seconds against the real frame
+		// in a 3x frame of 0.15 s: 0.15 clip s in is 0.05 real s, so just under 0.1 s late: sent; 0.09 clip s in is 0.03
+		// real s, 0.12 s late: dropped (1.5 item 1, in real seconds as at 1x)
+		Rig d;
+		d.begin(0.15);
+		d.em->fightStarted(F(7, 501, 1, 10, 2, 20));
+		d.em->triggers({TR(0, 1100, "AS3D_ONE", 0.15, 3.0), TR(1, 1100, "AS3D_ONE", 0.09, 3.0)});
+		d.em->endFrame();
+		CHECK(SoundStarts(d.sink) == 1 && d.em->counters().droppedLate == 1);
+	}
+	// (7) a loop's duration in real seconds: 0.45 clip s at 3x keeps it 0.15 s, then the 0.1 s heartbeat: its SoundStop
+	// at frame 8 (seven unrenewed frames), where the clip-second reading kept it to frame 17; loops are never thinned
+	for(int on = 0; on < 2; ++on)
+	{
+		EmitterParams p;
+		p.quickSounds = on != 0;
+		Rig r(p);
+		r.begin();
+		r.em->fightStarted(F(7, 501, 1, 10, 2, 20));
+		r.em->triggers({TR(0, 1100, "AS3D_LOOP", 0.0, 3.0, 0.45)});
+		r.em->endFrame();
+		for(int k = 0; k < 20; ++k)
+			r.step();
+		const std::vector<VPTrigRecord> st = r.sink.of(VPTRIG_SOUND_STOP);
+		CHECK(SoundStarts(r.sink) == 1 && st.size() == 1);
+		if(st.size() == 1)
+			CHECK(st[0].frameId == (on ? 8 : 17));
+		CHECK(r.em->counters().thinned == 0);
+	}
+	// (8) a rated loop renewed every frame is started once and ended by the fight's OwnerEnd (R7: the battle bed ends
+	// with the fight)
+	{
+		Rig r;
+		r.begin();
+		r.em->fightStarted(F(7, 501, 1, 10, 2, 20));
+		r.em->triggers({TR(0, 1100, "AS3D_LOOP2", 0.0, 3.0, 0.2)});
+		r.em->endFrame();
+		for(int k = 0; k < 5; ++k)
+			r.step({TR(0, 1100, "AS3D_LOOP2", 0.0, 3.0, 0.2)});
+		r.step({}, {E(7, 501, FightEnd::Natural)});
+		CHECK(SoundStarts(r.sink) == 1 && r.sink.of(VPTRIG_SOUND_STOP).empty() && r.sink.of(VPTRIG_OWNER_END).size() == 1);
+		CHECK(r.em->liveLoops() == 0 && r.em->counters().loopsRenewed == 5 && r.em->counters().loopsOwnerEnd == 1);
+	}
+}
+
 int main(int argc, char** argv)
 {
 	const std::string dir = argc > 1 ? argv[1] : ".";
+	testQuickSounds0798();   // 0798
 	testStrikerWeaponAndPlotTags();   // 5052
 	testStrikerMelee5055();           // 5055
 	testCityEra5058();                // 5058

@@ -733,6 +733,13 @@ public:
 				snprintf(tl + used, sizeof tl - used, " cv=%llu/%llu/%llu/%llu", (unsigned long long)rc.cityLaunches,
 				         (unsigned long long)rc.cityLaunchFlights, (unsigned long long)rc.cityLaunchNotFlown,
 				         (unsigned long long)rc.hitCityVolleyFlown);
+			// ticket 5063 (W190): why a city shot was not flown at its launch (planHitEffect's reason), each reason once,
+			// ten at most; plain lines, only once a launch was refused (absent while every shot flies)
+			if(rc.cityLaunchNotFlown)
+				for(const auto& kv : rc.why)
+					if(kv.first.compare(0, 12, "city launch:") == 0 && m_cityLaunchWhy.size() < 10 && m_cityLaunchWhy.insert(kv.first).second)
+						say("units: city shot not flown at its launch (0742, 5063): " + kv.first + " (" + std::to_string(kv.second) +
+						    " so far)");
 		}
 		if(changedOnly && m_trigLast == tl)
 			return;
@@ -740,6 +747,7 @@ public:
 		say(std::string(head) + ": " + tl);
 	}
 	std::string m_trigLast;   // ticket 4728
+	std::set<std::string> m_cityLaunchWhy;   // ticket 5063 (W190): the city launch refusals said so far
 
 	// ---- UnitsHostProbe ----
 	UnitsCore& core() override { return m_core; }
@@ -1247,9 +1255,14 @@ void UnitsHost::startDatabase(const std::wstring& db, uint32_t gen)
 		r->setVictoryNeedsWord(m_opt.victoryNeedsWord);     // ticket 5059 (rule A)
 		r->setType2Phase2(m_opt.type2Phase2);               // ticket 5067 S1 (rule A)
 		r->setCityShot(m_opt.triggerCityShot);              // ticket 5062 (rule A)
+		r->setWalkHomeNearest(m_opt.walkHomeNearest);       // ticket 5069 (rule A)
 		r->useCore(&m_core);                                // ticket 5062: the city owner's era
+		r->setAttackerStep(m_opt.attackerStep);             // ticket 5068 (rule A)
+		r->setCityAnswer(m_opt.triggerCityAnswer);          // ticket 5063 (rule A)
 		if(m_opt.triggerCityShot)   // ticket 5062: once per load, not LOUD (absent off: the log as before)
 			say("units: city shot (5062): " + std::to_string(r->cityBombardTags()) + " era tags");
+		if(m_opt.triggerCityAnswer)   // ticket 5063: once per load, not LOUD (off: the log as before)
+			say("units: city answer (5063): on, " + std::to_string(r->cityBombardTags()) + " era tags");
 		if(!r->combatStrikeRule().empty())   // 4783 (W33, C1; MC #8906): which strike rule this load uses, once, not LOUD
 			say("units: combat tables: " + r->combatStrikeRule());
 		if(m_opt.quickCombat == 1)   // ticket 0796: V2 (off: the runner's default, every fight at real time)
@@ -1274,6 +1287,7 @@ void UnitsHost::startDatabase(const std::wstring& db, uint32_t gen)
 			tc.cityEra = m_opt.triggerCityEra;               // ticket 5058 (rule A)
 			tc.routes.projectilePose = m_opt.triggerProjectilePose;   // ticket 5064 (rule A)
 			tc.routes.cityVolley = m_opt.triggerCityVolley;           // ticket 0742 (rule A)
+			tc.props = m_opt.props;                                   // ticket 0795 (fallback B)
 			m_trig.reset(new srveffects::TriggerStream());
 			if(m_trig->open(tc, *m_env->db, why))
 			{
@@ -1728,6 +1742,13 @@ void UnitsHost::beginBody(std::vector<std::string>* lines)
 		m_core.afterPrepare(sc, m_plans[c]);
 		ApplyUnitXforms(m_plans[c], m_built.xforms);   // issue 4981: the extras' turn and scale (nothing without an entry)
 		m_planOk[c] = m_plans[c].drawn() != 0;
+	}
+	if(m_trig && m_anim)   // ticket 0795: the props at the drawn figures, records of this frame before its slot is READY (R1)
+	{
+		std::vector<std::string> pl;
+		m_trig->propsFrame(m_plans, m_planOk, 3, m_anim->controller(), m_built.xforms, t, pl);
+		for(const std::string& l : pl)
+			say(l);
 	}
 	const double b3 = srvrender::QpcToMs(srvrender::Qpc());
 	m_beginMs[0] = b1 - b0;

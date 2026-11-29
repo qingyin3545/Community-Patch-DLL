@@ -20,8 +20,20 @@ REPO = HERE.parents[2]   # ticket 4968: deps/i0.lock
 sys.path.insert(0, str(HERE.parent))
 import take_release as tr  # noqa: E402
 import descriptor  # noqa: E402
+sys.path.insert(0, str(HERE))
+import export_fixture as xf  # noqa: E402  (ticket 0857: the example descriptor in an export)
 
 PY = sys.executable
+
+
+def _skip_without_ia_patches():
+    """Ticket 0857: the instruments patches the build stage's rows name are recorded evidence of this repository,
+    not exported; the cases that read them skip in an export."""
+    from stages import build
+    for r in build.IA_PATCHES:
+        xf.skip_without(Path(r['patch']), "the instruments-aware build's recorded patches")
+
+
 FAKE = HERE / 'fake_tool.py'
 STAGES = list(tr.CANDIDATE)  # testdata: a fake module here (the real one runs c5h; its own tests are 3501's)
 FAKE_TESTDATA = '''
@@ -150,7 +162,7 @@ class StageFixture(unittest.TestCase):
         save = self.tmp / 'saves' / 'REF-HUGE_0350.Civ5Save'
         save.parent.mkdir(exist_ok=True)
         save.write_bytes(b'huge save bytes')
-        d = json.loads((tr.HERE / 'releases' / 'Release-5.4.8.json').read_text(encoding='utf-8'))
+        d = xf.descriptor_raw('Release-5.4.8')
         d.update(tag=tag, upstream_commit=self.tag_commit,
                  player_dll_sha256=hashlib.sha256(self.player_dll).hexdigest(),
                  player_dll_43_sha256=hashlib.sha256(self.player_dll_43).hexdigest(),
@@ -159,6 +171,10 @@ class StageFixture(unittest.TestCase):
                  # ticket 0574: the fake run_d10's rows (fake_tool.py), not the real descriptor's: those follow the pins
                  # (0463 and 0517 changed them), which stopped every fixture take at savetest since 0463
                  reference_counts=dict(FAKE_REFERENCE_COUNTS))
+        # ticket 0837: Release-5.4.8.json carries shell_config i3 and the shipped option set; the fixture descriptor
+        # stays thin as before unless a test names them (a test take: driver() records --test-only for it)
+        d.pop('shell_config', None)
+        d.pop('options', None)
         d.update(over)
         return descriptor.parse(d, 'test', expect_tag=tag)
 
@@ -177,6 +193,9 @@ class StageFixture(unittest.TestCase):
         config = {'tier': 'candidate', 'who': 'test3502', 'gate_wait': 0, 'fork': str(self.fork), 'carry': 'pins',
                   'jobs': 2, 'ia_patch': str(self.ia_patch), 'deps_dir': str(self.deps), 'llvm_bin': 'C:\\nowhere',
                   'x64_config': 'release', **cfg}
+        # ticket 0837: a fixture take on a descriptor that is not the shipped product's says it is a test take
+        if 'test_only' not in config and isinstance(self.desc, descriptor.Descriptor):
+            config['test_only'] = bool(tr.player_descriptor_missing(self.desc))
         return tr.Driver(name, self.work, self.desc, config, STAGES, tools=self.tools,
                          out=self.lines.append)
 
@@ -414,6 +433,7 @@ class TestStages(StageFixture):
         self.assertEqual((Path(b['ia_patch']).name, b['ia_patch_choice']), (self.ia_patch.name, 'given (--ia-patch)'))
 
     def test_ia_patch_default_rows_pick_by_real_bases(self):
+        _skip_without_ia_patches()   # ticket 0857
         # the shipped rows: Release-5.4.8 (7307aefdf), upstream master ba8aafdca, the i0 pin batch 3 39f17f754
         # (ticket 0463), the i0 pin batch 5 5d18d3d6c (ticket 4968) and Release-5.5 b0bce8c2f (ticket 0766), none in
         # this fake fork
@@ -428,6 +448,7 @@ class TestStages(StageFixture):
                       self.lines[-1])
 
     def test_ia_patch_0766_row_is_release_5_5_and_runs_without_loadstring(self):
+        _skip_without_ia_patches()   # ticket 0857
         # ticket 0766: the Release-5.5 row carries 4968's runner (no _G.loadstring, build 26577625) and no
         # take_release 43-civ define block (the take injects that itself)
         from stages import build
@@ -442,6 +463,8 @@ class TestStages(StageFixture):
         self.assertEqual(added, [], 'the runner must not call _G.loadstring')
 
     def test_ia_patch_row_covers_the_current_pin_and_runs_without_loadstring(self):
+        _skip_without_ia_patches()   # ticket 0857
+        xf.skip_without(REPO / 'deps' / 'i0.lock', "the 32-bit DLL's pin")   # ticket 0857
         # tickets 4968 and 0801: the instruments row that serves deps/i0.lock's pin is the one whose base the pin is
         # (or is built on: the lock's 'base = <name> (<commit>)' line, or a Re-pinning line '<pin> = ... <base>'), and
         # its runner compiles without _G.loadstring (Civ V build 26577625 sets it to nil). Since the 5.5 pin move
@@ -466,6 +489,7 @@ class TestStages(StageFixture):
         self.assertEqual(added, [], 'the runner must not call _G.loadstring')
 
     def test_ia_patch_4968_row_runs_without_loadstring(self):
+        _skip_without_ia_patches()   # ticket 0857
         # ticket 4968: its row (the 5.4.8 pin batch 5) keeps a runner that compiles without _G.loadstring
         from stages import build
         row = [r for r in build.IA_PATCHES if r['name'] == '4968']

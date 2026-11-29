@@ -25,6 +25,7 @@
 #include "srv_trigger_emitter.h"
 #include "srv_trigger_logsink.h"
 #include "srv_trigger_tap.h"
+#include "srv_walk_effects.h"
 #include "units/srv_units_core.h"
 
 namespace srveffects {
@@ -74,6 +75,14 @@ struct TriggerStreamConfig
 	// (plotTags()) for the host's UnitTerrainFn (setUnitTerrain). Off: not read; $(TERRAIN) as before 5052 (the host's
 	// function, else DIRT).
 	bool plotTerrain = true;
+	// Ticket 0795 (fallback B of 0784; unit-server-scene.md 19.16): the prop route (srv_walk_effects.h): the units'
+	// model-effect props of shell/common/vp_walk_effects.h drawn at the server's own figures (propsFrame), and the
+	// section's propsGen set so that the shell drops the EXE's copy of those names. Needs the effect routes' files and
+	// provider (the bones). The host's: render_units_props (internal, default 0 until the owner's D237 check; lead-0673
+	// #18177) and VP64Options.ini [Renderer] HideTreadEffect = 1. Off: nothing of 0795 runs, the section's propsGen
+	// stays 0 (the shell keeps fallback C).
+	bool props = false;
+	PropParams propParams;
 };
 
 // Ticket 5052 (T): the Terrains and Features rows' EffectTypeTag by ID. False with why (out then holds what was read).
@@ -146,6 +155,16 @@ public:
 	size_t fightArt(const srvunits::Fight& f, c5r::unitanim::Controller& c, c5r::unitanim::ArtSource& art,
 	                c5r::unitanim::CombatArtTables& tables);
 
+	// Ticket 0795: one frame of the prop route, after the frame's prepare and before its slot is READY (R1): the figures
+	// of the three wrap copies' plans (a unit once, its first drawn copy, copy 0 first), their programs in `c`, the unit
+	// extras' xforms (BuiltFrame::xforms, ApplyUnitXforms' rule), the frame's clock (ms). Lines for the host's log (LOUD
+	// ones and one `units props` counters line every 30 s while props live). Nothing when the route is off; its records
+	// are written only while route S is TAKEN (every live prop stopped when it is no longer).
+	void propsFrame(const c5r::units::FramePlan* plans, const bool* planOk, size_t copies, const c5r::unitanim::Controller& c,
+	                const std::map<int64_t, srvunits::UnitXform>& xforms, double nowMs, std::vector<std::string>& lines);
+	WalkEffects* props() { return props_.get(); }
+	const std::string& propsWhy() const { return propsWhy_; }
+
 	class Subs;
 
 private:
@@ -171,6 +190,14 @@ private:
 	PlotTags plotTags_;                           // 5052 (T)
 	std::string plotTagsWhy_;
 	int32_t ownerEra(int32_t owner) const;        // 5058: the player record's era (-1: no core, no record)
+	// 0795: the prop route (its own poser: the props' members' clips, not the fights')
+	std::unique_ptr<c5r::effects::BonePoser> propPoser_;
+	std::unique_ptr<PoserBones> propBones_;
+	std::unique_ptr<WalkEffects> props_;
+	std::string propsWhy_;
+	std::vector<PropFigure> propFigs_;
+	double propsLastMs_ = -1, propsLineMs_ = -1;
+	bool propsTaken_ = false;
 };
 
 // The loop flags of every *3DScripts.xml under <install>\Assets (Assets\Sounds first, then the rest in path order), then

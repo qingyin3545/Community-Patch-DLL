@@ -1757,6 +1757,103 @@ C5R_TEST(a_type_2_defender_steps_in_at_the_first_landing) {
     }
 }
 
+// 5068 (CombatParams::attacker_step, unit-combat-server.md 18.49): in stock's type 2 phase 3 all 12 attacking figures
+// charge [L W91 per figure: 144 of 144 enter 0xC at the phase-3 start; those without a strike stand about one rank behind
+// the strikers at the first landing and close to the reach in phase 4]. On (the default): every attacking figure moves
+// before the first landing; each step without a target begun before it ends at the two AttackRadius values plus
+// attacker_step_rank (8 + 8 + 10) of the nearest standing defender figure, no such step begins in the
+// attacker_step_close_wait after it, and some step after that ends within the reach itself; the deaths are the off arm's.
+// Off (the rule before 5068): no attacker move without a target, fewer movers before the first landing, and
+// attacker_step_rank, attacker_step_slack and attacker_step_close_wait are not read. A rush attacker, a defender with a ranged member (not type 2) and
+// the fight without positions are the same on and off.
+namespace {
+CombatUnitFigures twelveAttackers() {
+    std::vector<std::pair<int, int>> at;
+    for (int x : {0, -10, -20})
+        for (int y : {0, 10, 20, 30}) at.push_back(std::make_pair(x, y));
+    return placed(0, 1, soldier("A", 12), at);
+}
+bool isTargetlessStep(const CombatResult& r, const FigureMove& m) {
+    for (auto& s : r.steps)
+        if (s.player == m.player && s.figure == m.figure && std::fabs(s.time - m.t0) < 1e-9 &&
+            (s.state == FigState::Approach || s.state == FigState::Charge) && s.target_player < 0)
+            return true;
+    return false;
+}
+}  // namespace
+
+C5R_TEST(a_type_2_attacker_s_figures_all_charge_in_phase_3) {
+    CombatParams on;
+    CHECK(on.attacker_step);   // on by default (lead-0042 #17621)
+    CHECK_NEAR(on.attacker_step_rank, 10.0, 1e-9);
+    CHECK_NEAR(on.attacker_step_slack, 1.0, 1e-9);
+    CHECK_NEAR(on.attacker_step_close_wait, 0.1, 1e-6);
+    CombatParams off = on;
+    off.attacker_step = false;
+    size_t closeIns = 0;
+    for (uint64_t seed = 1; seed <= 4; ++seed) {
+        on.seed = off.seed = seed;
+        Clips c1, c2;
+        const CombatUnitFigures A = twelveAttackers(), D = footDefenders(soldier("D", 9));
+        CombatResult r = choreograph(melee(30, 60), A, D, c1, on);
+        CombatResult q = choreograph(melee(30, 60), A, D, c2, off);
+        CHECK(r.status.ok() && q.status.ok() && !r.at_limit && !q.at_limit);
+        const double landing = firstHitOf(r, 0, -1), landingOff = firstHitOf(q, 0, -1);
+        CHECK(landing > 0 && landingOff > 0);
+        std::set<uint16_t> early, earlyOff;
+        for (auto& m : r.moves)
+            if (m.player == 0 && m.t0 < landing - 1e-9) early.insert(m.figure);
+        for (auto& m : q.moves)
+            if (m.player == 0 && m.t0 < landingOff - 1e-9) earlyOff.insert(m.figure);
+        CHECK_EQ(early.size(), A.x.size());   // every attacking figure charges in phase 3
+        CHECK(earlyOff.size() < early.size());   // off: only the figures holding a strike
+        size_t steps = 0;
+        for (auto& m : r.moves) {
+            if (m.player != 0 || !isTargetlessStep(r, m)) continue;
+            ++steps;
+            std::vector<std::pair<double, double>> at;
+            standAt(r, D, m.t0, at);
+            double nearest = 1e30;
+            for (size_t i = 0; i < at.size(); ++i) nearest = std::min(nearest, std::hypot(at[i].first - m.x1, at[i].second - m.y1));
+            if (m.t0 < landing - 1e-9) {
+                CHECK(nearest >= 26.0 - 1e-3 && nearest <= 26.0 + 1e-3);   // a rank behind the strikers' reach
+                continue;
+            }
+            CHECK(m.t0 + 1e-6 >= landing + on.attacker_step_close_wait);   // the close-in waits for the defender
+            if (nearest <= 16.0 + 1e-3) {
+                ++closeIns;   // phase 4: up to the reach
+            }
+        }
+        CHECK(steps > 0);
+        for (auto& m : q.moves) CHECK(!(m.player == 0 && isTargetlessStep(q, m)));   // off: no step without a target
+        CHECK_EQ(r.defender.died, q.defender.died);
+        CHECK_EQ(r.attacker.died, q.attacker.died);
+    }
+    CHECK(closeIns > 0);
+    // off: the rank and the slack are not read (the fight before 5068, byte for byte)
+    {
+        CombatParams off2 = off;
+        off2.attacker_step_rank = 3.0f;
+        off2.attacker_step_slack = 9.0f;
+        off2.attacker_step_close_wait = 2.0f;
+        Clips c1, c2;
+        CHECK_EQ(dump(choreograph(melee(30, 60), twelveAttackers(), footDefenders(soldier("D", 9)), c1, off)),
+                 dump(choreograph(melee(30, 60), twelveAttackers(), footDefenders(soldier("D", 9)), c2, off2)));
+    }
+    // a rush attacker, a defender with a ranged member (not type 2) and the fight without positions: on equals off
+    {
+        CombatUnitFigures RA = twelveAttackers();
+        RA.members[0].rush = true;
+        Clips c1, c2, c3, c4, c5, c6;
+        CHECK_EQ(dump(choreograph(melee(30, 60), RA, footDefenders(soldier("D", 9)), c1, on)),
+                 dump(choreograph(melee(30, 60), RA, footDefenders(soldier("D", 9)), c2, off)));
+        CHECK_EQ(dump(choreograph(melee(30, 60), twelveAttackers(), footDefenders(archer("R", 9)), c3, on)),
+                 dump(choreograph(melee(30, 60), twelveAttackers(), footDefenders(archer("R", 9)), c4, off)));
+        CHECK_EQ(dump(choreograph(melee(30, 60), unit(0, 1, {soldier("A", 12)}), unit(63, 2, {soldier("D", 9)}), c5, on)),
+                 dump(choreograph(melee(30, 60), unit(0, 1, {soldier("A", 12)}), unit(63, 2, {soldier("D", 9)}), c6, off)));
+    }
+}
+
 C5R_TEST(frames_round_trip_through_the_file_and_replay_through_the_controller) {
     Clips clips;
     CombatParams p;

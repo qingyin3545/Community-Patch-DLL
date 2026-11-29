@@ -13,6 +13,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import take_release as tr  # noqa: E402
+sys.path.insert(0, str(HERE))
+import export_fixture as xf  # noqa: E402  (ticket 0857: skips in an export)
 
 STUB = '''
 def owner_check(entry, build):
@@ -47,6 +49,7 @@ class OwnerCheck(unittest.TestCase):
         self.assertTrue(any('STUB-ORIGINAL' in ln for ln in self.lines), self.lines)
 
     def test_hotfix_take_reads_the_tier_module(self):
+        xf.skip_without(tr.HERE / 'tiers', 'the release tiers')   # ticket 0857: the tier module is not exported
         rc = tr.owner_check_main('Release-9.9.9', self.state('hotfix'), None, self.lines.append, self.sd)
         self.assertEqual(rc, tr.EXIT_STOP)   # no hi_journey entry: the tier module refuses
         self.assertFalse(any('STUB-ORIGINAL' in ln for ln in self.lines), self.lines)

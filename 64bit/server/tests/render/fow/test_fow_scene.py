@@ -43,6 +43,7 @@ CASES = ["all_visible_todays_picture", "one_plot_per_class", "snapshot_replaces_
          "particles", "particles_fail",   # ticket 0340
          "stall_not_counted",   # ticket 0429
          "slow_load_waits",   # ticket 0491
+         "no_insertion_text",   # ticket 0813 (listed here by 0736: the program had it, this list not)
          "particles_sequence", "particle_state",   # ticket 0403
          "held_frame_prepares", "held_frame_off", "held_frame_waits_for_styles",
          "held_frame_stale_dropped",   # ticket 0424 (listed here by 0536: the program had them, this list not)
@@ -51,7 +52,9 @@ CASES = ["all_visible_todays_picture", "one_plot_per_class", "snapshot_replaces_
          "camera_window_history",   # ticket 0793
          "hold_report",   # ticket 0691 (MC #11169)
          "field_hold_on_reload",   # ticket 0691 (cand4's reload deadlock, 2026-11-23)
-         "units_plot_table_5052"]   # ticket 5052 (T)
+         "units_plot_table_5052",   # ticket 5052 (T)
+         "exe_whole_map_override", "exe_whole_map_order",   # ticket 0865
+         "exe_whole_map_load_reset"]   # ticket 0897
 
 
 def exe():

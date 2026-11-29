@@ -53,6 +53,16 @@ enum Kind
 	                               // the EXE keeps them), a[1] = the node's turn value, a[2] = index (bits 0-7) | count
 	                               // (bits 8-15) | the kPath* bits, a[3] = the update's number (1, 2, ... per generation).
 	                               // An empty path is one record with index 0, count 0 and the mouse plot in a[0]
+	kKindFowWhole = 9,             // ticket 0865 (fork issue #9; fog-of-war.md 13.5): a WHOLE-MAP Events.HexFOWStateChanged
+	                               // (hexPos, fowType, isWholeMap true) as the EXE raises it for FOW_SetAll (InGame Editor+'s
+	                               // Reveal map / Cover map, the '~' debug panel's Reveal All), posted by the fog install
+	                               // (ConfigureFog) at once: a[0] = fowType (0 unexplored, 1 seen, 2 visible), a[1] = 1, a[2],
+	                               // a[3] = the hex's x, y when it is a table (else 0)
+	kKindFowPlot = 10,             // ticket 0865: after a whole-map event, the FIRST per-plot HexFOWStateChanged of each plot in
+	                               // the EXE's raise order (the EXE raises its fog events from a queue, after the DLL's calls
+	                               // were served: fog-of-war.md 13.6): a[0] = fowType, a[1] = 0, a[2], a[3] = the hex (x, y;
+	                               // the plot is (x + (y >> 1), y)). The server gives that plot back to the DLL's table. At most
+	                               // one record per plot per whole-map event; none before the first whole-map event
 	kKindCount
 };
 
@@ -215,6 +225,38 @@ struct PathStats
 	uint32_t costMaxUs;            // ... the longest one
 };
 PathStats GetPathStats();
+
+// ---- ticket 0865: the EXE-side whole-map fog (kKindFowWhole) -----------------------------------------------------------
+// on: the bridge installs, into the InGame context, a listener of Events.HexFOWStateChanged (hexPos, fowType, isWholeMap;
+// a raise through any context's Events reaches it, so InGame Editor+'s own context is covered). An event with isWholeMap
+// true posts one kind-9 record at once, inside the EXE's raise. The EXE raises its fog events from its own queue, after
+// the DLL calls that caused them were served (fog-of-war.md 13.6 [L]), so the DLL's per-plot events of IGE's Cover map
+// reach the server before the whole-map record; therefore, after a whole-map event, the first per-plot event of each plot
+// posts one kind-10 record (the plot follows the DLL again from there, in the EXE's order). A bitmap of the plots posted
+// since the last whole-map event (grid plots 0..kFogGridMax-1 in x and y; a plot outside it is posted every time) keeps
+// it to one record per plot; it and the "after a whole-map event" state start empty with every install generation (a
+// load: the server's kLoadBegin), so a session without a whole-map event posts no kind 10. Other per-plot events are counted only (the server's fog takes those plots from the DLL's
+// own GameplayFOWChanged). Not the faithful form of fog-of-war.md 13.3. With Configure's enabled = false this is the
+// "fog only" install, which the glue asks for in every session (D255: stock's behaviour, no option). Turning it on after
+// an install installs a new generation into the same InGame environment at the next check.
+void ConfigureFog(bool on);
+bool FogOn();
+enum { kFogGridMax = 256 };
+struct FogStats
+{
+	uint32_t wholeMap;             // kind-9 records posted
+	uint32_t perPlot;              // per-plot events (all)
+	uint32_t plotRecords;          // kind-10 records posted (first per-plot event of a plot after a whole-map event)
+	uint32_t plotOutside;          // ... of them for a plot outside the bitmap (posted every time)
+	uint32_t plotBad;              // per-plot events after a whole-map event whose hex or fowType could not be read (no record)
+	uint32_t badArgs;              // whole-map events whose fowType was not 0, 1 or 2 (no record)
+	uint32_t wrongThread;          // whole-map events, or per-plot events after one, on another thread (no record; logged)
+	uint32_t staleCalls;           // calls of an older generation's listener
+	uint32_t timedCalls;           // listener calls after a whole-map event (timed: the cost inside the EXE's raise)
+	uint64_t costUs;               // ... their time on the main thread, posts included, us
+	uint32_t costMaxUs;            // ... the longest one
+};
+FogStats GetFogStats();
 
 // Ticket 0487: a frame hook, called by the drain once per frame on the main thread after the queued raises (the
 // growth of the EXE's UI draw buffers, proxy_uidraw.h). Set before the first OnLuaEntry; NULL = none. With a hook and

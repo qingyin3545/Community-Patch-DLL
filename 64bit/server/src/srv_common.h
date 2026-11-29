@@ -165,6 +165,12 @@ void SrvSetExtraWriteRoot(const char* szDir);	// remote mode: the engine's cache
 typedef void (*SrvFileFailFn)(const char* szWhy);
 const char* SrvFileCreateFailure();
 void SrvSetFileCreateFailHook(SrvFileFailFn pfn);
+// Ticket 0864 (srv_ifaces.cpp): FIFileSystem::Exist. Remote mode sets a hook that asks the EXE's own file system
+// (kRtH_FileExist); it returns 1 or 0 for the EXE's answer and -1 when it could not ask (no served call on this thread,
+// the call failed). Without a hook, or on -1, the server checks the disk itself (absolute path, or relative to
+// SrvGameDir(), the EXE's working folder).
+typedef int (*SrvFileExistFn)(const char* sz, const wchar_t* wsz);
+void SrvSetFileExistHook(SrvFileExistFn pfn);
 const char* SrvGameDir();						// game data root (read only)
 bool SrvKeepDllLogs();							// --dll-logs: write the DLL's own log files
 void SrvLogReport(FILE* f);  // issue 2800: the log files the DLL asked for (server-report.txt)

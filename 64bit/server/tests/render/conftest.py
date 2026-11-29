@@ -33,9 +33,23 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO / "shell" / "tests"))
+EXE_BUILD = REPO / "tools" / "harness" / "exe_build.py"   # gameinstall.py's EXE build rule (ticket 0589)
+# A copy without tools/harness/tests/desktops.py (the published `64bit/` folder) takes the hidden-desktop
+# stand-in of shell/tests/conftest.py (one copy of it, loaded from there; it registers the module `desktops`). With the
+# harness file present nothing changes.
+STANDIN_LINES = []
+if not (REPO / "tools" / "harness" / "tests" / "desktops.py").is_file() and "desktops" not in sys.modules:
+    _spec = importlib.util.spec_from_file_location("c5_shell_tests_conftest", REPO / "shell" / "tests" / "conftest.py")
+    _shell_conftest = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_shell_conftest)
+    STANDIN_LINES.append("server/tests/render: warning: tools/harness/tests/desktops.py not found; using the hidden-desktop "
+                         "stand-in of shell/tests/conftest.py")
+if not EXE_BUILD.is_file():
+    STANDIN_LINES.append("server/tests/render: warning: tools/harness/exe_build.py not found; the exe fixture does not "
+                         "check the EXE's build")
 
 import shellrun  # noqa: E402  (shell/tests/shellrun.py, imported only)
-import desktops  # noqa: E402  (tools/harness/tests/desktops.py, put on sys.path by shellrun)
+import desktops  # noqa: E402  (tools/harness/tests/desktops.py, put on sys.path by shellrun; or the stand-in above)
 
 
 ASAN_RUNTIME = "clang_rt.asan_dynamic-x86_64.dll"
@@ -72,7 +86,7 @@ def pytest_configure(config):
 
 def pytest_report_header(config):
     line = getattr(config, "_c5_asan_line", None)
-    return [line] if line else []
+    return ([line] if line else []) + STANDIN_LINES
 
 
 def pytest_sessionfinish(session, exitstatus):
@@ -130,6 +144,8 @@ def exe():
     p = release_setting("C5R_EXE", "render_exe")
     if not p.exists():
         pytest.fail("C5R_EXE %s missing (CivilizationV_DX11.exe, read-only)" % p)
+    if not EXE_BUILD.is_file():   # no build rule in this copy (STANDIN_LINES says so in the header)
+        return p
     import gameinstall   # ticket 0589 (D200): only build 4390913, never Firaxis' new build by accident
     why = gameinstall.exe_refusal(p)
     if why:

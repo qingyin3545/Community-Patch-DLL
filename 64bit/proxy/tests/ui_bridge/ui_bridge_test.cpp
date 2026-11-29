@@ -68,7 +68,8 @@ const char* const kEngine =
 	"local registry = {}          -- event name -> list of { ctx = id, f = f }\n"
 	"local names = { SpawnArrowEvent = 1, RemoveAllArrowsEvent = 1, MinimapTextureBroadcastEvent = 1,\n"
 	"                DisplayMovementIndicator = 1, LocalMachineAppUpdate = 1, SerialEventGameDataDirty = 1, Faulty = 1,\n"
-	"                LocalMachineUnitPositionChanged = 1, UnitMoveQueueChanged = 1, UIPathFinderUpdate = 1 }\n"
+	"                LocalMachineUnitPositionChanged = 1, UnitMoveQueueChanged = 1, UIPathFinderUpdate = 1,\n"
+	"                HexFOWStateChanged = 1 }\n"
 	"function EngineDispatch(name, ...)\n"
 	"  local list = registry[name] or {}\n"
 	"  local copy = {} for i, l in ipairs(list) do copy[i] = l end\n"
@@ -341,6 +342,38 @@ const char* const kPathInGame =
 	"vpHits = 0\n"
 	// VP's WorldView: on every path update, DisplayMovementIndicator(true) (in move mode)
 	"Events.UIPathFinderUpdate.Add(function(path) vpHits = vpHits + 1 ; Events.DisplayMovementIndicator(true) end)\n";
+// ---- ticket 0865 helpers ----
+// A DLL call a UI file makes on the main thread (the proxy's FuncThunk puts it on the ui channel after every record posted
+// before it): a marker of kind 99 in the same sink, so the sink's order is the channel's order.
+int NoteDll(lua_State* L)
+{
+	UiBridge::Record r;
+	memset(&r, 0, sizeof(r));
+	r.kind = 99;
+	r.a[0] = (int32_t)lua_tointeger(L, 1);
+	g_records.push_back(r);
+	return 0;
+}
+bool IsFow(const UiBridge::Record& r, int fowType, int x, int y)
+{
+	return r.kind == UiBridge::kKindFowWhole && r.version == 1 && r.flags == 0 && r.a[0] == fowType && r.a[1] == 1 &&
+	       r.a[2] == x && r.a[3] == y;
+}
+void RaiseFowOther(void* p) { Raise(*static_cast<Engine*>(p), "HexFOWStateChanged", "{ x = 0, y = 0 }, 2, true"); }
+// InGame Editor+ in its own context: Reveal map (HideFog) and Cover map (RestoreFog) as the mod makes them, FOW_SetAll
+// standing in for the EXE's global (it raises the whole-map event through this context's Events, as the EXE's does) and
+// NoteDll for the DLL calls (Plot:UpdateFog on every plot of a 2 x 2 map).
+const char* const kIge =
+	"function FOW_SetAll(mode) local t = (mode == 0 and 2) or (mode == 2 and 1) or 0 ;"
+	"  Events.HexFOWStateChanged({ x = 0, y = 0 }, t, true) end\n"
+	"function HideFog() FOW_SetAll(0) end\n"
+	"function RestoreFog() FOW_SetAll(1) ; for i = 0, 3 do NoteDll(i) ; Events.HexFOWStateChanged({ x = i % 2, y = math.floor(i / 2) }, 1, false) end end\n"
+	// the EXE as it is (fog-of-war.md 13.6 [L]): FOW_SetAll and the DLL's served fog calls queue their events; the frame
+	// raises them later in order (Flush)
+	"q = {}\n"
+	"function Flush() local c = q ; q = {} ; for _, e in ipairs(c) do Events.HexFOWStateChanged(e[1], e[2], e[3]) end end\n"
+	"function RestoreFogQueued() table.insert(q, { { x = 0, y = 0 }, 0, true }) ;"
+	"  for i = 0, 3 do NoteDll(i) ; table.insert(q, { { x = i % 2, y = math.floor(i / 2) }, 1, false }) end end\n";
 }  // namespace
 
 int main(int argc, char** argv)
@@ -1167,6 +1200,233 @@ int main(int argc, char** argv)
 		      LogHas("(missing: UIPathFinderUpdate)"));
 		g_now += 300;
 		Check("missing event: not retried at every check (no install loop)", !LuaEntry(G) && UiBridge::GetStats().gen == 1);
+		lua_close(m.L);
+		g_reg = NULL;
+	}
+
+	// ================================================================ ticket 0865: the fog install (fog only, the product)
+	{
+		UiBridge::ResetForTest();
+		UiBridge::SetHooks(hooks);
+		g_log.clear();
+		UiBridge::Configure(false, false);
+		UiBridge::ConfigureFog(true);
+		UiBridge::SetMainThread(GetCurrentThreadId());
+		Engine m = NewEngine();
+		lua_State* G = NewContext(m, "InGame", kInGame);
+		lua_State* I = NewContext(m, "IGE_Window", kIge);
+		lua_pushcfunction(I, NoteDll);
+		lua_setglobal(I, "NoteDll");
+		g_now += 300;
+		Check("fog: a Lua call installs the fog listener into InGame (fog only)", LuaEntry(I) && UiBridge::GetStats().gen == 1 &&
+		      UiBridge::GetStats().installs == 1 && UiBridge::GetStats().installFailures == 0 &&
+		      LogHas("fog: Events.HexFOWStateChanged listener added (fog only)") && LogHas("ui bridge: fog on") &&
+		      !LogHas("drain only"));
+		RunIn(G, "nf = Events.HexFOWStateChanged:Count()");
+		Check("fog: the listener belongs to the InGame context", Num(G, "nf") == 1);
+		g_records.clear();
+		Raise(m, "HexFOWStateChanged", "{ x = 3, y = 4 }, 1, false");
+		Raise(m, "HexFOWStateChanged", "{ x = 3, y = 5 }, 2, nil");
+		Check("fog: per-plot events are counted, not posted", g_records.empty() && UiBridge::GetFogStats().perPlot == 2);
+		// Reveal map from IGE's own context: one record at once, inside the raise
+		RunIn(I, "HideFog()");
+		Check("fog: IGE's Reveal map (FOW_SetAll(0)) posts one kind-9 record, fowType 2 (visible)", g_records.size() == 1 &&
+		      IsFow(g_records[0], 2, 0, 0) && UiBridge::GetFogStats().wholeMap == 1 && UiBridge::GetStats().records[UiBridge::kKindFowWhole] == 1);
+		Check("fog: the first whole-map call logs its arguments", LogHas("HexFOWStateChanged whole-map call 1: hex a table, fowType number 2"));
+		// Cover map: the whole-map record goes before every DLL call the same Lua code makes after it (the channel's order)
+		g_records.clear();
+		RunIn(I, "RestoreFog()");
+		bool order = g_records.size() == 9 && IsFow(g_records[0], 0, 0, 0);
+		for (size_t k = 0; order && k < 4; ++k)
+			order = g_records[1 + 2 * k].kind == 99 && g_records[1 + 2 * k].a[0] == (int32_t)k &&
+			        g_records[2 + 2 * k].kind == UiBridge::kKindFowPlot && g_records[2 + 2 * k].a[0] == 1 &&
+			        g_records[2 + 2 * k].a[1] == 0 && g_records[2 + 2 * k].a[2] == (int32_t)(k % 2) && g_records[2 + 2 * k].a[3] == (int32_t)(k / 2);
+		Check("fog: IGE's Cover map raised at once: the whole-map record (fowType 0), then each DLL call and its plot's kind-10 record",
+		      order && UiBridge::GetFogStats().perPlot == 6 && UiBridge::GetFogStats().plotRecords == 4, "records " + S((double)g_records.size()));
+		Check("fog: records carry rising seq and the generation", g_records.size() == 9 && g_records[0].seq > 0 && g_records[0].gen == 1 &&
+		      g_records[8].seq > g_records[0].seq);
+		g_records.clear();
+		Raise(m, "HexFOWStateChanged", "{ x = 1, y = 1 }, 2, false");
+		Check("fog: a second per-plot event of a plot after the whole-map event posts nothing", g_records.empty());
+		// the hex: a missing or non-table hex leaves a[2], a[3] at 0; a bad fowType posts nothing
+		g_records.clear();
+		Raise(m, "HexFOWStateChanged", "{ x = 7, y = 9 }, 1, true");
+		Raise(m, "HexFOWStateChanged", "nil, 2, true");
+		Raise(m, "HexFOWStateChanged", "setmetatable({}, { __index = function() error('no') end }), 2, true");
+		Raise(m, "HexFOWStateChanged", "{ x = 0, y = 0 }, 3, true");
+		Raise(m, "HexFOWStateChanged", "{ x = 0, y = 0 }, 1.5, true");
+		Raise(m, "HexFOWStateChanged", "{ x = 0, y = 0 }, nil, true");
+		Check("fog: the hex is read (x 7, y 9), 0 when it is missing or its metamethod raises; bad fowTypes post nothing",
+		      g_records.size() == 3 && IsFow(g_records[0], 1, 7, 9) && IsFow(g_records[1], 2, 0, 0) && IsFow(g_records[2], 2, 0, 0) &&
+		      UiBridge::GetFogStats().badArgs == 3, "records " + S((double)g_records.size()));
+		// another thread: no record, counted and logged
+		g_records.clear();
+		OnOtherThread(RaiseFowOther, &m);
+		Check("fog: a whole-map event on another thread posts nothing (counted, logged)", g_records.empty() &&
+		      UiBridge::GetFogStats().wrongThread == 1 && LogHas("whole-map event on thread"));
+		// the stats line
+		char fline[2048];
+		UiBridge::FormatStats(fline, sizeof(fline));
+		Check("fog: the stats line has the fog part", strstr(fline, "; fog: whole-map records 5, per-plot events 7, plot records 4 (outside the bitmap 0, unreadable 0)") != NULL, fline);
+		// a load: a new InGame environment, a new generation; the old context's listeners are purged by the EXE
+		DestroyContext(m, G);
+		lua_State* G2 = NewContext(m, "InGame", kInGame);
+		g_now += 300;
+		Check("fog: a load installs the listener into the new InGame (gen 2)", LuaEntry(G2) && UiBridge::GetStats().gen == 2 &&
+		      UiBridge::GetStats().installs == 2);
+		g_records.clear();
+		RunIn(I, "HideFog()");
+		Check("fog: after the load one record of gen 2", g_records.size() == 1 && IsFow(g_records[0], 2, 0, 0) && g_records[0].gen == 2);
+		lua_close(m.L);
+		g_reg = NULL;
+	}
+
+	// ================================================================ ticket 0865: the EXE's queue (fog-of-war.md 13.6 [L])
+	{
+		UiBridge::ResetForTest();
+		UiBridge::SetHooks(hooks);
+		g_log.clear();
+		UiBridge::Configure(false, false);
+		UiBridge::ConfigureFog(true);
+		UiBridge::SetMainThread(GetCurrentThreadId());
+		Engine m = NewEngine();
+		lua_State* G = NewContext(m, "InGame", kInGame);
+		lua_State* I = NewContext(m, "IGE_Window", kIge);
+		lua_pushcfunction(I, NoteDll);
+		lua_setglobal(I, "NoteDll");
+		g_now += 300;
+		LuaEntry(G);
+		g_records.clear();
+		// MC #20917 (a): a turn without a whole-map event posts nothing (1,000 per-plot events over 250 plots)
+		g_records.clear();
+		RunIn(m.L, "for i = 0, 999 do EngineDispatch('HexFOWStateChanged', { x = i % 25, y = math.floor(i / 25) % 10 }, i % 3, false) end");
+		Check("queue: a turn without a whole-map event posts no record (1,000 per-plot events)", g_records.empty() &&
+		      UiBridge::GetFogStats().plotRecords == 0 && UiBridge::GetFogStats().timedCalls == 0);
+		RunIn(I, "RestoreFogQueued()");
+		Check("queue: the DLL calls of Cover map go out before any fog record (the EXE raises nothing inside them)",
+		      g_records.size() == 4 && g_records[0].kind == 99 && g_records[3].kind == 99);
+		RunIn(I, "Flush()");
+		bool ok = g_records.size() == 9 && IsFow(g_records[4], 0, 0, 0);
+		for (size_t k = 0; ok && k < 4; ++k)
+			ok = g_records[5 + k].kind == UiBridge::kKindFowPlot && g_records[5 + k].a[2] == (int32_t)(k % 2) &&
+			     g_records[5 + k].a[3] == (int32_t)(k / 2) && g_records[5 + k].a[0] == 1;
+		Check("queue: at the EXE's raise, the whole-map record, then one kind-10 record per plot in the raise order", ok,
+		      "records " + S((double)g_records.size()));
+		// the same plot again, a plot outside the bitmap (twice), an unreadable hex: one more record each outside, none else
+		g_records.clear();
+		Raise(m, "HexFOWStateChanged", "{ x = 0, y = 0 }, 2, false");
+		Raise(m, "HexFOWStateChanged", "{ x = 300, y = 2 }, 2, false");
+		Raise(m, "HexFOWStateChanged", "{ x = 300, y = 2 }, 1, false");
+		Raise(m, "HexFOWStateChanged", "nil, 1, false");
+		Raise(m, "HexFOWStateChanged", "{ x = 3, y = 3 }, 7, false");
+		const UiBridge::FogStats f = UiBridge::GetFogStats();
+		Check("queue: a plot is posted once; outside the bitmap every time; an unreadable hex or fowType posts nothing",
+		      g_records.size() == 2 && g_records[0].a[2] == 300 && g_records[0].a[3] == 2 && g_records[1].a[0] == 1 &&
+		      f.plotRecords == 6 && f.plotOutside == 2 && f.plotBad == 2, "records " + S((double)g_records.size()));
+		// a negative hex x (a plot near the west edge: x - (y >> 1) < 0) maps to its grid plot
+		g_records.clear();
+		Raise(m, "HexFOWStateChanged", "{ x = -2, y = 5 }, 1, false");
+		Raise(m, "HexFOWStateChanged", "{ x = -2, y = 5 }, 1, false");
+		Check("queue: a hex with a negative x (grid x 0) is posted once", g_records.size() == 1 && g_records[0].a[2] == -2 &&
+		      g_records[0].a[3] == 5);
+		// a new whole-map event starts the plots again
+		g_records.clear();
+		Raise(m, "HexFOWStateChanged", "{ x = 0, y = 0 }, 2, true");
+		Raise(m, "HexFOWStateChanged", "{ x = 0, y = 0 }, 2, false");
+		Check("queue: after a new whole-map event a plot is posted again", g_records.size() == 2 &&
+		      g_records[1].kind == UiBridge::kKindFowPlot);
+		// a load (a new generation): no kind 10 until the next whole-map event
+		DestroyContext(m, G);
+		lua_State* G2 = NewContext(m, "InGame", kInGame);
+		g_now += 300;
+		LuaEntry(G2);
+		g_records.clear();
+		Raise(m, "HexFOWStateChanged", "{ x = 1, y = 1 }, 2, false");
+		Check("queue: after a load per-plot events post nothing until a whole-map event", g_records.empty() &&
+		      UiBridge::GetStats().gen == 2);
+		// MC #20917 (b): a load's own whole-map event (fowType 0, the EXE at a load's end) then the plots' events: one kind-10
+		// record per plot, then a turn of the same plots' events posts none
+		g_records.clear();
+		Raise(m, "HexFOWStateChanged", "{ x = 0, y = 0 }, 0, true");
+		RunIn(m.L, "for y = 0, 9 do for x = 0, 24 do EngineDispatch('HexFOWStateChanged', { x = x - math.floor(y / 2), y = y }, 1, false) end end");
+		const size_t afterLoad = g_records.size();
+		RunIn(m.L, "for i = 0, 999 do local y = math.floor(i / 25) % 10 ; EngineDispatch('HexFOWStateChanged', { x = i % 25 - math.floor(y / 2), y = y }, 2, false) end");
+		Check("queue: a load's whole-map event and 250 plots' events post 1 + 250 records; the next turn's 1,000 events none",
+		      afterLoad == 251 && g_records.size() == 251 && CountKind(UiBridge::kKindFowPlot) == 250,
+		      "records " + S((double)afterLoad) + " then " + S((double)g_records.size()));
+		Check("queue: the after-whole-map listener time is counted", UiBridge::GetFogStats().timedCalls >= 1250);
+		lua_close(m.L);
+		g_reg = NULL;
+	}
+
+	// ================================================================ ticket 0865: asked for after an install; with the whole bridge
+	{
+		UiBridge::ResetForTest();
+		UiBridge::SetHooks(hooks);
+		g_log.clear();
+		UiBridge::Configure(true, false);
+		UiBridge::SetMainThread(GetCurrentThreadId());
+		Engine f = NewEngine();
+		lua_State* G = NewContext(f, "InGame", kInGame);
+		g_now += 300;
+		LuaEntry(G);
+		UiBridge::ConfigureFog(true);
+		g_now += 300;
+		Check("full + fog: asked for after the install, the next check installs a new generation", LuaEntry(G) &&
+		      UiBridge::GetStats().gen == 2 && LogHas("the fog was asked for") &&
+		      LogHas("fog: Events.HexFOWStateChanged listener added (with the whole bridge)") && LogHas("listeners 4 of 4"));
+		g_records.clear();
+		Raise(f, "HexFOWStateChanged", "{ x = 0, y = 0 }, 2, true");
+		Check("full + fog: one kind-9 record (the old generation's listener is stale)", g_records.size() == 1 &&
+		      IsFow(g_records[0], 2, 0, 0) && g_records[0].gen == 2 && UiBridge::GetFogStats().staleCalls == 0);
+		g_now += 300;
+		Check("full + fog: no further install", !LuaEntry(G) && UiBridge::GetStats().gen == 2);
+		lua_close(f.L);
+		g_reg = NULL;
+	}
+
+	// ================================================================ ticket 0865: an older generation's listener is stale
+	{
+		UiBridge::ResetForTest();
+		UiBridge::SetHooks(hooks);
+		g_log.clear();
+		UiBridge::Configure(false, false);
+		UiBridge::ConfigureFog(true);
+		UiBridge::SetMainThread(GetCurrentThreadId());
+		Engine m = NewEngine();
+		lua_State* G = NewContext(m, "InGame", kInGame);
+		g_now += 300;
+		LuaEntry(G);
+		UiBridge::ConfigurePath(true);   // asked for after the install: a new generation into the same environment
+		g_now += 300;
+		Check("stale: the path asked for installs gen 2 into the same environment", LuaEntry(G) && UiBridge::GetStats().gen == 2);
+		g_records.clear();
+		Raise(m, "HexFOWStateChanged", "{ x = 0, y = 0 }, 2, true");
+		Check("stale: one record from the new listener only, the old one counted stale", g_records.size() == 1 && g_records[0].gen == 2 &&
+		      UiBridge::GetFogStats().staleCalls == 1);
+		lua_close(m.L);
+		g_reg = NULL;
+	}
+
+	// ================================================================ ticket 0865: negative, no HexFOWStateChanged in InGame
+	{
+		UiBridge::ResetForTest();
+		UiBridge::SetHooks(hooks);
+		g_log.clear();
+		UiBridge::Configure(false, false);
+		UiBridge::ConfigureFog(true);
+		UiBridge::SetMainThread(GetCurrentThreadId());
+		Engine m = NewEngine();
+		RunIn(m.L, "local f = EngineEvents ; EngineEvents = function(ctx) local t = f(ctx) ; "
+		           "return setmetatable({}, { __index = function(_, k) if k == 'HexFOWStateChanged' then return nil end return t[k] end }) end");
+		lua_State* G = NewContext(m, "InGame", kInGame);
+		g_now += 300;
+		LuaEntry(G);
+		Check("fog missing: an install failure, logged NOT added, the event named", UiBridge::GetStats().installFailures == 1 &&
+		      UiBridge::GetStats().installs == 0 && LogHas("fog: Events.HexFOWStateChanged listener NOT added") &&
+		      LogHas("(missing: HexFOWStateChanged)"));
+		g_now += 300;
+		Check("fog missing: not retried at every check", !LuaEntry(G) && UiBridge::GetStats().gen == 1);
 		lua_close(m.L);
 		g_reg = NULL;
 	}

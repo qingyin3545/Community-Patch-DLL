@@ -7,6 +7,7 @@
 // Toolchain: clang-cl -m32, VC9 headers, C++03. x86 only (pointers are DWORDs).
 #include "proxy_kbhook.h"
 #include "proxy_exe.h"  // the build table: cam_app (g_Civ5App)
+#include "proxy_thread_stop.h"  // ticket 0812
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
@@ -54,8 +55,8 @@ volatile LONG g_reqSeq = 0;      // requests made (Ask)
 volatile LONG g_doneSeq = 0;     // requests the helper has applied
 volatile LONG g_takenOver = 0;   // the handle taken over at boot (released by the EXE's unhook of it)
 
-HANDLE g_hThread = NULL;
-DWORD g_helperTid = 0;
+ProxyThreadStop::Worker g_helper = {NULL, NULL, 0, 0};  // ticket 0812: the helper thread, its stop event, its leaving flag
+DWORD g_helperTid = 0;           // the helper's id while it takes requests (0 after its stop)
 HANDLE g_hReady = NULL;          // the helper has its message queue
 HANDLE g_hStopped = NULL;        // the helper has removed its hook for the unload
 HHOOK g_hHelperHook = NULL;      // helper thread only
@@ -146,20 +147,26 @@ DWORD WINAPI HelperMain(LPVOID)
 	PeekMessageW(&m, NULL, WM_USER, WM_USER, PM_NOREMOVE);  // the thread's message queue exists from here
 	SetEvent(g_hReady);
 	Apply();
-	// Nothing but GetMessage: the hook procedure runs inside it, so this thread never holds up the keyboard.
-	while (GetMessageW(&m, NULL, 0, 0) > 0)
+	// Nothing but GetMessage: the hook procedure runs inside it, so this thread never holds up the keyboard. A stop asked
+	// before the queue existed (its message was lost) is seen here (ticket 0812).
+	while (g_stop == 0 && GetMessageW(&m, NULL, 0, 0) > 0)
 	{
 		if (m.hwnd == NULL && m.message == WM_KB_SYNC)
 		{
 			Apply();
-			if (g_stop != 0)
-			{
-				SetEvent(g_hStopped);
-				for (;;) Sleep(INFINITE);  // ended by OnUnload's TerminateThread (the loader lock is held there)
-			}
+			if (g_stop != 0) break;
 		}
 	}
-	return 0;
+	// Ticket 0812: the stop (or a WM_QUIT): the hook is removed (Apply), the thread ends by itself, only through Leave
+	// (proxy_thread_stop.h: never returns, never killed).
+	if (g_hHelperHook != NULL)
+	{
+		g_api.unhook(g_hHelperHook);
+		g_hHelperHook = NULL;
+		InterlockedExchange(&g_helperHooked, 0);
+	}
+	SetEvent(g_hStopped);
+	ProxyThreadStop::Leave(g_helper);
 }
 
 // Any thread: asks the helper to apply the current request.
@@ -295,19 +302,27 @@ void RestoreSlot(DWORD* slot, DWORD previous, DWORD thunk)
 	VirtualProtect(slot, sizeof(DWORD), old, &ignored);
 }
 
-void StopHelper()
+void LogLine(const char* line)
 {
-	if (g_hThread == NULL) return;
+	ProxyRtInt::Log("%s", line);
+}
+
+// Ticket 0812 (proxy_thread_stop.h): the stop request goes as a message (the helper sits in GetMessage); it removes its
+// hook (microseconds) and leaves by ExitThread. loaderLock: from the unload (DLL_PROCESS_DETACH); else before it.
+ProxyThreadStop::Result StopHelper(bool loaderLock, DWORD* waitedMs)
+{
+	if (waitedMs) *waitedMs = 0;
+	if (g_helper.thread == NULL) return ProxyThreadStop::kNoThread;
 	InterlockedExchange(&g_stop, 1);
 	Ask();
-	if (g_hStopped) WaitForSingleObject(g_hStopped, 500);  // the helper removes its hook (microseconds)
-	TerminateThread(g_hThread, 0);
-	WaitForSingleObject(g_hThread, 1000);  // a terminated thread is signalled at once; no loader lock is needed for it
-	CloseHandle(g_hThread);
-	g_hThread = NULL;
+	const ProxyThreadStop::Result r = ProxyThreadStop::Stop(g_helper, loaderLock, 2000, "keyboard-hook helper", LogLine, waitedMs);
+	if (r == ProxyThreadStop::kPinned) return r;  // it runs on in the pinned image and may still apply a request
+	// A parked (suspended) helper may still hold its hook, whose procedure is in this image: removed from here.
+	if (r == ProxyThreadStop::kParked && g_hHelperHook != NULL) g_api.unhook(g_hHelperHook);
 	g_helperTid = 0;
-	g_hHelperHook = NULL;  // removed by the helper, or gone with it
+	g_hHelperHook = NULL;  // removed by the helper, or just above
 	InterlockedExchange(&g_helperHooked, 0);
+	return r;
 }
 
 const char* InstallOn(DWORD base, const Api& api)
@@ -333,10 +348,10 @@ const char* InstallOn(DWORD base, const Api& api)
 		g_stop = 0;
 		g_hReady = CreateEventW(NULL, TRUE, FALSE, NULL);
 		g_hStopped = CreateEventW(NULL, TRUE, FALSE, NULL);
-		if (g_hReady && g_hStopped) g_hThread = CreateThread(NULL, 64 * 1024, HelperMain, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, &g_helperTid);
-		if (g_hThread == NULL || WaitForSingleObject(g_hReady, 2000) != WAIT_OBJECT_0)
+		if (g_hReady && g_hStopped && ProxyThreadStop::Start(g_helper, HelperMain, NULL)) g_helperTid = g_helper.tid;
+		if (g_helper.thread == NULL || WaitForSingleObject(g_hReady, 2000) != WAIT_OBJECT_0)
 		{
-			if (g_hThread) StopHelper();
+			if (g_helper.thread) StopHelper(false, NULL);
 			problem = "off: the helper thread could not be started";
 		}
 	}
@@ -353,7 +368,7 @@ const char* InstallOn(DWORD base, const Api& api)
 			RestoreSlot(setSlot, reinterpret_cast<DWORD>(g_prevSet), reinterpret_cast<DWORD>(&SetHookThunk));
 			problem = "off: the UnhookWindowsHookEx import slot could not be made writable";
 		}
-		if (problem) StopHelper();
+		if (problem) StopHelper(false, NULL);
 	}
 	if (problem != NULL)
 	{
@@ -428,12 +443,14 @@ void UpdateOn(DWORD now)
 	                static_cast<long>(cur[5]));
 }
 
-void Unload()
+// Both slots back (compare-and-swap: a second call changes nothing), then the helper stopped (ticket 0812).
+ProxyThreadStop::Result Unload(bool loaderLock, DWORD* waitedMs)
 {
-	if (!g_bInstalled) return;
+	if (waitedMs) *waitedMs = 0;
+	if (!g_bInstalled) return ProxyThreadStop::kNoThread;
 	RestoreSlot(g_pSetSlot, reinterpret_cast<DWORD>(g_prevSet), reinterpret_cast<DWORD>(&SetHookThunk));
 	RestoreSlot(g_pUnhookSlot, reinterpret_cast<DWORD>(g_prevUnhook), reinterpret_cast<DWORD>(&UnhookThunk));
-	StopHelper();
+	return StopHelper(loaderLock, waitedMs);
 }
 }  // namespace
 
@@ -482,9 +499,21 @@ void OnUpdate()
 	UpdateOn(GetTickCount());
 }
 
+void OnShutdown(char* line, size_t cap)
+{
+	DWORD ms = 0;
+	const bool had = g_helper.thread != NULL;
+	const ProxyThreadStop::Result r = Unload(false, &ms);
+	if (had)
+		_snprintf_s(line, cap, _TRUNCATE, "the keyboard-hook helper: %s (%lu ms; the import slots back)",
+		            ProxyThreadStop::ResultText(r), static_cast<unsigned long>(ms));
+	else
+		_snprintf_s(line, cap, _TRUNCATE, "no keyboard-hook helper");
+}
+
 void OnUnload()
 {
-	Unload();
+	Unload(true, NULL);
 }
 
 void StatusLine(char* out, size_t cap)
@@ -579,7 +608,7 @@ DWORD TakenOver()
 }
 void Reset()
 {
-	Unload();
+	Unload(false, NULL);  // the tests: not under the loader lock
 	if (g_hReady) CloseHandle(g_hReady);
 	if (g_hStopped) CloseHandle(g_hStopped);
 	g_hReady = g_hStopped = NULL;

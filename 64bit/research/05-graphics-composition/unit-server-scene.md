@@ -382,7 +382,7 @@ called in `Loop` right after `h.scene.fowFeed(batch)`, and the draw call in `Sce
 | `formation_seed` | the allocator's index for the unit (4) |
 | `damage`, `max_hp`, `alive` | `UnitRecord.damage`, `maxHP`; `alive` -1 |
 | `flags` | `UnitRecord.flags` |
-| `fade_from`, `fade_to`, `fade` | the unit's last `kUnitVisibility`: becoming visible (0, 1, p), becoming hidden (1, 0, p), p = clamp((t - t0) / blendTime, 0, 1) on the frame clock; at rest visible (1, 0, 0); blendTime 0 = at once [L for (0, 1, 1) and (1, 0, 0), `unit-renderer.md` 10.3; I for mid-fade and fading out] |
+| `fade_from`, `fade_to`, `fade` | the unit's last `kUnitVisibility`: becoming visible (0, 1, p), becoming hidden (1, 0, p), p = clamp((t - t0) / blendTime, 0, 1) on the frame clock; at rest visible (1, 0, 0); blendTime 0 = at once [L for (0, 1, 1) and (1, 0, 0), `unit-renderer.md` 10.3; I for mid-fade and fading out]; since 0850 a `kUnitVisibility` to the state the unit already has, or is fading to, changes nothing (section 21) |
 | `figures` | absent until 0374's merge (the module's default clip at t 0: frozen figures, test runs only); then the controller's output through `PoseSource` (6) |
 
 **The embarked row (issue 4469, 2026-11-16) [C: the EXE's `GameplayUnitEmbark` handler (engine-utility slot 156,
@@ -461,7 +461,10 @@ joining the active team, another grid, no states).
   visible with blend b > 0 = (0, 1, p), p = clamp((t - t0) / b, 0, 1) on the frame clock (t0 = the drain time of the
   event), staying (0, 1, 1) after (stock's row of a unit that came into view, [L] 0041 10.3); **visible with blend 0 =
   (1, 0, 0) at once [I]**; hidden with b > 0 = (1, 0, p) while p < 1, then not listed; hidden with blend 0 = not listed.
-  A creation, a removal and `kLoadBegin` reset the fade.
+  A creation, a removal and `kLoadBegin` reset the fade. **Since 0850 (2026-11-27): a `kUnitVisibility` whose target is
+  the state the unit already has, or is fading to, changes nothing** (its rest or its running fade stays), as the EXE
+  draws it [L: stock frames, 21.1]; the state is the unit's last fade, else its visible flag in the previous batch's table
+  copy; a unit created in the same batch keeps the rule above. Before 0850 every kind 24 started a new fade (21).
 - Cull: the box plot centre (`c5r::units::plotCentre`) +- 64 world units in x and y, z 0..160, against the frame's
   `view[0] x proj` (outside one clip plane with all 8 corners = culled) [I: generous; P1's shared plots and the tallest
   units not measured]; on a wrapping map each copy k = -1, 0, +1 at x + k `wrapPeriod` is tested, and a unit is listed
@@ -4072,6 +4075,266 @@ The reporter's words: "I've confirmed all of these look correct now, great work!
 for beta 5 (D264's gates 0782, 0783, 0784; D266/D269's 0788, 0789). Still open: the treads do not scroll under C (ticket
 0795, fallback B, after beta 5); 0790's picture scores on the C5 candidate.
 
+### 19.16 Ticket 0795 (fallback B): the census of the units' model-effect props, and the server's prop route (impl-0795, 2026-11-26) [C; I where marked]
+
+**The census [C, read at run time 2026-11-26 20:4x-21:1x EST; `server/evidence/0795/census_walk_fx.py`, runbook 4.29].**
+Every member the database's art reaches (c5h-c, mods548: 366 members; c5h-55-c, mods55 on EXE 26577625: 367), its
+`.fxsxml`'s trigger files, every `FTimedTriggerEffect` of a clip the emitter does not give the server in a fight
+(`ownerOfCode` Exe: walk 14xx, idle 10xx / 20xx, fortify 15xx, and 1110, 1220, 1285, 1290, 2220) whose VisEffect has a
+`<ModelEffects>` entry (118 VisEffects have one), with each clip's length read from its `.gr2` (`Duration`; gr2read.py
+with the CRC-hashed member names, since the pack's string database is not loaded). **The same 12 names on both
+versions** (214 trigger rows, 273 member rows; none of the relevant trigger files has a MODS copy):
+
+| VisEffect (`ART_DEF_VEFFECT_...`) | Model effect | Clips | Bones | Unit art defines |
+|---|---|---|---|---|
+| `TANK_TREADS`, `TANK_TREADS_02` | `TANK_TREADS` | walk 1400 | `FX_Treads` | WW1_TANK |
+| `JET_ENGINE_FIRE_01` / `_02` | `JET_ENGINE_FIRE` | walk 1400 | `fx_EngineFire_L`, `_R` | STEALTH_BOMBER / JET_FIGHTER |
+| `HELICOPTERGUNSHIP_BLADES_01` | the same name | idle, fortify, walk 1400-1450 / 2440, 1285, 1290 | `First propeller07` | HELICOPTER_GUNSHIP |
+| `MOBILE_SAM_ROCKET_STATIC` | `PROJ_MOBILE_SAM` | idle, fortify, walk 1400-1440, 1110, 1220, 1285, 1290, 2220 | `tank_bone_missile01..03` | MOBILE_SAM |
+| `ATLATL_STATIC` | `ATLATL` | idle, fortify, walk, 1110, 1220, 1285, 1290, 2220 | `SpearFX`, `SpearFX2` | U_MAYAN_ATLALIST, SOFA |
+| `AFRICAN_FOREST_SPEAR_STATIC` | `AFRICAN_FOREST_SPEAR` | idle, fortify, walk 1400-1480 / 2440, 1110, 1220, 1285, 1290, 2220 | `FX_SpearTip` | U_CARTHAGE_AFRICANFOREST_ELEPHANT |
+| `CROSSBOW_BOLT` | the same name | idle 1020 / 2000 / 2040, fortify, 1110 | `Point_BOLT_TIP` | CROSSBOWMAN |
+| `PROJ_ARROW_ARCHER_HAND` | `ARROW_ARCHER` | fortify, walk 1450, 1110 | `Bow_2` and 7 other hand / bow bones | 15 archer art defines |
+| `PROJ_HUNS_ARROW_ARCHER_HAND` | `ARROW_ARCHER` | fortify 1500, 1580 | `ARROW` | U_HUNS_HORSE_ARCHER |
+| `CATAPULT_ROCK_INCUP` | `PROJ_ROCK` | fortify 1520, 1540 | `bone_cup` | CATAPULT |
+
+- **New fact: all but the treads and the jet fire are held props** (the spear in the hand, the rockets on the launcher,
+  the rotor blades, the bolt, the arrow on the bow, the rock in the cup) that run in the **idle and fortify** clips as
+  well as the walk, and in the non-fight clips 1110, 1220, 1285, 1290, 2220. Almost every trigger starts at time 0 with
+  a duration at or just above its clip's length (tread 0.70 s on a 0.667 s Run; idle spears 6.0-6.3 s on 5.3-6.3 s
+  idles): **lasting**, re-fired every loop, so the prop is never off while the clip loops. Exceptions in the data: some
+  triggers are shorter than their clip (the Zulu javelineer's `SpearFX2` 1.0 s in a 6.0 s idle 1020: the spear shows
+  for the first second only, as written), and five rows have no clip length (1420 of three members: no `.gr2` read).
+- **Consequence for B** [I]: dropping a name from the EXE (0784's filter) is only right when the server draws that name
+  in every non-fight clip, at rest too; else the gunship loses its blades, the SAM its rockets, the spearmen their spears
+  whenever they stand. And the effect must appear as soon as a figure comes into view mid-clip (a pan, a load): the
+  EXE's trigger walk fires every Effect trigger **whose interval overlaps the frame** (19.14.2), not only at the
+  crossing; the controller's crossing events (`controller.cpp` 815-843) alone would leave an idle prop off for up to a
+  whole idle loop (6 s) after a pan.
+
+**The server's prop route as designed (plan accepted by lead-0673 #18177, with changes)** [I until built]:
+per drawn figure per frame, for each Sample node of its pose program (ec, clip time t), each Effect trigger of the
+member's trigger files on that ec with a listed name is active when time <= t <= time + duration (stock's overlap
+rule); unless the fight emitter takes that clip for the unit (in a running fight: Server-class clips, and Movement with
+`movementInFight`). One handle per (unit, figure, name, bone) while some trigger of it is active (across loops and clip
+changes: the tread keeps scrolling), unit-owned (R7 owner 0 / fightSeq 0), started with FOLLOWS at the bone (the
+`BonePoser` on the figure's drawn placement, `UnitPlan::placement` after prepare, with the unit extras' turn, scale and
+lift) at the member's scale, moved when its pose changed, stopped when no trigger of it is active, the unit is no
+longer drawn, or a fight takes the clip. The shell drops the EXE's copy of the whole list (farm guard filter mode 2)
+only while route S is armed and the server says its prop route runs; else mode 1 (C, the treads only). Behind an
+internal switch, default off, until the owner's D237 check (#18177 item 3).
+
+#### 19.16.1 As built (impl-0795, 2026-11-26) [C: the code and its offline tests; nothing run live]
+
+- **Server:** `server/src/effects/srv_walk_effects.{h,cpp}` (`WalkEffects`: the rule above; `PropFigure`, `PropBones` /
+  `PoserBones` on its own `c5r::effects::BonePoser`, `foldXform` = ApplyUnitXforms' turn, scale and lift folded into the
+  figure's frame so the bone sits where the drawn figure is), `TriggerStream::propsFrame` (the three wrap copies' plans,
+  a unit once, the controller's programs by (player, unit, figure), the xforms; records only while route S is TAKEN,
+  every live prop stopped when it no longer is; one `units: props (0795): ...` line when it starts, a `units props
+  (0795): live N (max N), starts, moves, keep-alive, stops (gone), refused, no bone, full, deferred, fight clips` line every
+  30 s while props live), called once per frame in `UnitsHost::beginBody` after the plans' prepare, before the slot is
+  READY (R1). The emitter's prop API and `takesClip` (`srv_trigger_emitter.{h,cpp}`). Switch: server.cfg
+  `render_units_props` (0 default; `srv_render_host.cpp`, in every bundle's render_config; no server pixel depends on it)
+  AND VP64Options.ini `[Renderer] HideTreadEffect = 1` -> `UnitsOptions::props` -> `TriggerStreamConfig::props`; on,
+  the stream sets the section's `propsGen` at open (`effects-formats.md` 15.8). The names: `shell/common/vp_walk_effects.h`
+  (one list for the server and the shell). Limits: `maxProps` 768, `posesPerFrame` 512 (new props first, then the
+  longest unposed), `keepAlive` 5 s, `moveEpsilon` 0.01 world units.
+- **Shell:** farm guard mode 2 (`../02-exe-internals/farm-builder-guard.md` 15.5); the effect player 1024 effects, the
+  unit-owned cap from the last record, `PropsOn` (`effects-formats.md` 15.8).
+- **Tests [L offline, 2026-11-26]:** `server/tests/effects/run_walk_effects_test.py` 95/95 plain and under MSVC ASan (0 reports, the canary caught) and its injected negative (the
+  tread's one handle across three Run loops and the run stop 1440, the overlap rule mid-clip and after a pan, a trigger
+  shorter than its clip, a fight taking Movement and attacks but not 1285, maxProps / posesPerFrame / keepAlive / no bone /
+  a dropping sink, the emitter API's refusals, `foldXform` against ApplyUnitXforms' formula); the effect player 12/12 (core
+  152 checks); `test_farm_guard.py` 11 passed; `test_farm_guard_proxy.py` 11/11 (67 checks: section 7 drives the mode by a stand-in PropsOn). Every builder
+  (`server/evidence/0795/allb0795.sh`, results in `server/evidence/0795/acceptance-0795.txt`, 2026-11-26 21:56-00:03 EST):
+  server.exe and the proxy on keep/pins-5.5, the units tests 7 passed and `test_scene_units` under ASan 108/108 (0 reports),
+  units extras 14/14, unitfeed, trigger_scene, routes, emitter, the four units runners, farm fields, unit shadow,
+  `run_all` render-host 258 passed and scenebundle-programs 4 passed. Rule A not run (on MC-B's go; the switch is off).
+
+**How many props on the late-game save [I, from the census and the database; the save's unit list was not read].**
+Upper bound per unit (the member's distinct (name, bone) pairs over all its clips x NumMembers, `server/evidence/0795/perunit.py
+CENSUS.tsv DB` on the census of c5h-55-c and its database): 24 for the six foot-archer art defines, 12
+crossbowman and SOFA, 10 camel archer / horse archer / atlatlist, **9 mobile SAM** (3 figures x 3 rockets), 4-5 chariots,
+keshik, war elephant, landship, 2 catapult, jets, stealth bomber, forest elephant, 1 gunship. A figure shows one bow-hand
+bone at a time, so the archers' real count is lower. On TB-HUGE_0350 turn 350 (5056's bundle, 20.1: 853 units held, 29
+drawn at the laptop's camera) the late-game props are SAMs, gunships, landships and jets: 29 drawn x 9 = **261** if every
+drawn unit were a SAM; 29 x 24 = 696 if every one were a foot archer (no late-game army is). Both fit 768. The route takes
+the drawn (culled and fogged) figures only, so the count follows the screen, not the map. Past 768 a prop is not started:
+counted `full` and named once in a LOUD line of server.log (and the EXE's copy is dropped in mode 2, so that prop is not
+drawn while the limit holds). **Cost:** the player's side 281 us per frame at 768 moves (`effects-formats.md` 15.8); the
+server's side is one `BonePoser::boneWorld` per prop posed (a whole skeleton posed per call, allocations included; not
+timed: the reason for `posesPerFrame`).
+
+**Not verified:** anything live (the follow-up ticket: laptop crops through a 60-degree bend, a gunship and a jet, then
+the owner's D237 check): the bone's orientation convention against stock (the tread definition's y -1 offset and the
+shell's "turning ahead of the hull" in stock, 19.14), the record's scale (the member's Scale, as the EXE's timed trigger
+posts it, effects-formats.md 15.7.8) and the server's cost per posed prop on a real skeleton; build 26577625's walk props
+(the filter's sites are carried, 15.4 of farm-builder-guard.md); a mod unit with another such prop keeps the EXE's copy.
+
+### 19.17 Ticket 0817: 0795's prop route live (laptop crops, the props' cost, the owner's D237 check) (impl-0817, 2026-11-27)
+
+**Tools [C, offline 2026-11-27; synthetic tests 7/7]** (`server/evidence/0817/`, runbook 4.15):
+- `cap0817.py`: a testbed job that imports `tools/capture/capture_job.py` and adds, in memory only, walk kinds `heli`
+  (UNIT_HELICOPTER_GUNSHIP), `sam` (UNIT_MOBILE_SAM), `archer` (UNIT_ARCHER: its prop is in the fortify clips only),
+  `atlatl` (UNIT_MAYAN_ATLATLIST: the held spear; the plain spearman, kind `foot`, has **no prop** in 19.16's census) and
+  `jet` (UNIT_JET_FIGHTER; air units cannot walk: its "walk" is a MISSION_REBASE from the anchor city to the nearest own
+  city with `CanRebaseAt`), a case `pose` (spawned at the walk plots' B, the walk's camera, one colour recording: 6 s at
+  rest, then MISSION_FORTIFY, else ALERT, else SLEEP, 8 s) and a case `crowd` (24 prop units at rest within 4 plots of
+  the anchor, not recorded: the cost series' view). It sets `VP_PROXY_PURITY` for the `--instance` it is given (0784's
+  `purity_wrap.py` reads the slot's first instance) and defaults `--walk-anchor` to the capital (capture_job's ASYUT is
+  a city of TB-HUGE_0350 only).
+- `an0817.py counters` (0795's counters: the server's `units props (0795)` line, the effect player's counter line in
+  vpproxy.log, the farm guard's `props (ticket 0795): mode 2` line in shell_composite.log), `sheet` (stock's row over
+  product's per case), `cost` (the presented frame time inside the `still` recordings from the lockstep CSV, per job and
+  per arm, Welch difference).
+- `luacheck0817.py`: compiles the job's Lua chunks with the server build's `lua51_x64.dll` through ctypes (no Lua
+  interpreter on the workstation); it caught one chunk that would have failed live (`u:GetMissionTimer and ...`).
+- `d237_0817.sh`: props-on / props-off / look over lead-0673's `d237.sh` (runbook 4.20's D237 block):
+  `render_units_props=1` through vpproxy.ini `server_cfg_extra` and `HideTreadEffect = 1` on the product instance only.
+- `zoom0817.py` (strips that follow one figure by template match), `anim0817.py` (stock beside product as a GIF, for the
+  eye; kept out of git).
+
+**The laptop crops [L, 2026-11-27 08:46-10:18 EST, laptop tb1-55, VP 5.5, EXE as installed there, save VP55-HUGE_0350-B
+turn 350, capital Thebes 86,61, walk plots A 82,61 -> B 83,62 -> C 84,62 (60-degree bend), uncapped off, quick modes
+off].** Product = main 61481e4ad built by runbook 1.2 on pins-5.5 (server.exe `401973d6...`, x64 DLL `2019c9d3...`,
+proxy `0d1b3c8f...`, composite `22a4f2e2...`, purity.tsv `de0c99ae...`: `purity: loaded`), capture_job's owner set
+plus `HideTreadEffect=1`, `render_units_props=1` (TEST ONLY server_cfg_extra). Walks: stock 20261127-085551-d9b5, product
+091857-4372 (7 kinds x 2 repeats, 1600x1100, every 10th reduced frame fetched); poses: stock 094423-a2bc, product
+100052-a93b (960x720, cursor on the top bar). Every job restored by hash (`backup_restore_ok` true).
+- **0795's counters PASS on both product jobs** (`an0817.py counters`): `units props (0795)` live max 12, `full` 0,
+  `refused start` 0, `no bone` 0, `deferred` 0, `fight clips` 0 (walk job: starts 136, moves 42,093; pose job: starts 89,
+  moves 27,044); effect player `full` 0, `unknown name` 0; farm guard `props (ticket 0795): mode 2` from 77 s; the tread
+  filter dropped the two tread names (90 + 90 in 30 s).
+- **As stock by eye**: the landship's tread shell sits on the hull through the walk and the bend (following strip of
+  frames 32-39); the gunship's blade disc on the rotor, walking and on alert; the SAM's rockets on the launchers walking
+  and at rest (frame 110: product = stock); the atlatlist's spears in the hands at rest and fortified; the archer
+  fortified.
+- **DEFECT: the mobile SAM fortified.** Stock raises the launcher and the three rockets ride up on it; the product
+  raises the launcher (the server's figure) but the server-drawn rockets stay where they lie at rest, in the rest
+  direction, under it (posesam_r1 and _r2, frames 400-430, both repeats). The census has
+  `MOBILE_SAM_ROCKET_STATIC` lasting in fortify 1500-1580 on `tank_bone_missile01..03`, so stock's raised rockets are the
+  prop at the raised bone. Moves are sent (they follow a walking SAM) and the effect player builds the move's matrix
+  from its orientation (`proxy_effect_player.cpp` DoMove/MatrixOf), so the server's pose of that bone in the fortify
+  clip is the suspect [I]: `render/src/effects/bone_pose.cpp` `dominant()` poses one Sample per program and ignores
+  masks; a masked fortify blend would give the missile bones the idle side. Not root-caused (lead-0673's call, #19088).
+  *Root-caused 2026-11-27 by ticket 0838 [C], 19.17.1: the suspect was right except for the side: `dominant()` took the
+  **aim** clip (`MobileSAM_Aim_Center`, ec 1710: the masked blend's b side at weight 1), not the idle side, so the
+  rockets took the aim clip's launcher-down pose in every clip; fixed in `BonePoser`.*
+- **Not seen**: the jet's engine fire. A MISSION_REBASE moves the jet from Thebes to 89,57 between two recorded frames
+  with no flight in view, in both arms; the walk clip 1400 of the jet may never play outside a mission.
+- **The treads' scroll is not readable from 30 fps stills**: a follow-and-residual measure (`zoom0817.py --band`) gave
+  tread 14.0 / deck 13.0 (product) and 10.8 / 10.7 (stock): the deck, which should be near 0, is as high as the tread
+  (integer-pixel follow on a turning hull), so the measure separates nothing. The scroll is for the eye: the GIFs and
+  the owner's D237 check.
+- Fortify: the landship, the gunship and the jet do not take MISSION_FORTIFY (a refused PushMission raises nothing and
+  leaves activity 0); they took MISSION_ALERT (activity 4). The SAM, spearman, archer and atlatlist fortify (activity 2).
+
+**The props' cost series: VOID [L, 2026-11-27 10:18-12:37 EST, laptop tb1-55, 12 jobs, 6 interleaved rounds, the order
+turned every round].** Product arm only, `render_units_props` 0 against 1, `--cases crowd,still` (24 prop units by
+Thebes, 3 x 20 s still), uncapped, quick modes on. The still case's own LookAt has **two arguments** and did not move the
+camera: every recording shows the load's view (Novgorod) under an AI leader screen, so the crowd was never in view and
+no "on" job drew a prop (`units props` live line absent, effect player records 0). The numbers measure nothing about the
+props: presented frame time (lockstep CSV inside the still windows) off 34.33 ms (sd 4.08, n 6), on 33.52 ms (sd 2.93,
+n 6), on - off -0.81 ms (95 % -5.45..+3.84, smallest detectable about 4.6 ms); the laptop paces at about 30 fps
+(p50 31-40 ms). `lap0817.sh cost` now passes `--look-at 86,61` (one argument) and quick off, and `an0817.py cost` marks a
+props-on job without a live prop VOID. Not rerun (about 95 min of laptop).
+- **Seen in those void "on" jobs [L], open [I]:** the farm guard in mode 2 dropped 150 "other props (0795, mode 2)"
+  records of the EXE in about 130 s (job 20261127-102707-6280, vpproxy.log) while the server started none: some unit in
+  the EXE's view fired prop triggers whose copies the shell dropped and the server did not draw. Which unit, and whether
+  it was on screen or only in the EXE's own figure set (under the leader screen, outside the server's drawn set), is not
+  known. If a drawn unit, its prop is missing in the product while mode 2 holds.
+
+**Traps of the run [L]:** a pose recording of 15.7 s at 1600x1100 fills dupcap's 1,500 MB buffer after 7.4 s (`stop=
+"buffer cap reached"`): 960x720 holds it; replacing `capture_job.Job` by a subclass and calling `cj.Job.__init__` from
+it recurses (keep the base in a name of its own); the plot tooltip of the parked cursor covers the unit (move the cursor
+to the top bar); the laptop slept between two jobs at 10:4x when nothing kept it awake (ssh timed out until the owner
+woke it at 11:2x); TaskStop of a background runner left its bash alive and Git Bash's `ps -ef` did not list it.
+
+#### 19.17.1 Ticket 0838: the cause of the SAM defect, and prop bones posed through the masked program (impl-0838, 2026-11-27) [C: the code and its offline test on the install's art; nothing run live]
+
+**The cause [C, `render/tests/effects/test_bone_pose.cpp` on the pure_vp install (VP as DLC), 2026-11-27 14:4x EST].**
+The mobile SAM (`mobilesam.gr2`: one skeleton `point_WORLD`, one mesh `MobileSAM` binding 12 bones, 32 animations) is
+a mechanized-aim member (unit-controller.md 13.3): the controller's program for it is the same three-node shape in
+**every** clip the test reached: `[0] Sample <state clip> t; [1] Sample MobileSAM_Aim_Center.gr2 (ec 1710) t'; [2] Blend
+0,1 w 1.000 mask TrackMaskAIM_LAYER` (idle `MobileSAM_IdleA` ec 1000, fortify `MobileSAM_Fortify` ec 1500 then
+`MobileSAM_Fortify_Idle` ec 1520, walk `MobileSAM_Run` ec 1400). The mask weights: `AIM_DR` 1, every other bone 0, the
+rockets included (`tank_bone_missile01..03`: AIM_LAYER weight 0, parent `tank_bone_turret_TOP`, which the mesh draws;
+the rockets themselves are bound by no mesh). So the drawn figure takes `AIM_DR` from the aim clip and every other bone,
+the launcher and the rockets among them, from the state clip. Before 0838, `BonePoser::boneWorld` posed the program by
+`dominant()`: from the last node, at the blend the side of the larger weight, w 1 >= 0.5, so **node 1, the aim clip, for
+the whole skeleton**: the rockets took the aim clip's pose (the launcher down) in every clip. In the fortify clip the
+state clip raises the launcher, so the drawn turret top rose and the rockets stayed down: 0817's defect. Measured offline
+(the rockets' distance from where the module draws them, the pre-0838 rule against the drawn turret top, scale 0.11,
+3 figures x 3 rockets): **fortify up to 7.651 world units** (7 frames, 0.2-4.5 s after the fortify), idle up to 1.257
+(0.5, 1.5, 3.0 s; the idle clip moves the launcher a little), walk up to 0.072 (0.3-1.6 s into a 3-plot move). [L, 0817's
+crops] by eye at rest and walking the product equalled stock, consistent with the small idle and walk offsets.
+
+**The fix [C] (`render/src/effects/bone_pose.cpp`, `c5r/effects/bone_pose.h`; lead-0673 #19353 answering #19352).**
+- A program with a **masked blend** (a Blend node with `mask >= 0`) is posed as the unit module draws it: the masks
+  resolved for the bone's skeleton by `unitanim::resolveTrackMasks` (0617's rule, as `ControllerPose::rows` resolves them
+  for the drawn mesh), then the whole program blended per bone by a mirror of `pose.cpp`'s file-local `programWorld`
+  (with `blendBone`, `restOf`, the node checks of `checkProgram`; the comment names pose.cpp's lines at main 32b1cb33d;
+  pose.cpp/pose.h are not in 0838's touches). Counted `BonePoseCounts::masked`. The model's skeletons are kept beside
+  each PoseModel (no mesh data) for the resolve.
+- **Every other program is posed exactly as before**: a single Sample, or a program whose blends are all unmasked, keeps
+  `dominant()`'s one Sample (counted `blends` when it has one), bit for bit. **Known difference kept on purpose
+  (lead-0673 #19353):** during an unmasked crossfade the bone is the dominant side's, not the lerp the drawn figure
+  shows; if 0817's resumed fortify crops show a prop jump in a transition, that becomes its own ticket. (The ticket asked
+  for this line in effects-server.md, which is in epic 0042's touches; per the MC's #19316 option (a) it is here, and
+  lead-0042 adds the cross-reference from effects-server.md's Bones paragraph at 0838's merge.)
+- **A memo** of the skeleton's world for the last 4 masked asks, by (model, skeleton, program as asked, floats by bits;
+  `samePrograms`' rule): a figure's three rockets ask one program, so it is posed once; the three figures of a SAM in
+  step share one program too. Counted `memoHits`. A hit is bit-equal to a fresh poser's answer (tested).
+
+**The test [C, 2026-11-27 14:42 EST, `c5r_effects_test_bone_pose`, 5 tests, 0 failed checks; install-backed: it skips
+(a failure for build.py) without C5R_GAME_DIR].** The SAM's art from a hand-written database (the VP rows: member
+`ART_DEF_UNIT_MEMBER_MOBILESAM` x 3, Scale 0.11, `Assets/Units/MobileSAM/MobileSAM.fxsxml`), its programs from the
+product's controller (`Controller` over `ResolverArtSource` and `ClipGraphFactory`, hold_from_continue on), the
+module's side from `poseFigureProgram`'s palette rows (yaw 0, scale 1, T 0) times the bone's inverse rest world inverted:
+- every drawn bone (12 per figure): BonePoser against the module's rows, idle / fortify / walk, 504 asks: max 7.63e-06
+  world units, 1.19e-07 per quaternion component (the mirror pinned to pose.cpp);
+- the rockets (126 asks): against the drawn turret top times the rocket's local from the clip its blend weight selects
+  (w x mask 0 = node 0, the state clip): max 3.93e-06 world units, 5.96e-08 per quaternion component; tolerance 1e-4;
+- the pre-0838 rule's rockets more than 1 world unit off in the fortify clip (the defect reproduced: 7.651);
+- an unmasked blend of two real SAM clips (IdleA and Fortify_Idle at w 0.3 and 0.7) equals its dominant side alone
+  bit for bit; a memo hit equals a fresh poser bit for bit, a changed clip time is posed again; a masked program with
+  a mask index out of range or a blend of a later node is refused with the reason and counts no `ok`.
+Run: `bash server/evidence/0838/build0838.sh plain --target c5r_effects_test_bone_pose` (render/build.py into
+`F:/c5-64bit-work/0838/render-plain`, about 2 min warm), then `bash server/evidence/0838/run0838.sh
+F:/c5-64bit-work/0838/render-plain OUT.txt [ROUNDS]` (C5R_GAME_DIR = the render_game_dir setting; ROUNDS sets
+C5R_BONE_POSE_BENCH; about 10 s). In the render suite: `python render/build.py --test -R test_bone_pose`.
+
+**The cost [L, workstation, an indication (COMMON 23): 2026-11-27 14:42:06-14:42:14 EST, one process, 12 interleaved
+rounds per arm, the arm order turned each round, 5 other teams' heavy jobs registered (scene suites, a compositor build,
+two game instances)].** Per `boneWorld` ask on the SAM's 273 fortify programs (3 figures x 91 frames over 3 s of the
+fortify clip), after the caches are warm:
+
+| Arm | mean us/ask | sd | median | min-max | 95 % CI | memo hits |
+|---|---|---|---|---|---|---|
+| 0 before: the dominant Sample (main's rule), 3 rockets per program | 3.16 | 0.10 | 3.13 | 3.10-3.47 | +-0.06 | - |
+| 1 after: the masked program, 3 rockets per program (the product's pattern) | 1.60 | 0.17 | 1.55 | 1.53-2.15 | +-0.11 | 8,688 of 9,828 |
+| 2 after: every ask a new program (the memo's worst case) | 9.29 | 0.56 | 9.01 | 8.76-10.42 | +-0.36 | 0 of 3,276 |
+
+Arm 1 - arm 0: -1.55 us (95 % CI -1.67..-1.44, Welch; smallest detectable about 0.16 us). Arm 2 - arm 0: +6.13 us
+(5.80..6.46; about 0.46 us). Why: a masked ask samples three nodes over the whole skeleton (two clips) and blends them,
+about three times one Sample (arm 2); the memo then answers a figure's other two rockets and the other figures in step by
+placement alone (arm 1). An earlier series without the memo (14:38, the same load) gave 14.24 us/ask against 4.55: the
+reason for the memo. Worst case per frame at `posesPerFrame` 512 asks, every one a new program: about 4.8 ms (before
+about 1.6 ms); a SAM-heavy view is nearer arm 1. Not a grade A result (no quiet lock, one machine under load).
+
+**The combat side [C, 2026-11-27 15:20-15:50 EST; lead-0042 #19238; sent to lead-0042 as #19514].** `trigger_scene.exe`
+built from 0838's head and from main 32b1cb33d (a `git archive` copy), the same install (pure_vp), database
+(`F:/c5-64bit-work/0327/db/Civ5DebugDatabase.db`) and seed, each runner's default arm, CSVs compared byte for byte
+(`server/evidence/0838/combat0838.sh scenes`): **the same** trigger (19/19 both), `--geometry` (19/19 both), charge
+(51/51), walk-home (5/5), type 2 (8/8) and phase (4/4) CSVs. **Different: only `--geometry`'s effects CSV, in 3 rows,
+all with a masked-aim attacker:** s-c3 (`UNIT_TANK` against the city Ghuzz) boneDistMean 8.50 -> 9.16, boneDistMax
+14.98 -> 16.31, boneDzMax 9.01 -> 11.55 world units (the tank's trigger bones now where the drawn tank has them);
+s-d2 (tank against artillery) bone distances equal; s-d3 (mechanized infantry against a machine gun) boneDistMean
+2.08 -> 2.09; and `poserBlends` 2 -> 0, 324 -> 2, 115 -> 2 in those rows, because a masked program now counts in the new
+`masked` counter (no CSV column for it). No unmasked case changed. The units suite on head: `test_units_runner.py` 7
+passed, `test_scene_units` 108/108; render `c5r_unitanim_test_combat_special` and `c5r_effects_test_bone_pose` passed
+(ctest 2/2). Main: 7 passed and 108/108, and `test_scene_units`' output is byte-equal to head's. ASan (MSVC, `build0838.sh asan`, the MSVC `bin/Hostx64/x64` folder on PATH): 5/5, 0 reports.
+
 ## 20. What the units frame costs, and buildList's per-unit work (ticket 5056, epic 0042, 2026-11-23)
 
 Ticket 5056 (W77, branch `w77-5056`; MC #10982 and #11002). Filed from 0689 step 1 (the laptop's `units 1s` line on
@@ -4160,4 +4423,100 @@ camera moves) goes through `buildList` before every compared frame.
   B changes which failing culled units count as not drawn; C could change random rolls of a hidden unit's settle, its
   parity with the EXE unknown (MC #11002: not now).
 - `prepare` (40 % of the frame, drawn units) and the 0689 laptop's remaining draw time are outside this ticket.
+
+## 21. The fighters faded out and back at every visualised fight (ticket 0850, epic 0042, 2026-11-27)
+
+W189 (w189-0042), design and fix 2026-11-27. `[C]` code read (main 764506833 / 389a45055, DLL pin a2627c8ac), `[L]` 0799's
+recorded frames (laptop tb1-55, VP 5.5, EXE 4390913, main d519d423a builds; jobs `20261127-215712-80b7` = route S at 1x,
+`20261127-213443-2d60` = Quick Combat V2, `20261127-214605-5dca` = stock; same save `REL55-TINY_0008` copy, same dice),
+`[I]` inferred. No EXE address. The ticket file holds the design in full.
+
+### 21.1 What was seen `[L]`
+
+- Route S, every visualised fight in view, one order is enough: the fight's units are gone in one frame 0.1-0.2 s after
+  RunCombatSim and fade back in over about 0.4 s. q0 melee: gone 0.27 s after the order (RunCombatSim at +0.085), back by
+  +0.65; q0 mounted the same; q0 `twice` (two orders on one barbarian): all three fighters gone at +0.146, back by +0.57;
+  q1 melee the same. Stock: no frame without them.
+- Only the units the fights name: the bystanders in the city case's crop stay drawn.
+- 0799 first saw it on the two-order case only (quick-combat-extra.md 14.4, contact sheets at 0.1 s steps).
+
+### 21.2 Cause `[C]`
+
+- The DLL's `CvUnitCombat::ResolveCombat` (`CvUnitCombat.cpp` 3166-3193; from every visualised `Attack`, `AttackRanged`,
+  `AttackAir`, `AttackAirSweep`, `AttackCity`, `AttackNuclear`) calls `GameplayUnitVisibility(unit, !isInvisible(active
+  team))` for the attacker, the defender and the interceptor with the interface's default blend of 0.5 s
+  (`ICvDLLUtility.h` 242). They are visible already.
+- `UnitsCore::onBatch` recorded a new fade for every kind 24, so `fadeState` gave (0, 1, p): alpha 0 at the event's drain.
+- Stock does not fade a figure already in the asked state `[L]`; whether the EXE compares the state or fades from the
+  current alpha is not read `[I]` (both give this picture).
+- Other calls that ask a unit for the state it has (0.5 s unless named): `CvUnit.cpp` 2722, 20626, 20730, 20965;
+  `CvCity.cpp` 2094; `CvPlot.cpp` 13285, 13385; `CvPlot::updateCenterUnit` (653/657) with 0.01 s at every move
+  `[I: a dip of about one frame, not seen]`. A same-state hidden call listed a hidden unit at alpha 1 and faded it out (a
+  flash) `[C]`.
+- In the code since 4454 (`41ec8c394`); beta 5's cut 7b58a8214 has it `[C]`.
+
+### 21.3 The fix `[C]`
+
+`server/src/units/srv_units_core.cpp`, `UnitsCore::onBatch`: before the table copy, the visible flag of each unit the
+batch sends a kind 24 is taken from the previous copy (`priorVisible`; -1 when unknown, and again -1 after a creation or
+removal of the key in the batch, or a `kLoadBegin`). At a kind 24 the target is compared with the unit's last fade
+(`visible`, running or at rest), else with that flag; the same target changes nothing (one line in the log, once:
+`units: ticket 0850: a GameplayUnitVisibility to the state a unit already has changes nothing, as the EXE draws it (the
+first: ...)`). The animation controller still takes the event (it makes no request for a visibility). No counter (it
+would need `srv_units_core.h`; deferred). Fix commit `d8af23aa6` (the source and its test, for hotfix 0.1b5h1).
+
+Test `fade_same_state` in `server/tests/units/test_scene_units.cpp`: (a) and (b) three visible units given
+Visibility(true, 0.5 s) as two fights' ResolveCombat sends them: all at rest (1, 0, 0) at +0, +100, +400 ms, the frame
+not fading; (c) a unit hidden at rest given Visibility(false, 0.5 s): stays unlisted; (d) a fade-in at 4000 asked visible
+again at 4250: p 0.5 at 4250 and 1 at 4500, not restarted; a unit created in the same batch as its Visibility still fades
+from the blend. `CaseDrainClock`'s third batch is now a fade-out (a second fade-in to the visible unit no longer restarts).
+
+### 21.4 Builders and rule A
+
+`bash server/evidence/0850/allb0850.sh A|B|R` from the worktree root (each step through `quietlock.py run --who`), workstation,
+2026-11-27 `[L]`:
+- A (22:52-23:02): the render lib (render/ unchanged, no ctest); `test_scene_units` built with main's
+  `srv_units_core.cpp` and the branch's test: 108 of 109, only `fade_same_state` fails (line 342: the three fighters not
+  at rest); with the branch: 109 of 109; `test_units_runner.py` 7 passed.
+- B (23:02-23:12): `build_server.py` on the 5.5 pins OK (97 s, no LTO); units extras `test_units_extras` 14/14,
+  `test_air_intercept_patrol` 11/11, `test_fix_air_bases` 7/7, `test_ships_moored` 8/8, `test_fix_unit_placement` 10/10;
+  `build_unitfeed.py`, `build_scenebundle_tests.py`, `build_sceneshot.py --smoke` OK.
+- R (rule A, 23:13-23:59, MC-B #20212, `--sb-timeout-scale 2` on a shared workstation): `run_all.py` OK, render-host
+  274 passed, scenebundle-programs 4, scenebundle-py 37, offline-equals-live 18, none failed or skipped: no bundle's
+  offline picture changed (no recorded fight in the library ends with a visible kind 24 that changes a listed unit's row
+  at a compared frame `[I]`), nothing re-recorded.
+
+### 21.5 Live pair `[L]`
+
+2026-11-28 00:40-01:15 EST, MC-B #20283 / #20330, laptop tb1-55 (VP 5.5, EXE 4390913, headed), save `REL55-TINY_0008`
+copy, 0799's driver unchanged: `SHIP=C:/c5-64bit-work/0042/w189/ship OUT=F:/c5-64bit-work/0850/lap ARMS='q0 q1' bash
+server/evidence/0799/lap0799.sh arms` (SHIP = server.exe e4a76107... and the x64 DLL 2019c9d3... of allb0850.sh B, the
+proxy 9ffdc66e..., shell_composite bd972f4a... of runbook 1.5, all from this branch). Jobs `20261128-003922-42de` (q0,
+route S at 1x) and `20261128-005021-bcaa` (q1, V2), both rc 0, 10 min each; stock = 0799's `20261127-214605-5dca`
+(same save, same case order, so the same dice).
+- **Damage equal to stock in all seven fight cases in both arms** (every SetDamage / Destroyed of each case's fight.json).
+- **No fighter missing in any frame** `[L]`: `python -I -X utf8 server/evidence/0850/ev0850.py --arm stock=<5dca out> --arm
+  q0=<42de out> --arm q1=<bcaa out>` (the dark-pixel share of the crop after the order against its level before):
+
+  | case | stock | q0 | q1 | q0 / q1 before the fix (0799's jobs) |
+  |---|---|---|---|---|
+  | melee | 0.841 | 0.875 | 0.882 | 0.576 / 0.581 |
+  | mounted | 0.719 | 0.699 | 0.728 | 0.113 / 0.114 |
+  | twice | 0.803 | 0.854 | 0.830 | 0.274 / 0.295 |
+  | city | 0.746 | 0.829 | 0.811 | 0.681 / 0.660 |
+
+  Verdict PASS (each product case at or above stock's lowest less 0.05; no frame gap over 0.2 s); the contact sheets of
+  every frame from -0.1 to +0.9 s show every fighter in every frame (eye check by W189). Visual Checks
+  `vc-20261128-011602-workstation-0103` (twice, q0) and `vc-20261128-011603-workstation-f3ae` (melee, q1), each with
+  stock's sheet of the same case as reference, DIAGNOSTIC (a test instance, not the installer-laid release, D112).
+- The once-line is in q0's render.log at 00:42:43 (unit (0, 131074), visible 1, seq 146: a same-state call during the
+  set-up, before the first fight).
+- Aside for 0851: in this q1 run the first fight (melee) started 0.066 s after the order, no long frame; 0799's 0.66 s
+  did not recur (one run).
+
+### 21.6 Not verified
+
+- The EXE's own rule (compare the state, or fade from the current alpha) is not read; the fix takes the observed result.
+- ServerCombat = 0 and the units-only server path are not pictured.
+- The updateCenterUnit one-frame dip is inferred.
 

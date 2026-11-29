@@ -16,6 +16,7 @@
 #endif
 #include "shell_exe.h"   // the EXE build table (epic 0590, ticket 4965; needs exebuild/include and the emitted header)
 #include "vp_farm_points.h"   // ticket 0657: the server's farm points (shell/common)
+#include "vp_walk_effects.h"  // ticket 0795: the prop names of the tread filter's mode 2 (shell/common)
 #include <share.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -1969,6 +1970,16 @@ static volatile bool g_treadWant;             // ready, tread_filter=1, not a fo
 static int g_treadWantLogged = -1;
 static FgListenerFn g_treadFn;                // the EXE's type-0x28 listener
 static uint32_t g_treadHash[2];               // the two tread names' hashes (FgEffectNameHash)
+static uint32_t g_propHash[VP_WALK_EFFECT_COUNT];   // ticket 0795: every prop name's hash (the first two are the treads')
+static volatile LONG g_treadMode = 1;         // ticket 0795: 1 = the two treads (0784), 2 = every prop name (tread_filter=2)
+static int g_treadModeLogged = 0;
+
+static void TreadHashes()
+{
+	g_treadHash[0] = FgEffectNameHash(FG_TREAD_NAME0);
+	g_treadHash[1] = FgEffectNameHash(FG_TREAD_NAME1);
+	for (int i = 0; i < VP_WALK_EFFECT_COUNT; ++i) g_propHash[i] = FgEffectNameHash(kVpWalkEffectNames[i]);
+}
 static char g_treadWhy[256];
 static uint32_t g_treadLineDropped;           // dropped counts at the last "treads" line
 static DWORD g_treadLineTick;
@@ -1981,15 +1992,19 @@ static uintptr_t TreadWord()
 	return (uintptr_t)TreadPass;
 }
 
-// 0 = pass, 1 / 2 = drop (the first / second tread name, no VP64 tag), 3 = a tread record of the shell's effect player
-// (passed), -1 = the payload could not be read (passed). Its own function: the EXE's listener is never called inside a __try.
+// 0 = pass, 1 / 2 = drop (the first / second tread name, no VP64 tag), 4 = drop (ticket 0795, mode 2: another prop name of
+// vp_walk_effects.h, no VP64 tag), 3 = a listed record of the shell's effect player (passed), -1 = the payload could not be
+// read (passed). Its own function: the EXE's listener is never called inside a __try.
 static int TreadClass(const void* ev)
 {
 	__try
 	{
 		const uint8_t* p = (const uint8_t*)ev;
 		const uint32_t h = *(const uint32_t*)(p + FG_EV_HASH);
-		const int k = h == g_treadHash[0] ? 1 : h == g_treadHash[1] ? 2 : 0;
+		int k = h == g_treadHash[0] ? 1 : h == g_treadHash[1] ? 2 : 0;
+		if (!k && g_treadMode == 2)
+			for (int i = VP_WALK_EFFECT_TREADS; i < VP_WALK_EFFECT_COUNT && !k; ++i)
+				if (h == g_propHash[i]) k = 4;
 		if (!k) return 0;
 		return *(const uint32_t*)(p + FG_EV_KEY_TAG) == FG_VP64_KEY_TAG ? 3 : k;
 	}
@@ -2003,6 +2018,7 @@ static void __fastcall TreadPass(void* obj, void* edx, void* ev)
 	const int c = TreadClass(ev);
 	if (c == 1) { g_st.treadDropped0++; return; }
 	if (c == 2) { g_st.treadDropped1++; return; }
+	if (c == 4) { g_st.treadDroppedProps++; return; }
 	if (c == 3) g_st.treadTagged++;
 	else if (c < 0) g_st.treadFaults++;
 	g_treadFn(obj, edx, ev);   // every record not dropped: the EXE's listener, same object and argument, outside any __try
@@ -2068,17 +2084,17 @@ static void TreadMaintain(bool want, bool silent = false)
 // One line when the dropped count moved, at most every 30 s (a landship walking in view): the live check reads it.
 static void TreadJobs()
 {
-	const uint32_t d = g_st.treadDropped0 + g_st.treadDropped1;
+	const uint32_t d = g_st.treadDropped0 + g_st.treadDropped1 + g_st.treadDroppedProps;
 	if (d == g_treadLineDropped) return;
 	const DWORD now = GetTickCount();
 	if (g_treadLineTick && now - g_treadLineTick < 30000u) return;
 	g_treadLineTick = now ? now : 1;
 	g_treadLineDropped = d;
 	g_st.treadLines++;
-	L("farm_guard: treads (ticket 0784): %u type-0x28 records through the filter in this process: dropped %u (%s %u, %s %u), "
-	  "passed %u (a tread record of the shell's effect player %u, unreadable %u, while switching off %u)", g_st.treadCalls, d,
-	  FG_TREAD_NAME0, g_st.treadDropped0, FG_TREAD_NAME1, g_st.treadDropped1, g_st.treadCalls - d, g_st.treadTagged,
-	  g_st.treadFaults, g_st.treadOff);
+	L("farm_guard: treads (ticket 0784): %u type-0x28 records through the filter in this process: dropped %u (%s %u, %s %u, "
+	  "other props (0795, mode 2) %u), passed %u (a listed record of the shell's effect player %u, unreadable %u, while "
+	  "switching off %u); mode %d", g_st.treadCalls, d, FG_TREAD_NAME0, g_st.treadDropped0, FG_TREAD_NAME1, g_st.treadDropped1,
+	  g_st.treadDroppedProps, g_st.treadCalls - d, g_st.treadTagged, g_st.treadFaults, g_st.treadOff, (int)g_treadMode);
 }
 
 // The EXE check, once: the composite's validation (or the proxy's time stamp check) and the 13 patterns. False while the
@@ -2150,8 +2166,7 @@ static bool ReadyCheck(const FarmGuardEnv& env)
 		char twhy[256] = "";
 		g_treadReady = FgTreadCheckPatterns(env.exeBase, build, twhy, sizeof(twhy)) && FgTreadWorldFromBase(build, env.exeBase, &g_tw);
 		g_st.treadReady = g_treadReady ? 1 : 0;
-		g_treadHash[0] = FgEffectNameHash(FG_TREAD_NAME0);
-		g_treadHash[1] = FgEffectNameHash(FG_TREAD_NAME1);
+		TreadHashes();   // ticket 0795: the prop names' too
 		if (g_treadReady)
 		{
 			g_treadFn = (FgListenerFn)g_tw.builder;
@@ -2308,6 +2323,21 @@ static void ConfigMaintain(const FarmGuardEnv& env)
 			L("farm_guard: treads (ticket 0784): %s", tw ? "on: the EXE's two landship tread effects are dropped ([Renderer] HideTreadEffect = 1 with ServerUnits = 1)"
 			                                           : "off: the EXE's tread effect is drawn by the game");
 		}
+		// ticket 0795: tread_filter=2 (the proxy's, only while the server's prop route runs and route S is armed): every prop name
+		const int mode = env.treadFilter == 2 ? 2 : 1;
+		if (tw && mode != g_treadModeLogged)
+		{
+			if (g_treadModeLogged) g_st.treadModeChanges++;
+			if (mode == 2 || g_treadModeLogged == 2)
+				L(mode == 2 ? "farm_guard: props (ticket 0795): mode 2: the EXE's own copies of the %d prop names of vp_walk_effects.h are "
+				              "dropped (the server draws them at its figures)"
+				            : "farm_guard: props (ticket 0795): mode 1: only the two tread names are dropped again (the server's prop route "
+				              "does not run or route S is not armed: the game draws the other %d props)",
+				  mode == 2 ? VP_WALK_EFFECT_COUNT : VP_WALK_EFFECT_COUNT - VP_WALK_EFFECT_TREADS);
+			g_treadModeLogged = mode;
+		}
+		InterlockedExchange(&g_treadMode, mode);
+		g_st.treadMode = tw ? mode : 0;
 		g_treadWant = tw;
 		if (g_treadReady) TreadMaintain(tw);   // off: also a node an earlier boot of the owner swapped (the scan finds none: no write)
 	}
@@ -2595,13 +2625,13 @@ void FarmGuard_TestUse(const FgWorld* w, const wchar_t* recordDir)
 	g_bEndPlaced = g_bEndCentre = g_bEndHeld = g_bEndExpired = g_bEraCurves = 0;
 	// ticket 0784: no tread filter until FarmGuard_TestUseTread
 	g_treadReady = false; g_treadWant = false; g_treadWantLogged = -1; g_treadFn = nullptr; g_treadWhy[0] = 0;
+	g_treadMode = 1; g_treadModeLogged = 0;   // ticket 0795
 	memset(&g_tw, 0, sizeof(g_tw)); g_treadLineDropped = 0; g_treadLineTick = 0;
 }
 
 void FarmGuard_TestUseTread(const FgWorld* tw)
 {
-	g_treadHash[0] = FgEffectNameHash(FG_TREAD_NAME0);
-	g_treadHash[1] = FgEffectNameHash(FG_TREAD_NAME1);
+	TreadHashes();
 	if (!tw) { g_treadReady = false; g_st.treadReady = 0; memset(&g_tw, 0, sizeof(g_tw)); return; }
 	g_tw = *tw;
 	g_treadFn = (FgListenerFn)tw->builder;

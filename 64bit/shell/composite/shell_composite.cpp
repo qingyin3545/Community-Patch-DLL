@@ -65,6 +65,7 @@
 #include "fow_models.h"      // ticket 0339: the server's fog mask behind the white handle for the EXE's model draws
 #include "unit_filter.h"     // epic 0040, issue 4752: the unit-draw filter (the EXE's pass-0 unit draws dropped while the server draws units)
 #include "farm_guard.h"      // ticket 0527: the farm builder guard (the builder's listener word; the free-list check after each call)
+#include "landmark_box.h"    // ticket 0792: the EXE's landmark cull box under the patch (the views listener's node word)
 #include "vp_frame.h"        // issue 3304: the publish block, lockstep
 #include "frame_source.h"    // issue 3304: the hand-over behind vpframe::FrameSource (v3 here, ring in shell/frame)
 #include "ring_source.h"     // issue 3302's ring source, selected by handover=ring
@@ -209,6 +210,10 @@ struct Config
 	int faultTest = 0;          // test only (issue 3013): one access violation inside 1 = Composite, 2 = OnPresent, 3 = the
 	                            // ExecuteCommandList hook; the SEH guard must set DISABLED and the host must run on
 	int hookTest = 0;           // test only (issue 3013): 1 = also try to hook functions outside d3d11/dxgi (must be refused)
+	int testNoSceneClear = 0;   // test only (ticket 0813): 1 = no clear or bind is known as the scene's (the back buffer's are
+	                            // tagged as another target's, no scene target is taken): a frame structure the composite does not know, so
+	                            // the insertion never runs (0804's MSAA path before its fix 2). Env VPSHELL_TEST_NO_SCENE_CLEAR or
+	                            // the ini key test_no_scene_clear; not in the shipped ini and not in "values used" (a test switch)
 	int bakeTap = 0;            // epic 3200, issue 3204: tap the EXE's baked tile caches into shared textures (bake_tap.cpp)
 	int waterTap = 1;           // epic 3600, issue 3603: copy the EXE's river and wave meshes once per load (water_tap.cpp); 1 since 3608 (was 0)
 	int overlayTap = 1;         // epic 0167, issue 3703: copy the EXE's Terrain Overlay target every Present (overlay_tap.cpp); kill switch 0
@@ -217,6 +222,11 @@ struct Config
 	int iceTap = 1;             // epic 0169, issue 4307: copy the EXE's ice mesh once per load (ice_tap.cpp); 1 since 0490 (the ini's since 4308)
 	int forestTap = 0;          // ticket 0420: write the EXE's forest layouts and plot records to a file per load (forest_tap.cpp); test configurations
 	int farmGuard = 1;          // ticket 0527: the farm builder guard (farm_guard.cpp); 0 = the builder's own listener word again
+	int landmarkBox = 1;        // ticket 0792: the landmark cull box pass-through (landmark_box.cpp); 0 = the EXE's own views listener
+	int landmarkBoxSweep = 16;  // ticket 0792: strips of the world swept after a load (0 = none)
+	int landmarkBoxLead = 64;   // ticket 0792: world units added on the side the camera moves to
+	int landmarkBoxGain = 150;  // ticket 0792: the motion's share of the margin, percent
+	int landmarkBoxCap = 2048;  // ticket 0792: the margin's bound, world units
 	int farmBuilder = 1;        // ticket 4853: 1 = the guard calls the EXE's farm builder; 0 = never (the server draws the farm fields: the proxy sets VPSHELL_FARM_BUILDER=0 with [Renderer] ServerFarmFields = 1)
 	int cutTap = 1;             // ticket 4553: copy the EXE's plot mask grid on change into a section (cut_tap.cpp); 1 since 4554 binds it (the server's trees, MC queue #2985); 0 = OFF published (a test switch)
 	int modelFow = FOW_MODELS_DEFAULT;   // ticket 0339's model_fow, read here only to log and compare it (fow_models.cpp reads its own)
@@ -424,6 +434,7 @@ static void ReadConfig(Config& c, int sources = CFG_ALL)
 	if (get(L"camera_test_late", v, MAX_PATH) && v[0]) c.cameraTestLate = std::max(0, std::min(100000, _wtoi(v)));
 	if (get(L"fault_test", v, MAX_PATH)) c.faultTest = !_wcsicmp(v, L"composite") ? 1 : !_wcsicmp(v, L"present") ? 2 : !_wcsicmp(v, L"exec") ? 3 : !_wcsicmp(v, L"uv") ? 4 : 0;   // 4 = the UpdateViews publish (issue 3304)
 	if (get(L"hook_test", v, MAX_PATH)) c.hookTest = !_wcsicmp(v, L"foreign");
+	if (get(L"test_no_scene_clear", v, MAX_PATH) && v[0]) c.testNoSceneClear = _wtoi(v) != 0;   // ticket 0813 (tests only)
 	if (get(L"bake_tap", v, MAX_PATH) && v[0]) c.bakeTap = _wtoi(v) != 0;
 	if (get(L"water_tap", v, MAX_PATH) && v[0]) c.waterTap = _wtoi(v) != 0;   // epic 3600, issue 3603
 	if (get(L"overlay_tap", v, MAX_PATH) && v[0]) c.overlayTap = _wtoi(v) != 0;   // epic 0167, issue 3703
@@ -434,6 +445,11 @@ static void ReadConfig(Config& c, int sources = CFG_ALL)
 	if (get(L"cut_tap", v, MAX_PATH) && v[0]) c.cutTap = _wtoi(v) != 0;   // ticket 4553
 	if (get(L"farm_guard", v, MAX_PATH) && v[0]) c.farmGuard = _wtoi(v) != 0;   // ticket 0527
 	if (get(L"farm_builder", v, MAX_PATH) && v[0]) c.farmBuilder = _wtoi(v) != 0;   // ticket 4853
+	if (get(L"landmark_box", v, MAX_PATH) && v[0]) c.landmarkBox = _wtoi(v) != 0;   // ticket 0792
+	if (get(L"landmark_box_sweep", v, MAX_PATH) && v[0]) c.landmarkBoxSweep = std::max(0, std::min(256, _wtoi(v)));
+	if (get(L"landmark_box_lead", v, MAX_PATH) && v[0]) c.landmarkBoxLead = std::max(0, std::min(4096, _wtoi(v)));
+	if (get(L"landmark_box_gain", v, MAX_PATH) && v[0]) c.landmarkBoxGain = std::max(0, std::min(1000, _wtoi(v)));
+	if (get(L"landmark_box_cap", v, MAX_PATH) && v[0]) c.landmarkBoxCap = std::max(0, std::min(8192, _wtoi(v)));
 	if (get(L"model_fow", v, MAX_PATH) && v[0]) c.modelFow = _wtoi(v) != 0;   // ticket 0490 (logged and compared; fow_models.cpp applies it)
 	if (get(L"unit_filter", v, MAX_PATH) && v[0])   // issue 4752
 	{
@@ -1625,7 +1641,7 @@ static void LsFlush()
 //   * Per-frame records (lockstep_csv=1) and a "lockstep 1s:" line next to the stats line.
 // Nothing here runs unless lockstep, handover=ring or depth_write is set (SourcePath); the version-3 path without them is
 // the code above, unchanged.
-enum { LK_EXACT = 0, LK_OLDER = 1, LK_NONE = 2, LK_NOPUB = 3, LK_NOINS = 4, LK_HELD = 5 };   // 5: ticket 0691 (MC #11169)
+enum { LK_EXACT = 0, LK_OLDER = 1, LK_NONE = 2, LK_NOPUB = 3, LK_NOINS = 4, LK_HELD = 5, LK_NOTMAP = 6 };   // 5: ticket 0691 (MC #11169); 6: ticket 0866
 
 static inline bool SourcePathWanted() { return g_cfg.lockstep || g_cfg.handover == HO_RING || g_cfg.depthWrite; }
 static inline bool SourcePath()
@@ -1713,6 +1729,7 @@ struct LkStats
 	int unbakedN, grayFrames; int64_t grayTiles;   // issue 0139: taken frames with a count; of them with a gray tile; their sum
 	int hungEnds, deadEnds;                        // ticket 0691: exact waits ended hung / dead
 	int heldSkips, heldFaults;                     // ticket 0691 (MC #11169): frames the server held (not waited for); stuck holds
+	int notMap;                                    // ticket 0866: insertions without UpdateViews, camera not the map's: no world drawn
 };
 static LkStats g_lkI;                       // per stats interval
 static float g_lkWaitUs[16384]; static int g_nLkWait;
@@ -1737,7 +1754,7 @@ static LONG g_lkTail;
 static volatile LONG g_lkDropped;
 static LkRow g_lkCur;                      // this frame's row
 static bool g_lkCurIns;                    // this frame had an insertion on the source path
-static const char* kLkKindNames[] = { "exact", "older", "none", "nopub", "noins", "held" };
+static const char* kLkKindNames[] = { "exact", "older", "none", "nopub", "noins", "held", "notmap" };
 
 static int64_t LkPubQpc(int64_t f) { const LkPub& e = g_lkPubTab[f & 255]; return e.f == f ? e.qpc : 0; }
 
@@ -2078,6 +2095,23 @@ static void SafeLkPublishAtUv()
 	}
 }
 
+// Ticket 0866: the EXE's view mode at this moment (GVS+0x758: 1 = the 3D map, 2 = the strategic view), read as CamRead
+// reads it (a GVS whose camera vtable is the map camera's); kCamModeUnknown when the camera is not read in this process
+// (camera=0, refused, not validated yet, disabled after faults), there is no GVS, the vtable differs, or the read faults.
+static const uint32_t kCamModeUnknown = 0xFFFFFFFFu;
+static uint32_t SafeCamViewModeNow()
+{
+	if (!g_cfg.camera || g_camDead || g_camValidated <= 0) return kCamModeUnknown;
+	__try
+	{
+		const uint32_t app = CamRd<uint32_t>(CamA(VPCAM_VA_APP));
+		const uint32_t gvs = app ? CamRd<uint32_t>(app + VPCAM_APP_GVS) : 0;
+		if (!gvs || CamRd<uint32_t>(gvs + VPCAM_GVS_FCAMERA) != (uint32_t)CamA(VPCAM_VA_FCAM_VTBL)) return kCamModeUnknown;
+		return CamRd<uint32_t>(gvs + VPCAM_GVS_VIEWMODE);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) { AsanAfterSeh(); return kCamModeUnknown; }
+}
+
 // lockstep_check=1 (premise 3 of the design): the camera globals read again at Present against the UpdateViews read.
 static bool SafeCamReadRaw(CamRaw& r)
 {
@@ -2157,7 +2191,7 @@ static void LkFlush()
 	FILE* f = _wfsopen(p, L"a", _SH_DENYNO);
 	if (!f) return;
 	if (fresh)
-		fprintf(f, "# qpc_freq=%lld pid=%u kinds=0 exact,1 older,2 none,3 nopub,4 noins pub_src=1 updateviews,2 present\n"
+		fprintf(f, "# qpc_freq=%lld pid=%u kinds=0 exact,1 older,2 none,3 nopub,4 noins,5 held,6 notmap pub_src=1 updateviews,2 present\n"
 			"frame,pub_f,pub_src,pub_qpc,deadline_qpc,ins_qpc,wait0_qpc,wait1_qpc,taken_f,kind,age,slot,wait_off,depth,cmp,"
 			"srv_cam_pub_qpc,srv_wake_qpc,srv_submit_qpc,srv_ready_qpc,srv_cpu_ms,srv_gpu_ms,present_qpc,cam_x,cam_y,cam_z,unbaked,"
 			"wu,world_age_ms\n",   // ticket 0688: the last two (wu = -1 with pacing=0)
@@ -3432,10 +3466,20 @@ static void LkxSinkPoll()
 // waited for it (research/05-graphics-composition/renderer-in-server-design.md 3.2). Such a frame is not waited for and
 // shows no server world (as at a load; never an older world): held_skip, each LOUD. A run of held frames longer than
 // lockstep_hung_ms (the EXE presenting meanwhile) is a fault: one LOUD line, held_faults, the proxy's failure route.
+// Ticket 0880 (fork issue #12's reload path): the run's clock counts only the time of its lockstep frames (a world
+// UpdateViews the composite waits at). A frame without one (the strategic view, an AI leader screen, any frame whose camera
+// is not the map's) neither holds nor ends the run, and the run's wall clock used to run on across it: a reload straight
+// into the strategic view held frame "for 80.5 s while the EXE presented 21 frames" and ended the game when the player went
+// back to the map. Now such a frame pauses the clock (LkHeldRunNoLockstepFrame) and the next held frame resumes it; a
+// stuck hold in the map view still reaches lockstep_hung_ms and stays fatal with its text.
 static int64_t g_lkCntHeld;                // cumulative held skips, mirrored into the publish block (heldSkips)
 static int64_t g_lkHeldRunQpc;             // the first held skip of the current run (0: no run); a lockstep frame not held ends it
 static int64_t g_lkHeldRunFrames, g_lkHeldFaults, g_lkHeldLogQpc;
 static bool g_lkHeldRunFault;
+static int64_t g_lkHeldRunCountQpc;        // 0880: the start of the run's counted stretch now running (0: paused)
+static double g_lkHeldRunMs;               // 0880: the run's counted time (its lockstep frames only), against lockstep_hung_ms
+static int64_t g_lkHeldRunNoUv;            // 0880: frames of the run without a lockstep UpdateViews (not counted)
+static int g_lkHeldPauseLogs;              // 0880: pause / resume lines written (up to 20 per process)
 
 // The hold reasons of frame `want` (0: not held). Main thread.
 static uint32_t LkHeld(int64_t want)
@@ -3459,25 +3503,42 @@ static void LkHoldText(uint32_t r, char* out, size_t n)
 static void LkHeldSkip(int64_t want, uint32_t reasons, double waitedMs)
 {
 	const int64_t now = Qpc();
-	if (!g_lkHeldRunQpc) { g_lkHeldRunQpc = now; g_lkHeldRunFrames = 0; g_lkHeldRunFault = false; g_lkHeldLogQpc = 0; }
+	if (!g_lkHeldRunQpc)
+	{
+		g_lkHeldRunQpc = now; g_lkHeldRunFrames = 0; g_lkHeldRunFault = false; g_lkHeldLogQpc = 0;
+		g_lkHeldRunCountQpc = now; g_lkHeldRunMs = 0; g_lkHeldRunNoUv = 0;   // 0880
+	}
+	else if (!g_lkHeldRunCountQpc)   // 0880: the first held frame after frames without a lockstep UpdateViews
+	{
+		g_lkHeldRunCountQpc = now;
+		if (g_lkHeldPauseLogs < 20)
+		{
+			g_lkHeldPauseLogs++;
+			Log("lockstep: held run resumed at frame %lld: its clock counts again (%.0f ms counted, %.0f ms wall, %lld frames without "
+				"UpdateViews not counted; ticket 0880)", want, g_lkHeldRunMs, QpcToMs(now - g_lkHeldRunQpc), g_lkHeldRunNoUv);
+		}
+	}
+	else { g_lkHeldRunMs += QpcToMs(now - g_lkHeldRunCountQpc); g_lkHeldRunCountQpc = now; }
 	g_lkHeldRunFrames++; g_lkCntHeld++; g_lkI.heldSkips++;
-	const double runMs = QpcToMs(now - g_lkHeldRunQpc);
+	const double runMs = g_lkHeldRunMs, wallMs = QpcToMs(now - g_lkHeldRunQpc);
 	char why[160]; LkHoldText(reasons, why, sizeof(why));
 	// each held skip LOUD; after the run's fault once per second (the proxy ends the game there)
 	if (!g_lkHeldRunFault || QpcToMs(now - g_lkHeldLogQpc) >= 1000.0)
 	{
 		g_lkHeldLogQpc = now;
 		Log("LOUD: lockstep: held_skip: the server holds frame %lld for EXE inputs (reasons %s): not waited for (%.2f ms until the hold "
-			"was seen), no server world in this frame (held run: %lld frames, %.0f ms)", want, why, waitedMs, g_lkHeldRunFrames, runMs);
+			"was seen), no server world in this frame (held run: %lld frames, %.0f ms counted, %.0f ms wall)", want, why, waitedMs,
+			g_lkHeldRunFrames, runMs, wallMs);
 	}
 	if (!g_lkHeldRunFault && runMs > (double)g_cfg.hungMs)
 	{
 		g_lkHeldRunFault = true; g_lkHeldFaults++; g_lkI.heldFaults++;
-		char reason[256];
+		char reason[256];   // LkxSinkAsk copies it into a 256-byte buffer: the 0691 text, its time the counted one (0880)
 		_snprintf_s(reason, _TRUNCATE, "server held frame %lld for EXE inputs for %.1f s while the EXE presented %lld frames (hold reasons %s)",
 			want, runMs / 1000.0, g_lkHeldRunFrames, why);
-		Log("LOUD: lockstep: the server's HOLD is STUCK: %s; lockstep_hung_ms=%d, held fault %lld; the proxy's failure route (D118/D240) "
-			"is asked for", reason, g_cfg.hungMs, g_lkHeldFaults);
+		Log("LOUD: lockstep: the server's HOLD is STUCK: %s; lockstep_hung_ms=%d, held fault %lld; the run's clock counts its lockstep "
+			"frames only (%.1f s wall, %lld frames without UpdateViews not counted; ticket 0880); the proxy's failure route (D118/D240) "
+			"is asked for", reason, g_cfg.hungMs, g_lkHeldFaults, wallMs / 1000.0, g_lkHeldRunNoUv);
 		LkxSinkAsk(reason);
 	}
 }
@@ -3486,10 +3547,36 @@ static void LkHeldSkip(int64_t want, uint32_t reasons, double waitedMs)
 static void LkHeldRunEnd(int64_t want)
 {
 	if (!g_lkHeldRunQpc) return;
-	Log("lockstep: held run ended at frame %lld: %lld frames held, %.0f ms%s", want, g_lkHeldRunFrames, QpcToMs(Qpc() - g_lkHeldRunQpc),
+	const int64_t now = Qpc();
+	if (g_lkHeldRunCountQpc) g_lkHeldRunMs += QpcToMs(now - g_lkHeldRunCountQpc);
+	Log("lockstep: held run ended at frame %lld: %lld frames held, %.0f ms counted, %.0f ms wall, %lld frames without UpdateViews not "
+		"counted%s", want, g_lkHeldRunFrames, g_lkHeldRunMs, QpcToMs(now - g_lkHeldRunQpc), g_lkHeldRunNoUv,
 		g_lkHeldRunFault ? " (after its fault)" : "");
-	g_lkHeldRunQpc = 0;
+	g_lkHeldRunQpc = 0; g_lkHeldRunCountQpc = 0;
 }
+
+// Ticket 0880: at the Present of a frame that was not a lockstep frame (no world UpdateViews, or one the composite does not
+// wait at: the camera not the map's). Such a frame is neither held nor drawn by the lockstep, so it pauses the run's clock:
+// the time from the run's last held frame to this Present is counted (that frame's own time), the time from here to the
+// next held frame is not.
+static void LkHeldRunNoLockstepFrame(int64_t now)
+{
+	if (!g_lkHeldRunQpc) return;
+	g_lkHeldRunNoUv++;
+	if (!g_lkHeldRunCountQpc) return;
+	g_lkHeldRunMs += QpcToMs(now - g_lkHeldRunCountQpc);
+	g_lkHeldRunCountQpc = 0;
+	if (g_lkHeldPauseLogs < 20)
+	{
+		g_lkHeldPauseLogs++;
+		Log("lockstep: held run paused at frame %lld: a frame without a lockstep UpdateViews (the strategic view, a leader screen); the "
+			"run's clock (%.0f ms counted, %.0f ms wall, lockstep_hung_ms=%d) counts its lockstep frames only (ticket 0880)",
+			g_frameIndex, g_lkHeldRunMs, QpcToMs(now - g_lkHeldRunQpc), g_cfg.hungMs);
+	}
+}
+
+static int64_t g_lkNotMapRun;   // ticket 0866: frames in the current run of kind notmap (0: none)
+static int g_lkNotMapLogs;      // ticket 0866: the run start / end lines written (up to 20)
 
 // The insertion with lockstep / a FrameSource (SourcePath()). Main thread; under SafeComposite's SEH guard.
 static void CompositeSource(ID3D11RenderTargetView* rtv)
@@ -3503,6 +3590,39 @@ static void CompositeSource(ID3D11RenderTargetView* rtv)
 	if (!LkEnsureSource()) { row.kind = LK_NONE; g_lkI.none++; g_noDraw++; return; }
 	g_src->poll(t0);
 	const int64_t want = g_lkUvF;
+	// Ticket 0866 (fork issue #12): a frame without the world's UpdateViews while the EXE's camera is not the map's (the
+	// strategic view, and a leader screen or popup opened from it) shows no 3D world in stock. Its back buffer's scene
+	// clear still matches the insert rule, and the server's newest (stale) frame drawn there showed through the gaps
+	// between the strategic view's hexes, where stock keeps the EXE's black clear (the hex grid lines). No world is drawn
+	// in such a frame (kind notmap); frames with UpdateViews, and frames without it while the camera is the map's, are
+	// unchanged. The view mode is read now, not at the last Present, so the first strategic frame is covered too.
+	if (!want)
+	{
+		const uint32_t vm = SafeCamViewModeNow();
+		if (vm != kCamModeUnknown && vm != 1)
+		{
+			if (!g_lkNotMapRun++ && g_lkNotMapLogs < 20)
+			{
+				g_lkNotMapLogs++;
+				Log("insertion: frame %lld: no world drawn: the camera is not the map's (view mode %u) in a frame without UpdateViews "
+					"(the strategic view; ticket 0866; logged at the start of each run, up to 20 times)", g_frameIndex, vm);
+			}
+			row.kind = LK_NOTMAP; row.takenF = 0; row.age = 0; row.unbaked = -1;
+			g_lkI.notMap++; g_noDraw++;
+			Push(g_cc, g_nCc, QpcToMs(Qpc() - t0));
+			return;
+		}
+	}
+	if (g_lkNotMapRun)
+	{
+		if (g_lkNotMapLogs < 20)
+		{
+			g_lkNotMapLogs++;
+			Log("insertion: frame %lld: the server's world is inserted again (%s) after %lld frames without it (ticket 0866)", g_frameIndex,
+				want ? "a frame with UpdateViews" : "the camera is the map's", g_lkNotMapRun);
+		}
+		g_lkNotMapRun = 0;
+	}
 	bool waitNow = want && g_lkUvWait;
 	int64_t newest = g_src->newest();
 	if (want && g_lkGaveUp)
@@ -4244,8 +4364,9 @@ static void OnDefClear(ID3D11DeviceContext* c, ID3D11RenderTargetView* rtv)
 	LsOnDeferred();
 	CtxRec* r = FindCtx(c);
 	if (!r) return;
-	bool bb = IsBackBuffer(rtv);
-	if (rtv && !bb)
+	const bool noScene = g_cfg.testNoSceneClear != 0;   // ticket 0813 (tests only): a frame structure the composite does not know
+	bool bb = !noScene && IsBackBuffer(rtv);
+	if (rtv && !bb && !noScene)
 	{
 		D3D11_RENDER_TARGET_VIEW_DESC d; rtv->GetDesc(&d);
 		if (IsMsScene(rtv, d)) { bb = true; r->cur.clearScene = rtv; }   // ticket 0804
@@ -4282,9 +4403,10 @@ static void OnDefOMSet(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* c
 	for (UINT i = 0; i < n && rtvs; ++i)
 	{
 		if (!rtvs[i]) continue;
-		bool bb = IsBackBuffer(rtvs[i]);
+		const bool noScene = g_cfg.testNoSceneClear != 0;   // ticket 0813 (tests only): no bind is the back buffer's or the scene's
+		bool bb = !noScene && IsBackBuffer(rtvs[i]);
 		D3D11_RENDER_TARGET_VIEW_DESC d; rtvs[i]->GetDesc(&d);
-		if (!bb && (IsMsScene(rtvs[i], d) || IsSsScene(rtvs[i]))) bb = true;   // ticket 0804: the scene target binds as the back buffer
+		if (!bb && !noScene && (IsMsScene(rtvs[i], d) || IsSsScene(rtvs[i]))) bb = true;   // ticket 0804: the scene target binds as the back buffer
 		r->cur.bits |= bb ? (dsv ? TAG_BIND_BB_DSV : TAG_BIND_BB) : (dsv ? TAG_BIND_RT_DSV : TAG_BIND_RT);
 		AddFmt(r->cur.rt, r->cur.nRt, d.Format);
 		if (g_traceWanted && !bb && !r->cur.rtW) ViewSize(rtvs[i], r->cur.rtW, r->cur.rtH);
@@ -4562,7 +4684,7 @@ static void ApplyConfigIfChanged()
 		}
 	}
 	g_timeoutsInRow = 0; g_waitGaveUp = false; g_waitGaveUpLogged = false;   // issue 3014: a new config waits again
-	g_lkGaveUp = false; g_lkMissRow = 0; g_lkxHung = false; g_lkHeldRunQpc = 0;   // issue 3304, ticket 0691: likewise
+	g_lkGaveUp = false; g_lkMissRow = 0; g_lkxHung = false; g_lkHeldRunQpc = 0; g_lkHeldRunCountQpc = 0;   // issue 3304, tickets 0691, 0880: likewise
 	ResetIntervalStats();
 	g_intervalStart = Qpc();
 }
@@ -4630,14 +4752,14 @@ static void StatsTick(int64_t now)
 			"waits=%d wait_mean_us=%.1f wait_p99_us=%.1f wait_max_us=%.1f late_start=%d overrun=%d overrun_max_us=%.1f wait_off=%d giveups=%d recoveries=%d gave_up=%d "
 			"depth=%d depth_nodsv=%d depth_refused=%d depth_nosrc=%d cmp_n=%d cmp_diff=%d uv_us_mean=%.2f uv_us_p99=%.2f uv_us_max=%.2f "
 			"wrong_thread=%d src_fail=%d last_f=%lld rows=%ld dropped=%ld unbaked_n=%d gray_frames=%d gray_tiles=%lld mode=%s hung_ms=%d hung_ends=%d dead_ends=%d hung=%d "
-			"held_skip=%d held_faults=%d%s",
+			"held_skip=%d held_faults=%d notmap=%d%s",
 			g_cfg.lockstep, g_src ? g_src->name() : "-", (int)g_srcOpen, g_cfg.boundUs, g_cfg.giveup, g_lsState == 1 ? (g_lsOn ? "on" : "off") : g_lsState < 0 ? "refused" : "none",
 			g_lkI.pubUv, g_lkI.pubPresent, g_lkI.exact, g_lkI.older, g_lkI.none, g_lkI.nopub, g_lkI.noins,
 			g_lkI.waits, wM, wP, wX, g_lkLate.lateStart, g_lkLate.overrun, g_lkLate.overrunMaxUs, g_lkI.waitOff, g_lkI.giveups, g_lkI.recoveries, (int)g_lkGaveUp,
 			g_lkI.depthN, g_lkI.depthNoDsv, g_lkI.depthRefused, g_lkI.depthNoSrc, g_lkI.cmpN, g_lkI.cmpDiff, uM, uP, uX,
 			g_lkI.wrongThread, g_lkI.srcFail, g_lkLastF, (long)g_lkHead, (long)g_lkDropped, g_lkI.unbakedN, g_lkI.grayFrames,
 			(long long)g_lkI.grayTiles, g_cfg.lockstepExact ? "exact" : "bounded", g_cfg.hungMs, g_lkI.hungEnds, g_lkI.deadEnds, (int)g_lkxHung,
-			g_lkI.heldSkips, g_lkI.heldFaults, ring);   // 0691
+			g_lkI.heldSkips, g_lkI.heldFaults, g_lkI.notMap, ring);   // 0691; notmap: 0866
 	}
 	PcSecond(now);   // ticket 0688: the second's pacing numbers for the control thread's "pacing 1s:" line
 	ResetIntervalStats();
@@ -4664,6 +4786,26 @@ static void TraceFrameLists()
 
 // Issue 3304, at every Present of the target (after its insertion): finish the frame's row, reset the per-frame publish,
 // and decide whether the next UpdateViews publishes (the hook reads g_lkWant).
+// Ticket 0813: map frames published at UpdateViews without an insertion. After kNoInsLoudFrames of them in a row (about 10 s
+// at 30 fps) one LOUD line per process: no command list of the EXE's frame matched the insert rule, so the server's world
+// is never drawn (the server's own first-frame waits end the game with the no-insertion text, srv_fow_scene.cpp
+// NoInsertionText). A frame with an insertion ends the run. A frame without a publish (load screen) neither counts nor ends it.
+static const int64_t kNoInsLoudFrames = 300;
+static int64_t g_noInsRun;
+static bool g_noInsLoud;
+static void LkNoInsertionRun(bool published, bool inserted)
+{
+	if (inserted) { g_noInsRun = 0; return; }
+	if (!published || g_noInsLoud || ++g_noInsRun < kNoInsLoudFrames) return;
+	g_noInsLoud = true;
+	Log("LOUD: insertion: %lld map frames in a row were published at UpdateViews and none had an insertion (insert=%s tag_rule=%s "
+		"tag_match='%s'%s): no command list of the EXE's frame matched the insert rule, so the server's world is not drawn (the map "
+		"stays grey); the EXE draws its scene in a way the composite does not know (0804's MSAA with AllowLeaderAA = 1 before its "
+		"fix 2 was one; shared-texture-and-compositor.md 16.10, ticket 0813); once per process",
+		(long long)g_noInsRun, kInsNames[g_cfg.insert], kRuleNames[g_cfg.tagRule], g_cfg.match.text,
+		g_cfg.testNoSceneClear ? "; test_no_scene_clear=1" : "");
+}
+
 static void LkOnPresent(int64_t now)
 {
 	if (SourcePath())
@@ -4672,6 +4814,8 @@ static void LkOnPresent(int64_t now)
 		r.frame = g_frameIndex;
 		if (g_lkUvF) { r.pubF = g_lkUvF; r.pubSrc = VPPUB_UPDATEVIEWS; r.pubQpc = g_lkUvQpc; r.deadline = g_lkUvDeadline; }
 		if (!g_lkCurIns) { r.kind = LK_NOINS; r.unbaked = -1; g_lkI.noins++; }
+		LkNoInsertionRun(g_lkUvF != 0, g_lkCurIns);   // ticket 0813
+		if (!(g_lkUvF && g_lkUvWait)) LkHeldRunNoLockstepFrame(now);   // ticket 0880: not a lockstep frame: the held run's clock pauses
 		r.presentQpc = now;
 		r.cx = g_camBlk.camWorld[12]; r.cy = g_camBlk.camWorld[13]; r.cz = g_camBlk.camWorld[14];
 		PcWorld(r);   // ticket 0688: world update, world age, freezes (wu, world_age_ms)
@@ -4822,6 +4966,12 @@ static void OnPresent(IDXGISwapChain* sc)
 		FowModelsEnv fe = { g_dev, g_ctx, g_exeBase, g_camValidated > 0 ? 1u : 0u, g_hdr ? VPSHELL_CAMERA(g_hdr) : &g_camBlk, Log,
 			g_camLastStatus == VPCAM_OK ? 1 : 0, g_sceneThisFrame ? 1 : 0 };
 		FowModels_OnPresent(fe);
+	}
+	{   // ticket 0792: the landmark cull box (landmark_box.cpp checks the EXE by patterns and guards its own reads and writes);
+		// before the unit filter: the box it reads here goes into this Present's model tap
+		LandmarkBoxEnv lbe = { g_exeBase, (int32_t)g_camValidated, g_camBlk.gridValid, g_camBlk.gridSeq, g_cfg.landmarkBox,
+			g_cfg.landmarkBoxSweep, (float)g_cfg.landmarkBoxLead, (float)g_cfg.landmarkBoxGain / 100.0f, (float)g_cfg.landmarkBoxCap, Log };
+		LandmarkBox_OnPresent(lbe);
 	}
 	{   // epic 0040, issue 4752: the unit-draw filter latches the mode word for the draws of the next frame (unit_filter.cpp)
 		UnitFilterEnv ue = { g_dev, g_exeBase, (int32_t)g_camValidated, g_hdr, g_cfg.staleMs, g_freq.QuadPart, g_camPresents,
@@ -5333,6 +5483,9 @@ static void LogConfig(const char* what, const Config& c)
 		c.anchor.text, c.anchor.impossible ? " (UNKNOWN TOKEN: matches nothing)" : "", c.tagNth, c.tagKeep, c.adoptOnCreate, c.timeoutMs,
 		c.alphaBlend ? "alpha" : "opaque", c.hideWhenStale, c.camera, c.cameraTest == 1 ? "stall" : c.cameraTest == 2 ? "corrupt" : c.cameraTest == 3 ? "late" : "-",
 		c.tap, kTapTestNames[c.tapTest], c.tapTestLoad, c.tapAckTimeoutMs, c.tapDelayFrames, c.tapSceneFrames, c.tapFirstLoad, c.tapFirstDelayFrames, c.tapByteLayer, c.tapChunkKb, c.depthProbe, c.lockstepProbe, c.section, sw);
+	if (c.testNoSceneClear)
+		Log("%s: test_no_scene_clear=1 (TEST ONLY, ticket 0813): no clear is known as the scene's, so no list matches clear_bb and the "
+			"insertion never runs (the server's world is not drawn)", what);
 	// issue 3014: an ini timeout that was not used as given
 	if (c.timeoutNote == 1) Log("%s: CONFIG ERROR timeout_ms='%ls' is not a number - 0 used (no wait)", what, c.timeoutText);
 	if (c.timeoutNote == 2) Log("%s: CONFIG ERROR timeout_ms='%ls' is outside 0..%u ms - clamped to %u", what, c.timeoutText, kMaxTimeoutMs, c.timeoutMs);
@@ -5460,6 +5613,11 @@ static int ConfigValues(const Config& c, CfgKV* kv)
 	add("cut_tap", "%d", c.cutTap);
 	add("farm_guard", "%d", c.farmGuard);   // ticket 0527
 	add("farm_builder", "%d", c.farmBuilder);   // ticket 4853
+	add("landmark_box", "%d", c.landmarkBox);   // ticket 0792
+	add("landmark_box_sweep", "%d", c.landmarkBoxSweep);
+	add("landmark_box_lead", "%d", c.landmarkBoxLead);
+	add("landmark_box_gain", "%d", c.landmarkBoxGain);
+	add("landmark_box_cap", "%d", c.landmarkBoxCap);
 	add("fault_test", "%s", kFault[c.faultTest >= 0 && c.faultTest <= 4 ? c.faultTest : 0]);
 	add("hook_test", "%s", c.hookTest ? "foreign" : "");
 	add("unit_filter", "%s", kUnitFilterModeNames[c.unitFilter >= 0 && c.unitFilter <= 2 ? c.unitFilter : 0]);   // issue 4752

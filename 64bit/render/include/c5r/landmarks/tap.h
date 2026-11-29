@@ -105,6 +105,10 @@ struct TapFrame {
     uint32_t setGeneration = 0, latchedBits = 0, wantBits = 0;
     uint32_t dropped[2] = {0, 0};
     uint32_t passedTapped = 0, truncated = 0;
+    // ticket 0792: the landmark cull box the frame's walk tested (VPModelTapFrame::boxFlags / box / boxCalls, VPMTAP_BOX_*;
+    // all zero from a compositor before 0792)
+    uint32_t boxFlags = 0, boxCalls = 0;
+    int16_t box[2][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}};
     std::vector<TapTarget> targets;
     std::vector<TapDraw> draws;
     std::vector<Float4> rows;

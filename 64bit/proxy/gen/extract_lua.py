@@ -19,7 +19,7 @@ What it does (stdlib only):
      and resolves every member call / function reference inside the CvLua* method bodies.
   3. Parses each C function body (active lines only, comments stripped) for the Lua-stack shape:
      arguments read, results pushed, special shapes.  This part is textual and marked [I].
-  4. Joins measured traffic from research/sources/boundary-benchmark/results.json.
+  4. Joins measured traffic from research/sources/boundary-benchmark/results.json (its copy proxy/model/inputs/).
   5. Writes proxy/model/lua.json (indent=1, ensure_ascii, sorted by id).
 
 Build outputs go to <toolchain.BUILD_ROOT>/lua (--work, else VP_PROXY_GEN_WORK, else <temp>/claude/team2100);
@@ -47,8 +47,10 @@ FORK = toolchain.FORK
 PINNED_COMMIT = toolchain.PINNED_COMMIT
 LUA_DIR = os.path.join(FORK, r'CvGameCoreDLL_Expansion2\Lua')
 OUT = os.path.join(toolchain.BUILD_ROOT, 'lua')
-BENCH = os.path.join(REPO, r'research\sources\boundary-benchmark\results.json')
-DEST = os.path.join(REPO, r'proxy\model\lua.json')
+# Ticket 0777: a byte copy of research/sources/boundary-benchmark/results.json beside the model, so the model chain
+# also runs in an export (proxy/model/inputs/README.md)
+BENCH = os.path.join(REPO, 'proxy', 'model', 'inputs', 'boundary-benchmark-results.json')
+DEST = os.path.join(toolchain.MODEL_DIR, 'lua.json')   # one-off 9087: the release's model folder (proxy/model unless C5_VP_RELEASE)
 
 CLANG = r'"C:\Program Files\LLVM\bin\clang-cl.exe"'
 ENV = {

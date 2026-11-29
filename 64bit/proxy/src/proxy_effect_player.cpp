@@ -161,6 +161,7 @@ struct Fight
 Fight g_fights[kMaxFights];
 
 const void* g_section = NULL;
+volatile LONG g_propsOn = 0;   // ticket 0795: VPTrigPropsOn of the attached section at the last Step (PropsOn)
 Poster g_poster;
 VPTrigCursor g_cursor;
 uint32_t g_hash[VPTRIG_NAME_CAPACITY];   // name index -> hash
@@ -338,7 +339,7 @@ void DoStart(const VPTrigRecord& r, int64_t frameShown, DWORD now)
 			++g_n.badRecord;
 		else if (g_n.full++ == 0)
 			Log(true, "LOUD: effect player: %s: an effect was not started (counted from now on)",
-			    e ? "64 fights at once" : "512 effects at once");
+			    e ? "64 fights at once" : "1024 effects at once");   // 0795: kMaxEffects (was 512)
 		return;
 	}
 	if (!e->used) ++g_live;
@@ -476,7 +477,9 @@ void Housekeep(DWORD now)
 	{
 		Fx& e = g_fx[i];
 		if (!e.used) continue;
-		if (e.kind == kPostLasting && Elapsed(e.bornMs, now, kLastingCapMs))
+		// 0795: a unit-owned lasting effect (the server's props) is capped from its last record, any other from its start
+		const bool unitOwned = e.owner == 0 && e.fightSeq == 0;
+		if (e.kind == kPostLasting && Elapsed(unitOwned ? e.lastMs : e.bornMs, now, kLastingCapMs))
 		{
 			if (g_n.capStops++ == 0)
 				Log(true, "LOUD: effect player: a lasting effect (handle %lu) lived %lu ms without a stop: stopped (counted "
@@ -528,6 +531,7 @@ void Detach()
 	if (!g_section) return;
 	ResetAll(NULL);
 	g_section = NULL;
+	InterlockedExchange(&g_propsOn, 0);   // 0795
 	char c[600];
 	CountersLine(c, sizeof(c));
 	Log(false, "effect player: detached; %s", c);
@@ -538,9 +542,15 @@ bool Attached()
 	return g_section != NULL;
 }
 
+bool PropsOn()
+{
+	return g_propsOn != 0;
+}
+
 void Step(int64_t frameShown)
 {
 	if (!g_section) return;
+	InterlockedExchange(&g_propsOn, VPTrigPropsOn(g_section) ? 1 : 0);   // 0795: the server's prop route, for the tread filter
 	const DWORD now = Now();
 	int done = 0;
 	VPTrigRecord r;
@@ -597,6 +607,7 @@ namespace Test
 void Reset()
 {
 	g_section = NULL;
+	g_propsOn = 0;   // 0795
 	memset(&g_poster, 0, sizeof(g_poster));
 	memset(&g_n, 0, sizeof(g_n));
 	memset(g_fx, 0, sizeof(g_fx));

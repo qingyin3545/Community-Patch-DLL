@@ -82,7 +82,9 @@ struct FarmGuardEnv
 	int treadFilter;             // ticket 0784 (D268): tread_filter=1 ([Renderer] HideTreadEffect = 1 with ServerUnits = 1,
 	                             // set by the proxy): the main Particle object's type-0x28 node calls the tread filter, which
 	                             // drops the two landship tread effects; 0 (default, also for a zeroed or older initialiser) =
-	                             // the node holds the EXE's own listener
+	                             // the node holds the EXE's own listener. Ticket 0795 (fallback B): 2 = the same node drops
+	                             // every prop name of shell/common/vp_walk_effects.h (the proxy passes 2 only while the
+	                             // server's prop route runs and route S is armed: the server draws them at its figures)
 };
 
 // The EXE's main thread, every Present of the target swap chain.
@@ -383,6 +385,10 @@ struct FgStats
 	uint32_t treadOff;           // records passed because the filter was switched off before its node was restored
 	uint32_t treadFaults;        // the payload could not be read: passed
 	uint32_t treadLines;         // "treads" lines written
+	// ticket 0795 (fallback B): tread_filter=2, the props of shell/common/vp_walk_effects.h
+	int treadMode;               // the mode in force: 0 off, 1 the two treads (0784), 2 every prop name (the server draws them)
+	uint32_t treadDroppedProps;  // dropped in mode 2: a prop name other than the two treads (no VP64 tag)
+	uint32_t treadModeChanges;   // mode 1 <-> 2 switches (the server's prop route started or stopped)
 };
 void FarmGuard_GetStats(FgStats* s);
 FgListenerFn FarmGuard_AreaProbe();

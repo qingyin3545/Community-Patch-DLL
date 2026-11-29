@@ -107,8 +107,10 @@ enum Id
 	// 4783), 29: GuardsWhenOff (ticket 0635, MC #9004); 30-31: RoadJunction, RoadJitter (ticket 4940, MC #10673); 32:
 	// PerimeterGarrisons (ticket 4983, D243, MC #11877); 33: FixMinimapUnexplored (ticket 0727); 34-36: ticket 0745
 	// (D255 gaps G2-G4: KeyboardHookThread, LeaderScenes, RenderFrameJobs); 37: FixSmoothWheel (ticket 0755, D255); 38:
-	// KeepRuns (ticket 0747, D255 G5); 39: HideTreadEffect (ticket 0784, D268); 40: ModelStore (ticket 0789, D269); the
-	// next free id is 41
+	// KeepRuns (ticket 0747, D255 G5); 39: HideTreadEffect (ticket 0784, D268); 40: ModelStore (ticket 0789, D269); 41:
+	// DeferAIDiplomacy (ticket 0787, D255); 42: QuickCombatAnimations (ticket 0797, D270); 43: EnableGameplayChanges
+	// (ticket 0787, MC #19070/#19072); 44-45: RoadConnectionLook, RailConnectionLook (ticket 0807, MC #19459); the next
+	// free id is 46
 	kFixUnitPlacement = 23,      // [Extras] FixUnitPlacement (ticket 4982, terrain only by MC #8099): bugfix, 0 = off
 	                             // (default until the maintainer accepts), 1 = figures kept out of mountain and hill rock
 	kGarrisonVisible = 24,       // [Extras] GarrisonVisible (ticket 4983): visual addition, 0 = off (default), 1 = a city's
@@ -177,6 +179,25 @@ enum Id
 	kModelStore = 40,            // [Renderer] ModelStore (ticket 0789, D269, D255): 1 = the server's model store (default),
 	                             // 0 = ticket 0709's keep; read by the server (srv_render_host.cpp), server.cfg
 	                             // render_models_store (a test switch) wins
+	kDeferAIDiplomacy = 41,      // [Extras] DeferAIDiplomacy (ticket 0787, D255; research/07 deferred-ai-deals-spec.md): a
+	                             // gameplay change (needs EnableGameplayChanges = 1), 0 = stock (default), 1 = AI contacts
+	                             // to a human wait for that human's turn start; the server hands it to the DLL
+	                             // (server/src/srv_defer_ai_diplomacy.*, the export VP64DeferAIDiplomacyControl)
+	kQuickCombatAnimations = 42, // [Extras] QuickCombatAnimations (ticket 0797, D270, D255; research/05 quick-combat-extra.md
+	                             // 6, 11): visual addition, 0 = off (default), 1 = V2: the server's fights brief (the run-up
+	                             // at 2x, the first strike at 1x, the rest at 3x). In effect only with ServerRenderer,
+	                             // ServerUnits and ServerCombat = 1 as well: consumers ask QuickCombatAnimationsState(), not Extra()
+	kEnableGameplayChanges = 43, // [Extras] EnableGameplayChanges (ticket 0787; the MC 2026-11-27, #19070/#19072, spec O1): the
+	                             // switch of the third category (kCatGameplay), 0 = off (default: stock until the owner
+	                             // approves 1), 1 = the gameplay changes below that are on are used. As EnableVisualAdditions:
+	                             // a member is in effect only with this switch AND its own line at 1
+	// ids 44-45 (ticket 0807, D255, MC #19459: one key per kind with a value per variant, as RoadLayout): the look of a city
+	// connection's road and railroad (route states 6 and 7, the DLL's CvPlot::IsCityConnection; docs/extras/roads.md 4i);
+	// visual additions, default 0 (stock's connection look) until the owner picks per kind from the pictures (D170); read
+	// only while RoadLayout is 1 or 2 in effect (the server draws the roads). Values (srvextras::ConnectionLookOf): 0 = as
+	// stock (1x), 1 = 1.25x, 2 = 1.5x, 3 = 1.75x, 4 = two lanes at 1x, 5 = two lanes at 1.5x, 6 = two lanes at 1.75x
+	kRoadConnectionLook = 44,    // [Extras] RoadConnectionLook: roads
+	kRailConnectionLook = 45,    // [Extras] RailConnectionLook: railroads (two lanes = a double track)
 	kCount
 };
 
@@ -217,14 +238,17 @@ TextId FindTextKey(const char* key, size_t len);
 // UTF-8 without a control character (below 0x20, or 0x7F); else false and *why (may be NULL) one clause.
 bool TextValueValid(const char* value, size_t len, const char** why);
 
-// What governs an option (ticket 4931). Every option outside [Extras] is kCatNone. The third category,
-// EnableGameplayChanges (rules or saved state), is reserved by name only (proposal 4.1): no value, no switch, no row.
+// What governs an option (ticket 4931). Every option outside [Extras] is kCatNone. The third category, gameplay changes
+// (rules or what the AI does; proposal 4.1, opened by ticket 0787 with the MC's decision of 2026-11-27 on spec O1), has the
+// switch EnableGameplayChanges (default 0) and the same rule as the visual additions.
 enum Category
 {
 	kCatNone = 0,    // not an extra
 	kCatSwitch = 1,  // a category switch itself (EnableBugfixes, EnableVisualAdditions)
 	kCatBugfix = 2,  // governed by EnableBugfixes; key starts with Fix (or Experiment)
-	kCatVisual = 3   // governed by EnableVisualAdditions (an experiment of something shown included)
+	kCatVisual = 3,  // governed by EnableVisualAdditions (an experiment of something shown included)
+	kCatGameplay = 4 // governed by EnableGameplayChanges (ticket 0787): changes what the game's DLL decides; key starts
+	                 // with neither Fix nor Enable
 };
 
 struct Def
@@ -299,9 +323,22 @@ size_t DescribeExtra(const Options& o, Id id, char* buf, size_t cap);
 // without a key says "(no key): not an extra").
 size_t DescribeExtraOf(const Def& d, int ownValue, bool ownFromFile, const ExtraState& s, const Options& o, char* buf,
                        size_t cap);
-// The start log's first extras line (snprintf semantics):
-//   "EnableBugfixes = 1 (default), EnableVisualAdditions = 0 (default)"
+// The start log's first extras line (snprintf semantics; the third switch since ticket 0787):
+//   "EnableBugfixes = 1 (default), EnableVisualAdditions = 0 (default), EnableGameplayChanges = 0 (default)"
 size_t DescribeSwitches(const Options& o, char* buf, size_t cap);
+
+// Ticket 0797 (D270): whether [Extras] QuickCombatAnimations acts. The extra's own state (Extra(): EnableVisualAdditions
+// and its own line), then the options it works under, which are no extras (so no needsKey; the installer's page lists the
+// extra under EnableVisualAdditions): ServerRenderer = 1 and ServerUnits = 1 (the server draws the units) and
+// ServerCombat = 1 (route S: the server owns each fight's clock; with 0 the game times the fights and the server's
+// figures must keep its length), checked in that order. The game's own Quick Combat is no option of this file: with it on the game shows no fight, so there is nothing to shorten.
+// Returns the value in force (0 off, 1 V2) and writes the one log line (snprintf semantics; buf may be NULL with cap 0):
+//   "QuickCombatAnimations: in effect (QuickCombatAnimations = 1 from the file; EnableVisualAdditions = 1 from the file)"
+//   "QuickCombatAnimations: off: QuickCombatAnimations = 0 (default)"  (and every other line of DescribeExtra)
+//   "QuickCombatAnimations: off: ServerCombat = 0 (from the file): the game times the fights"
+//   "QuickCombatAnimations: off: ServerRenderer = 0 (default): the game draws the map and the units"
+//   "QuickCombatAnimations: off: ServerUnits = 0 (default): the game draws the units"
+int QuickCombatAnimationsState(const Options& o, char* buf, size_t cap);
 
 // The values in force. fromFile[i] is 1 when the file set option i to a valid value, 0 when the default is used.
 struct Options
@@ -337,6 +374,9 @@ struct Options
 	int KeepRuns() const { return value[kKeepRuns]; }                            // 1..100 run folders and logs kept (0747)
 	int HideTreadEffect() const { return value[kHideTreadEffect]; }              // 0 = as stock, 1 = dropped (0784)
 	int ModelStore() const { return value[kModelStore]; }                        // 0 = 0709's keep, 1 = the store (0789)
+	int QuickCombatAnimations() const { return value[kQuickCombatAnimations]; }  // the raw line (0797): ask the State
+	int DeferAIDiplomacy() const { return value[kDeferAIDiplomacy]; }            // the raw line (0787): ask Extra()
+	int EnableGameplayChanges() const { return value[kEnableGameplayChanges]; }  // 0 = off, 1 = on (a switch, 0787)
 	const char* Text(TextId id) const { return text[id]; }                       // ticket 0680
 	const char* WindowTitlePrefix() const { return text[kWindowTitlePrefix]; }   // "" = the EXE's title unchanged
 	ExtraState Extra(Id id) const;                                             // Vp64Opt::Extra(*this, id)

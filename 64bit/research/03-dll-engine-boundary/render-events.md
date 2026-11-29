@@ -6,13 +6,14 @@ the MC at C1 (#7273, 21:43 EST; Q7: the `VP64` prefix stays). Marks: `[C]` read 
 ## 1. What it is
 
 The DLL built with the define `VP64_RENDER_EVENTS` tells the server's renderer about unit states that the EXE's
-interface never carries. Two kinds exist, 1000 and 1001, in the feed's reserved range 1000-1999
-(`server/src/feed/srv_feed.h`):
+interface never carries, and (since ticket 0656, kinds version 2) about plot type and terrain changes no layout update
+reports. Three kinds exist, 1000-1002, in the feed's reserved range 1000-1999 (`server/src/feed/srv_feed.h`):
 
 | Kind | Name | plot | a[0] | a[1] | a[2] | a[3] |
 |---|---|---|---|---|---|---|
 | 1000 | `kUnitActivityChanged` / `VP64_RENDER_EVENT_UNIT_ACTIVITY` | the unit's plot index, -1 without one | owner | unit id | new `ActivityTypes` (0 awake, 1 hold, 2 sleep, 3 heal, 4 sentry, 5 intercept, 6 mission) | the old one; equal to a[2] when sent at the unit's setup for display (a load or a creation) |
 | 1001 | `kUnitCarrierChanged` / `VP64_RENDER_EVENT_UNIT_CARRIER` | as 1000 | owner | unit id | the transport's unit id, -1 = no longer cargo | the transport's owner, -1 = none |
+| 1002 | `kPlotChanged` / `VP64_RENDER_EVENT_PLOT_CHANGED` (version 2, ticket 0656: section 7) | the plot index | new `PlotTypes` | new `TerrainTypes` | old plot type | old terrain |
 
 The event is the feed's 32-byte `Event`: `seq` from `SrvFeed::Push`, `flags` 0, `turn` the game turn at the send (set
 by `SrvRemoteFeed::AtLeaveUpdate` in remote mode, -1 before the first one). The events are ordered with every stock
@@ -196,3 +197,155 @@ and scripts: `docs/extras/evidence/4939/` (`result.txt`).
   site 1's sends were counted by the server (4,851 per define-on run in the two AI turns) but no span reached them.
 - The release (LTO) build of the define-on DLL: only `fast` was built (same code paths, D107/0159).
 - The bundle was not run through the offline checker or the player (`recorder_test.exe --check`, `sceneshot`).
+
+## 7. Kind 1002: a plot's type or terrain changed (ticket 0656, 2026-11-27) [C for the code; L where marked]
+
+Why: between turns the server's feed re-reads a plot only when a notification names it, and a plot-type or terrain
+change whose yields stay the same raised none (`research/05-graphics-composition/live-terrain.md` 11.7). The plot-state
+path (MC #9712, d627180cc) covers a `setPlotType` with `bRebuildGraphics` (the layout flag, then the EXE's
+`UpdateLayout` pass sends `GameplayPlotStateChange`); the rolling refresh (4914) is the net. Kind 1002 is the cause-true
+report for the rest, at the setter itself.
+
+### 7.1 The DLL side (fork)
+
+- **Fork branch `x64-render-events`**: addd57b8b + **one commit 95d31ac63** "Add a render message for plot type and
+  terrain changes" (message `C:/c5-64bit-work/0656/msg-fork.txt`, scrubbed, D95). Made in an own `--shared` clone
+  `C:/c5-64bit-work/0656/fork` (origin = the `fork_url` setting).
+- **The VP 5.5 form** (for the next x64 pin batch, which carries both render-event commits onto `x64-vp55`): fork branch
+  `x64-render-events-vp55` = x64-vp55 a2627c8ac + `cherry-pick -x` of addd57b8b (bbd106aea, clean) and of 95d31ac63
+  (0d17c53b8: one conflict, at the end of `setTerrainType`'s changed branch, where 5.5 added the map and owner terrain
+  counts (`ChangeTerrainPlotCount`); resolved by keeping both blocks, the counts first, then the send).
+- `VP64RenderEvents.h`: `VP64_RENDER_EVENTS_VERSION` 1 -> **2** ("Version 1: kinds 1000 and 1001. Version 2: adds
+  1002"); `VP64_RENDER_EVENT_PLOT_CHANGED 1002` with its values (the table in section 1).
+- `CvPlot.cpp` (include of the header under the define, as `CvUnit.cpp`), two send sites, each in an `#if` block:
+  1. `CvPlot::setPlotType`, at its end, **when `!bRebuildGraphics && GC.IsGraphicsInitialized()`**: the old plot type
+     and terrain are taken after the two early returns (unchanged type, invalid type), before anything changes. With
+     `bRebuildGraphics` true the plot's layout flag is set right above and the plot-state path reports it.
+  2. `CvPlot::setTerrainType`, at the end of `if(eOldValue != eNewValue)`, **when `GC.IsGraphicsInitialized()`**: a
+     terrain change never sets the layout flag. The old plot type is taken at the branch's start.
+  Each other: `setPlotType` calls `setTerrainType` on a water/land mismatch and `setTerrainType` calls `setPlotType`
+  when the terrain's water flag differs, so one change can send two events for one plot (the server's `MarkDirty`
+  de-duplicates per plot). `setPlotType(..., bRebuildGraphics true)` reached through `setTerrainType` sends none itself;
+  the outer `setTerrainType` sends one.
+- **Why only once the graphics are initialised** (a narrowing of the ticket's "when bRebuildGraphics is false"): before
+  that there is no picture and the server's snapshot at the first Update reads every plot; map generation (Lua map
+  scripts and `CvMap` call the setters with `bRebuildGraphics` false for every plot) would otherwise push about two
+  events per plot into the feed's queue (cap 65,536 between drains; an overflow is recovered by a snapshot, but is not
+  needed). *Corrected 2026-11-28 (ticket 0854):* direct (headless) mode does initialise the graphics flag: the
+  server's new-game sequence calls `SetGraphicsInitialized(true)` after the map is made (`server/src/srv_main.cpp:803`,
+  the EXE's order, evidence 1505) [C], so plot changes in play send kind 1002 there too: **8 calls in the Tiny
+  fixed-seed game 0-100** (`render-events: 27651 calls: activity 27643 (at setup 0), carrier 0, plot changed 8`, each
+  of three headless runs of the 0854 pin, `F:/c5-64bit-work/0854/id/Q*/tiny-x64`) [L]; the game stayed IDENTICAL to the
+  32-bit pin's (vp55-dll-branches.md section 9). The map generation itself still sends none (it runs before the flag) [I].
+  Whether 4932's site 3 (section 2, "relies on the same fact") holds for a load in direct mode was not re-checked.
+  (Replaced: "Direct (headless) mode never initialises the graphics, so it sends no kind 1002 at all [C]".)
+- Arguments: `GetPlotIndex()`, `getPlotType()`, `getTerrainType()` and the locals; no side effects.
+- The fast define-on DLL of `x64-render-events-vp55` (scratch name `scratch-0656-vp55`, the same commit 0d17c53b8):
+  `perf/speedkit/kitbuild.py --config fast` with the 5.5 marker defines, 86 s, `build-summary.json` `render_events: on`,
+  no warning in `CvPlot.cpp`, `DllGetRenderEventsVersion` in the map; sha256 `ea70a2a2...b4ef5404e1`,
+  16,289,280 B, version string `Release-5.5-30-g0d17c53b86+speed` [L, 2026-11-27 14:59 EST].
+
+### 7.2 The server side
+
+- `srv_feed.h`: `kPlotChanged = 1002`.
+- `srv_render_events.h/.cpp`: `kVersionExpected` 2, **`kVersionOldest` 1**: a version-1 DLL (x64-render-events before
+  0656) is served as before (`Decide` line "... version 1 (without kind 1002: plot changes reach the feed by the
+  plot-state path and the rolling refresh only) ..."); only a version outside 1..2 is LOUD (this corrects section 3's
+  "LOUD on another version" for version 1). The compile-time checks accept a header at version 1 or 2 and check
+  `VP64_RENDER_EVENT_PLOT_CHANGED == kPlotChanged` when the header is at 2. The export counts kind 1002
+  (`Counters::plotChanged`, the `Summary` line "plot changed N", a `plot_changed` column at the end of direct mode's
+  `render-events-per-turn.tsv`), pushes it into the feed like the other kinds, then calls
+  **`SrvRemoteFeed::OnPlotChangedMessage(plot)`**.
+- `srv_remote_feed.h/.cpp` `OnPlotChangedMessage`: returns at once while the feed is off or for a plot below 0; else
+  counts (`s_nMsgMarks`) and marks the plot dirty with a third mark (`s_msgMark`, beside 9712's `s_stateMark`). The
+  next LeaveUpdate's dirty refresh reads it (`ReadPlot` + `UpdatePlot(kFGetterAll)`); a record found changed there is
+  credited to the plot message, ahead of the plot-state path when both named it (the message comes at the change, the
+  layout pass later). A plot index past the grid is skipped by the dirty refresh as before. Makes no DLL call.
+- Log lines: the per-update line gets a third path, after the two of MC #9712 (their text unchanged):
+  `feed: plots found changed at turn T: by the plot-state path N (x,y: ...), by the rolling refresh M (x,y: ...), by the
+  plot message P (x,y: ...); rolling k plots read in X ms; totals: plot-state S, plot message Q, rolling ...`; the
+  per-turn cost line ends `; the plot-message path found N`; `server-report.txt` gets one line `feed plot paths (4914,
+  0656): rolling refresh P passes, R read, F found; plot-state path found S; plot messages T taken, Q found`.
+- The rolling refresh stays on (default K 256) as the net for a DLL without the define, a version-1 DLL and any setter
+  that still sends nothing.
+
+### 7.3 Tests [L, 2026-11-27, workstation, busy]
+
+- `run_remote_feed_test.py --asan --src <pins-5.5 source>`: **300/300 checks, plain and under MSVC ASan** (canary caught,
+  no report); `TestMessagePath`: a terrain-only change re-read at the next LeaveUpdate with the rolling refresh off and
+  credited to the plot message, two messages for one plot read once, a plot both the message and the plot-state path
+  named read once and credited to the message, a message for an unchanged record read without a line, plot -1, a plot
+  past the grid and the feed off read and log nothing, the report's totals (5 taken, 2 found), the per-turn cost line
+  "; the plot-message path found 1", a message before a snapshot never credited later. Two 9712/4914 checks were changed
+  for the new text (the third path in the per-update line; the report's first line still names no rolling numbers, the
+  new `feed plot paths` line does).
+- `run_render_events_test.py --dll-src <fork clone at 0d17c53b8> --asan --bench`: **47/47, and 46/46 under ASan**; the
+  stand-ins built from the fork's real header and `.inl` (version 2; a 1002 sent through the real macro reaches the feed
+  and the hand-over), the host without the export, negative compiles (carrier 1003, version 3, plot-changed 1003: each
+  fails on its static_assert), **a version-1 header compiles** (no kind 1002), no header compiles, the injected failure
+  fails. Decide: versions 1 and 2 send, 0 and 3 LOUD. BENCH (busy machine, one run, an indication): 150.3 ns per send
+  with the feed on and a draining reader, 24.1 ns with the feed off (4932's 62.6 / 14.2 ns were on a quieter machine).
+- **A DLL without the define, and the 32-bit build, compile the same code** (`server/evidence/0656/pp32_0656.sh`, 4719's
+  `pp32.py` with the 32-bit release flags, `/EP`, addd57b8b against 95d31ac63 in one worktree): `CvGameCoreDLL.cpp`
+  identical; `CvPlot.cpp` the same 134,400 non-blank lines, the only differences 136 integer literals moved by +3, +8
+  and +25 (`__LINE__` in the assert and log macros below the inserted blocks), no line names a new symbol. The 0573 /
+  4932 situation (MC #6589).
+- server.exe and the proxy of this branch built against the fork tree at 0d17c53b8 (`build_server.py --unlocked`, deps
+  pins-5.5 release, 277 s): `srv_render_events.cpp` compiled against the version-2 header, so its static_asserts held;
+  server.exe sha256 `644c3f6e...91518a3f`.
+
+### 7.4 Live: the terrain-only changes found by the message [L, DIAGNOSTIC, 2026-11-27 15:27-15:38 EST]
+
+c5h-55-a (profile mods55, EXE build 26577625, F:; MC-B's grant #19409/#19441), the product route laid by
+`research/02-exe-internals/evidence/4967/lay.py prep` + `helper on` from `C:/c5-64bit-work/0656/layout` (this branch's
+server.exe and proxy, the composite of this branch, **the bin's DLL replaced by the fast define-on build ea70a2a2**),
+a copy R0656-TINY_0008 of `keep/vp55-saves/REL55-TINY_0008` (6d1f3a10..., Tiny, turn 8, capital (47,11)). Driver
+`server/evidence/0656/drv_0656.sh` (`pick.lua` read only, `apply.lua` one change per call through the Lua channel, about
+12 s apart). Run folder `20261127-153026-32108-1` (copied out by `lay.py collect` to `C:/c5-64bit-work/0656/pp-c5h-55-a`).
+Stop after the save settled, `saves_snap restore` (the copy moved out, verify ok), `lay.py restore` (restore ok, provision
+verify ok), released 15:38. No box, no LOUD line.
+
+- At boot: `render-events: the DLL sends render messages, version 2 (with plot changes, kind 1002; the server was built
+  against the DLL source's VP64RenderEvents.h)`.
+- No mountain was revealed in this save, so the test mod's fh chain was made on one flat plains plot (48,11): `mta`
+  SetPlotType(MOUNTAIN, true, true), `mtb` SetTerrainType(MOUNTAIN), `mt1` SetTerrainType(GRASS) (= fh_hills_back's first
+  step), `mt2` SetPlotType(HILLS, true, true) (its second); `gd` = (48,10) grass to desert (terrain only); `nr` = (46,9)
+  desert flat to hills with bRebuildGraphics **false**; `ctl` = (46,10) the same with true.
+
+| Case | Call | Kind 1002 sent? | Per-update line |
+|---|---|---|---|
+| gd (48,10) | SetTerrainType desert | yes (setTerrainType) | t 240.5: **by the plot message 1 (48,10)**, plot-state 0, rolling 0 |
+| mta (48,11) | SetPlotType mountain, rebuild | no (layout path) | none: the yield notification marked it first (not a credited path) |
+| mtb (48,11) | SetTerrainType mountain | yes | t 283.5: **by the plot message 1 (48,11)** |
+| mt1 (48,11) | SetTerrainType grass | yes | t 296.5: **by the plot message 1 (48,11)** |
+| mt2 (48,11) | SetPlotType hills, rebuild | no | none (yield path) |
+| nr (46,9) | SetPlotType hills, no rebuild | yes (setPlotType) | t 323.0: **by the plot message 1 (46,9)** |
+| ctl (46,10) | SetPlotType hills, rebuild | no | none (yield path) |
+
+- Totals (`server-report.txt`): `render-events: 17 calls: activity 13 (at setup 13), carrier 0, **plot changed 4**`;
+  `feed plot paths (4914, 0656): rolling refresh 2689 passes, 688384 read, **0 found**; plot-state path found 0; plot
+  messages 4 taken, 4 found`. Exactly the four sends the code predicts, each found by the message at the next
+  LeaveUpdate (the line within 0.2 s of the change); **the rolling refresh found none of them** (the acceptance's
+  "rolling 'found' count for them 0").
+- Each change was drawn live by live terrain (render.log/server.log `live terrain: load seq 3 change N: live`, render
+  thread 7.5-18 ms). Visual Checks, issue 0656: before, after gd, after all (DIAGNOSTIC, D112: a test DLL).
+- The plot-state path credited nothing in this run: every rebuild case also changed the plot's yields, so the yield
+  notification (`OnPlotOnly`, uncredited) marked the plot in the same Update. The credit order is message > plot-state;
+  a plot marked by the yield path alone gets no credit (as before 0656).
+
+### 7.5 Not verified / open (2026-11-27)
+
+- *Corrected 2026-11-28 (ticket 0854):* both render-event commits are in the x64 pin now: deps/dll.lock
+  `x64-vp55-defer-render-events` 8459e414d merges `x64-render-events-vp55` 0d17c53b8 (bbd106aea, 0d17c53b8) into
+  a98c277ed (deferred AI diplomacy); `tools/x64-dll/build.py` sets `VP64_RENDER_EVENTS` for it (`build-summary.json`
+  `render_events: on` in the release, pgo-instr and release-pgo builds), so the product DLL sends kinds 1000-1002
+  (version 2). A take with `--carry pins` builds the lock's commit; no carry-series row was added (a `--carry series`
+  take would need one) ([vp55-dll-branches.md](vp55-dll-branches.md) section 9). One live product-route smoke on that
+  DLL with the beta 5 options (c5h-55-c, 2026-11-28 12:32-13:01, DIAGNOSTIC): two Lua plot changes, each found by the plot
+  message and re-made by live terrain; 186 calls (plot changed 2); no box or LOUD (section 9.4a there).
+  (Replaced: "the pins (x64-vp55 a2627c8ac) carry no render-event commit; both reach the product with the next x64 pin
+  batch".)
+- A map generation inside a remote-mode process with the graphics already initialised (a second new game in one
+  process) would send about two events per plot; an overflow is recovered by a snapshot. Not run.
+- The release (LTO) build of the define-on DLL: only `fast` was built (same code paths, D107).
+- The VP 5.4.8 form: x64-render-events (5.4.8, 1fd51353e base) carries the commit; no 5.4.8 build or live run of it.

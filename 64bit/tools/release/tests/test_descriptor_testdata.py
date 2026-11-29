@@ -19,6 +19,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / 'stages'))
 sys.path.insert(0, str(HERE.parent))
 import descriptor  # noqa: E402
+sys.path.insert(0, str(HERE))
+import export_fixture as xf  # noqa: E402  (ticket 0857: skips in an export)
 import testdata  # noqa: E402
 
 CP = 'd1b6328c-ff44-4b0d-aad7-c657f83610cd'
@@ -447,6 +449,7 @@ class Cli(unittest.TestCase):
         return rc, out.getvalue(), err.getvalue()
 
     def test_stop_exits_10(self):
+        xf.skip_without_releases()   # ticket 0857: the CLI reads the committed base descriptor first
         with tempfile.TemporaryDirectory() as t:
             out = Path(t) / 'out'
             out.mkdir()
@@ -465,12 +468,14 @@ class Cli(unittest.TestCase):
         self.assertIn('unknown release', err)
 
     def test_missing_core_exits_2(self):
+        xf.skip_without_releases()   # ticket 0857: the CLI reads the committed base descriptor first
         with tempfile.TemporaryDirectory() as t:
             rc, _, err = self.main(['--tag', 'X', '--out', t, '--core', str(Path(t) / 'none.db')])
         self.assertEqual(rc, 2)
         self.assertIn('is missing', err)
 
     def test_unpinned_core_exits_2(self):
+        xf.skip_without_releases()   # ticket 0857: the CLI reads the committed base descriptor first
         with tempfile.TemporaryDirectory() as t:
             core = Path(t) / 'Civ5CoreDatabase.db'
             core.write_bytes(b'a live cache')

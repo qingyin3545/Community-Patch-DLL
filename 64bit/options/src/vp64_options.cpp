@@ -352,6 +352,74 @@ const Def kDefs[kCount] = {
 	 "      megabytes of the server's memory on the largest maps.\n"
 	 "  0 = off: only the models of the last few seconds are remembered (the patch before).",
 	 kCatNone, NULL, "Server keeps every model it has drawn"},
+	// id 41 (ticket 0787, D255; research/07 deferred-ai-deals-spec.md 3, 7.7): the first gameplay change, default 0 (D170,
+	// E4: 0 = stock until approved). The server hands its state to the DLL (server/src/srv_defer_ai_diplomacy.cpp)
+	{"Extras", "DeferAIDiplomacy", kTypeInt, 0, 0, 1,
+	 "Lets the AI players play their turns without stopping for you: every contact an AI starts\n"
+	 "with you in its turn (an offer, a demand, a threat, a peace offer, a request for help, a\n"
+	 "denouncement, a declaration of war) waits, and its leader screens open one after another\n"
+	 "at the start of your turn. Single player and hot seat only; network games do not change.\n"
+	 "What changes for you:\n"
+	 "  - you see the AI's contacts only at the start of your turn;\n"
+	 "  - an AI that offers peace keeps attacking for the rest of its turn;\n"
+	 "  - an offer may be rebalanced or withdrawn by your turn (a deal renewal too, and a demand\n"
+	 "    or request you can no longer meet is withdrawn);\n"
+	 "  - pacts and deals you accept start in your turn, not in the AI's;\n"
+	 "  - the AI reacts to your answers a turn later (a war over a refused demand is declared in\n"
+	 "    your turn and fought from the AI's next one).\n"
+	 "Not kept in saves: a save made while contacts wait opens them at the start of your turn.\n"
+	 "Needs the patch's own game DLL with this feature, else the patch writes an error report.\n"
+	 "  0 = off (default): the AI's leader screens open during its turn, as in the game.\n"
+	 "  1 = on (also needs EnableGameplayChanges = 1): the AI's contacts wait for your turn.",
+	 kCatGameplay, NULL,
+	 "AI diplomacy waits for your turn"},
+	// id 42 (ticket 0797, D270, D255; research/05 quick-combat-extra.md 6, 11): the owner's V2 as the one value; a visual
+	// addition, default 0 (D169, D255). Works under ServerUnits = 1 and ServerCombat = 1, which are no extras (no needsKey):
+	// the consumer asks QuickCombatAnimationsState()
+	{"Extras", "QuickCombatAnimations", kTypeInt, 0, 0, 1,
+	 "Shows each fight briefly, as a quick version of the whole animation: the attackers run up\n"
+	 "at twice the speed, the first strike is shown at normal speed, and the rest of the fight\n"
+	 "(the other strikes, the deaths and the walk back) at three times the speed. The fight's\n"
+	 "result is the same; only the time it is shown changes. Needs ServerUnits = 1 and\n"
+	 "ServerCombat = 1 (the server plays the fights). With the game's own Quick Combat on no\n"
+	 "fight is shown at all, so this has nothing to shorten.\n"
+	 "  0 = off (default): every fight at its full length.\n"
+	 "  1 = on (also needs EnableVisualAdditions = 1): every fight shown briefly.",
+	 kCatVisual, NULL,
+	 "Quick combat animations"},
+	// id 43 (ticket 0787; the MC 2026-11-27, #19070/#19072, spec O1): the switch of the third category, default 0 (an
+	// extra's default is the owner's approval, D170/D173); the same rule as EnableVisualAdditions
+	{"Extras", "EnableGameplayChanges", kTypeInt, 0, 0, 1,
+	 "Changes to how the game plays (what the AI does and when), which the game does not have.\n"
+	 "  0 = off (default): no gameplay change is used, whatever its own line says.\n"
+	 "  1 = on: every gameplay change below that is switched on is used.",
+	 kCatSwitch, NULL,
+	 "Gameplay changes"},
+	// ids 44-45 (ticket 0807, D255, MC #19459: one key per kind, a value per variant, as RoadLayout): the look of a city
+	// connection (the roads and railroads the game counts as connecting a city to the capital; stock draws them in a band
+	// of their own, wider than a plain road); visual additions, default 0 (stock's look) until the owner picks per kind
+	// (D170). No needsKey (RoadLayout has three values, as for 30-31); the server reads them only while RoadLayout is 1 or
+	// 2 in effect (srv_render_host.cpp)
+	{"Extras", "RoadConnectionLook", kTypeInt, 0, 0, 6,
+	 "How a road is drawn where it is part of a city connection (the road the game counts as\n"
+	 "joining a city to your capital; the game already draws it a little wider than a plain\n"
+	 "road). Used only with RoadLayout = 1 or 2 (also needs EnableVisualAdditions = 1).\n"
+	 "  0 = as the game draws a connection (default).\n"
+	 "  1 = 1.25 times as wide. 2 = 1.5 times. 3 = 1.75 times.\n"
+	 "  4 = two lanes with a gap between them, as wide as 0. 5 = two lanes, 1.5 times.\n"
+	 "  6 = two lanes, 1.75 times.",
+	 kCatVisual, NULL,
+	 "City connection roads"},
+	{"Extras", "RailConnectionLook", kTypeInt, 0, 0, 6,
+	 "How a railroad is drawn where it is part of a city connection (the game already draws it\n"
+	 "wider than a plain railroad).\n"
+	 "Used only with RoadLayout = 1 or 2 (also needs EnableVisualAdditions = 1).\n"
+	 "  0 = as the game draws a connection (default).\n"
+	 "  1 = 1.25 times as wide. 2 = 1.5 times. 3 = 1.75 times.\n"
+	 "  4 = a double track, as wide as 0. 5 = a double track, 1.5 times.\n"
+	 "  6 = a double track, 1.75 times.",
+	 kCatVisual, NULL,
+	 "City connection railroads"},
 };
 #if defined(__clang__)
 #pragma clang diagnostic pop
@@ -373,9 +441,10 @@ const TextDef kTextDefs[kTextCount] = {
 
 const char kExtrasSection[] = "Extras";
 const char kExtrasComment[] =
-	"; Extras are optional changes to what the patch draws. Each one is used only when its category\r\n"
-	"; switch below AND its own line are both 1. Fixes are on by default; visual additions are off\r\n"
-	"; until you switch them on (the installer asks). Every extra is described in OPTIONS.md.\r\n";
+	"; Extras are optional changes to what the patch draws and, as gameplay changes, to how the game\r\n"
+	"; plays. Each one is used only when its category switch below AND its own line are both 1. Fixes\r\n"
+	"; are on by default; visual additions are off until you switch them on (the installer asks);\r\n"
+	"; gameplay changes are off until you switch them on. Every extra is described in OPTIONS.md.\r\n";
 
 const char kHeader[] =
 	"; VP64Options.ini - options of the Vox Populi 64-bit patch.\r\n"
@@ -801,21 +870,24 @@ size_t DefaultFileText(char* buf, size_t cap)
 		_snprintf_s(line, sizeof(line), _TRUNCATE, "; %s = \"%s\"\r\n", d.key, d.defaultValue);
 		a.Put(line);
 	}
-	// [Extras] once, at the end (design 1.5, Q5): the switches, then the bugfixes, then the visual additions, each by id,
-	// except that the road options (keys starting with "Road") close their category together (the owner, 2026-11-23, one-off
-	// 9081: RoadLayout beside RoadJunction and RoadJitter; the installer's page follows this order).
+	// [Extras] once, at the end (design 1.5, Q5): the switches, then the bugfixes, then the visual additions, then the
+	// gameplay changes (ticket 0787), each by id,
+	// except that the road options (keys starting with "Road", and since ticket 0807 "Rail") close their category together
+	// (the owner, 2026-11-23, one-off 9081: RoadLayout beside RoadJunction and RoadJitter; the installer's page follows this
+	// order).
 	a.Put("\r\n[");
 	a.Put(kExtrasSection);
 	a.Put("]\r\n");
 	a.Put(kExtrasComment);
-	const unsigned char order[] = {kCatSwitch, kCatBugfix, kCatVisual};
+	const unsigned char order[] = {kCatSwitch, kCatBugfix, kCatVisual, kCatGameplay};
 	for (size_t c = 0; c < sizeof(order); ++c)
 		for (int roads = 0; roads < 2; ++roads)
 			for (int i = 0; i < kCount; ++i)
 			{
 				const Def& d = kDefs[i];
 				if (!d.key[0] || d.testOnly || d.category != order[c] || strcmp(d.section, kExtrasSection) != 0) continue;
-				if ((strncmp(d.key, "Road", 4) == 0) != (roads == 1)) continue;
+				const bool roadKey = strncmp(d.key, "Road", 4) == 0 || strncmp(d.key, "Rail", 4) == 0;   // 0807: Rail* too
+				if (roadKey != (roads == 1)) continue;
 				a.Put("\r\n");
 				PutOption(a, d);
 			}
@@ -828,12 +900,13 @@ namespace
 {
 Id SwitchOf(unsigned char category)
 {
-	return category == kCatBugfix ? kEnableBugfixes : category == kCatVisual ? kEnableVisualAdditions : kCount;
+	return category == kCatBugfix ? kEnableBugfixes : category == kCatVisual ? kEnableVisualAdditions
+	                                              : category == kCatGameplay ? kEnableGameplayChanges : kCount;
 }
 
 bool IsExtraRow(const Def& d)
 {
-	return d.key && d.key[0] && (d.category == kCatBugfix || d.category == kCatVisual);
+	return d.key && d.key[0] && (d.category == kCatBugfix || d.category == kCatVisual || d.category == kCatGameplay);
 }
 
 ExtraState NotAnExtra()
@@ -907,6 +980,7 @@ size_t DescribeExtraOf(const Def& d, int ownValue, bool ownFromFile, const Extra
 	else
 	{
 		const char* swSrc = o.fromFile[sw] ? "from the file" : "default";
+		const char* catName = cat == kCatBugfix ? "bugfix" : cat == kCatVisual ? "visual addition" : "gameplay change";
 		switch (s.why)
 		{
 		case kExtraOn:
@@ -916,10 +990,10 @@ size_t DescribeExtraOf(const Def& d, int ownValue, bool ownFromFile, const Extra
 		case kExtraCategoryOff:
 			if (d.valueCategory && ownValue != 0)   // ticket 4940: name the value whose category it is
 				_snprintf_s(line, sizeof(line), _TRUNCATE, "%s: off: %s = %d (%s) switches off every %s (%s = %d is one)", key,
-				            kDefs[sw].key, o.value[sw], swSrc, cat == kCatBugfix ? "bugfix" : "visual addition", key, ownValue);
+				            kDefs[sw].key, o.value[sw], swSrc, catName, key, ownValue);
 			else
 				_snprintf_s(line, sizeof(line), _TRUNCATE, "%s: off: %s = %d (%s) switches off every %s", key, kDefs[sw].key,
-				            o.value[sw], swSrc, cat == kCatBugfix ? "bugfix" : "visual addition");
+				            o.value[sw], swSrc, catName);
 			break;
 		case kExtraNeedsOff:
 			_snprintf_s(line, sizeof(line), _TRUNCATE, "%s: off: it needs %s, which is off", key,
@@ -952,15 +1026,46 @@ size_t DescribeExtra(const Options& o, Id id, char* buf, size_t cap)
 
 size_t DescribeSwitches(const Options& o, char* buf, size_t cap)
 {
-	char line[200];
-	_snprintf_s(line, sizeof(line), _TRUNCATE, "%s = %d (%s), %s = %d (%s)", kDefs[kEnableBugfixes].key,
+	char line[240];
+	_snprintf_s(line, sizeof(line), _TRUNCATE, "%s = %d (%s), %s = %d (%s), %s = %d (%s)", kDefs[kEnableBugfixes].key,
 	            o.value[kEnableBugfixes], o.fromFile[kEnableBugfixes] ? "from the file" : "default",
 	            kDefs[kEnableVisualAdditions].key, o.value[kEnableVisualAdditions],
-	            o.fromFile[kEnableVisualAdditions] ? "from the file" : "default");
+	            o.fromFile[kEnableVisualAdditions] ? "from the file" : "default", kDefs[kEnableGameplayChanges].key,
+	            o.value[kEnableGameplayChanges], o.fromFile[kEnableGameplayChanges] ? "from the file" : "default");
 	Appender a = {buf, cap, 0};
 	a.Put(line);
 	a.Finish();
 	return a.len;
+}
+
+int QuickCombatAnimationsState(const Options& o, char* buf, size_t cap)
+{
+	const ExtraState s = Extra(o, kQuickCombatAnimations);
+	char line[400];
+	int v = 0;
+	if (!s.on)
+		DescribeExtra(o, kQuickCombatAnimations, line, sizeof(line));
+	else if (o.value[kServerRenderer] == 0)
+		_snprintf_s(line, sizeof(line), _TRUNCATE, "%s: off: %s = %d (%s): the game draws the map and the units",
+		            kDefs[kQuickCombatAnimations].key, kDefs[kServerRenderer].key, o.value[kServerRenderer],
+		            o.fromFile[kServerRenderer] ? "from the file" : "default");
+	else if (o.value[kServerUnits] == 0)
+		_snprintf_s(line, sizeof(line), _TRUNCATE, "%s: off: %s = %d (%s): the game draws the units",
+		            kDefs[kQuickCombatAnimations].key, kDefs[kServerUnits].key, o.value[kServerUnits],
+		            o.fromFile[kServerUnits] ? "from the file" : "default");
+	else if (o.value[kServerCombat] == 0)
+		_snprintf_s(line, sizeof(line), _TRUNCATE, "%s: off: %s = %d (%s): the game times the fights",
+		            kDefs[kQuickCombatAnimations].key, kDefs[kServerCombat].key, o.value[kServerCombat],
+		            o.fromFile[kServerCombat] ? "from the file" : "default");
+	else
+	{
+		DescribeExtra(o, kQuickCombatAnimations, line, sizeof(line));
+		v = s.value;
+	}
+	Appender a = {buf, cap, 0};
+	a.Put(line);
+	a.Finish();
+	return v;
 }
 
 // ================================================================================================ files

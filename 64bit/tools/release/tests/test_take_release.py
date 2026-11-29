@@ -16,6 +16,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import take_release as tr  # noqa: E402
+sys.path.insert(0, str(HERE))
+import export_fixture as xf  # noqa: E402  (ticket 0857: the example descriptor in an export)
 
 PY = sys.executable
 
@@ -104,7 +106,7 @@ def run(ctx):
 
 def write_desc(path, **over):
     """A valid descriptor (3501's format) for Release-9.9.9, from Release-5.4.8.json; None removes a field."""
-    d = json.loads((tr.HERE / 'releases' / 'Release-5.4.8.json').read_text(encoding='utf-8'))
+    d = xf.descriptor_raw('Release-5.4.8')
     d['tag'] = 'Release-9.9.9'
     for k, v in over.items():
         if v is None:
@@ -581,6 +583,7 @@ class TestArguments(Fixture):
         self.assertIn('--base-release', '\n'.join(self.lines))
 
     def test_base_release_is_recorded_and_reused(self):
+        xf.skip_without_releases()   # ticket 0857: reads the committed descriptors
         rc = self.main('--base-release', 'Release-5.4.8', tag='Release-99.0.0', desc=False)
         self.assertEqual(rc, 10, self.lines)
         self.assertEqual((self.config()['base_release'], self.config()['descriptor']), ('Release-5.4.8', None))
@@ -588,6 +591,7 @@ class TestArguments(Fixture):
         self.assertEqual(self.config()['base_release'], 'Release-5.4.8')
 
     def test_base_release_current(self):
+        xf.skip_without_releases()   # ticket 0857: reads the committed descriptors
         rc = self.main('--base-release', 'current', tag='Release-99.0.0', desc=False)
         self.assertEqual(rc, 10, self.lines)
         self.assertEqual(self.config()['base_release'], 'current')
@@ -601,6 +605,7 @@ class TestArguments(Fixture):
         self.assertArgError(self.main('--base-release', 'Release-5.4.8'), '--descriptor and --base-release')
 
     def test_descriptor_given_later_replaces_a_recorded_base_release(self):
+        xf.skip_without_releases()   # ticket 0857: reads the committed descriptors
         self.assertEqual(self.main('--base-release', 'Release-5.4.8', desc=False), 10, self.lines)
         self.assertEqual(self.main(fork=False), 10, self.lines)
         self.assertEqual((self.config()['base_release'], self.config()['descriptor']),

@@ -153,6 +153,9 @@ def test_bundle_from_the_host(rig, tmp_path, checker):
     # ticket 5061 (rule A): stock's type 2 defender step as the live side ran it (default 1; the "0" arm:
     # test_bundle_carries_the_5061_key_off)
     assert m["render_config"]["render_units_defender_step"] == "1", m["render_config"]
+    # ticket 5069 (rule A): stock's pairing of the survivors with their places as the live side ran it (default 1; the "0"
+    # arm: test_bundle_carries_the_5069_key_off)
+    assert m["render_config"]["render_units_walk_home_nearest"] == "1", m["render_config"]
     # ticket 5065 (rule A): a walking unit's work and fortify after its walk, as the live side ran it (default 1)
     assert m["render_config"]["render_units_orders_after_walk"] == "1", m["render_config"]
     # ticket 5052 (rule A): the trigger names as the live side ran them (striker weapon default 1 since W76, MC #10847;
@@ -168,6 +171,12 @@ def test_bundle_from_the_host(rig, tmp_path, checker):
     assert m["render_config"]["render_units_trigger_city_era"] == "1", m["render_config"]
     # ticket 5062 (rule A): a city's own strike flies its owner era's projectile, as the live side ran it (default 1)
     assert m["render_config"]["render_units_trigger_city_shot"] == "1", m["render_config"]
+    # ticket 5068 (rule A): stock's type 2 attacker step as the live side ran it (default 1; the "0" arm:
+    # test_bundle_carries_the_5068_key_off)
+    assert m["render_config"]["render_units_attacker_step"] == "1", m["render_config"]
+    # ticket 5063 (rule A): a defending city's answer to a melee as the live side ran it (default 1; the "0" arm:
+    # test_bundle_carries_the_5063_key_off)
+    assert m["render_config"]["render_units_trigger_city_answer"] == "1", m["render_config"]
     assert len(m["recorder"]["server_exe_sha256"]) == 64 and len(m["pins"]["exe_sha256"]) == 64
     for fid in m["frames"]["dumped"]:
         assert (bundle / "dumps" / ("%d.bmp" % fid)).stat().st_size == 54 + fx.W * fx.H * 4
@@ -300,6 +309,24 @@ def test_bundle_carries_the_5061_key_off(rig, tmp_path, checker):
     assert m["render_config"]["render_units_defender_step"] == "0", m["render_config"]
 
 
+def test_bundle_carries_the_5069_key_off(rig, tmp_path, checker):
+    """Ticket 5069 (W177): with render_units_walk_home_nearest=0 (rank i of the survivors -> place i; 1, stock's pairing
+    with the least longest walk, by default) the bundle's render_config carries "0", so sceneshot replays the fights as
+    they ran."""
+    bundle = tmp_path / "bundles" / "SYNTH-5069_20261126-000000_test"
+    rig.tap()
+    p = rig.start(seconds=4, feed_events=20, render_test_record=str(bundle), render_test_record_frames=2,
+                  render_units_walk_home_nearest=0)
+    c, out = rig.consumer(frames=20)
+    consumer_opened(c, out)
+    run_cameras(rig, 40)
+    assert rig.finish(p) == 0, rig.stdout()[-2000:]
+    code, line = check(checker, bundle)
+    assert code == 0 and line.endswith("scenebundle: OK"), line
+    m = scene_json(bundle)
+    assert m["render_config"]["render_units_walk_home_nearest"] == "0", m["render_config"]
+
+
 def test_bundle_carries_charge_any_off(rig, tmp_path, checker):
     """Ticket 4743 (W81): with render_test_units_charge_any=0 (the 4775 rush-only rule; 1 by default again since W81) the
     bundle's render_config carries "0", so sceneshot replays the fights as they ran."""
@@ -400,6 +427,42 @@ def test_bundle_carries_trigger_city_shot_off(rig, tmp_path, checker):
     assert code == 0 and line.endswith("scenebundle: OK"), line
     m = scene_json(bundle)
     assert m["render_config"]["render_units_trigger_city_shot"] == "0", m["render_config"]
+
+
+def test_bundle_carries_the_5068_key_off(rig, tmp_path, checker):
+    """Ticket 5068 (W176): with render_units_attacker_step=0 (only the type 2 attacking figures holding a strike move; 1,
+    stock's charge of every attacking figure in phase 3, by default) the bundle's render_config carries "0", so sceneshot
+    replays the fights as they ran."""
+    bundle = tmp_path / "bundles" / "SYNTH-5068_20261126-000000_test"
+    rig.tap()
+    p = rig.start(seconds=4, feed_events=20, render_test_record=str(bundle), render_test_record_frames=2,
+                  render_units_attacker_step=0)
+    c, out = rig.consumer(frames=20)
+    consumer_opened(c, out)
+    run_cameras(rig, 40)
+    assert rig.finish(p) == 0, rig.stdout()[-2000:]
+    code, line = check(checker, bundle)
+    assert code == 0 and line.endswith("scenebundle: OK"), line
+    m = scene_json(bundle)
+    assert m["render_config"]["render_units_attacker_step"] == "0", m["render_config"]
+
+
+def test_bundle_carries_the_5063_key_off(rig, tmp_path, checker):
+    """Ticket 5063 (W187): with render_units_trigger_city_answer=0 (the rule before 5063: a melee attacker's deaths at its
+    hit on the city; 1, the city's answering volley as stock, by default) the bundle's render_config carries "0", so
+    sceneshot replays the fights as they ran."""
+    bundle = tmp_path / "bundles" / "SYNTH-5063_20261127-000000_test"
+    rig.tap()
+    p = rig.start(seconds=4, feed_events=20, render_test_record=str(bundle), render_test_record_frames=2,
+                  render_units_trigger_city_answer=0)
+    c, out = rig.consumer(frames=20)
+    consumer_opened(c, out)
+    run_cameras(rig, 40)
+    assert rig.finish(p) == 0, rig.stdout()[-2000:]
+    code, line = check(checker, bundle)
+    assert code == 0 and line.endswith("scenebundle: OK"), line
+    m = scene_json(bundle)
+    assert m["render_config"]["render_units_trigger_city_answer"] == "0", m["render_config"]
 
 
 def test_unwritable_folder_is_loud_and_the_renderer_goes_on(rig, tmp_path):

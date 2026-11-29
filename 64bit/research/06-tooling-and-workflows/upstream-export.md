@@ -214,8 +214,10 @@ LAN address.
 Product side: `.gitignore`; `docs/INSTALL-FIRST-PLAYABLE.md` (the install guide of a build; names the repository's own
 report link, 9076 section 1.3); `deps/dll.lock` (the pin; plan 4.5 says upstream needs none); `ipc/bench/`, `ipc/tools/`,
 `models/tools/` (Granny readers and dumps: D34 and D83 to be read first), `proxy/model/` (15 MB of extracted JSON, plan
-4.3), `proxy/proof/`, `proxy/tools/`, `render/tools/`, `server/specs/`, the loose scripts, `probes/` and `unitfeed/` of
-`server/tools/`, `server/unserved-allowlist.txt` (only perf evidence reads it), `shell/standin/`, `shell/tools/`,
+4.3), `proxy/proof/`, `proxy/tools/`, `render/tools/`, the loose scripts (except `civ5save.py`), `probes/` and
+`unitfeed/` of `server/tools/` (corrected 2026-11-28, ticket 0856 section 23: `server/specs/`, `server/tools/civ5save.py`
+and `server/unserved-allowlist.txt` are `[product]` now; was: "`server/specs/`, ... `server/unserved-allowlist.txt`
+(only perf evidence reads it)"), `shell/standin/`, `shell/tools/`,
 `tools/release/releases/` and `series/` (release records), `tools/compare/`, `tools/d10/` except `statscmp.py`,
 `savecmp.py` and their two tests (in `[product]` since ticket 0815, section 17; the two test saves and the D10 runner
 stay; was: "`tools/d10/` (holds two test saves, and `statscmp.py`, which the clean build of plan 4.6 point 3 uses)",
@@ -600,15 +602,19 @@ In order, stopping at the first refusal:
    patch file from `git diff` or `git format-patch` (format-patch's `From <id>` and `Subject:` lines are kept for the
    ledger and the message). A file changed by two diffs of one patch file (a format-patch series) is refused: use
    `--range`.
-2. **Refusals, every one named** (exit 1, nothing changed): a path outside `64bit/`; a path that the allow-list at
-   `--onto` (or `--allowlist`) does not put in `product` or `notes` (the message names its group); a binary change
+2. **Refusals, every one named** (exit 1, nothing changed): *corrected 2026-11-28, ticket 0873: a path outside
+   `64bit/` is set apart, not refused, and a new unlisted file is imported (9.4); was "a path outside `64bit/`; a path
+   that the allow-list ... does not put in `product` or `notes`"*; a path under `64bit/` that the allow-list at
+   `--onto` (or `--allowlist`) puts in `[private]` or `[unclear]`, or a changed or deleted one it does not export (the
+   message names its group); a rename across the `64bit/` boundary; a binary change
    (`Binary files ... differ` or `GIT binary patch`); a link (mode 120000) or submodule (160000); a path that
    `export.py` could not write safely; input with no `diff --git` header (a plain `diff -u`).
 3. **The base tag.** The newest `export/*` tag (by commit date) at which every file the change modifies, renames or
    deletes has exactly the blob the change starts from (the patch's `index <old>..<new>` id; abbreviated ids of 7 or
-   more digits compare by prefix), and every file it adds is absent. No such tag: refused, "base is not an export
-   tag", with the mismatching files against the newest tag. So a change built on an upstream edit that never came
-   back here is refused until that edit is imported. A change that only adds files has nothing to compare; the newest
+   more digits compare by prefix), and every file it adds is absent. No such tag: for a patch file, refused, "base is
+   not an export tag", with the mismatching files against the newest tag; *for `--commit` and `--range` since ticket
+   0873 the public parent is the base instead (9.4); was: "So a change built on an upstream edit that never came back
+   here is refused until that edit is imported"*. A change that only adds files has nothing to compare; the newest
    tag without them is taken and the script says so. With `--upstream` it also prints how many of the files under
    upstream's `64bit/` at the change's base equal the tag (information only).
 4. **The branch.** The checkout given by `--root` (default: the script's repository) must have no uncommitted
@@ -680,6 +686,51 @@ repository's allow-list puts `ops/export/imports.tsv`, `import_patch.py` and its
 
 Not verified: no import from a real checkout of the upstream repository (none exists here; a temporary repository
 stands in), and no real export tag exists in this repository yet; an upstream that normalises line ends (9.2).
+
+### 9.4 The public parent as the base, new files, the DLL part (ticket 0873, D306, 2026-11-28) [C: tests below]
+
+Step 1 of `../07-architecture-decisions/architect-2026-11-28-public-branch-source-of-truth.md` (section 5, item 5):
+outside pull requests are merged on the public `x64` branch, so the import must take a change whose base is a public
+commit that no export tag of ours equals (fork pull request 7 was refused with "base is not an export tag", the
+Architect's note section 2). New option: `--dll-out FILE`.
+
+- **The base.** An export tag that fits (step 3) is still taken first: its blobs equal the public ones. Without one,
+  for `--commit` and `--range`, the **public parent** (C^, or A) is the base: each blob the change starts from is
+  checked against that commit's tree in the `--upstream` checkout and, when this repository lacks it, copied into this
+  repository's object store (`git cat-file blob` there, `git hash-object -w --no-filters --stdin` here, the id checked
+  equal). Blobs only: no commit or history of the public repository comes here. The 3-way apply then has its merge
+  base, so a second outside change on top of a first imports whether or not the first was imported (when it was,
+  cleanly; when it was not and the second changes other lines of the same file, the 3-way merges them; when both
+  change the same line, a conflict for a person, exit 3). stdout `base<TAB>public<TAB><commit>`; the default branch
+  is `import/x64-<source id>`; the commit message says "Base: the public parent <id>". A patch file has no public
+  parent and still needs a tag.
+- **New files.** A file the change adds under `64bit/` that no allow-list line names is imported, and named on an
+  `allowlist<TAB><path><TAB><why>` line, in the log and in the commit message ("Allow-list needed before the next
+  export:"): "a new file in the exported folder X/", "a new folder X/ under the exported folder Y/" or "a new top-level
+  path X". The allow-list needs the line before the next export, or the export deletes the file again (the sync check
+  refuses that: `upstream-export-package.md` 9.4 point 4). A path the allow-list keeps `[private]` or `[unclear]`, and
+  a changed or deleted path it does not export, are still refused.
+- **The DLL part.** Files outside `64bit/` (the DLL's source, upstream's own files) are not imported here: they are
+  named (`outside<TAB><path>`, the log, the message's "Outside 64bit/ (not imported here; for a move of the DLL pin):")
+  and, with `--dll-out FILE`, written as a patch of their own (the diffs of those files as they came, `git apply`-able
+  on the DLL fork). The `64bit/` part is applied alone. A change with no file under `64bit/` is refused ("nothing to
+  import here"). A rename across the boundary is refused.
+- **Patch id.** The message carries `Patch-Id: <git patch-id --stable of the whole change>` (one per commit of a
+  format-patch series), which `tools/export/sync_check.py` compares with a squash merge of the same change on `x64`.
+- **The ledger** `ops/export/imports.tsv` has four more columns: `public_base` (the public parent when no tag was
+  the base), `patch_id`, `outside`, `allowlist` (';'-separated). *The file did not exist anywhere before (no import had
+  run), so the header changed without a migration.*
+
+Tests (2026-11-28, workstation, git 2.43.0.windows.1, Python 3.11.5): `test_import_patch.py` 36 cases with the
+command of 9.3, through `quietlock.py run`. New: the DLL part set apart (`outside` lines, the `--dll-out` patch that
+reverse-applies on the upstream checkout, the 64bit part applied alone, the message and ledger columns); a change only
+outside refused; a second outside change on an imported first (base the public parent, clean); a second on a first
+never imported, the start blob copied in and merged with a change made here, and no public commit object here
+afterwards; new files named for the allow-list (in an exported folder, a new top-level folder and root file; a file
+the allow-list exports already is not named); a new folder under an exported folder; a file under `**/evidence/`
+still refused as private; a rename across the boundary; two upstream edits of one line never imported: a conflict
+(exit 3; was the "not an export tag" refusal, which now holds for a patch file); no export tag at all: the patch file
+refused, the upstream commit imported on the public parent.
 
 ## 10. The unheld render tests, shell origins and notes (ticket 4716, packages E1d and E2c, 2026-11-18)
 
@@ -1090,3 +1141,522 @@ omission). Branch `task-0815-export-guide-tools`, commit 3cd56a20b on base `main
   the fork clone" after writing the file lists: the fork setting's clone does not hold that branch locally.)
 - Not verified: the guides' commands as run inside an upstream checkout's `64bit/` with a real `stats.db` pair (the
   tools were run only on the tests' inputs).
+
+## 18. The exported test runners go on without the quiet lock and the harness (ticket 0816, 2026-11-27) [C]
+
+The Architect's notes beside the general contributor guide (gaps 3 to 5, 2026-11-26) found test runners that could not
+start from the export: `perf/quietlock/` and `tools/harness/` are not exported. Branch `task-0816-export-test-runners`
+on base `main` 8df68647e. The pattern copied is the one 37 runners already had: the `gate.require` import inside a
+`try`, and on `ImportError` one stderr line `<runner>: warning: perf/quietlock/gate.py not found; going on`.
+
+- **Six runners now go on** (were `... gate.py not found` and exit 2): `server/tests/extras/run_extras_test.py`,
+  `server/tests/feed/run_feed_test.py`, `run_remote_feed_test.py`, `run_render_events_test.py`, `run_ui_record_test.py`,
+  `server/tests/limits/run_player_limits_test.py`. The other six of the Architect's twelve (`server/tests/effects/`,
+  `server/tests/units/`) are ticket 0818; until it lands, `CONTRIBUTING.md` 5.4's sentence "A few test runners under
+  `server/tests/` still refuse to start without it" stays true for those six only (corrected 2026-11-27 by 0818,
+  section 21: those six now go on; the one runner left refusing is `run_walk_effects_test.py`). Inside this repository `gate.py`
+  imports and `gate.require` takes or checks the lock exactly as before.
+- **`server/tests/render/run_all.py`**: when `perf/quietlock/quietlock.py` is absent it prints one line
+  (`run_all: warning: perf/quietlock/quietlock.py not found; every step starts directly, without the lock`) and `gated()`
+  runs each build and suite once, directly (the log's attempt line reads `(no quietlock.py)`); no `quietlock.py wait`
+  loop. With the file present the code path is the old one. A second gap found here: `parse_args` loaded
+  `tools/harness/exe_build.py` through `gameinstall.py` for its EXE build check (ticket 0589, D200), a traceback in the
+  export; without that file the check is skipped with one line (`run_all: warning: tools/harness/exe_build.py not found;
+  the EXE build check at the start is skipped`).
+- **`shell/tests/conftest.py`**: `shellrun.py` imports `desktops` (`tools/harness/tests/desktops.py`) at import time. When
+  that file is absent and no `desktops` module is loaded, the conftest registers its own stand-in as `sys.modules
+  ["desktops"]` before importing `shellrun`: `HiddenDesktop`, `on_desktop`, `check_desktop`, `check_command`,
+  `InteractiveDesktopRefused`, `REAL`, `permission`, with the same desktop calls and the same refusal of the interactive
+  desktop (only `C5_HARNESS_INTERACTIVE_DESKTOP="MC permission: <text>"` lets one through). `pytest_report_header`
+  says so in one line. With the harness file present nothing is registered.
+- **`server/tests/render/conftest.py`** (added to the touches by the MC, 06:2x, on MC-B's condition that it is inert
+  here): the same gap, through the same `import shellrun`. It loads the one stand-in from `shell/tests/conftest.py`
+  (`importlib`, module name `c5_shell_tests_conftest`) only when `tools/harness/tests/desktops.py` is absent; its `exe`
+  fixture skips the `gameinstall.exe_refusal` build check only when `tools/harness/exe_build.py` is absent. Each prints
+  one header line. Without the fix every pytest suite of `run_all.py` failed to collect in the export
+  (`ModuleNotFoundError: No module named 'desktops'`, conftest line 37) [C: first scratch export, 2026-11-27 06:23].
+- **Still needing the harness in an export** (not fixed, outside the touches): `server/tests/render/gameinstall.py`'s
+  `require_install` / `exe_refusal` called from test modules (`water/test_water_host.py`, `test_gameinstall.py`) load
+  `tools/harness/exe_build.py` and fail there; `scenebundle/test_assetroot.py` puts `tools/harness` on `sys.path`.
+  Gap 6 of the Architect's notes, judged here and not fixed: `models/build.py --test` reads `C5M_SAMPLES`, an
+  extraction made by `models/tools/pyref/extract.py`, and `models/tools/` is `[unclear]` in the allow-list (D34, D83);
+  the export has `--allow-skip` for a machine without it (CONTRIBUTING 5.1 says so).
+
+Results (workstation, 2026-11-27, under load from other teams' builds; EXE copy of build 4390913, read-only):
+
+- Scratch export `export.py --rev HEAD --dry-run` of a37e62306 into `F:/c5-64bit-work/0816/export2` (1,690 files; no
+  `perf/`, no `tools/harness/`), each run started from this repository through `quietlock.py run` (the export's runner
+  itself sees no lock): `run_extras_test.py --out <dir>`: one warning line, test_extras 136 passed, the injected failure
+  fails, test_roads_producer 138 passed, `OK (0 part(s) failed)` (on 4523ee0b1, the first commit; the file is the
+  same in a37e62306). `run_all.py --only cut-tap --only decal-tap --only overlay-reader --only shadow-reader`: both
+  warnings, 4 builds OK (each builder's own `launch gate: warning`), cut-tap 1, decal-tap 13, overlay-reader 36,
+  shadow-reader 40 passed, `run_all: OK: 4 suite(s) passed (plain)`, exit 0.
+- This repository, the branch (lock present, so no warning line): `run_all.py --only render-host --only cut-tap --only
+  decal-tap --only overlay-reader --only shadow-reader --out F:/c5-64bit-work/0816/repo-runall`, every step through
+  `quietlock.py run` as before: 7 builds OK (c5render 890 s, rt 438 s under load), render-host 270 passed (973 s),
+  cut-tap 1, decal-tap 13, overlay-reader 36, shadow-reader 40, `OK: 5 suite(s) passed`. **Unchanged against main**
+  (MC-B's condition for the render conftest): main's `run_all.py` and `server/tests/render/conftest.py` (8df68647e)
+  checked out over the branch's, the same builds, `--no-build --only render-host`: 270 passed, 0 failed, 0 skipped
+  (935 s); the branch's files restored after.
+- `run_extras_test.py --out C:/c5-64bit-work/0816/repo-extras` in this repository through `quietlock.py run`: no warning
+  line (gate imported), 136 + 138 passed, `OK`.
+- The shell stand-in: one plain shell build (`shell/build.cmd`, `C5_SHELL_BUILD=F:/c5-64bit-work/0816/shell-build`,
+  through the lock; configure 584 s under load), then `python -X utf8 -m pytest -p no:cacheprovider -rfEs
+  <folder>/shell/tests/test_standin.py` (the refusal of the interactive desktop, the composite under the stand-in's UI
+  on a hidden desktop): this repository 3 passed (15.5 s, no warning line); the scratch export 3 passed (16.7 s, header
+  `shell/tests: warning: tools/harness/tests/desktops.py not found; using the conftest's own hidden-desktop stand-in`).
+- The other feed and limits runners in the export: `run_feed_test.py` and `run_ui_record_test.py` (`--out` only) one
+  warning, `OK (0 failing)`; `run_render_events_test.py`, `run_remote_feed_test.py` and `run_player_limits_test.py` given
+  inputs that do not exist: the warning, then their own input error (exit 2), so the gate no longer stops them; their
+  full runs need the DLL fork's source or a release folder and were not made from the export.
+- `tools/harness/tests/test_safety_static.py`: 55 passed (104 s). Queue tests
+  (`python -I -X utf8 -m unittest discover -s tools/queue/tests -p "test_*.py"`, through the lock): 123 tests OK (813 s).
+- Not verified: the whole `run_all.py` (ten more suites, several needing the scene library) and the whole `shell/tests`
+  folder from an export; `--asan` from an export.
+- **CONTRIBUTING.md 5.4** (not in 0816's touches; for the MC at the merge): the sentence "A few test runners under
+  `server/tests/` still refuse to start without it (they print `perf/quietlock/gate.py not found`); treat those as checks
+  you could not run." holds after 0816 only for the six runners of 0818 (`server/tests/effects/`, `server/tests/units/`);
+  it goes when 0818 lands (corrected 2026-11-27, section 21: it then holds for `run_walk_effects_test.py` alone). The last bullet's "a helper the shell's stand-in tests import" no longer holds: the shell
+  and render conftests carry the stand-in.
+
+## 19. When the clean build holds the LTO link place (ticket 0824, 2026-11-27) [C: tests; L: link-place log]
+
+**The rule now (corrected 2026-11-27 by 0848, section 20):** `tools/x64-dll/build.py` holds the one whole-program link
+place (D121, `perf/quietlock/linkplace.py`) around the x64 DLL's link alone, in this repository and in the export alike;
+`tools/export/cleanbuild.py` holds none. In a folder without `perf/quietlock/` (the export), `--link-place <a checkout's
+perf/quietlock>` is handed to `build.py` as `C5_LINKPLACE_DIR`. Never wrap the whole clean build in a held place (the
+earlier advice of runbook 6.9, corrected the same day). *Replaced (0824's rule, 2026-11-27): in the export the clean
+build held the place itself from its server step until the DLL's `link.log` appeared, about 7-8 min.*
+
+- **What happened** [L, `C:/c5-64bit-work/locks/lto-link.places.log.jsonl`, 2026-11-27]: cleanbuild.py itself never took
+  a place. The export has no `perf/`, so `build.py` prints `perf/quietlock/linkplace.py not importable ... linking without
+  a place`; 0773's, 0759's and 0777's runs therefore wrapped the whole clean build in a place by a private
+  `clean_run.py` (`linkplace.acquire(... whole build)` around `cleanbuild.py`). 0759's wrapper held it 06:06:32-06:20:07
+  (815 s), 0777's 06:20:07-07:05:48 (2,741 s, `who` unknown), while beta 5's two release-pgo links waited 37 min
+  (MC-B #18686). 0777's later run with `perf/quietlock` copied into its trial copy shows the other way: `build.py` held the
+  place 07:51:51-07:57:09 (319 s, its link only).
+- **The change (0824; its server-step hold removed by 0848, section 20; kept as the record):** `--link-place DIR` (the folder of `linkplace.py` and `gate.py`) and `--link-place-wait MIN` (default
+  linkplace's 60 min). With it, and no `perf/quietlock/` in the folder, the place is taken before step 3
+  (`server/build_server.py`; a wait in place, a timeout fails the build before anything is built), the step's process is
+  recorded as the place's linker (the place stays while it runs if `cleanbuild.py` dies), and the place is given back
+  when this run's `<out>/build/deps/dll/link.log` appears (`build.py` writes it once the link has ended, on success and
+  on failure; polled every 5 s) or when the step ends (a compile failure). `cleanbuild.log` names who holds it;
+  `cleanbuild.json` gets `link_place` (`taken`, `waited_s`, `held_s`, `given_back`). With `perf/quietlock/` present,
+  `--link-place` is not used (a place held by the clean build would make `build.py`'s link wait on it: one place).
+  Without either, one `WARNING` line and the DLL links without a place (upstream's own machines).
+- **What the held span includes** [I, from 0777's run of 2026-11-27 07:45, section above and
+  upstream-export-clean-build.md 12]: the three libraries, the DLL's compile (about 107 s of the DLL step's 426 s) and
+  its link (319 s), so about 7-8 min instead of the whole build (982 s on C:, 2,996 s on F:); the smoke run, the proxy,
+  `server.exe`, render and the shell build run with the place free. Exactly the link alone needs `build.py` to find
+  `linkplace.py` outside its own folder (an environment variable naming that folder; not in 0824's touches, asked of the
+  MC on the ticket; done by 0848, section 20).
+- **Tests (0824's; replaced by 0848's, section 20):** `tools/export/tests/test_cleanbuild.py` class `LinkPlace` (8 tests,
+  the real `linkplace.py` on a temporary lock folder): a stand-in server step writes `link.log` and then, as a later step,
+  watches the state file and sees no holder (`free`); a link that fails gives it back too; no link gives it back at the
+  step's end; a `link.log` older than the step does not count; the step's process is recorded once; a timeout fails
+  before the step runs; the plan for each folder kind. No real clean build was run for 0824 (offline ticket).
+
+## 20. The link place for the DLL link alone in the export too (ticket 0848, 2026-11-27) [C: tests; no real link]
+
+**The rule:** `tools/x64-dll/build.py` (`--config release`, `pgo-instr`, `release-pgo`) takes the one LTO link place
+right before its link and gives it back right after, wherever it runs. It finds `linkplace.py` in the folder named by
+the environment variable **`C5_LINKPLACE_DIR`** when that is set (it wins over the tree's own folder), else in its own
+tree's `perf/quietlock/` (unchanged; absent in the export, where the link goes on without a place with one `WARNING`
+line, as before). `tools/export/cleanbuild.py --link-place DIR` sets `C5_LINKPLACE_DIR=DIR` (resolved) in the server
+step's environment only, and `--link-place-wait MIN` as `C5_LTO_LINK_WAIT_MIN` (linkplace.py's limit); the clean build
+takes no place itself. Where the folder has `perf/quietlock/` (this repository), `--link-place` is not used, as in 0824.
+
+- **The span held** [I, from 0777's run of 2026-11-27, section 19]: the DLL link alone, 319 s on that run, instead of
+  0824's 7-8 min (libraries + DLL compile + link). The libraries, the DLL compile, the smoke run, the proxy, `server.exe`,
+  render and the shell build all run with the place free. Not measured on a real clean build (MC-B #19752: offline,
+  tests only; a real link waits for a START-REQUEST and the LTO place).
+- **Failures:** a `C5_LINKPLACE_DIR` without `linkplace.py` stops `build.py` right after its arguments
+  (`build.py: FAILED: C5_LINKPLACE_DIR=<v>: no linkplace.py there ...`, exit 1), before the source is read or anything
+  compiled; `take_link_place` checks it again and dies the same way (exit 1). A wait past the limit is `build.py`'s exit 4
+  after the compile (objects kept, `--link-only` links them); 0824's hold failed before anything was built instead. That
+  is the cost of the shorter hold: a timeout now wastes the compile (about 2 min on 0777's run).
+- **Records:** `build.py` logs `link place helper from C5_LINKPLACE_DIR: <linkplace.py>`; its `build-summary.json`
+  `link_place` gains `held_s` (link start to release, the wait not included). `cleanbuild.json` `link_place` is now
+  `{"held_by": "tools/x64-dll/build.py, around the DLL link alone", "link_place": <the DLL's build-summary.json
+  link_place or null>}` and `cleanbuild.log` prints it after the server step. `child_env` drops an inherited
+  `C5_LINKPLACE_DIR`: only `--link-place` sets it.
+- **Removed:** 0824's `server_step` (place taken before step 3, `link.log` polled every 5 s) and `run_step`'s poll; the
+  server step is a plain `run('server', ...)` again.
+- **Tests:** `tools/x64-dll/tests/test_config.py` (5 new): unset or blank is the own tree; set to a folder with
+  `linkplace.py` is used, set to one without raises; `take_link_place` dies (exit 1) on a wrong folder and does not look
+  for configurations that are not counted; `build.py --config release` with a wrong folder exits 1 before making `--out`;
+  the real `linkplace.py` copied outside the tree is imported from there and takes and gives back the place in a
+  temporary lock folder. `tools/export/tests/test_cleanbuild.py` class `LinkPlace` (5): the plan for each folder kind
+  (env additions, `--link-place-wait`), `child_env` drops an ambient value, the record from `build-summary.json`, one name
+  in both tools, and a child process given the server step's environment that loads `build.py` by path and takes the
+  place as before its link: `linkplace.py` from the `--link-place` copy, one holder while held, none after.
+
+## 21. The six effects and units runners without the quiet lock (ticket 0818, 2026-11-27) [C]
+
+The rest of the Architect's twelve runners (section 18), split from 0816 because epic 0042 held their folders. Branch
+`task-0818-export-test-runners-2` on base `main` 95bce8365. The change is 0816's, line for line: in
+`server/tests/effects/run_effect_routes_test.py`, `run_trigger_emitter_test.py` and
+`server/tests/units/run_units_fights_test.py`, `run_units_queue_test.py`, `run_units_records_test.py`,
+`run_units_seed_test.py` the `ImportError` of `perf/quietlock/gate.py` now prints one stderr line `<runner>: warning:
+perf/quietlock/gate.py not found; going on` and goes on (was `... gate.py not found` and exit 2). Inside this
+repository `gate.py` imports and `gate.require` runs exactly as before (the `try` body is untouched; no warning line in
+any of the branch runs below).
+
+- **A second gap, in the seed runner**: its three recorded replays (`server/evidence/0375/4462/c3_replay.txt`,
+  `er_replay.txt`, `../4469/r1_replay.txt`, issues 4462 and 4469) live under `evidence/`, which the allow-list keeps
+  `[private]`, so from the export they failed with `replay: cannot open ...` (3 failing, exit 1) [C: first scratch
+  export, 2026-11-27 23:41]. Now, when `server/evidence/` is absent as a whole (`NO_EVIDENCE`), the plain and the ASan
+  pass leave the recorded replays out after one stderr line `run_units_seed_test: warning: server/evidence/ not found;
+  the recorded replays are not run`; the unit tests, the injected failure, the replay negatives, the positive replay
+  and the five synthetic `replay check` cases still run. A missing file under an existing `server/evidence/` still
+  fails. The exported seed runner therefore checks the allocator without the recorded feeds; only the maintainers' run
+  covers those.
+- **Still refusing after 0818** (not in the touches; for the MC): `server/tests/effects/run_walk_effects_test.py`
+  (0795, 2026-11-26, newer than the Architect's list) prints `run_walk_effects_test: perf/quietlock/gate.py not found`
+  and exits 2. It is the only runner in the repository left with that form (`grep "gate.py not found"` without
+  `warning`, 2026-11-27). Until it changes the same way, `CONTRIBUTING.md` 5.4's sentence "A few test runners under
+  `server/tests/` still refuse to start without it" holds for that one runner only; once it changes, the sentence goes
+  (`CONTRIBUTING.md` is not in 0818's touches either).
+
+Results (workstation, 2026-11-27 23:36-23:45 EST, other teams' builds running; none of the six needs a game or an EXE):
+
+- Scratch export `export.py --target C:/c5-64bit-work/0818/export --rev HEAD --dry-run` of 95148fac9 (1,715 files; no
+  `perf/`, no `tools/harness/`, no `evidence/` folder anywhere), and of 2477e6424 into `.../export2` for the seed
+  runner's second commit. Each runner was started from this repository through `quietlock.py run --who 0818` (the
+  export's runner itself sees no lock) with `--out <new folder>`; `run_effect_routes_test.py` also with
+  `--render-build` of one `render/build.py --config Release --target c5render` build made from the branch (the same
+  `render/` blobs as the export). Every runner printed its one warning line, then: effect routes 394 passed (50 s),
+  trigger emitter 4721 (50 s), fights 5777 (17 s), queue 8542 (18 s), records 132 and the `rec_good.bin` decode (14 s),
+  each `OK (0 failing)`, exit 0. Seed (export2): both warnings, 226 passed, the injected failure fails, negatives and
+  synthetic replays pass, `OK (0 failing)`, exit 0 (57 s); seed `--asan` (export2): canary caught, ASan tests OK, no
+  recorded replays, `OK (0 failing)`, exit 0 (21 s). The seed runner of 95148fac9 in
+  the first export: 3 failing (the gap above).
+- This repository, the branch (gate present, no warning line in any log): the same six with the same flags: 394, 4721,
+  5777, 8542, 132 and 226 passed, each `OK (0 failing)`, exit 0; the seed runner's recorded replays pass (899/899,
+  34/34, 369/369), and with `--asan` all three again without an ASan report (exit 0), so the new condition is inert
+  here.
+- `tools/harness/tests/test_safety_static.py`: 55 passed (56 s). Export gate `check.py --rev HEAD --since origin/main
+  --require-terms`: PASS, 0 new findings.
+- Not verified: the other five runners' `--asan` passes, from the export or here (their ASan paths did not change).
+
+## 22. The exported `server/run_server.py` starts: `jobcap.py` exported, the launcher goes on without the release descriptors (ticket 0855, fork issue #6, 2026-11-28) [C; L: two headless turns from an export]
+
+Reported on the fork (issue #6, 2026-11-28): on `origin/x64` 9f43c5064, `python -B .\64bit\server\run_server.py --help`
+ends in `FileNotFoundError` for `64bit\tools\harness\jobcap.py`. Branch `task-0855-export-jobcap` on base `main`
+d2f2ebda4.
+
+- **Reproduced** [C, 2026-11-28 00:10 EST]: `export.py --target C:/c5-64bit-work/0855/export-main --rev d2f2ebda4
+  --dry-run` (1,716 files, no `tools/harness/`), then in that folder `python -B 64bit/server/run_server.py --help`:
+  exit 1, the same traceback (run_server.py line 51, `_jc_spec.loader.exec_module(jobcap)`, the by-path load of ticket
+  0488 at import, before the arguments are parsed).
+- **A second stop behind it** [C]: with `jobcap.py` copied in by hand, `descriptor.load()` at import (run_server.py line
+  58) fails with `DescriptorError: ...\64bit\tools\release\releases\current.json: file missing`.
+  `tools/release/releases/` is `[unclear]` and cannot go: the descriptors name this repository's machine folders
+  (`game_dir`, `test_db`, `loc_db`). Two more files the launcher reads are `[unclear]` (section 2.4) and absent from the
+  export: `server/unserved-allowlist.txt` (read after every direct run, issue 9007) and `server/tools/civ5save.py`
+  (`--save-mods descriptor`, `--load-python`).
+- **The fix for `jobcap.py`: exported** (`[product]` line `tools/harness/jobcap.py`, the rest of `tools/harness/`
+  stays private), not loaded lazily. Why: every direct run goes through the cap (16 GB default, `--mem-cap-gb 0` the
+  only way off), and the module's own rule is "never an uncapped run"; a launcher that goes on without it would run the
+  exported server uncapped by default, the runaway of ticket 0488 (131 GB commit on 2026-11-17) left to the
+  contributors least likely to know of it. The read for the export (all 318 lines, then the check): standard library
+  only (`ctypes`, `os`, `subprocess`, `sys`, `threading`, `time`), no import of another harness module, no path, name
+  or address; its mentions of tickets, AGENTS.md and the workstation are D95 noise only, as in section 17.
+  `tools/harness/tests/test_jobcap.py` is not exported (not read for it).
+- **The fix for the descriptor and the two `[unclear]` files: `run_server.py` goes on without them.** Only when
+  `tools/release/releases/` is absent and `C5_RELEASE` is unset (a present but broken releases folder still fails as
+  before), one stderr line `run_server: warning: no release descriptor (<path> not found and C5_RELEASE unset);
+  --game-dir and --db have no default, --loc-db and --save-mods default to none`. Then, before anything is written:
+  no `--game-dir` (both modes) or no `--db` (direct mode) is a usage error naming the flag (exit 2); `--save-mods
+  descriptor` without a descriptor is a usage error; an absent `server/tools/civ5save.py` with `--load-python` or with
+  `--save-mods descriptor` and a save requested is a usage error. After a direct run an absent default
+  `server/unserved-allowlist.txt` prints `run_server: warning: <path> not found; every unserved engine method counts
+  as unexpected` and the list is empty (so `--fail-on-unserved` fails on any unserved method: strict, never silent).
+  A contributor's own descriptor works through `C5_RELEASE=<file.json>` (`tools/release/descriptor.py` is exported).
+  In this repository all of it is inert: `--help` prints no warning line (stderr 0 bytes).
+- **Test** `tools/export/tests/test_exported_launcher.py` (6 tests, 3.4 s): copies the `[product]` group of the
+  working tree's allow-list into a temporary `64bit/` and runs the launcher there with `python -I -B`: `--help` exits 0
+  with one warning line and no traceback; the tree has `jobcap.py` but no other harness file, no descriptors, no
+  `perf/`; a direct run without `--game-dir` / `--db` stops with exit 2 naming the flag and writes nothing; `--save-mods
+  descriptor` is refused; `--remote-config` writes the config (`game_dir=` given, `loc_db=` empty). With main's
+  `allowlist.txt` and `run_server.py` checked out over the branch's, 5 of the 6 fail on the `jobcap.py` traceback.
+
+Results (workstation, 2026-11-28 00:12-00:20 EST; Python 3.11.5):
+
+- Scratch export `export.py --target C:/c5-64bit-work/0855/export-br --rev HEAD --dry-run` of 56983e316 (1,717 files,
+  12 s): `python -B 64bit/server/run_server.py --help` exit 0 with the one warning line.
+- **Two headless turns from that export** [L], the server README's direct-mode command with this repository's
+  Release-5.5 data passed by hand: `python -B 64bit/server/run_server.py
+  64bit/server/tests/specs/communitu79a-large-5005-6006.json --turns 2 --run <dir> --bin <bin> --db <Release-5.5
+  test_db> --loc-db <Release-5.5 loc_db> --game-dir <Release-5.5 game_dir> --save-out end`, `<bin>` a copy of a
+  Release-5.5 pin server build (`keep/pins-5.5/src-x64-a2627c8ac`, server built 2026-11-27 23:03), started through
+  `quietlock.py run --who 0855` (the export's launcher has no gate): the three warning lines (descriptor, launch gate,
+  unserved allow-list), `result: passed; turns 0 -> 2`, 9.9 s, `end.Civ5Save` written, exit 0; 66 unserved methods
+  listed as `UNEXPECTED` (the allow-list is absent). The same game from the branch in this repository (`C5_RELEASE=
+  Release-5.5`, no data flags): no warning line, `passed`, 9.7 s, 66 unserved and 0 outside the allow-list, the save's
+  header mods set (CP v152, VP v17), exit 0. (A first try with `continents-large-30majors-fixed-seed.json` failed in
+  the server's pregame, `majors=30 ... this DLL has 22 major slots`: that spec is for the 43-civ DLL, not a launcher
+  fault.)
+- `server/tests/tools/test_save_mods.py`, `test_dlc_exclude.py`, `test_save_mod_mismatch.py` (they load
+  run_server.py): 12 passed, 6 skipped. Export check `check.py --rev HEAD --require-terms --summary`: PASS, 0 findings,
+  product 1,497 and notes 220 files; merge gate `--since main --require-terms`: PASS, 0 new findings.
+- For the MC (outside the touches): `server/unserved-allowlist.txt` and `server/tools/civ5save.py` are `[unclear]`;
+  exporting them (the first is a list of method names with reasons, the second standard library only, not read here
+  for D83) would give exported runs the repository's unserved report and `--save-mods descriptor`. `server/README.md`
+  and `CONTRIBUTING.md` do not yet say that an exported run needs `--game-dir` and `--db` (or `C5_RELEASE` naming a
+  descriptor file). *Corrected 2026-11-28, ticket 0856 (section 23): both files are exported now (with `server/specs/`),
+  and both guides say it.*
+- Not verified: `--load` of a save and remote mode with a proxy from the export; `test_jobcap.py` from the export.
+
+## 23. The export's dependency audit and its guard: what an exported script needs is exported (ticket 0856, after fork issue #6, 2026-11-28) [C: tests, scratch exports]
+
+The owner asked after fork issue #6 (section 22) for a search over the exported scripts and what they call, to avoid
+another #6. The MC's audit of main bfe9cb422 (`tools/export/evidence/0856/`: `help_run.py`, `static_refs.py` and their
+two lists): 3 of 71 exported command-line scripts failed at `--help` in an export, and 112 references from exported
+scripts named tracked files the export does not carry. Branch `task-0856-export-dep-audit` on main c2d37ce66 (main
+merged in at 3be8017f6 and 674266cca).
+
+**The rule (permanent, checked by `tools/export/tests/test_export_deps.py`):**
+
+1. Every exported Python script that parses arguments (`parse_args` and a `__main__` block, test runners under
+   `tests/` included; not `test_*.py`, not `conftest.py`) shows its help in an export: `python -I -B <script> --help`
+   from the folder above `64bit/`, without this repository's `C5_*` settings, exits 0 with no traceback within 60 s.
+   No allow-list. A script that cannot is fixed (export the file it needs if it is clean, or go on with one warning
+   line, 0855's way) or left out of the export.
+2. An exported script (`.py .sh .cmd .bat .ps1`) names no tracked repository file that the export does not carry,
+   unless `tools/export/tests/export_refs_allow.tsv` lists the pair (script, file) with its reason (kind (c): a
+   comment or help text, a file the script checks and goes on without, an optional local setting, a test-only or
+   maintainer-only path). A listed pair that is no longer found fails the test too (stale), so the list stays exact.
+   A reference is a quoted path that starts with a top-level folder of the repository (`'server/tools/civ5save.py'`,
+   or joined, `REPO / 'perf' / 'quietlock' / 'quietlock.py'`; a run of separators counts as one), resolved from the
+   root and from each folder above the script (`'tools/civ5save.py'` in `server/run_server.py` is
+   `server/tools/civ5save.py`; the MC's scan counted that one as not in the repository). A path that names no tracked
+   file (a build output, a test fake) is not a finding.
+3. A test file whose subject (the module it tests) is not exported is left out of the export with it (MC-B #20344).
+   A test of an exported subject that reads a repository-only fixture stays, with "fails in an export" in its
+   allow-list reason, for ticket 0857.
+
+Both checks read HEAD's own allow-list and HEAD's blobs, [product] and [notes] (export.py's default groups), like an
+export: commit before running the test. By hand: `python -I tools/export/tests/export_deps.py [--rev REV | --worktree]
+[--keep DIR] [--help-only | --refs-only]` (exit 0 PASS, 1 FAIL with `HELP-FAIL`, `NEW-REF`, `STALE` lines, 2 usage),
+about 9 s for 1,684 files, 138 help runs on 8 threads.
+
+**Classification** (`tools/export/evidence/0856/classification.tsv`, made by `classify.py` there; kinds as the
+ticket's): the MC's 112 references: 13 (a), 43 (b), 56 (c); the 3 help failures: (a). The guard's wider scan of main
+(test runners, paths from the folders above) found 8 more help failures and 4 more references, all (b) or (a). Of the
+MC's 64 "not in the repository" rows, 42 name no tracked file (outputs, fakes), the rest resolve to files above.
+
+- **(a) fixed** (the scripts edited with MC-B's yes, #20336 and #20344, inert in this repository: no warning line):
+  - `tools/x64-dll/cvgamedatabase/ab/run_ab.py`, `cvlocalization/ab/run_ab.py`: `descriptor.load()` at import ended
+    in `DescriptorError` (no `tools/release/releases/`). New `tools/release/descriptor.load_if_present(who, missing)`:
+    only when the releases folder is absent and `C5_RELEASE` unset, one line `run_ab: warning: no release descriptor
+    (...)` and None; then `--closed-dll`/`--db` (resp. `--closed-dir`/`--locdb`/`--lua-root`) are required (usage
+    error naming the flag, exit 2, nothing written) and the database's SHA-256, which only the descriptor holds, is
+    logged as not checked. The closed DLLs' SHA-256 checks stay.
+  - `render/tools/terrainreplay/export.py`: 3601's exporter (`shell/evidence/3600/3601/xml_export.py`, private) was
+    loaded at import; now in `main()` after the input checks (work folders exit 4, capture exit 3), and absent: one
+    line, exit 3. `test_terrainreplay.py` runs those input checks.
+  - `server/tools/scenerun/scenerun.py` (the exported offline scene harness): every `run` without `--no-record` failed
+    with exit 9 (RecordFailed: `tools/visualcheck/visualcheck.py`, the project's Visual Checks store, is not exported).
+    Now, without that file, one stdout line `scenerun: warning: ... not found; running as --no-record` (stdout, so the
+    last line stays `scenerun: OK ...`) and the run is `--no-record`. `test_scenerun.py`: the feed checks only where the
+    tool is (`HAVE_VC`), the feed-planting case skips without it, and a new case runs a copy of scenerun.py in a tree
+    without the tool (13 passed here).
+  - `render/tools/terrainshot/offline_all.py`: without `perf/quietlock/quietlock.py`, one warning and terrainshot
+    starts directly (0816's pattern); exit 3 still means the lock refused (terrainshot never exits 3).
+  - `proxy/gen/tests/test_dll_source_setting.py`: 5 failed in an export (it loads `proxy/tools/test_dbfp.py` and
+    `server/tools/audit_engine_calls.py`, not exported); a file absent from the tree is no longer probed, and a new case
+    checks that this repository has all four.
+  - Exported now ([product]; 0855's open item (a)): `server/specs/` (two fixed-seed specs, no paths),
+    `server/unserved-allowlist.txt` (method names and reasons), `server/tools/civ5save.py` (read in full: the standard
+    library .Civ5Save packer, own code, no EXE code, no path). `server/tools/*` in [unclear] became the six other
+    loose scripts by name (was: one line `server/tools/*`).
+  - 0855's open item (b): `server/README.md` (Run) and `CONTRIBUTING.md` 5.4 say that outside this repository
+    `run_server.py` needs `--game-dir` and, for a direct run, `--db`, or `C5_RELEASE` naming a descriptor file.
+- **(b) left out** (allow-list [unclear], ticket 0856 block): live drivers on the harness, the queue, the instance
+  pool, recorded evidence or stock captures: `proxy/tests/luaexec/live_0591.py` (it posts to the queue),
+  `proxy/tests/reload_after_game/d28_alone.py`, `proxy/tests/wheel/live/`, `render/tests/bakeblend/tools/bake_inputs.py`,
+  `server/tests/effects/run_phase_scenes.py`, `run_ready_scenes.py`, `run_trigger_scenes.py` (inputs under
+  `render/evidence/0042/4776/` and `tools/harness/evidence/0557/`), `server/tests/render/drive_fake_composite.py`,
+  `parity_shell_server.py`, `liveterrain/icewaves/icewaves_replay.py`, `scenebundle/recorder_live.py`,
+  `server/tools/scenerun/live_cycle.py`, `shell/frame/tests/cost_series.py`, `tools/x64-dll/pgo/identity.py`; the two
+  hermetic runners that import `proxy/tools/test_proxy_rt.py` at start, `server/tests/crashdump/run_crashdump_test.py`
+  and `server/tests/runfolder/run_runfolder_test.py` (until 0857); and by rule 3, `tools/release/tests/test_tier_*.py`
+  except `test_tier_art_check.py` and `test_tier_raise_report.py` (15 files; subject `tools/release/tiers/`),
+  `test_pack_x64_name.py` (`installer/`), `test_descriptor_tools.py`, `shell/tests/test_bake_live.py`,
+  `test_d33_config.py`, `test_geom_tail.py` (subjects in `shell/tools/`). No exported file imports any of them
+  (searched 2026-11-28). The C++ tools in `render/tools/` that the clean build compiles stay.
+- **(c) listed** (`export_refs_allow.tsv`, 70 pairs): designed for absence (0816, 0818, 0830, 0848, 0855 and the fixes
+  above), optional settings (`deps/local-settings.ini`, `deps/dll-source.ini`: the example is exported), docstrings,
+  the maintainers' release take (`tools/release/take_release.py` and `stages/`: tool tables and test-farm stages;
+  their `--help` works), the oracle and city drivers over stock captures (`render/tools/unitscene/oracle*.py`,
+  `cityscene.py`: they stop with their own input error), `tools/x64-dll/pgo/check_profile.py` (without `check.py`
+  step 3 fails: the profile does not pass), and the tests of exported subjects that read repository fixtures (marked
+  "fails in an export").
+
+**Still failing in an export, for ticket 0857** [C, scratch exports of this branch, 2026-11-28 00:40-01:05 EST]
+(corrected 2026-11-28 by 0857, section 24: these folders now pass or skip in an export, and the two runners are
+exported again; the paragraph is kept as the measurement before):
+CONTRIBUTING.md 5.1 tells contributors to run `python -I -m pytest -q -p no:cacheprovider <folder>/tests` for
+`tools/x64-dll`, `tools/exebuild` and `tools/release`. In an export: x64-dll 12 failed, 182 passed (this repository: 194
+passed); exebuild 28 failed, 34 passed on main's tree (most need `exe_tables` set or a git checkout); release on main's
+tree 18 collection errors, nothing ran; after the rule-3 left-outs one collection error remains (`test_descriptor.py`:
+`Release-5.4.8.json`), and the collectable rest gave 325 failed, 142 passed on main's tree (the descriptors, take_release
+stages, hi_journey). `server/tests/tools/test_save_mods.py` and `test_dlc_exclude.py` now collect in an export
+(civ5save.py is there) and 10 cases fail on the absent descriptor. Ticket 0857 owns "every exported test passes or skips
+in an export" and the third guard (those three folders run in an export).
+
+Results (workstation, 2026-11-28 00:40-01:10 EST, Python 3.11.5):
+
+- `export_deps.py --rev HEAD`: PASS (138 help runs, 0 failed; 0 new, 0 stale, 70 listed). `--rev main` (main of
+  2026-11-28 00:58, without this branch's changes; the references judged against this branch's
+  `export_refs_allow.tsv`): 152 help runs, 11 failed; 50 new references. `test_export_deps.py`: 12 tests OK (11.5 s); with main's files the head checks fail as above.
+- Branch: `test_scenerun.py` 13 passed; `offline_all_test.py` OK; `test_dll_source_setting.py` OK (6);
+  `tools/x64-dll/tests` 194 passed; `tools/release/tests/test_descriptor.py` and `test_descriptor_tools.py` 44 passed;
+  `server/tests/tools` save_mods, dlc_exclude, save_mod_mismatch 12 passed, 6 skipped (as on main).
+- Export copy of the branch after the merge of main 674266cca (`export_deps.py --keep`, 2026-11-28 01:10 EST):
+  `test_dll_source_setting.py` OK (1 skipped: this repository's case); `test_scenerun.py` 12 passed, 1 skipped (the
+  feed-planting case, no `tools/visualcheck/`; the suite's conftest counts a skip as a failure, COMMON 9, so a
+  contributor sees it as a check not run); `offline_all_test.py` OK; `pytest --collect-only tools/release/tests` 467
+  collected, 1 error (`test_descriptor.py`, 0857). Before the stdout fix the export-side scenerun had 3 failures: the
+  warning went to stderr and so came after the `scenerun: OK` line the tests read as the last one.
+- All of `tools/export/tests` here: 167 tests OK (261 s); `test_safety_static.py` 55 passed; `check.py --rev HEAD
+  --require-terms --summary` PASS, 0 findings (product 1,464, notes 220); the gate `--since main --require-terms` PASS,
+  0 new.
+- Not verified: a real `run_ab.py` A/B from an export (needs the closed libraries and the toolchain); a real scenerun
+  run against the scene library from an export; `offline_all.py` with real ground truth.
+
+## 24. The export's own test folders pass or skip in an export, and the third guard (ticket 0857, after 0856, 2026-11-28) [C: tests, scratch exports; L: the two runners built and run from an export]
+
+Branch `task-0857-export-tests` from main 68bb1aae5 (main cc2bf865c merged in). Section 23 measured that the three
+pytest folders CONTRIBUTING.md 5.1 names, and the two hermetic server runners, failed in an export. Measured again on
+a scratch export of main 68bb1aae5 (2026-11-28 02:40 EST, workstation, Python 3.11.5, no `C5_*` variable set):
+`tools/x64-dll/tests` 12 failed, 182 passed; `tools/exebuild/tests` 28 failed, 34 passed; `tools/release/tests` 1
+collection error (`test_descriptor.py`), and with `--continue-on-collection-errors` 326 failed, 141 passed; the two
+runners were left out of the export.
+
+**The rule (inert in this repository):** a test whose input is a repository-only file skips in an export, naming the
+input, and still fails here when the input is missing (COMMON rule 9: a skip counts as a failure in this repository's
+runs). "An export" is a tree without `tracker/` (the marker 0856 used in `proxy/gen/tests/test_dll_source_setting.py`),
+and each skip also needs the input itself to be absent. A test that only needs *a* valid release descriptor copies the
+committed one here and an example in an export. The same tests pass in this repository before and after (results
+below).
+
+Each failure and its choice (skip / export the fixture / leave the file out):
+
+- **`tools/x64-dll/tests`** (all skips): `test_config.py` 3 cases need the real `perf/quietlock/linkplace.py` (the
+  machine lock, not exported); `test_marker_defines.py` 2 cases read `perf/speedkit/` (the build kits);
+  `test_vp_release.py` 4 cases read the 5.4.8 pins (`deps/vp-5.4.8/`, `proxy/model-vp-5.4.8/`; `test_readers_548`
+  compares paths only and still runs); `test_dll_source.py` 1 case reads `deps/dll-source.ini`;
+  `test_release_pgo.py`: the lock check passes over `deps/i0.lock` when it is absent, and the profile line may name an
+  unset `pgo_dir` (the setting lives in `deps/local-settings.ini`, not exported; the line itself must still parse).
+- **`tools/exebuild/tests/test_exebuild.py`** (skips): `need()` and `tables_dir()` call a new `absent()`, which fails
+  here and skips in an export. 18 cases need the local EXE address tables (setting `exe_tables`, made from the player's
+  own EXE by `gen_table.py`; D83 and D202: never exported); `test_emit_writes_only_when_changed`,
+  `test_real_generated_header_compiles` (x86, x64) and `test_lookalike_vtable_entries_not_carried_elsewhere` now ask
+  for the tables first. The 9 "nothing reaches git" cases skip outside a git checkout (`needs_checkout`), and the
+  ignore-rule cases also skip without this repository's `.gitignore` (`[unclear]`, not exported;
+  `needs_ignore_rules`). The golden EXE copies and the VS toolchains are `need()` inputs too: on a contributor's
+  machine without them those cases skip (on the workstation they are there and run).
+- **`tools/release/tests`**:
+  - The release descriptors (`tools/release/releases/`) hold the maintainers' machine paths and are not exported (no
+    fixture to export). New: `tools/release/tests/export_fixture.py` and `tools/release/tests/data/release-5.4.8-
+    example.json`, `release-5.5-example.json` (the committed descriptors' fields with example paths under
+    `C:/vp64-example/`, the prose fields replaced; made from the two descriptors on 2026-11-28).
+    `xf.descriptor_raw(tag)` gives the committed file here and the example in an export; used by `write_desc`
+    (`test_take_release.py`), `test_hi_journey`, `test_take_release_stages`, `test_validated_tier`,
+    `test_take_release_shell_config`, `test_descriptor` (GOOD) and `test_take_descriptor`. An experiment with scrubbed
+    copies of the descriptors in a scratch export's `releases/` (never committed) left 102 failures of 501: the
+    descriptor alone was about 225 of the 326.
+  - The stage tests' candidate locks need the setting `fork_url`, which the stage fixture reads from
+    `deps/local-settings.ini` here (a hidden dependence of those tests on this repository's settings file). In an
+    export without that file and without `C5_FORK_URL`, `export_fixture` sets `C5_FORK_URL` to
+    `https://example.invalid/Community-Patch-DLL.git` at import. Measured: with it, the five take_release stage files
+    went to 9 failures of 91 (from about 80).
+  - Skips, each naming its input: the committed descriptors themselves (`test_descriptor.Committed`,
+    `test_take_descriptor.RepositoryDescriptors`, three `test_descriptor_testdata` CLI cases that read the committed
+    base descriptor first); the release tiers `tools/release/tiers/` (`test_take_descriptor.TierTakes`, one
+    `test_tier_art_check` case); `series/carry.tsv` (`test_branches`); the instruments patches under
+    `tools/d10/evidence/` and `deps/i0.lock` (four `test_take_release_stages` ia_patch cases); this repository's git
+    history (`git show` of an older file: `test_take_release_i2_compositor.TestThinUnchanged`, and the
+    `merge-base HEAD origin/main` case of `test_take_release_shell_config`); the example descriptor's game folder has no
+    VP_MODPACK package (one `test_validated_tier` case); 13 `test_hi_journey` cases that read the test farm's tools
+    (`tools/hi/` index and `stockctl.py`, `tools/harness/dialogwatch.py` for crash records, the tier module, the 0324
+    first-playable kit). `test_settings_exe_tables`: in an export the example settings file must name `exe_tables`.
+  - Two `test_take_release_shell_config.TestPackStage` cases (shell_config i2 and i3) start the **real**
+    `shell/build.cmd`: `StageFixture`'s tool table has no `build_shell` stand-in and the fake quietlock runs the command
+    it is given. They skip in an export (a unit test there must not start the compositor build; in the scratch export
+    it failed after 6 s). **In this repository they still start the real build** on every run of the folder: reported
+    to MC-B (#20484) as a follow-up (add the fake `build_shell` as `test_take_release_i2_compositor.py` does).
+  - Left out (allow-list `[unclear]`, rule 3 of section 23): `test_tier_raise_report.py` (17 failures; its subjects
+    `tools/release/tiers/stages/tierraise.py` and `tierreport.py` are not exported; 0856 had kept it).
+- **The two hermetic runners** (exported again): without `proxy/tools/test_proxy_rt.py` each prints one warning line
+  and builds a stand-in of the few helpers it uses (the toolchain of `proxy/gen/toolchain.py`, `check()`, `text()`,
+  `vcvars_env()`). `run_crashdump_test.py` then starts its test program as a windowless child (`CREATE_NO_WINDOW`; the
+  program sets `SEM_NOGPFAULTERRORBOX` and `_set_abort_behavior(0, ...)`, so no error box) instead of on a hidden
+  desktop: the hidden-desktop rule binds the owner's workstation, where this repository's path is unchanged (MC, 0857's
+  log, 02:5x). `run_runfolder_test.py --live` still needs the quiet lock's `gate.py` (a live game, not a contributor
+  check).
+- `tools/export/tests/export_refs_allow.tsv`: the 10 lines of these files that said "fails in an export (follow-up:
+  exported tests pass or skip)" now say "skips in an export, naming it (0857)"; three new pairs (both runners ->
+  `proxy/tools/test_proxy_rt.py`, `export_fixture.py` -> `deps/local-settings.ini`), 73 listed.
+
+**The third guard:** `tools/export/tests/export_suites.py` writes HEAD's exported groups ([product], [notes]) into a
+temporary `64bit/` (export_deps.py's tree) and runs `python -I -B -m pytest -q -p no:cacheprovider -rsfE
+64bit/<folder>` for the three folders in parallel from the folder above, without `C5_*` and with
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1. A folder passes when pytest exits 0, nothing failed, something passed, and every skip
+has a reason (pytest's "unconditional skip" is a failure). `--runners OUT` also runs the two runners (they build with
+clang-cl: start it through the lock). `test_export_suites.py` runs the three folders on HEAD (minutes: the release
+folder is the long one) and the guard's own negatives on synthetic pytest output. `CONTRIBUTING.md` 5.1 now says what
+runs in the export, what skips and why, and to report the skips.
+
+Results (workstation, 2026-11-28 02:40-04:05 and 11:20-12:40 EST, Python 3.11.5, under load from other teams; a network outage stopped the session from about 04:50 to 11:20):
+
+- Before, a scratch export of main 68bb1aae5: as in the first paragraph.
+- `export_suites.py --rev HEAD` on 077144cc9 (1,689 exported files; 2026-11-28 03:41-04:05 EST): x64-dll 184 passed,
+  10 skipped, OK; exebuild 34 passed, 28 skipped, OK; release timed out at the first limit of 1,200 s at about 90 %,
+  no failure before it. The limit is now 3,600 s per folder. The same tree, the release folder by hand (11:2x EST):
+  437 passed, 47 skipped, 0 failed (1,769 s), every skip with its reason (19 the committed descriptors, 13 the test
+  farm tools, 4 the release tiers, 4 the instruments patches, 3 the git history, 2 the real shell build, 1 the carry
+  series, 1 the example game folder).
+- All of `tools/export/tests` on 077144cc9 (`unittest discover`, `test_export_suites.py` included, so the three folders
+  on an export of HEAD): 173 tests OK (1,348 s).
+- An earlier working-tree export (before the last two commits) gave 12 failed, 440 passed, 32 skipped for release: the
+  cases fixed by 077144cc9 and the `test_descriptor_testdata` CLI cases.
+- The runners from a working-tree export, each through `quietlock.py run` of this repository:
+  `run_crashdump_test.py --out` 14/14 checks passed (one warning line); `run_runfolder_test.py --out` 31/31 (one
+  warning line). In this repository: 14/14 and 31/31, no warning line (hidden desktop as before).
+- This repository, the branch: x64-dll 194 passed (as main); exebuild 62 passed (as main; 482 s under load); release
+  950 passed, nothing skipped (47 min; on the state before the last three skip edits, which are export-only), and on
+  077144cc9 plus the timeout change: 949 passed, 1 failed, nothing skipped (3,803 s under load). The failure,
+  `test_branches.py::test_drop_rows_the_base_already_has` (`'patch id' not found in 'the pick changes nothing (the
+  base already has the change)'`), passed alone right after (15 s) and failed the same way in the first scratch
+  export of main 68bb1aae5, before any 0857 change: intermittent, not from 0857 [I: cause not looked into].
+  `tools/harness/tests/test_safety_static.py` 55 passed. `check.py --rev HEAD --since origin/main
+  --require-terms`: PASS, 0 new findings (product 1,468, notes 221).
+- After main 3202ed44a was merged in (0794's `test_tier_intermediate.py` change; that file is left out of the
+  export and 0857 does not touch it): `test_tier_intermediate.py` + `test_branches.py` 97 passed;
+  `export_deps.py --rev HEAD` PASS (0 new, 0 stale, 73 listed); the check.py gate PASS, 0 new.
+- Not verified: the folders on a machine without the golden EXE copies, LLVM or the VS toolchains (the workstation has
+  them, so those cases ran here); the export inside the DLL repository's own git checkout (the scratch exports are
+  outside any checkout, so the git cases skipped; inside one, `test_no_generated_table_is_tracked` runs and the
+  ignore-rule cases skip without this `.gitignore`); `--asan` of the two runners from an export.
+
+## 25. The third hermetic runner, `run_fileexist_test.py`, goes on without `test_proxy_rt.py` (ticket 0881, after 0864, 2026-11-28) [C: tests, a scratch export; the build itself not run from an export]
+
+0864 (84f575214) added `server/tests/fileexist/run_fileexist_test.py`, exported with `server/tests/`, which imported
+`proxy/tools/test_proxy_rt.py` (not exported) at its start: in an export `--help` ended in `ModuleNotFoundError`, the one
+failure of 195/196 in `tools/export/tests` at 0873's merge (`test_export_deps.HeadExport.test_every_exported_script_shows_its_help`).
+The reference was not caught by the references check because the file named the module only by import, not by path.
+
+- Fix (branch `task-0881-fileexist-test-export`): the same stand-in as 0857's two runners (section 24): when
+  `proxy/tools/test_proxy_rt.py` is absent the runner prints one warning line and builds `rt` from
+  `proxy/gen/toolchain.py` (`tc.CLANG`, `tc.run_in_env`) with its own `check()`, `RESULTS`, `VERBOSE` and
+  `vcvars_env()`. In this repository nothing changes. The allow-list (`tools/export/allowlist.txt`) is unchanged: the
+  file stays exported. `tools/export/tests/export_refs_allow.tsv` gains the pair
+  `run_fileexist_test.py -> proxy/tools/test_proxy_rt.py` (the path now appears in the file; 74 listed).
+- Results (workstation, 2026-11-28 18:35-19:01 EST, Python 3.11.5): `export_deps.py --worktree` and `--rev HEAD`:
+  PASS, 141 scripts' `--help`, 0 failed, 0 new, 0 stale; all of `tools/export/tests` (`unittest discover`, with
+  `test_export_suites.py`): 196 tests OK (1,369 s); `tools/harness/tests/test_safety_static.py` 55 passed.
+- Not verified: the runner's clang-cl build and its cases, here or from an export (the run through `quietlock.py run`
+  was not permitted in this session); the stand-in is the one 0857 measured at 31/31 and 14/14.

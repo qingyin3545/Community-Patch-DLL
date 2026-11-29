@@ -105,7 +105,13 @@ enum Kind : uint16_t
 	                         // left), 0 for a position (LocalMachineUnitPositionChanged); a[0] = the unit id, a[1..3] =
 	                         // x, y, z in world units as float bits. Kind 7: a[0] = the EXE frame (the bridge's drain
 	                         // number in its install generation), a[1] = the kind-6 events that follow it, all of that
-	                         // frame. Decoded and mapped by SrvRemote::UiRec (server/src/remote/srv_remote.h).
+	                         // frame. Kind 8: a path node (ticket 0300). Kind 9 (ticket 0865): a whole-map
+	                         // Events.HexFOWStateChanged the EXE raised (FOW_SetAll): a[0] = its fowType (0 unexplored,
+	                         // 1 seen, 2 visible), a[1] = 1, a[2], a[3] = the hex it carried; read by the fog scene
+	                         // (srv_fow_scene.h, the EXE-side whole-map override). Kind 10 (ticket 0865): after a
+	                         // whole-map event the EXE's first per-plot HexFOWStateChanged of a plot: a[0] fowType, a[1] 0,
+	                         // a[2], a[3] the hex (grid x = a[2] + (a[3] >> 1)). Decoded and mapped by SrvRemote::UiRec
+	                         // (server/src/remote/srv_remote.h).
 	                         // Pushed by the ui service thread's post handler; no DLL code reads it (rule R1)
 	// ---- extras (ticket 4932, epic 0454 X2; docs/extras/flags-and-messages-design.md 2.2): render messages the DLL sends
 	// when it is built with VP64_RENDER_EVENTS, through server.exe's export VP64RenderEvent (feed/srv_render_events.cpp),
@@ -121,6 +127,13 @@ enum Kind : uint16_t
 	                             // creation), not a change (CvUnit::SetActivityType sends only when the value changes)
 	kUnitCarrierChanged = 1001,  // plot as 1000; a[0] = owner, a[1] = unit id, a[2] = the transport's unit id (-1: no longer
 	                             // cargo), a[3] = the transport's owner (-1 none); also sent at setup while the unit is cargo
+	kPlotChanged = 1002,         // ticket 0656 (render-events version 2): a plot's type or terrain changed where no layout
+	                             // update reports it (CvPlot::setTerrainType's changed branch; setPlotType without
+	                             // bRebuildGraphics), only once the graphics are initialised. plot = the plot index; a[0] =
+	                             // the new PlotTypes, a[1] = the new TerrainTypes, a[2] = the old plot type, a[3] = the old
+	                             // terrain. One change may send two for one plot (the setters call each other on a
+	                             // water/land flip). The export also marks the plot dirty (SrvRemoteFeed::OnPlotChangedMessage),
+	                             // so the next LeaveUpdate re-reads it; not a unit kind
 	kExtrasLast = 1999,
 };
 

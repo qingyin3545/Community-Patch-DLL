@@ -22,6 +22,8 @@
        (the job's own count), the exception's frames symbolized into DIR/L3/server-symbolized.log (CvMap::InitPlots).
 Exit 0 when every check passes, 1 when one fails, 2 on a set-up or build error. DIR must be outside the repository.
 Research: research/03-dll-engine-boundary/server-host.md section 18.
+In the exported 64bit/ folder (ticket 0857), which carries no proxy/tools/test_proxy_rt.py, the runner prints one
+warning and takes the toolchain from proxy/gen/toolchain.py for the unit part. Here nothing changes.
 """
 import argparse
 import importlib.util
@@ -39,7 +41,35 @@ SRC = REPO / 'server' / 'src' / 'srv_ifaces.cpp'
 BLOCK = re.compile(r'^// BEGIN 0488 RUN FOLDER.*?^// END 0488 RUN FOLDER$', re.S | re.M)
 sys.path.insert(0, str(REPO / 'proxy' / 'tools'))
 sys.path.insert(0, str(REPO / 'tools' / 'harness'))
-import test_proxy_rt as rt  # noqa: E402  (toolchain, vcvarsall, check())
+if (REPO / 'proxy' / 'tools' / 'test_proxy_rt.py').is_file():
+    import test_proxy_rt as rt  # noqa: E402  (toolchain, vcvarsall, check())
+else:
+    # Ticket 0857: the export. The three helpers of test_proxy_rt.py this runner uses, without its test-farm harness.
+    print('run_runfolder_test: warning: proxy/tools/test_proxy_rt.py not found; using proxy/gen/toolchain.py',
+          file=sys.stderr)
+    sys.path.insert(0, str(REPO / 'proxy' / 'gen'))
+    import toolchain  # noqa: E402
+
+    class rt:  # noqa: N801  (stands for the module test_proxy_rt)
+        tc = toolchain
+        RESULTS = []
+        VERBOSE = False
+        VCVARSALL = Path(r'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvarsall.bat')
+
+        @staticmethod
+        def check(name, ok, detail=''):
+            rt.RESULTS.append((name, bool(ok)))
+            print(('ok   ' if ok else 'FAIL ') + name + (('  [' + detail + ']') if (detail and (rt.VERBOSE or not ok))
+                                                         else ''))
+            return ok
+
+        @staticmethod
+        def vcvars_env(arch):
+            out = subprocess.run('call "%s" %s >nul && set' % (rt.VCVARSALL, arch), shell=True, capture_output=True,
+                                 text=True, env=dict(os.environ, VSCMD_SKIP_SENDTELEMETRY='1'))
+            if out.returncode:
+                return None
+            return {k: v for k, sep, v in (ln.partition('=') for ln in out.stdout.splitlines()) if sep and k}
 import jobcap  # noqa: E402
 
 def check(name, ok, detail=''):

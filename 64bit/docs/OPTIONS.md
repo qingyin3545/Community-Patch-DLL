@@ -561,13 +561,15 @@ Default line, as the patch writes it: `WindowTitlePrefix = "[VP64] "`.
 
 ## Extras
 
-Extras are optional changes to what the patch draws. They all live in one section, `[Extras]`, written last in the
-file. Each extra belongs to one category, and each category has one switch:
+Extras are optional changes to what the patch draws and, in the third category, to how the game plays. They all live
+in one section, `[Extras]`, written last in the file. Each extra belongs to one category, and each category has one
+switch:
 
 | Category | Switch | Default | What it holds |
 |---|---|---|---|
 | Bugfixes | `EnableBugfixes` | `1` (on) | Fixes for things the game draws wrongly. Their names start with `Fix`. |
 | Visual additions | `EnableVisualAdditions` | `0` (off) | New visual polish that the game does not have. |
+| Gameplay changes | `EnableGameplayChanges` | `0` (off) | Changes to how the game plays (what the AI does and when) that the game does not have. |
 
 An extra is used only when **both** its category's switch and its own line are `1`. A switch that is `0` switches off
 every extra in its category, whatever their own lines say. Some extras need another one (a bridge fix needs the road
@@ -582,13 +584,16 @@ layout it builds on); such an extra is off while the one it needs is off, and it
   `0`.
 - A new extra comes with its own line at `0` until it has been accepted for everyone. An extra whose name starts with
   `Experiment` is never switched on by default under that name.
-- Extras change only what is drawn: never the game's rules, its saves, or what is sent to other players.
+- Gameplay changes are off by default, and the installer does not ask about them: each one is its own box on the
+  options page, under the box "Gameplay changes" (`EnableGameplayChanges`). Ticking a gameplay change on the page also
+  needs that box ticked.
+- Bugfixes and visual additions change only what is drawn: never the game's rules, its saves, or what is sent to other
+  players. Gameplay changes (the third category) change what the game decides, by design; each one's entry below says
+  what changes, and a game with one on plays differently from the same game without it.
 
-A third category, `EnableGameplayChanges`, is reserved for extras that would change rules or saved state. It does not
-exist: the patch has no such switch and no such extra.
-
-Each start lists every extra in the patch's logs (`vpproxy.log`, and the server's log): first both switches, then one
-line per extra saying whether it is in effect and, if not, why (`options: extras: ...`).
+Each start lists every extra in the patch's logs (`vpproxy.log`, and the server's log): first the three switches, then
+one line per extra saying whether it is in effect and, if not, why (`options: extras: ...`; the server writes the
+gameplay changes' lines itself, see each entry).
 
 ### [Extras] EnableBugfixes
 
@@ -611,6 +616,17 @@ The switch of every visual addition.
 | `1` | On: every visual addition in `[Extras]` whose own line is `1` is used. The installer asks you about this. |
 
 Default line, as the patch writes it: `EnableVisualAdditions = 0`.
+
+### [Extras] EnableGameplayChanges
+
+The switch of every gameplay change.
+
+| Value | Meaning |
+|---|---|
+| `0` | Off (the default): no gameplay change is used, whatever its own line says; the game plays as it always did. |
+| `1` | On: every gameplay change in `[Extras]` whose own line is `1` is used. |
+
+Default line, as the patch writes it: `EnableGameplayChanges = 0`.
 
 ### [Extras] VisibleAreaOutline
 
@@ -823,6 +839,36 @@ so in one line (`units extra PerimeterGarrisons: off: ServerUnits = 0`).
 
 Default line, as the patch writes it: `PerimeterGarrisons = 0`.
 
+### [Extras] QuickCombatAnimations
+
+A visual addition, "Quick combat animations": every fight is still shown, but briefly, as in Civilization VI's quick
+combat. The attackers run up at twice the normal speed, the first strike is shown at normal speed until it lands and the
+defender reacts, and the rest of the fight (the other strikes, the deaths and the walk back to the start) plays at three
+times the speed. A fight of 2.5 to 5 seconds takes about 1.5 to 2.5. The fight's result, the damage, the deaths and
+everything that follows (the unit flags, the damage numbers, the next fight, the rest of an AI turn) are the same and come
+in the same order, only sooner: the game waits for the end of each fight as before. Display only: the game's rules,
+saves and what is sent to other players are not touched, and two players in one game may set it differently.
+
+It needs the patch's server to play the fights: `ServerRenderer = 1`, `ServerUnits = 1` and `ServerCombat = 1` (the
+default). While one of them is `0` this line does nothing: the game plays the fights at their full length, and the
+server's log says so in one line that starts with `render host: quick combat off: QuickCombatAnimations: off:`
+(for example `... off: ServerCombat = 0 (from the file): the game times the fights`). When it is in effect the line reads
+`render host: quick combat V2: QuickCombatAnimations: in effect (...)`.
+
+The game's own Quick Combat (in the game setup and the in-game options) is a different thing: with it on the game shows
+no fight at all, so this extra has nothing to shorten. With the game's Quick Combat off, this extra shortens every fight
+that is shown.
+
+| Value | Meaning |
+|---|---|
+| `0` | Off (the default): every fight at its full length. |
+| `1` | On, when `EnableVisualAdditions = 1` as well: every fight shown briefly. The installer offers it on its options page, under the visual additions. |
+
+Any other value is refused: the patch's logs name the line (`line N: QuickCombatAnimations = 2: not a whole number
+from 0 to 1; the default 0 is used`) and the default `0` is used.
+
+Default line, as the patch writes it: `QuickCombatAnimations = 0`.
+
 ### [Extras] RoadLayout
 
 A visual addition: used only when `EnableVisualAdditions = 1` as well; while that is `0`, the roads are drawn as with
@@ -886,6 +932,96 @@ in effect (which needs `EnableVisualAdditions = 1`).
 The default is provisional: the maintainer picks the amount from the preview sheets, and the default changes then.
 
 Default line, as the patch writes it: `RoadJitter = 0`.
+
+### [Extras] RoadConnectionLook
+
+A visual addition: how a road is drawn where it is part of a city connection, the road the game counts as joining a city
+to your capital (the one that pays its connection bonus). The game already draws such a road in a style of its own,
+about 1.4 times as wide as a plain road; this option makes it wider still, or draws it as two lanes. It works with the
+patch's road layout only: it does nothing unless `RoadLayout` is `1` or `2` in effect (which needs
+`EnableVisualAdditions = 1`). Which roads count is the game's own rule, so the look follows the connection as it is
+built, cut or pillaged. A road on a tile that nobody owns never counts (the game's rule), and a tile under the fog shows
+the state it had when you last saw it.
+
+| Value | Meaning |
+|---|---|
+| `0` | As the game draws a connection (the default). |
+| `1` | 1.25 times that width. |
+| `2` | 1.5 times. |
+| `3` | 1.75 times. |
+| `4` | Two lanes with a gap between them, together as wide as `0`. |
+| `5` | Two lanes, 1.5 times as wide. |
+| `6` | Two lanes, 1.75 times as wide. |
+
+The default is provisional: the maintainer picks the look from the pictures, and the value set and the default change
+then.
+
+Default line, as the patch writes it: `RoadConnectionLook = 0`.
+
+### [Extras] RailConnectionLook
+
+A visual addition: how a railroad is drawn where it is part of a city connection. The game already draws such a railroad
+about 1.9 times as wide as a plain one; this makes it wider still, or draws it as a double track. The game counts one
+connection for roads and railroads alike (a railroad on the route that joins two of your cities to the capital), so a
+railroad counts here also where the cities are joined by road only. It does nothing unless `RoadLayout` is `1` or `2` in
+effect (which needs `EnableVisualAdditions = 1`).
+
+| Value | Meaning |
+|---|---|
+| `0` | As the game draws a connection (the default). |
+| `1` | 1.25 times that width. |
+| `2` | 1.5 times. |
+| `3` | 1.75 times. |
+| `4` | A double track, together as wide as `0`. |
+| `5` | A double track, 1.5 times as wide. |
+| `6` | A double track, 1.75 times as wide. |
+
+The default is provisional: the maintainer picks the look from the pictures, and the value set and the default change
+then.
+
+Default line, as the patch writes it: `RailConnectionLook = 0`.
+
+### [Extras] DeferAIDiplomacy
+
+A gameplay change, "AI diplomacy waits for your turn", for long games with long AI turns. Lets the AI players play their
+turns without stopping for you: every contact an AI starts with you in its turn (an offer, a demand, a threat, a peace
+offer, a request for help, a denouncement, a declaration of war) waits, and its leader screens open one after another at
+the start of your turn, in the order they came, whenever no other window is open. In the game without it, each such
+contact opens a leader screen in the middle of the AI's turn, and the rest of that AI's turn waits until you close it.
+
+Single player and hot seat only; network games do not change (they already have their own queue). In hot seat each
+human's contacts wait for that human's own turn. In a game without a human player (AI autoplay) it does nothing.
+
+What changes for you, by design (the AI still decides and acts in its own turn, as in the game; a contact that waits
+counts as not answered yet):
+
+- you see the AI's contacts only at the start of your turn;
+- an AI that offers peace keeps attacking for the rest of its turn;
+- an offer may be rebalanced or withdrawn by your turn (a deal renewal too: the expiring deal has ended by then, so the
+  renewal is checked as a new offer), and a demand or request you can no longer meet is withdrawn, with the game's
+  "deal withdrawn" notice;
+- pacts and deals you accept start in your turn, not in the AI's;
+- the AI reacts to your answers a turn later (a war over a refused demand is declared in your turn and fought from the
+  AI's next one; the AI remembers your answer from your turn on).
+
+The setting is not kept in saves: the value in this file is used for every game started or loaded while the game runs,
+and a change takes effect at the next start of the game. A save made while contacts wait keeps them, and they open at the
+start of your turn when it is loaded by the patch, with this line on or off.
+
+It needs the patch's own game DLL with this feature. The server's log says what it did in one line that starts with
+`defer-ai-diplomacy:` (for example `defer-ai-diplomacy: [Extras] DeferAIDiplomacy: in effect (...); told the DLL on`).
+With the line on and a DLL without the feature, that line is LOUD, the patch writes an error report, and the game goes on
+with the leader screens as in the game.
+
+| Value | Meaning |
+|---|---|
+| `0` | Off (the default): the AI's leader screens open during its turn, as in the game. |
+| `1` | On, when `EnableGameplayChanges = 1` as well: the AI's contacts wait for your turn. The installer offers it on its options page, unticked, under "Gameplay changes". |
+
+Any other value is refused: the patch's logs name the line (`line N: DeferAIDiplomacy = 2: not a whole number from 0
+to 1; the default 0 is used`) and the default `0` is used.
+
+Default line, as the patch writes it: `DeferAIDiplomacy = 0`.
 
 ## Format rules
 

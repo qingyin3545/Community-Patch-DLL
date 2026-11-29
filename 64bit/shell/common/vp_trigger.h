@@ -203,7 +203,10 @@ struct VPTrigServer
 	volatile int64_t namesRefused;  //  64 names too long, empty, with control characters, or past the table
 	volatile uint32_t routeSAsk;    //  72 R9: the generation for which the server asks route S (0 = no question)
 	volatile uint32_t routeSTaken;  //  76 R9: the server's decision for routeSAsk: VPTrigRouteSTaken
-	uint32_t reserved[12];          //  80
+	volatile uint32_t propsGen;     //  80 ticket 0795: the generation whose prop route runs (the server draws the props
+	                                //     of vp_walk_effects.h at its own figures, unit-owned); 0 = none. The shell drops
+	                                //     the EXE's own copy of those names only while this equals `generation`.
+	uint32_t reserved[11];          //  84
 };
 
 // ---- reader block (writer: shell) -------------------------------------------------------------------------------------
@@ -266,6 +269,7 @@ static_assert(offsetof(VPTrigReader, readerPid) == 32, "layout");
 static_assert(offsetof(VPTrigReader, generationSeen) == 36, "layout");
 static_assert(offsetof(VPTrigServer, routeSAsk) == 72, "layout");
 static_assert(offsetof(VPTrigServer, routeSTaken) == 76, "layout");
+static_assert(offsetof(VPTrigServer, propsGen) == 80, "layout");   // 0795
 static_assert(offsetof(VPTrigReader, routeSGen) == 40, "layout");
 static_assert(offsetof(VPTrigReader, routeSState) == 44, "layout");
 static_assert(offsetof(VPTrigReader, routeSParts) == 48, "layout");
@@ -355,8 +359,24 @@ static inline void VPTrigInit(void* section, uint32_t generation, uint32_t serve
 	VPTrigStore64(&s->namesRefused, 0);
 	s->routeSAsk = 0;      // R9: no question until VPTrigAskRouteS
 	s->routeSTaken = VPTRIG_TAKEN_UNDECIDED;
+	s->propsGen = 0;       // 0795: no prop route until VPTrigSetProps
 	VPTRIG_BARRIER();
 	s->magic = VPTRIG_MAGIC;
+}
+// Ticket 0795, server: its prop route runs (on: the section's generation) or not (off: 0).
+static inline void VPTrigSetProps(void* section, bool on)
+{
+	VPTrigServer* s = VPTRIG_SERVER(section);
+	s->propsGen = on ? s->generation : 0u;
+}
+// Ticket 0795, shell: whether the server's prop route runs for the section's live generation (magic set).
+static inline bool VPTrigPropsOn(const void* section)
+{
+	const VPTrigServer* s = VPTRIG_SERVER(section);
+	if (s->magic != VPTRIG_MAGIC) return false;
+	const uint32_t gen = s->generation;
+	VPTRIG_BARRIER();
+	return gen != 0 && s->propsGen == gen;
 }
 // Orderly stop: magic cleared (the shell then ends every owner with Reset, R6).
 static inline void VPTrigStop(void* section)

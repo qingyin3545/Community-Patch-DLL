@@ -1139,3 +1139,19 @@ boot re-armed without a new swap, the unload with the lock free (the listener's 
   matched, the main Particle object's node (the only node on type 0x28) was swapped, and while a landship walked 364 tread
   records were dropped (182 of each name) of 48,093 type-0x28 records; no tread shell in the frames
   (`../05-graphics-composition/unit-server-scene.md` 19.14.2). Not run live on build 26577625.
+
+### 15.5 Mode 2: every prop name while the server draws the props (ticket 0795, fallback B, impl-0795, 2026-11-26) [C: code and offline tests]
+
+The same node and pass-through, a second list (`shell/common/vp_walk_effects.h`, the 12 names of the census,
+`../05-graphics-composition/unit-server-scene.md` 19.16; its first two are 15.2's tread names). `FarmGuardEnv::treadFilter`
+2 = mode 2: `TreadClass` also drops every other listed name without the VP64 tag (counted `treadDroppedProps`); 1 = mode 1,
+0784's two names only. The node word does not change with the mode (one `g_treadMode` word read by the pass-through on the
+main thread); a switch logs one `farm_guard: props (ticket 0795): mode 2 ...` / `mode 1 ...` line and counts
+`treadModeChanges`. **Who passes 2:** the proxy's owner (`proxy/src/proxy_farm_guard.cpp`, its watcher tick) when
+`tread_filter` is on with the composite AND `ProxyEffectPlayer::PropsOn()`: the effect player is attached (route S armed)
+and the trigger section's `propsGen` equals its live generation (`vp_trigger.h`, set by the server only while its prop route
+runs, `render_units_props=1`, internal, default 0). Any of them gone (route S disarmed, the server's route off, a new
+generation, the player detached) -> mode 1 at the next tick: C again. Offline: `farm_guard_test` section 18 G2 (mode 2
+drops a prop name, passes a tagged one and other names, back to mode 1 passes it again, the node unchanged);
+`test_farm_guard.py` 11 passed, `test_farm_guard_proxy.py` 11/11 (67 checks plain and ASan; section 7 drives the mode by a stand-in for the effect
+player's `PropsOn`: off -> mode 1 (an older server, the route off), on -> mode 2, off again -> mode 1, no composite -> 0), 2026-11-26 21:4x-22:2x EST. Not run live.

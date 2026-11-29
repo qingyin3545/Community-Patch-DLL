@@ -831,7 +831,7 @@ void TestAiDrainUnordered()
 {
 	Options o;
 	CHECK(o.AiDrainUnordered() == 0 && o.fromFile[kAiDrainUnordered] == 0);
-	CHECK(kAiDrainUnordered == 10 && kCount == 41);   // 11 GameEventsOneCrossing (0504), 14 reserved, 12 and 13 the models' (4875),
+	CHECK(kAiDrainUnordered == 10 && kCount == 46);   // 11 GameEventsOneCrossing (0504), 14 reserved, 12 and 13 the models' (4875),
 	                                                  // 15 HiddenEmbarks (0573), 16-27 [Extras] (4931; 16 before it; 22 4938,
 	                                                  // 23-27 epic 0455), 28 ServerCombat (4783)
 	CHECK(Definition(kAiDrainUnordered).defaultValue == 0 && Definition(kAiDrainUnordered).minValue == 0 &&
@@ -944,7 +944,7 @@ void TestModelOption(Id id, const char* key, Id other)
 void TestModelOptions()
 {
 	CHECK(kServerCities == 12 && kServerLandmarks == 13 && kGameEventsOneCrossing == 11 && kFixUnknownWonderBase == 14 &&
-	      kCount == 41);   // 16 until 4931, 22 until 4938, 23 until 0455, 28 until 4783
+	      kCount == 46);   // 16 until 4931, 22 until 4938, 23 until 0455, 28 until 4783
 	TestModelOption(kServerCities, "ServerCities", kServerLandmarks);
 	TestModelOption(kServerLandmarks, "ServerLandmarks", kServerCities);
 	Options o;
@@ -974,7 +974,7 @@ void TestGameEventsOneCrossing()
 {
 	Options o;
 	CHECK(o.GameEventsOneCrossing() == 0 && o.fromFile[kGameEventsOneCrossing] == 0);
-	CHECK(kGameEventsOneCrossing == 11 && kCount == 41);   // 16 when 0504 was cut; 29 with 4783's ServerCombat (28)
+	CHECK(kGameEventsOneCrossing == 11 && kCount == 46);   // 16 when 0504 was cut; 29 with 4783's ServerCombat (28)
 	CHECK(Definition(kGameEventsOneCrossing).defaultValue == 0 && Definition(kGameEventsOneCrossing).minValue == 0 &&
 	      Definition(kGameEventsOneCrossing).maxValue == 1);
 	CHECK(strcmp(Definition(kGameEventsOneCrossing).section, "Performance") == 0);
@@ -1014,7 +1014,7 @@ void TestHiddenEmbarks()
 {
 	Options o;
 	CHECK(o.HiddenEmbarks() == 0 && o.fromFile[kHiddenEmbarks] == 0);
-	CHECK(kHiddenEmbarks == 15 && kGameEventsOneCrossing == 11 && kFixUnknownWonderBase == 14 && kCount == 41);   // 16 until 4931,
+	CHECK(kHiddenEmbarks == 15 && kGameEventsOneCrossing == 11 && kFixUnknownWonderBase == 14 && kCount == 46);   // 16 until 4931,
 	                                                                                                    // 22 until 4938, 23 until 0455, 28 until 4783
 	CHECK(Definition(kHiddenEmbarks).defaultValue == 0 && Definition(kHiddenEmbarks).minValue == 0 &&
 	      Definition(kHiddenEmbarks).maxValue == 1);
@@ -1068,7 +1068,7 @@ void TestServerCombat()
 {
 	Options o;
 	CHECK(o.ServerCombat() == 1 && o.fromFile[kServerCombat] == 0);
-	CHECK(kServerCombat == 28 && kCount == 41);
+	CHECK(kServerCombat == 28 && kCount == 46);
 	CHECK(Definition(kServerCombat).defaultValue == 1 && Definition(kServerCombat).minValue == 0 &&
 	      Definition(kServerCombat).maxValue == 1);
 	CHECK(strcmp(Definition(kServerCombat).section, "Renderer") == 0 && Definition(kServerCombat).category == kCatNone &&
@@ -1124,7 +1124,7 @@ void TestModelStore()
 {
 	Options o;
 	CHECK(o.ModelStore() == 1 && o.fromFile[kModelStore] == 0);
-	CHECK(kModelStore == 40 && kHideTreadEffect == 39 && kCount == 41);
+	CHECK(kModelStore == 40 && kHideTreadEffect == 39 && kCount == 46);
 	CHECK(Definition(kModelStore).defaultValue == 1 && Definition(kModelStore).minValue == 0 &&
 	      Definition(kModelStore).maxValue == 1);
 	CHECK(strcmp(Definition(kModelStore).section, "Renderer") == 0 && Definition(kModelStore).category == kCatNone &&
@@ -1175,7 +1175,7 @@ void TestGuardsWhenOff()
 {
 	Options o;
 	CHECK(o.GuardsWhenOff() == 1 && o.fromFile[kGuardsWhenOff] == 0);
-	CHECK(kServerCombat == 28 && kGuardsWhenOff == 29 && kCount == 41);
+	CHECK(kServerCombat == 28 && kGuardsWhenOff == 29 && kCount == 46);
 	const Def& d = Definition(kGuardsWhenOff);
 	CHECK(strcmp(d.key, "GuardsWhenOff") == 0 && strcmp(d.section, "Proxy") == 0 && d.defaultValue == 1 &&
 	      d.minValue == 0 && d.maxValue == 1 && d.category == kCatNone && d.needsKey == NULL);
@@ -1228,7 +1228,7 @@ void TestGuardsWhenOff()
 void TestD255Options()
 {
 	Options o;
-	CHECK(kKeyboardHookThread == 34 && kLeaderScenes == 35 && kRenderFrameJobs == 36 && kCount == 41);
+	CHECK(kKeyboardHookThread == 34 && kLeaderScenes == 35 && kRenderFrameJobs == 36 && kCount == 46);
 	CHECK(o.KeyboardHookThread() == 1 && o.LeaderScenes() == 0 && o.RenderFrameJobs() == -1);
 	CHECK(o.fromFile[kKeyboardHookThread] == 0 && o.fromFile[kLeaderScenes] == 0 && o.fromFile[kRenderFrameJobs] == 0);
 	struct Row
@@ -1314,7 +1314,7 @@ void TestD255Options()
 void TestKeepRuns()
 {
 	Options o;
-	CHECK(kKeepRuns == 38 && kCount == 41 && o.KeepRuns() == 10 && o.fromFile[kKeepRuns] == 0);
+	CHECK(kKeepRuns == 38 && kCount == 46 && o.KeepRuns() == 10 && o.fromFile[kKeepRuns] == 0);
 	const Def& d = Definition(kKeepRuns);
 	CHECK(strcmp(d.section, "Logs") == 0 && strcmp(d.key, "KeepRuns") == 0 && d.defaultValue == 10 && d.minValue == 1 &&
 	      d.maxValue == 100 && d.category == kCatNone && d.needsKey == NULL && d.title && strlen(d.title) <= 45 &&
@@ -1375,7 +1375,7 @@ void TestKeepRuns()
 void TestHideTreadEffect()
 {
 	Options o;
-	CHECK(kHideTreadEffect == 39 && kKeepRuns == 38 && kCount == 41);   // 40 until 0789's ModelStore
+	CHECK(kHideTreadEffect == 39 && kKeepRuns == 38 && kCount == 46);   // 40 until 0789's ModelStore
 	CHECK(o.HideTreadEffect() == 1 && o.fromFile[kHideTreadEffect] == 0);
 	const Def& d = Definition(kHideTreadEffect);
 	CHECK(strcmp(d.section, "Renderer") == 0 && strcmp(d.key, "HideTreadEffect") == 0 && d.defaultValue == 1 &&
@@ -1460,8 +1460,6 @@ unsigned ExtrasRuleViolations(const Def* rows, int n, const char* const* approve
 		for (int j = 0; keyed && j < i; ++j)
 			if (rows[j].key && rows[j].key[0] && _stricmp(rows[j].key, d.key) == 0)
 				VIOLATION("row %d: key %s is also row %d's (keys are unique in the whole file)", i, d.key, j);
-		if (keyed && _stricmp(d.key, "EnableGameplayChanges") == 0)
-			VIOLATION("row %d: EnableGameplayChanges is the reserved third category: no row", i);
 		const bool extras = strcmp(d.section, "Extras") == 0;
 		if (!extras || !keyed)
 		{
@@ -1513,6 +1511,10 @@ unsigned ExtrasRuleViolations(const Def* rows, int n, const char* const* approve
 		case kCatVisual:   // (Enable: the rule below, for every non-switch)
 			if (StartsWith(d.key, "Fix")) VIOLATION("row %d: visual addition %s starts with Fix", i, d.key);
 			break;
+		case kCatGameplay:   // ticket 0787: a gameplay change names the change, never a fix or an experiment
+			if (StartsWith(d.key, "Fix") || experiment)
+				VIOLATION("row %d: gameplay change %s starts with Fix or Experiment", i, d.key);
+			break;
 		default:
 			VIOLATION("row %d: [Extras] row %s has no category (or an unknown one: %d)", i, d.key, (int)d.category);
 			continue;
@@ -1538,7 +1540,8 @@ unsigned ExtrasRuleViolations(const Def* rows, int n, const char* const* approve
 				for (int j = 0; j < n; ++j)
 					if (rows[j].key && rows[j].key[0] && _stricmp(rows[j].key, rows[cur].needsKey) == 0) next = j;
 				if (next < 0 || strcmp(rows[next].section, "Extras") != 0 ||
-				    (rows[next].category != kCatBugfix && rows[next].category != kCatVisual))
+				    (rows[next].category != kCatBugfix && rows[next].category != kCatVisual &&
+				     rows[next].category != kCatGameplay))
 				{
 					if (cur == i) VIOLATION("row %d: %s needs %s, which is no bugfix or visual [Extras] row", i, d.key, d.needsKey);
 					break;
@@ -1564,11 +1567,13 @@ void TestExtrasTable()
 	      kReserved20 == 20 && kReserved21 == 21 && kVisibleAreaOutline == 22 && kFixUnitPlacement == 23 &&
 	      kGarrisonVisible == 24 && kShipsMoored == 25 && kFixAirBases == 26 && kAirInterceptPatrol == 27 &&
 	      kServerCombat == 28 && kGuardsWhenOff == 29 && kRoadJunction == 30 && kRoadJitter == 31 &&
-	      kPerimeterGarrisons == 32 && kFixMinimapUnexplored == 33 && kFixSmoothWheel == 37 &&
-	      kCount == 41);   // 23-26: MC #7491, #7901; 27: MC #8114; 28: MC #8627 (4783); 29: MC #9004 (0635);
+	      kPerimeterGarrisons == 32 && kFixMinimapUnexplored == 33 && kFixSmoothWheel == 37 && kDeferAIDiplomacy == 41 &&
+	      kQuickCombatAnimations == 42 && kEnableGameplayChanges == 43 &&
+	      kCount == 46);   // 23-26: MC #7491, #7901; 27: MC #8114; 28: MC #8627 (4783); 29: MC #9004 (0635);
 	                       // 30-31: MC #10673 (4940); 18 renamed FixRoadLayout -> RoadLayout (4940, MC #8258);
 	                       // 32: MC #11877 (4983, D243); 33: ticket 0727; 34-36: ticket 0745 (outside [Extras]);
-	                       // 37: ticket 0755; 38: ticket 0747 (outside [Extras])
+	                       // 37: ticket 0755; 38: ticket 0747 (outside [Extras]); 41: reserved for 0787 (MC-B #18619);
+	                       // 42: ticket 0797 (D270, MC-B #18619); 41 and 43: ticket 0787 (MC #18615, #19072)
 	CHECK(strcmp(Definition(kEnableBugfixes).key, "EnableBugfixes") == 0 &&
 	      strcmp(Definition(kEnableBugfixes).section, "Extras") == 0 && Definition(kEnableBugfixes).defaultValue == 1 &&
 	      Definition(kEnableBugfixes).minValue == 0 && Definition(kEnableBugfixes).maxValue == 1 &&
@@ -1580,6 +1585,14 @@ void TestExtrasTable()
 	for (int id = kReserved19; id <= kReserved21; ++id)
 		CHECK(Definition((Id)id).key[0] == 0 && strcmp(Definition((Id)id).section, "Extras") == 0 &&
 		      Definition((Id)id).category == kCatNone && Definition((Id)id).needsKey == NULL);
+	// ticket 0787 (the MC 2026-11-27, #19072): the third category's switch, default 0, and its first member (id 41)
+	CHECK(strcmp(Definition(kEnableGameplayChanges).key, "EnableGameplayChanges") == 0 &&
+	      strcmp(Definition(kEnableGameplayChanges).section, "Extras") == 0 &&
+	      Definition(kEnableGameplayChanges).defaultValue == 0 && Definition(kEnableGameplayChanges).minValue == 0 &&
+	      Definition(kEnableGameplayChanges).maxValue == 1 && Definition(kEnableGameplayChanges).category == kCatSwitch &&
+	      Definition(kEnableGameplayChanges).needsKey == NULL &&
+	      strcmp(Definition(kEnableGameplayChanges).title, "Gameplay changes") == 0);
+	CHECK(Definition(kDeferAIDiplomacy).category == kCatGameplay && Extra(Options(), kDeferAIDiplomacy).why == kExtraCategoryOff);
 	// every row outside [Extras] keeps kCatNone and no needsKey (the two trailing fields zero)
 	for (int i = 0; i < kEnableBugfixes; ++i)
 		if (i != kFixUnknownWonderBase)   // ticket 0613: the one [Extras] row below the switches (id reserved under K4)
@@ -1588,8 +1601,8 @@ void TestExtrasTable()
 	      Definition(kFixUnknownWonderBase).category == kCatBugfix && Definition(kFixUnknownWonderBase).needsKey == NULL &&
 	      Definition(kFixUnknownWonderBase).defaultValue == 1 && Definition(kFixUnknownWonderBase).minValue == 0 &&
 	      Definition(kFixUnknownWonderBase).maxValue == 1);
-	// the reserved third category is no row
-	CHECK(FindKey("EnableGameplayChanges", 21) == kCount && FindKey("enablebugfixes", 14) == kEnableBugfixes &&
+	// the third category's switch is a row since ticket 0787 (reserved by name until then)
+	CHECK(FindKey("EnableGameplayChanges", 21) == kEnableGameplayChanges && FindKey("enablebugfixes", 14) == kEnableBugfixes &&
 	      FindKey("ENABLEVISUALADDITIONS", 21) == kEnableVisualAdditions);
 	// the rules over the real table: no violation
 	static Def rows[kCount];
@@ -1613,7 +1626,14 @@ void TestExtrasTable()
 		{{"Extras", "FixThing", kTypeInt, 0, 0, 1, "", kCatBugfix, NULL, NULL}, NULL},   // the control: a good bugfix row
 		{{"Extras", "ServerRenderer", kTypeInt, 0, 0, 1, "", kCatVisual, NULL, NULL}, "is also row 1's"},
 		{{"Extras", "serverrenderer", kTypeInt, 0, 0, 1, "", kCatVisual, NULL, NULL}, "is also row 1's"},
-		{{"Extras", "EnableGameplayChanges", kTypeInt, 0, 0, 1, "", kCatSwitch, NULL, NULL}, "reserved third category"},
+		// ticket 0787: the third category (reserved by name until then: a row named EnableGameplayChanges was a violation)
+		{{"Extras", "EnableGameplayChanges", kTypeInt, 0, 0, 1, "", kCatSwitch, NULL, NULL}, NULL},   // the control
+		{{"Extras", "Shiny", kTypeInt, 0, 0, 1, "", kCatGameplay, NULL, NULL}, NULL},                  // the control
+		{{"Extras", "FixShiny", kTypeInt, 0, 0, 1, "", kCatGameplay, NULL, NULL}, "gameplay change FixShiny starts with Fix"},
+		{{"Extras", "ExperimentShiny", kTypeInt, 0, 0, 1, "", kCatGameplay, NULL, NULL}, "starts with Fix or Experiment"},
+		{{"Extras", "EnableShiny", kTypeInt, 0, 0, 1, "", kCatGameplay, NULL, NULL}, "starts with Enable but is no switch"},
+		{{"Extras", "Shiny", kTypeInt, 1, 0, 1, "", kCatGameplay, NULL, NULL}, "without the maintainer's approval"},
+		{{"Extras", "Shiny", kTypeInt, 0, 1, 2, "", kCatGameplay, NULL, NULL}, "does not hold 0"},
 		{{"Renderer", "Shiny", kTypeInt, 0, 0, 1, "", kCatVisual, NULL, NULL}, "outside [Extras] has a category"},
 		{{"Renderer", "Shiny", kTypeInt, 0, 0, 1, "", kCatNone, "FixThing", NULL}, "outside [Extras] or without a key needs"},
 		{{"Renderer", "FixShiny", kTypeInt, 0, 0, 1, "", kCatNone, NULL, NULL}, "starts with Enable, Fix or Experiment"},
@@ -1845,7 +1865,7 @@ void TestExtra()
 	Sink s;
 	CHECK(P("[Extras]\nEnableBugfixes = 1\nEnableVisualAdditions = 1\n", o, s) == 0);
 	const int ids[] = {kBakedTileCameraRadius, kServerRenderer, kHiddenEmbarks, kEnableBugfixes, kEnableVisualAdditions,
-	                   kGameEventsOneCrossing, kReserved19, kReserved20, kReserved21, kCount, -1, 1000,
+	                   kGameEventsOneCrossing, kReserved19, kReserved20, kReserved21, kEnableGameplayChanges, kCount, -1, 1000,
 	                   -2147483647 - 1};
 	for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i)
 	{
@@ -1864,19 +1884,22 @@ void TestExtra()
 	// and ticket 4934's FixRoadLayout (id 18, RoadLayout since 4940); epic 0455's five unit extras (ids 23-27, 2 rows until
 	// them); ticket 4940's RoadJunction and RoadJitter (ids 30-31, 7 rows until them); ticket 4983's PerimeterGarrisons
 	// (id 32, D243; 9 rows until it); ticket 0613's FixUnknownWonderBase (id 14, 10 rows until it); ticket 0727's
-	// FixMinimapUnexplored (id 33, 11 rows until it); ticket 0755's FixSmoothWheel (id 37, 12 rows until it)
-	int extras = 0, extraIds[13] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+	// FixMinimapUnexplored (id 33, 11 rows until it); ticket 0755's FixSmoothWheel (id 37, 12 rows until it); ticket
+	// 0797's QuickCombatAnimations (id 42, 13 rows until it); ticket 0807's two connection rows (ids 44-45, 14 rows until them)
+	int extras = 0, extraIds[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 	for (int i = 0; i < kCount; ++i)
 		if (Definition((Id)i).category == kCatBugfix || Definition((Id)i).category == kCatVisual)
 		{
-			if (extras < 13) extraIds[extras] = i;
+			if (extras < 16) extraIds[extras] = i;
 			++extras;
 		}
-	CHECK(extras == 13 && extraIds[0] == kFixUnknownWonderBase && extraIds[1] == kRoadLayout &&
+	CHECK(extras == 16 && extraIds[0] == kFixUnknownWonderBase && extraIds[1] == kRoadLayout &&
 	      extraIds[2] == kVisibleAreaOutline && extraIds[3] == kFixUnitPlacement && extraIds[4] == kGarrisonVisible &&
 	      extraIds[5] == kShipsMoored && extraIds[6] == kFixAirBases && extraIds[7] == kAirInterceptPatrol &&
 	      extraIds[8] == kRoadJunction && extraIds[9] == kRoadJitter && extraIds[10] == kPerimeterGarrisons &&
-	      extraIds[11] == kFixMinimapUnexplored && extraIds[12] == kFixSmoothWheel);
+	      extraIds[11] == kFixMinimapUnexplored && extraIds[12] == kFixSmoothWheel &&
+	      extraIds[13] == kQuickCombatAnimations && extraIds[14] == kRoadConnectionLook &&
+	      extraIds[15] == kRailConnectionLook);
 	// no row has a category per value since one-off 9081 (RoadLayout, the only one of ticket 4940, is a plain visual
 	// addition, the owner 2026-11-23); the rule stays (ExtrasRuleViolations, the RoadShape rows above)
 	for (int i = 0; i < kCount; ++i)
@@ -2078,6 +2101,46 @@ void TestExtra()
 			CHECK(ok);
 		}
 	}
+	// ticket 0807 (MC #19459): the city connections' look, one visual addition per kind (0 stock's connection look, the
+	// default; 1-3 wider; 4-6 two lanes), no needed extra (the server reads them only while RoadLayout is 1 or 2 in effect)
+	{
+		const Id ids07[2] = {kRoadConnectionLook, kRailConnectionLook};
+		const char* keys[2] = {"RoadConnectionLook", "RailConnectionLook"};
+		for (int k = 0; k < 2; ++k)
+		{
+			const Def& d = Definition(ids07[k]);
+			CHECK(strcmp(d.section, "Extras") == 0 && strcmp(d.key, keys[k]) == 0 && d.category == kCatVisual &&
+			      d.needsKey == NULL && d.defaultValue == 0 && d.minValue == 0 && d.maxValue == 6 &&
+			      d.valueCategory == NULL && d.testOnly == 0 && d.title && d.title[0]);
+			CHECK(FindKey(keys[k], strlen(keys[k])) == ids07[k]);
+		}
+		CHECK(FindKey("roadconnectionlook", 18) == kRoadConnectionLook && FindKey("RAILCONNECTIONLOOK", 18) == kRailConnectionLook &&
+		      FindKey("RoadConnectionLoo", 17) == kCount);
+		struct CCase
+		{
+			const char* text;
+			int road, rail;   // Extra().value of each
+			unsigned warnings;
+		};
+		const CCase cc[] = {
+			{"", 0, 0, 0},
+			{"[Extras]\nRoadConnectionLook = 2\nRailConnectionLook = 5\n", 0, 0, 0},   // the visual switch off: both 0
+			{"[Extras]\nEnableVisualAdditions = 1\nRoadConnectionLook = 2\nRailConnectionLook = 5\n", 2, 5, 0},
+			{"[Extras]\nEnableVisualAdditions = 1\nRoadConnectionLook = 6\nRailConnectionLook = 1\n", 6, 1, 0},
+			{"[Extras]\nEnableVisualAdditions = 1\nRoadConnectionLook = 7\nRailConnectionLook = -1\n", 0, 0, 2},   // out of range
+		};
+		for (size_t i = 0; i < sizeof(cc) / sizeof(cc[0]); ++i)
+		{
+			Options c;
+			Sink cs;
+			const unsigned w = P(cc[i].text, c, cs);
+			const ExtraState er = Extra(c, kRoadConnectionLook), el = Extra(c, kRailConnectionLook);
+			const bool ok = w == cc[i].warnings && er.value == cc[i].road && el.value == cc[i].rail && er.on == (cc[i].road != 0) &&
+			                el.on == (cc[i].rail != 0);
+			if (!ok) printf("  connection look case %u: %d %d warnings %u\n", (unsigned)i, er.value, el.value, w);
+			CHECK(ok);
+		}
+	}
 	// VisibleAreaOutline (ticket 4938): a visual addition with no needed extra, default 0 (E4), range 0-1
 	const Def& vo = Definition(kVisibleAreaOutline);
 	CHECK(strcmp(vo.section, "Extras") == 0 && strcmp(vo.key, "VisibleAreaOutline") == 0 && vo.category == kCatVisual &&
@@ -2196,12 +2259,16 @@ void TestDescribeExtra()
 	DescribeExtra(def, kRoadLayout, buf, sizeof(buf));
 	CHECK(strcmp(buf, "RoadLayout: off: EnableVisualAdditions = 0 (default) switches off every visual addition") == 0);
 	DescribeExtra(def, kCount, buf, sizeof(buf));
-	CHECK(strcmp(buf, "option 41: not an extra") == 0);   // 23 until epic 0455's rows, 28 until 4783's ServerCombat, 29 until 0635,
+	CHECK(strcmp(buf, "option 46: not an extra") == 0);   // 44 until 0807's two rows   // 23 until epic 0455's rows, 28 until 4783's ServerCombat, 29 until 0635,
 	                                                      // 30 until 4940's RoadJunction and RoadJitter, 32 until 4983's
 	                                                      // PerimeterGarrisons, 33 until 0727's FixMinimapUnexplored, 34
 	                                                      // until 0745's rows, 37 until 0755's FixSmoothWheel, 38 until
 	                                                      // 0747's KeepRuns, 39 until 0784's HideTreadEffect,
-	                                                      // 40 until 0789's ModelStore
+	                                                      // 40 until 0789's ModelStore, 41 until 0797's, 43 until 0787's
+	DescribeExtra(def, kDeferAIDiplomacy, buf, sizeof(buf));   // ticket 0787 (the row reserved for it by 0797)
+	CHECK(strcmp(buf, "DeferAIDiplomacy: off: EnableGameplayChanges = 0 (default) switches off every gameplay change") == 0);
+	DescribeExtra(def, kEnableGameplayChanges, buf, sizeof(buf));
+	CHECK(strcmp(buf, "EnableGameplayChanges: not an extra") == 0);
 	DescribeExtra(def, kKeepRuns, buf, sizeof(buf));
 	CHECK(strcmp(buf, "KeepRuns: not an extra") == 0);   // ticket 0747: outside [Extras]
 	DescribeExtra(def, kGuardsWhenOff, buf, sizeof(buf));
@@ -2210,9 +2277,11 @@ void TestDescribeExtra()
 	CHECK(strcmp(buf, "option -1: not an extra") == 0);
 	// the switches' line
 	const size_t sl = DescribeSwitches(def, buf, sizeof(buf));
-	CHECK(sl == strlen(buf) && strcmp(buf, "EnableBugfixes = 1 (default), EnableVisualAdditions = 0 (default)") == 0);
+	CHECK(sl == strlen(buf) && strcmp(buf, "EnableBugfixes = 1 (default), EnableVisualAdditions = 0 (default), "
+	                                       "EnableGameplayChanges = 0 (default)") == 0);   // the third since ticket 0787
 	DescribeSwitches(off, buf, sizeof(buf));
-	CHECK(strcmp(buf, "EnableBugfixes = 0 (from the file), EnableVisualAdditions = 0 (default)") == 0);
+	CHECK(strcmp(buf, "EnableBugfixes = 0 (from the file), EnableVisualAdditions = 0 (default), "
+	                  "EnableGameplayChanges = 0 (default)") == 0);
 	// truncation: snprintf semantics (cap 0, 1, 10); the full length is returned every time
 	e = ExtraOf(road, 1, NULL, def);
 	const size_t full = DescribeExtraOf(road, 1, true, e, def, NULL, 0);
@@ -2239,7 +2308,7 @@ void TestDefaultTextExtras()
 	if (!ex) return;
 	CHECK(strstr(ex + 2, "\r\n[") == NULL);                    // last: no section header after it
 	const char* after = ex + strlen("\r\n[Extras]\r\n");
-	const char* comment = "; Extras are optional changes to what the patch draws.";
+	const char* comment = "; Extras are optional changes to what the patch draws and, as gameplay changes, to how the game";
 	CHECK(strncmp(after, comment, strlen(comment)) == 0);
 	const char* bf = strstr(buf, "\r\n; EnableBugfixes = 1\r\n");
 	const char* va = strstr(buf, "\r\n; EnableVisualAdditions = 0\r\n");
@@ -2260,6 +2329,10 @@ void TestDefaultTextExtras()
 	                                                                    // visual additions, before the road options
 	CHECK(road && fup && fab && outline && sm && va < fup && fup < fab && fab < outline &&
 	      outline < sm && aip && sm < aip && pg && aip < pg && rj && rw && pg < road && road < rj && rj < rw);
+	// ticket 0807: the two city connection rows close the road options, by id (Rail* keys count as road options)
+	const char* rcl = strstr(buf, "\r\n; RoadConnectionLook = 0\r\n");
+	const char* lcl = strstr(buf, "\r\n; RailConnectionLook = 0\r\n");
+	CHECK(rcl && lcl && rw < rcl && rcl < lcl);
 	// ticket 4983 (D243, MC #11877): GarrisonVisible is a test value (Def::testOnly): not in the default file at all, and
 	// the only such row; its key is still read (no warning) and documented (TestDocs)
 	CHECK(strstr(buf, "GarrisonVisible") == NULL);
@@ -2544,12 +2617,297 @@ void TestFixSmoothWheel()
 	CHECK(strcmp(dd, "FixSmoothWheel: off: EnableBugfixes = 0 (from the file) switches off every bugfix") == 0);
 }
 
+// Ticket 0797 (D270, D255; research/05 quick-combat-extra.md 6, 11): [Extras] QuickCombatAnimations, id 42 (41 reserved for
+// 0787, MC-B #18619): a visual addition, 0 off (default) / 1 V2; QuickCombatAnimationsState() adds what it works under
+// (ServerRenderer, ServerUnits, ServerCombat; no extras, so no needsKey) and gives the one log line; bad values refused
+// with one warning; written in the [Extras] block among the visual additions, before the road options.
+void TestQuickCombatAnimations()
+{
+	Options o;
+	CHECK(kQuickCombatAnimations == 42 && kDeferAIDiplomacy == 41 && kModelStore == 40 && kCount == 46);
+	CHECK(o.QuickCombatAnimations() == 0 && o.Get(kQuickCombatAnimations) == 0 && o.fromFile[kQuickCombatAnimations] == 0);
+	const Def& d = Definition(kQuickCombatAnimations);
+	CHECK(strcmp(d.section, "Extras") == 0 && strcmp(d.key, "QuickCombatAnimations") == 0 && d.type == kTypeInt &&
+	      d.defaultValue == 0 && d.minValue == 0 && d.maxValue == 1 && d.category == kCatVisual && d.needsKey == NULL &&
+	      d.title && strcmp(d.title, "Quick combat animations") == 0 && d.testOnly == 0 && d.valueCategory == NULL);
+	// the help names what the installer's page and the player need: the switch (the page puts the box under it), the
+	// options it works under, the game's Quick Combat
+	CHECK(strstr(d.help, "(also needs EnableVisualAdditions = 1)") != NULL && strstr(d.help, "Needs ServerUnits = 1") != NULL &&
+	      strstr(d.help, "ServerCombat = 1") != NULL && strstr(d.help, "Quick Combat") != NULL &&
+	      strstr(d.help, "  0 = off (default)") != NULL && strstr(d.help, "  1 = on") != NULL);
+	CHECK(FindKey("quickcombatanimations", 21) == kQuickCombatAnimations &&
+	      FindKey("QUICKCOMBATANIMATIONS", 21) == kQuickCombatAnimations && FindKey("QuickCombatAnimation", 20) == kCount &&
+	      FindKey("QuickCombatAnimationss", 22) == kCount && FindKey("QuickCombat", 11) == kCount);
+	// the extra's own state (Extra): the switch first, then its own line
+	ExtraState e = Extra(o, kQuickCombatAnimations);
+	CHECK(!e.on && e.value == 0 && e.why == kExtraCategoryOff && e.decidedBy == kEnableVisualAdditions);
+	char line[400];
+	CHECK(QuickCombatAnimationsState(o, line, sizeof(line)) == 0 &&
+	      strcmp(line, "QuickCombatAnimations: off: EnableVisualAdditions = 0 (default) switches off every visual addition") == 0);
+	CHECK(QuickCombatAnimationsState(o, NULL, 0) == 0);
+	struct Case
+	{
+		const char* text;
+		int value;
+		const char* line;
+	};
+	const Case cases[] = {
+		// its own line on, the switch off
+		{"[Extras]\nQuickCombatAnimations = 1\n", 0,
+		 "QuickCombatAnimations: off: EnableVisualAdditions = 0 (default) switches off every visual addition"},
+		// the switch on, its own line at the default or 0
+		{"[Extras]\nEnableVisualAdditions = 1\n", 0, "QuickCombatAnimations: off: QuickCombatAnimations = 0 (default)"},
+		{"[Renderer]\nServerRenderer = 1\nServerUnits = 1\n[Extras]\nEnableVisualAdditions = 1\nQuickCombatAnimations = 0\n", 0,
+		 "QuickCombatAnimations: off: QuickCombatAnimations = 0 (from the file)"},
+		// the extra on, the options it works under not
+		{"[Extras]\nEnableVisualAdditions = 1\nQuickCombatAnimations = 1\n", 0,
+		 "QuickCombatAnimations: off: ServerRenderer = 0 (default): the game draws the map and the units"},
+		{"[Renderer]\nServerRenderer = 1\n[Extras]\nEnableVisualAdditions = 1\nQuickCombatAnimations = 1\n", 0,
+		 "QuickCombatAnimations: off: ServerUnits = 0 (default): the game draws the units"},
+		{"[Renderer]\nServerRenderer = 1\nServerUnits = 1\nServerCombat = 0\n[Extras]\nEnableVisualAdditions = 1\n"
+		 "QuickCombatAnimations = 1\n",
+		 0, "QuickCombatAnimations: off: ServerCombat = 0 (from the file): the game times the fights"},
+		// in effect: ServerCombat at its default 1, or set
+		{"[Renderer]\nServerRenderer = 1\nServerUnits = 1\n[Extras]\nEnableVisualAdditions = 1\nQuickCombatAnimations = 1\n", 1,
+		 "QuickCombatAnimations: in effect (QuickCombatAnimations = 1 from the file; EnableVisualAdditions = 1 from the file)"},
+		{"[Renderer]\nServerRenderer = 1\nServerUnits = 1\nServerCombat = 1\n[Extras]\nEnableVisualAdditions = 1\n"
+		 "quickcombatanimations = 1\n",
+		 1, "QuickCombatAnimations: in effect (QuickCombatAnimations = 1 from the file; EnableVisualAdditions = 1 from the file)"},
+		// EnableBugfixes is not its switch
+		{"[Renderer]\nServerRenderer = 1\nServerUnits = 1\n[Extras]\nEnableBugfixes = 0\nEnableVisualAdditions = 1\n"
+		 "QuickCombatAnimations = 1\n",
+		 1, "QuickCombatAnimations: in effect"},
+		// the visual switch off wins over everything else being on
+		{"[Renderer]\nServerRenderer = 1\nServerUnits = 1\n[Extras]\nEnableVisualAdditions = 0\nQuickCombatAnimations = 1\n", 0,
+		 "QuickCombatAnimations: off: EnableVisualAdditions = 0 (from the file) switches off every visual addition"},
+	};
+	for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+	{
+		Options t;
+		Sink st;
+		const unsigned nw = P(cases[c].text, t, st);
+		char ln[400];
+		const int v = QuickCombatAnimationsState(t, ln, sizeof(ln));
+		const ExtraState x = Extra(t, kQuickCombatAnimations);
+		const bool ok = nw == 0 && v == cases[c].value && strstr(ln, cases[c].line) == ln &&
+		                (v == 0 || (x.on && x.value == 1)) && QuickCombatAnimationsState(t, NULL, 0) == v;
+		if (!ok)
+			printf("  QuickCombatAnimations case %u: %u warnings, value %d, line '%s' (want %d, '%s'): %s", (unsigned)c, nw, v,
+			       ln, cases[c].value, cases[c].line, st.text);
+		CHECK(ok);
+	}
+	{
+		// a short buffer: the line is cut, the value is not
+		Options t;
+		Sink st;
+		CHECK(P("[Renderer]\nServerRenderer = 1\nServerUnits = 1\n[Extras]\nEnableVisualAdditions = 1\nQuickCombatAnimations = 1\n",
+		        t, st) == 0);
+		char small[8];
+		CHECK(QuickCombatAnimationsState(t, small, sizeof(small)) == 1 && strcmp(small, "QuickCo") == 0);
+		// the start log's line (DescribeExtra) names the extra's own state only; the consumer's line adds the rest
+		char dd[300];
+		DescribeExtra(t, kQuickCombatAnimations, dd, sizeof(dd));
+		CHECK(strstr(dd, "QuickCombatAnimations: in effect") == dd);
+		Options u;
+		Sink su;
+		CHECK(P("[Renderer]\nServerCombat = 0\n[Extras]\nEnableVisualAdditions = 1\nQuickCombatAnimations = 1\n", u, su) == 0);
+		DescribeExtra(u, kQuickCombatAnimations, dd, sizeof(dd));
+		CHECK(strstr(dd, "QuickCombatAnimations: in effect") == dd && QuickCombatAnimationsState(u, NULL, 0) == 0);
+	}
+	// bad values: one warning each, the default 0, not from the file
+	const char* bad[] = {"2", "-1", "yes", "on", "1x", "", "1.0", "99999999999"};
+	for (size_t b = 0; b < sizeof(bad) / sizeof(bad[0]); ++b)
+	{
+		char text[128];
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "[Extras]\nEnableVisualAdditions = 1\nQuickCombatAnimations = %s\n", bad[b]);
+		Options g;
+		Sink sb;
+		const unsigned n = P(text, g, sb);
+		const bool ok = n == 1 && g.QuickCombatAnimations() == 0 && g.fromFile[kQuickCombatAnimations] == 0 &&
+		                g.EnableVisualAdditions() == 1 && sb.Has("QuickCombatAnimations") &&
+		                QuickCombatAnimationsState(g, NULL, 0) == 0;
+		if (!ok)
+			printf("  QuickCombatAnimations bad value '%s': %u warnings, value %d: %s", bad[b], n, g.QuickCombatAnimations(),
+			       sb.text);
+		CHECK(ok);
+	}
+	{
+		Options g;
+		Sink sb;
+		CHECK(P("[Extras]\nQuickCombatAnimations = 2\n", g, sb) == 1 &&
+		      sb.Has("line 2: QuickCombatAnimations = 2: not a whole number from 0 to 1; the default 0 is used"));
+		// a later bad line takes the default, not the earlier good one (the format's rule)
+		Options h;
+		Sink sh;
+		CHECK(P("[Extras]\nQuickCombatAnimations = 1\nQuickCombatAnimations = 3\n", h, sh) == 2 && h.QuickCombatAnimations() == 0);
+		// outside its home section: honoured with a warning
+		Options k;
+		Sink sk;
+		CHECK(P("[Renderer]\nQuickCombatAnimations = 1\n", k, sk) == 1 && k.QuickCombatAnimations() == 1 &&
+		      k.fromFile[kQuickCombatAnimations] == 1);
+	}
+	// the default file: in the [Extras] block, among the visual additions after PerimeterGarrisons (32) and before the road
+	// options (which close the category), commented at 0; the round trip gives the defaults with no warning
+	static char buf[32768];
+	const size_t n = DefaultFileText(buf, sizeof(buf));
+	const char* ex = strstr(buf, "\r\n[Extras]\r\n");
+	const char* va = strstr(buf, "\r\n; EnableVisualAdditions = 0\r\n");
+	const char* pg = strstr(buf, "\r\n; PerimeterGarrisons = 0\r\n");
+	const char* qc = strstr(buf, "\r\n; QuickCombatAnimations = 0\r\n");
+	const char* road = strstr(buf, "\r\n; RoadLayout = 0\r\n");
+	CHECK(n < 30000 && ex && va && pg && qc && road && ex < va && va < pg && pg < qc && qc < road);
+	CHECK(strstr(buf, "\r\n;   1 = on (also needs EnableVisualAdditions = 1): every fight shown briefly.\r\n"
+	                  "; QuickCombatAnimations = 0\r\n") != NULL);
+	Options back;
+	Sink s6;
+	CHECK(Parse(buf, n, back, Collect, &s6) == 0 && back.QuickCombatAnimations() == 0 &&
+	      back.fromFile[kQuickCombatAnimations] == 0 && QuickCombatAnimationsState(back, NULL, 0) == 0);
+}
+
+// Ticket 0787 (D255; research/07 deferred-ai-deals-spec.md 3.2, 7.7; the MC 2026-11-27, #19070/#19072 on spec O1): the third
+// Extras category. [Extras] EnableGameplayChanges (id 43, a switch, default 0) and its first member DeferAIDiplomacy (id 41,
+// a gameplay change, default 0): in effect only with the switch AND its own line at 1; bad values refused with one warning;
+// written in the [Extras] block (the switch after EnableVisualAdditions, the member after every visual addition and road
+// option); the other two switches do not govern it.
+void TestDeferAIDiplomacy()
+{
+	Options o;
+	CHECK(kDeferAIDiplomacy == 41 && kEnableGameplayChanges == 43 && kQuickCombatAnimations == 42 && kCount == 46);
+	CHECK(o.DeferAIDiplomacy() == 0 && o.EnableGameplayChanges() == 0 && o.fromFile[kDeferAIDiplomacy] == 0 &&
+	      o.fromFile[kEnableGameplayChanges] == 0);
+	const Def& d = Definition(kDeferAIDiplomacy);
+	CHECK(strcmp(d.section, "Extras") == 0 && strcmp(d.key, "DeferAIDiplomacy") == 0 && d.type == kTypeInt &&
+	      d.defaultValue == 0 && d.minValue == 0 && d.maxValue == 1 && d.category == kCatGameplay && d.needsKey == NULL &&
+	      d.title && strcmp(d.title, "AI diplomacy waits for your turn") == 0 && d.testOnly == 0 && d.valueCategory == NULL);
+	// the help names the switch (the installer's page puts the box under it), single player and hot seat, the saves
+	CHECK(strstr(d.help, "(also needs EnableGameplayChanges = 1)") != NULL && strstr(d.help, "Single player and hot seat") != NULL &&
+	      strstr(d.help, "network games do not change") != NULL && strstr(d.help, "Not kept in saves") != NULL &&
+	      strstr(d.help, "  0 = off (default)") != NULL && strstr(d.help, "  1 = on") != NULL &&
+	      strstr(d.help, "EnableVisualAdditions") == NULL && strstr(d.help, "EnableBugfixes") == NULL);
+	// every help line is ASCII and under 100 characters (the default file's rule)
+	{
+		size_t len = 0;
+		bool ascii = true;
+		size_t longest = 0;
+		for (const char* c = d.help; *c; ++c)
+		{
+			ascii = ascii && (unsigned char)*c < 0x80;
+			if (*c == '\n') len = 0;
+			else if (++len > longest) longest = len;
+		}
+		CHECK(ascii && longest < 100);
+	}
+	CHECK(FindKey("deferaidiplomacy", 16) == kDeferAIDiplomacy && FindKey("DEFERAIDIPLOMACY", 16) == kDeferAIDiplomacy &&
+	      FindKey("DeferAIDiplomac", 15) == kCount && FindKey("DeferAIDiplomacyy", 17) == kCount);
+	ExtraState e = Extra(o, kDeferAIDiplomacy);
+	CHECK(!e.on && e.value == 0 && e.why == kExtraCategoryOff && e.decidedBy == kEnableGameplayChanges);
+	struct Case
+	{
+		const char* text;
+		bool on;
+		const char* line;
+	};
+	const Case cases[] = {
+		{"", false, "DeferAIDiplomacy: off: EnableGameplayChanges = 0 (default) switches off every gameplay change"},
+		{"[Extras]\nDeferAIDiplomacy = 1\n", false,
+		 "DeferAIDiplomacy: off: EnableGameplayChanges = 0 (default) switches off every gameplay change"},
+		{"[Extras]\nEnableGameplayChanges = 0\nDeferAIDiplomacy = 1\n", false,
+		 "DeferAIDiplomacy: off: EnableGameplayChanges = 0 (from the file) switches off every gameplay change"},
+		{"[Extras]\nEnableGameplayChanges = 1\n", false, "DeferAIDiplomacy: off: DeferAIDiplomacy = 0 (default)"},
+		{"[Extras]\nEnableGameplayChanges = 1\nDeferAIDiplomacy = 0\n", false,
+		 "DeferAIDiplomacy: off: DeferAIDiplomacy = 0 (from the file)"},
+		{"[Extras]\nEnableGameplayChanges = 1\nDeferAIDiplomacy = 1\n", true,
+		 "DeferAIDiplomacy: in effect (DeferAIDiplomacy = 1 from the file; EnableGameplayChanges = 1 from the file)"},
+		{"[extras]\nenablegameplaychanges = 1\ndeferaidiplomacy = 1\n", true, "DeferAIDiplomacy: in effect"},
+		// the other two switches do not govern it, either way
+		{"[Extras]\nEnableBugfixes = 0\nEnableVisualAdditions = 0\nEnableGameplayChanges = 1\nDeferAIDiplomacy = 1\n", true,
+		 "DeferAIDiplomacy: in effect"},
+		{"[Extras]\nEnableBugfixes = 1\nEnableVisualAdditions = 1\nDeferAIDiplomacy = 1\n", false,
+		 "DeferAIDiplomacy: off: EnableGameplayChanges = 0 (default)"},
+	};
+	for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+	{
+		Options t;
+		Sink st;
+		const unsigned nw = P(cases[c].text, t, st);
+		const ExtraState x = Extra(t, kDeferAIDiplomacy);
+		char ln[400];
+		DescribeExtra(t, kDeferAIDiplomacy, ln, sizeof(ln));
+		const bool ok = nw == 0 && x.on == cases[c].on && x.value == (cases[c].on ? 1 : 0) && strstr(ln, cases[c].line) == ln &&
+		                (x.on ? x.decidedBy == kDeferAIDiplomacy && x.why == kExtraOn : true) && t.Extra(kDeferAIDiplomacy).on == x.on;
+		if (!ok)
+			printf("  DeferAIDiplomacy case %u: %u warnings, on %d, line '%s' (want %d, '%s'): %s", (unsigned)c, nw, (int)x.on, ln,
+			       (int)cases[c].on, cases[c].line, st.text);
+		CHECK(ok);
+	}
+	// the switch also governs any later gameplay row (ExtraOf over a row not in the table)
+	{
+		const Def g = {"Extras", "OtherChange", kTypeInt, 0, 0, 1, "", kCatGameplay, NULL, "Other change"};
+		Options t;
+		Sink st;
+		CHECK(P("[Extras]\nEnableGameplayChanges = 1\n", t, st) == 0);
+		CHECK(ExtraOf(g, 1, NULL, t).on && ExtraOf(g, 0, NULL, t).why == kExtraFlagOff);
+		Options u;
+		CHECK(!ExtraOf(g, 1, NULL, u).on && ExtraOf(g, 1, NULL, u).why == kExtraCategoryOff &&
+		      ExtraOf(g, 1, NULL, u).decidedBy == kEnableGameplayChanges);
+		char ln[300];
+		DescribeExtraOf(g, 1, true, ExtraOf(g, 1, NULL, u), u, ln, sizeof(ln));
+		CHECK(strcmp(ln, "OtherChange: off: EnableGameplayChanges = 0 (default) switches off every gameplay change") == 0);
+	}
+	// bad values: one warning each, the default 0, not from the file
+	const char* bad[] = {"2", "-1", "yes", "on", "1x", "", "1.0", "99999999999"};
+	for (size_t b = 0; b < sizeof(bad) / sizeof(bad[0]); ++b)
+		for (int which = 0; which < 2; ++which)
+		{
+			char text[160];
+			_snprintf_s(text, sizeof(text), _TRUNCATE, which ? "[Extras]\nEnableGameplayChanges = %s\nDeferAIDiplomacy = 1\n"
+			                                                 : "[Extras]\nEnableGameplayChanges = 1\nDeferAIDiplomacy = %s\n",
+			            bad[b]);
+			Options g;
+			Sink sb;
+			const unsigned n = P(text, g, sb);
+			const Id id = which ? kEnableGameplayChanges : kDeferAIDiplomacy;
+			const bool ok = n == 1 && g.Get(id) == 0 && g.fromFile[id] == 0 && sb.Has(Definition(id).key) &&
+			                !Extra(g, kDeferAIDiplomacy).on;
+			if (!ok) printf("  DeferAIDiplomacy bad value '%s' (%s): %u warnings: %s", bad[b], Definition(id).key, n, sb.text);
+			CHECK(ok);
+		}
+	{
+		Options g;
+		Sink sb;
+		CHECK(P("[Extras]\nDeferAIDiplomacy = 2\n", g, sb) == 1 &&
+		      sb.Has("line 2: DeferAIDiplomacy = 2: not a whole number from 0 to 1; the default 0 is used"));
+		Options k;
+		Sink sk;   // outside its home section: honoured with a warning
+		CHECK(P("[Performance]\nDeferAIDiplomacy = 1\n", k, sk) == 1 && k.DeferAIDiplomacy() == 1 && k.fromFile[kDeferAIDiplomacy] == 1);
+	}
+	// the default file: the switch after EnableVisualAdditions and before the first bugfix; the member last in the
+	// [Extras] block, after the road options; both commented at 0; the round trip gives the defaults with no warning
+	static char buf[32768];
+	const size_t n = DefaultFileText(buf, sizeof(buf));
+	const char* ex = strstr(buf, "\r\n[Extras]\r\n");
+	const char* va = strstr(buf, "\r\n; EnableVisualAdditions = 0\r\n");
+	const char* gc = strstr(buf, "\r\n; EnableGameplayChanges = 0\r\n");
+	const char* fix = strstr(buf, "\r\n; FixUnknownWonderBase = 1\r\n");
+	const char* rw = strstr(buf, "\r\n; RoadJitter = 0\r\n");
+	const char* da = strstr(buf, "\r\n; DeferAIDiplomacy = 0\r\n");
+	CHECK(n < 30000 && ex && va && gc && fix && rw && da && ex < va && va < gc && gc < fix && rw < da);
+	CHECK(da && strcmp(da, "\r\n; DeferAIDiplomacy = 0\r\n") == 0);   // the last line of the file
+	CHECK(strstr(buf, "\r\n;   1 = on (also needs EnableGameplayChanges = 1): the AI's contacts wait for your turn.\r\n"
+	                  "; DeferAIDiplomacy = 0\r\n") != NULL);
+	Options back;
+	Sink s6;
+	CHECK(Parse(buf, n, back, Collect, &s6) == 0 && back.DeferAIDiplomacy() == 0 && back.EnableGameplayChanges() == 0 &&
+	      back.fromFile[kDeferAIDiplomacy] == 0 && back.fromFile[kEnableGameplayChanges] == 0 &&
+	      !Extra(back, kDeferAIDiplomacy).on);
+}
+
 void TestDocs(const char* docsPath)
 {
 	FILE* f = NULL;
 	CHECK(fopen_s(&f, docsPath, "rb") == 0 && f);
 	if (!f) return;
-	static char doc[65536];
+	static char doc[131072];   // 65536 until ticket 0797 (the document passed 62 KB)
 	const size_t n = fread(doc, 1, sizeof(doc) - 1, f);
 	fclose(f);
 	doc[n] = 0;
@@ -2580,8 +2938,24 @@ void TestDocs(const char* docsPath)
 	CHECK(strstr(doc, "VP64Options.ini") != NULL);
 	// ticket 4931: the Extras section of the document, and an entry for each switch
 	CHECK(strstr(doc, "\n## Extras") != NULL && strstr(doc, "### [Extras] EnableBugfixes") != NULL &&
-	      strstr(doc, "### [Extras] EnableVisualAdditions") != NULL && strstr(doc, "EnableGameplayChanges") != NULL);
-	CHECK(n < sizeof(doc) - 1);   // the whole document was read (it is about 22 KB)
+	      strstr(doc, "### [Extras] EnableVisualAdditions") != NULL && strstr(doc, "EnableGameplayChanges") != NULL &&
+	      strstr(doc, "### [Extras] EnableGameplayChanges") != NULL && strstr(doc, "### [Extras] DeferAIDiplomacy") != NULL);
+	// ticket 0787 (acceptance 2): the document carries every effect the installer's help names, in the same words
+	{
+		const char* effects[] = {"you see the AI's contacts only at the start of your turn",
+		                         "an AI that offers peace keeps attacking for the rest of its turn",
+		                         "an offer may be rebalanced or withdrawn by your turn",
+		                         "pacts and deals you accept start in your turn, not in the AI's",
+		                         "the AI reacts to your answers a turn later"};
+		const char* help = Definition(kDeferAIDiplomacy).help;
+		for (size_t i = 0; i < sizeof(effects) / sizeof(effects[0]); ++i)
+		{
+			const bool inDoc = strstr(doc, effects[i]) != NULL, inHelp = strstr(help, effects[i]) != NULL;
+			if (!inDoc || !inHelp) printf("  docs/help: '%s' missing (document %d, help %d)\n", effects[i], inDoc, inHelp);
+			CHECK(inDoc && inHelp);
+		}
+	}
+	CHECK(n < sizeof(doc) - 1);   // the whole document was read (about 64 KB since ticket 0797; 22 KB at 4931)
 }
 // One-off 9081 (the owner, 2026-11-21): every row with a key has a short title for the installer's options page: 1 to 45
 // characters, no trailing period, no tab or line break; a reserved row (an empty key) has none.
@@ -2659,6 +3033,8 @@ int main(int argc, char** argv)
 	TestFixUnknownWonderBase();   // ticket 0613
 	TestFixMinimapUnexplored();   // ticket 0727
 	TestFixSmoothWheel();         // ticket 0755
+	TestQuickCombatAnimations();  // ticket 0797
+	TestDeferAIDiplomacy();       // ticket 0787
 	TestDescribeExtra();
 	TestDefaultTextExtras();
 	TestTitles();

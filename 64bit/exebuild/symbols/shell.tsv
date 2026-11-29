@@ -375,3 +375,17 @@ uf_vs_0a3f2230_handle	data	0x2DE1588	shell/composite/unit_filter.cpp	VS 0a3f2230
 uf_vs_34b98e63_blob	shader	0x61A2BB8	shell/composite/unit_filter.cpp	VS 34b98e63 blob (5_0 set) mask (6)
 uf_vs_34b98e63_push	code	0x4EBC48	shell/composite/unit_filter.cpp	VS 34b98e63: push of its blob before the create call (mid-function)
 uf_vs_34b98e63_handle	data	0x2DE1598	shell/composite/unit_filter.cpp	VS 34b98e63: 16-bit handle global the create site stores
+# ticket 0792 (D269 step F; landmark-renderer.md 7.7.1, 7.7.2): the landmark vis system's views listener on type 34 of the A manager, and Render Landmarks' cull (the A manager's lock, index, handler and the import are fg_a_lock, fg_a_lockinit, qg_channel_index, fg_type_handler, fg_iat_interlockedcompareexchange; the world box cam_aabb)
+lb_views_listener	code	0x6025F0	shell/composite/landmark_box.cpp	the landmark vis system's views listener: copies the 0x84C-byte views snapshot into its object + 0xFC (thiscall, one argument, ret 4)
+lb_views_reg_group	code	0x73BAF0	shell/composite/landmark_box.cpp	the vis system's listener group: {object, views listener} to the type-34 register first
+lb_views_register	code	0x84CCE0	shell/composite/landmark_box.cpp	the type-34 register of the A manager: lock, list [lists + [index] * 0x600], add, unlock
+lb_views_lists	data	0x1A0E51C	shell/composite/landmark_box.cpp	type 34's listener list of channel 0 (qg_channel_index + 0x11C; pattern operand)
+lb_vis_obj	data	0xDB13D8	shell/composite/landmark_box.cpp	the landmark vis system (a static object; the views listener's object)
+lb_vis_init	code	0x636590	shell/composite/landmark_box.cpp	the vis system's init (thiscall on the system): the listener group first
+lb_vis_site	code	0x629BE8	shell/composite/landmark_box.cpp	the engine's start-up: the vis system's reset and init on the vis object (mid-function)
+lb_render	code	0x6187D0	shell/composite/landmark_box.cpp	Render Landmarks: view 0's and view 1's box at +0x82C / +0x85C widened by the literal
+lb_render_count	code	0x618874	shell/composite/landmark_box.cpp	Render Landmarks: the view count +0x90C, at most 2 (mid-function)
+lb_render_origin	code	0x61893D	shell/composite/landmark_box.cpp	Render Landmarks: an instance's origin strictly inside a view's box (mid-function)
+lb_snap_post	code	0x6181D6	shell/composite/landmark_box.cpp	the views snapshot builder: type 34's handler called with the snapshot (mid-function)
+lb_snap_box	code	0x61802D	shell/composite/landmark_box.cpp	the views snapshot builder: the unclamped box globals into the snapshot's +0x730 / +0x760 (mid-function)
+lb_literal_64	rdata	0x9E0AA8	shell/composite/landmark_box.cpp	f32 64.0: Render Landmarks' widening of the boxes (shared with about 30 functions; read, never written)

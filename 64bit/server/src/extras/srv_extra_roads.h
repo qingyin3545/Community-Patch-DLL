@@ -33,6 +33,11 @@ roadsx::LayoutOptions ProductRoadStyle();
 // `junction` (roads::Junction: 0 through, 1 cross, 2 ring, 3 rosette; from 4 links, cities stay hubs) and the pass points
 // moved by `jitter` (LayoutOptions::lineJitter, 0..7). A value out of range is clamped (the parsers refuse it first).
 roadsx::LayoutOptions RoadStyleFor(const RoadLayoutChoice& c);
+// Ticket 0807 (MC #19459): a city connection's look (RoadLayoutChoice::roadConn / railConn, RoadConnectionLook /
+// RailConnectionLook): 0 1x (stock's connection band), 1 1.25x, 2 1.5x, 3 1.75x, 4 two lanes at 1x, 5 two lanes at 1.5x,
+// 6 two lanes at 1.75x; a value outside 0..6 clamped. RoadStyleFor puts it into LayoutOptions::connectionWidth /
+// connectionLanes under either layout.
+void ConnectionLookOf(int value, float& width, bool& lanes);
 // "layout 2 (all connections), junction cross, jitter 3" / "layout 1 (tidy, variant (e))": the producer's start line.
 std::string RoadLayoutChoiceText(const RoadLayoutChoice& c);
 

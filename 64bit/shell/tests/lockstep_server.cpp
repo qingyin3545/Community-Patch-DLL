@@ -13,12 +13,15 @@
 //   lockstep_server.exe --section NAME --name TEXBASE [--seconds S] [--log PATH] [--size WxH] [--region x0,y0,x1,y1]
 //                       [--depth-value D] [--delay-us N] [--stall-at S --stall-for S] [--exit-after N] [--no-depth-block]
 //                       [--wake event|poll] [--stall-on PATH] [--stall-heartbeat-stop] [--hold-for-exe N,M]
+//                       [--hold-on PATH] [--hold-until PATH] [--hold-unreported]
 // --hold-for-exe N,M (ticket 0691, MC #11169): as server.exe's fog at a load: the first camera with a frame id >= N is
 // HELD (not drawn) until the EXE has presented M further frames (the camera block's presentCount); every camera meanwhile
 // is held too. The hold is reported as server.exe reports it (vp_frame.h VPFrameServer::heldFrameId / holdReasons =
 // VPHOLD_TEST | VPHOLD_FOG_NO_TABLE, in <section>.Frame) unless --hold-unreported (a server before the report). M < 0:
 // the hold never clears (a stuck hold). --hold-on PATH: the hold begins at the first camera >= N after PATH exists (looked
 // for every 5 ms, as --stall-on), so it falls on the composite's lockstep frames however long its hook commit took.
+// --hold-until PATH (ticket 0880): the hold also ends when PATH exists (looked for every 5 ms): with M < 0 a hold that
+// lasts exactly as long as the test wants, as a reload's no-field hold lasts until the map view's field arrives.
 // --stall-heartbeat-stop (ticket 0691): no heartbeat during the stall either (a hung render thread); without it the
 // heartbeat ticks through the stall (a server alive that delivers no frame).
 // --stall-on PATH (ticket 0494): the stall of --stall-for starts when PATH exists (looked for every 5 ms), once, not at
@@ -76,6 +79,7 @@ struct Opts
 	int64_t holdAt = 0, holdPresents = 0;   // ticket 0691 (MC #11169): --hold-for-exe N,M
 	bool holdReport = true;
 	const wchar_t* holdOn = nullptr;
+	const wchar_t* holdUntil = nullptr;   // ticket 0880: --hold-until PATH
 };
 
 struct Server
@@ -211,6 +215,7 @@ int wmain(int argc, wchar_t** argv)
 		else if (!wcscmp(a, L"--stall-for")) o.stallFor = _wtof(v);
 		else if (!wcscmp(a, L"--stall-on")) o.stallOn = v;
 		else if (!wcscmp(a, L"--hold-on")) o.holdOn = v;
+		else if (!wcscmp(a, L"--hold-until")) o.holdUntil = v;
 		else if (!wcscmp(a, L"--exit-after")) o.exitAfter = _wtoi64(v);
 		else if (!wcscmp(a, L"--hold-for-exe")) { if (swscanf_s(v, L"%lld,%lld", &o.holdAt, &o.holdPresents) != 2 || o.holdAt <= 0) { fwprintf(stderr, L"bad --hold-for-exe N,M\n"); return 2; } }
 		else if (!wcscmp(a, L"--wake")) { if (!wcscmp(v, L"poll")) o.wakeEvent = false; else if (wcscmp(v, L"event")) { fwprintf(stderr, L"--wake event|poll\n"); return 2; } }
@@ -260,7 +265,7 @@ int wmain(int argc, wchar_t** argv)
 	}
 	int64_t holdPc0 = -1, heldNow = 0, heldN = 0;   // presentCount at the hold's start (-1: not begun); the frame held now
 	bool holdDone = false, holdArmed = false;
-	double nextHoldLook = 0;
+	double nextHoldLook = 0, nextUntilLook = 0;
 
 	const int64_t start = Qpc();
 	int64_t last = 0, frame = 0, drawn = 0, secStart = start, secDrawn = 0, stalled = 0;
@@ -298,14 +303,25 @@ int wmain(int argc, wchar_t** argv)
 			nextHoldLook = el + 0.005;
 			holdArmed = GetFileAttributesW(o.holdOn) != INVALID_FILE_ATTRIBUTES;
 		}
-		if (!inStall && o.holdAt && !holdDone && (!o.holdOn || holdArmed) && SnapCamera(s.hdr, c) && c.frameStamp >= o.holdAt)   // ticket 0691: --hold-for-exe
+		// One snapshot per pass for both the hold and the draw (ticket 0880): with two, a first SnapCamera that failed (the
+		// composite writing the block) skipped the hold and the second one drew the held frame (one exact frame inside a
+		// stuck hold, test_exact_stuck_hold_takes_the_failure_route_once, 2026-11-28 17:59).
+		const bool snap = SnapCamera(s.hdr, c);
+		if (!inStall && o.holdAt && !holdDone && (!o.holdOn || holdArmed) && snap && c.frameStamp >= o.holdAt)   // ticket 0691: --hold-for-exe
 		{
 			const int64_t pc = InterlockedCompareExchange64(&VPSHELL_CAMERA(s.hdr)->presentCount, 0, 0);
 			if (holdPc0 < 0) { holdPc0 = pc; Log("hold: frame %lld held from present %lld until %lld more presents (%s)", c.frameStamp, pc, o.holdPresents, o.holdReport ? "reported" : "NOT reported"); }
-			if (o.holdPresents >= 0 && pc - holdPc0 >= o.holdPresents)
+			bool until = false;   // ticket 0880: --hold-until PATH ends the hold when PATH exists (looked for every 5 ms)
+			if (o.holdUntil && el >= nextUntilLook)
+			{
+				nextUntilLook = el + 0.005;
+				until = GetFileAttributesW(o.holdUntil) != INVALID_FILE_ATTRIBUTES;
+			}
+			if ((o.holdPresents >= 0 && pc - holdPc0 >= o.holdPresents) || until)
 			{
 				holdDone = true;
-				Log("hold: over at present %lld (%lld frame ids held, the last %lld); drawing frame %lld", pc, heldN, heldNow, c.frameStamp);
+				Log("hold: over at present %lld (%lld frame ids held, the last %lld)%s; drawing frame %lld", pc, heldN, heldNow,
+					until ? " by --hold-until" : "", c.frameStamp);
 			}
 			else
 			{
@@ -323,7 +339,7 @@ int wmain(int argc, wchar_t** argv)
 				}
 			}
 		}
-		if (!inStall && !hold && SnapCamera(s.hdr, c) && c.frameStamp != last)
+		if (!inStall && !hold && snap && c.frameStamp != last)
 		{
 			int64_t t0 = Qpc();
 			const int64_t F = c.frameStamp;

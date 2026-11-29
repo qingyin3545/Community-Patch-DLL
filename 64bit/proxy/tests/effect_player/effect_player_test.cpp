@@ -522,12 +522,105 @@ void CaseLostAndBounded()
 	for (unsigned i = 0; i < VPTRIG_CAPACITY + 10; ++i) Start(1, 7001, g_fxName[3], false);
 	Frame(1);
 	Check(Test::Lost() >= 1, "lost: overwritten records are counted", Test::Lost(), 1);
-	EQ(Test::Posted(kPostOneShot), kMaxEffects, "full: 512 effects known at once");
+	EQ(Test::Posted(kPostOneShot), kMaxEffects, "full: kMaxEffects effects known at once (1,024 since 0795, was 512)");
 	EQ(Test::Full(), kMaxRecordsPerStep - kMaxEffects, "bounded: 1,024 records in the first frame, the rest of them full");
 	const int loud = g_loud;
 	Frame(1);
 	EQ(Test::Full(), 2 * kMaxRecordsPerStep - kMaxEffects, "bounded: 1,024 more in the next frame");
-	Check(loud == 1 && g_loud == 1, "full: LOUD once", g_loud, 1);
+	// 0795: with kMaxEffects == kMaxRecordsPerStep the first frame fills the table exactly; the LOUD line comes with the first
+	// effect not started, once
+	Check(loud == (kMaxRecordsPerStep > kMaxEffects ? 1 : 0) && g_loud == 1, "full: LOUD once", g_loud, 1);
+}
+
+// 0795 (fallback B): the server's props are unit-owned lasting effects that live as long as their figure stands: the cap
+// counts from their last record (the server sends a move at least every 5 s), a fight's lasting effect still from its
+// start; PropsOn follows the section's propsGen for the live generation.
+void CaseProps()
+{
+	Fresh();
+	Check(!PropsOn(), "props: off before any step");
+	const uint32_t prop = Start(1, 0, g_fxName[1], true, 0, 0, 0, 0.11f);    // unit-owned, lasting
+	const uint32_t quiet = Start(1, 0, g_fxName[1], true, 1, 0, 0, 0.11f);   // unit-owned, lasting, never moved
+	const uint32_t fight = Start(1, 7001, g_fxName[1], true);                // a fight's lasting effect, moved
+	Frame(1);
+	Check(!PropsOn(), "props: off while the server has not set propsGen");
+	VPTrigSetProps(g_sec, true);
+	int f = 1;
+	while (g_now < 1000 + 2 * kLastingCapMs + 500)   // 50 s
+	{
+		++f;
+		if (f % 150 == 0)   // every 5 s (33 ms frames)
+		{
+			Move(f, 0, prop, (float)f, 0);
+			Move(f, 7001, fight, (float)f);
+		}
+		Frame(f);
+	}
+	Check(PropsOn(), "props: on once the server set propsGen for this generation");
+	EQ(Test::CapStops(), 2, "props: the fight's effect and the silent prop capped, the moving prop not");
+	EQ(Test::LiveEffects(), 1, "props: the prop that keeps moving lives past twice the cap");
+	bool quietStopped = false, fightStopped = false, propStopped = false;
+	for (int i = 0; i < g_nPosts && i < kMaxPosts; ++i)
+		if (g_posts[i].kind == kPostStop)
+		{
+			quietStopped = quietStopped || StopKey(g_posts[i])[0] == quiet;
+			fightStopped = fightStopped || StopKey(g_posts[i])[0] == fight;
+			propStopped = propStopped || StopKey(g_posts[i])[0] == prop;
+		}
+	Check(quietStopped && fightStopped && !propStopped, "props: the stops are the silent prop's and the fight's");
+	ServerInit();   // a new generation: propsGen 0 until the server sets it again
+	Frame(++f);
+	Check(!PropsOn(), "props: off for a new generation until set");
+	VPTrigSetProps(g_sec, true);
+	Frame(++f);
+	Check(PropsOn(), "props: on again");
+	VPTrigSetProps(g_sec, false);
+	Frame(++f);
+	Check(!PropsOn(), "props: off when the server clears it");
+	// an older server (before 0795) re-initialises without touching word 80: the value a newer one left there names an old
+	// generation, so the props stay off (lead-0673 #18247 item 2: a mixed install never drops the EXE's props unseen)
+	VPTrigSetProps(g_sec, true);
+	VPTRIG_SERVER(g_sec)->generation = VPTRIG_SERVER(g_sec)->generation + 1;
+	Frame(++f);
+	Check(!PropsOn(), "props: off when the word holds another generation's value (an older server's re-init)");
+	ServerInit();
+	VPTrigSetProps(g_sec, true);
+	Frame(++f);
+	Detach();
+	Check(!PropsOn(), "props: off after Detach");
+}
+
+// 0795 (lead-0673 #18177 item 4): the player's per-frame cost at the server's prop limit: 768 unit-owned props (the
+// server's maxProps) and 256 fight effects live (the table full at 1,024), every prop moved every frame (the worst case:
+// the server sends a move only when the bone moved). Printed, not checked (a mock poster, the workstation's load).
+void CasePropsCost()
+{
+	Fresh();
+	VPTrigSetProps(g_sec, true);
+	uint32_t props[768];
+	for (int i = 0; i < 768; ++i) props[i] = Start(1, 0, g_fxName[1], true, i % 6, 0, 0, 0.11f);
+	for (int i = 0; i < 256; ++i) Start(1, 7001 + i / 4, g_fxName[1], true, i % 4, 55, 7 + i / 4);
+	Frame(1);
+	EQ(Test::LiveEffects(), kMaxEffects, "props cost: the table full (768 props + 256 fight effects)");
+	LARGE_INTEGER fq, t0, t1;
+	QueryPerformanceFrequency(&fq);
+	double total = 0, worst = 0;
+	const int frames = 60;
+	for (int f = 2; f < 2 + frames; ++f)
+	{
+		for (int i = 0; i < 768; ++i) Move(f, 0, props[i], (float)(f * 1000 + i), 0);
+		g_frame = f;
+		g_now += 33;
+		QueryPerformanceCounter(&t0);
+		Step(f);
+		QueryPerformanceCounter(&t1);
+		const double us = (double)(t1.QuadPart - t0.QuadPart) * 1e6 / (double)fq.QuadPart;
+		total += us;
+		if (us > worst) worst = us;
+	}
+	EQ(Test::MovesPosted(), 768 * frames, "props cost: every move posted once per frame");
+	printf("  props cost: 768 prop moves per frame with 1,024 effects live: %.0f us per Step on average, %.0f us the worst of %d "
+	       "frames (mock poster)\n", total / frames, worst, frames);
 }
 
 void CasePostFailureAndDetach()
@@ -789,6 +882,8 @@ int main(int argc, char** argv)
 	CaseVictoryTail();
 	CaseGenerationsAndStop();
 	CaseLostAndBounded();
+	CaseProps();   // 0795
+	CasePropsCost();   // 0795
 	CasePostFailureAndDetach();
 	CaseMappedView();
 	for (int i = 0; i < nLogs; ++i) ReplayLog(logs[i]);

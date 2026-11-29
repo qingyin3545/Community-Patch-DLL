@@ -34,6 +34,7 @@
 #include "c5r/status.h"
 #include <d3d11.h>
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <iterator>
@@ -87,6 +88,10 @@ struct ModelsOptions
 	bool store = true;
 	int storeRefuteTaps = 2;            // kStoreRefuteTapsDefault: R3's evidence, complete taps that lack an instance
 	size_t storeMaxEntries = 262144;    // kStoreMaxEntriesDefault: per pass; an eviction is counted and LOUD
+	// Ticket 0791 (D269 step E, the Architect's 6.3): the CPU-built meshes' buffers the compositor's geometry section frees
+	// are kept by the server up to this many MB (srv_model_geom.h, kGeomKeepBytesDefault); past it the oldest is released
+	// (counted, LOUD once). server.cfg render_models_geom_keep_mb (0..4096); 0 = released when they leave the section.
+	uint32_t geomKeepMb = 256;
 	bool any() const { return cities || landmarks; }
 };
 
@@ -228,6 +233,15 @@ const int kFrameCloudBase = 3;   // t8
 //     that flipped from dropped to passed for a frame, a draw the tap did not hold; drawn at a still camera too, counted
 //     as bridged), or (g) any, when tap C is cut (complete false: bridged).
 // The price (5): a real removal is drawn refuteTaps - 1 frames late (1 by default) instead of a hole in many.
+//
+// Ticket 0792 (D269 step F; architect-2026-11-25-retained-world.md 6.2; landmark-renderer.md 7.7.2): the EXACT box. A tap
+// of a compositor with the landmark cull box under the patch carries in its header the box(es) the frame's landmark walk
+// tested (VPModelTapFrame::box, the inner integer boxes). For an entry of the landmark class (KeepTap::boxBit) and a tap
+// with KeepTap::boxExact, "inside tap C's box" is: inside one of those boxes by more than exactGuard (the origin from the
+// rows against the EXE's own origin field), in R3 and in (c)/(f); not inside: outside, and with a sighting from such a
+// tap ((Entry::exact) the entry was inside its last box, so (d) is "dc > approach"); the band of exactGuard is neither (no
+// R3, no absent bridging). Before R3, a tap whose landmark sightings lie outside its exact box by more than exactGuard is
+// refused as exact for this tap (counted: violations) and the rebuilt box is used, as for every other class and tap.
 const int64_t kKeepMaxAgePresentsDefault = 120;
 const int kStoreRefuteTapsDefault = 2;
 const size_t kStoreMaxEntriesDefault = 262144;
@@ -250,6 +264,8 @@ bool SameViewProj(const float a[16], const float b[16]);
 struct KeepOptions
 {
 	bool on = true;
+	bool exactBox = true;      // ticket 0792: the tap's exact landmark box where it has one (test switch C5_RENDER_MODELS_EXACT_BOX=0)
+	float exactGuard = 48.0f;   // ticket 0792: world units inside an exact box's edge that count as neither inside nor outside (live 2026-11-27: the rows' origin lay up to 29.4 units outside its exact box)
 	int64_t maxAgePresents = kKeepMaxAgePresentsDefault;   // 0 = no age bound (the store)
 	float culledBy = 0.0f, approach = 1.0f, lead = 64.0f;   // (c), (d), (e) above, world units
 	size_t maxEntries = 65536;                              // a bound on the memory: the oldest sightings go first
@@ -287,9 +303,54 @@ struct KeepTap
 {
 	int64_t present = 0;
 	bool complete = true;         // the header's truncated is 0
+	// ticket 0792: the header's VPMTAP_BOX_INCOMPLETE: a family draw of the frame was passed without a record for a bound
+	// (live 2026-11-27: the sweep's first frames grew the dynamic buffers past their copies): the tap is drawn as any
+	// complete tap, but it is no evidence of an absence (R3 counts nothing for it, exact box or not)
+	bool evidence = true;
 	uint32_t tappedBits = ~0u;    // the classes the compositor tapped in it (the header's wantBits)
 	uint32_t ownedBits = ~0u;     // the classes the compositor drops at P (live: the server's mode bits; else the latch)
+	// ticket 0792: the landmark cull box of the tap's frame (the header's VPMTAP_BOX_VALID, one call through the patch's
+	// node, not INCOMPLETE, not CLAMPED; boxViews 1 or 2) for the class boxBit; box[v] the inner integer boxes
+	bool boxExact = false;
+	int boxViews = 0;
+	GroundBox box[2];
+	uint32_t boxBit = 0x4u;       // VPMODE_LANDMARKS
 };
+// Ticket 0792: the distance of (x, y) outside the tap's exact boxes (negative inside; the smaller over its views; no wrap
+// copies: the EXE tests the absolute origin against each view's own box); FLT_MAX without an exact box.
+inline float ExactBoxOutside(const KeepTap& t, float x, float y)
+{
+	float d = FLT_MAX;
+	for(int v = 0; v < t.boxViews && v < 2; ++v)
+		d = (std::min)(d, GroundBoxOutside(t.box[v], x, y, 0.0f));
+	return d;
+}
+// Ticket 0792: the header's box words to KeepTap's (boxFlags VPMTAP_BOX_*, boxCalls: bits 0-15 the calls through the
+// patch's node); exact only with one call, valid, complete and not clamped
+inline void KeepTapBox(KeepTap& t, uint32_t boxFlags, uint32_t boxCalls, const int16_t box[2][4])
+{
+	t.boxExact = false;
+	t.boxViews = 0;
+	t.evidence = !(boxFlags & VPMTAP_BOX_INCOMPLETE);
+	if(!(boxFlags & VPMTAP_BOX_VALID) || (boxFlags & (VPMTAP_BOX_INCOMPLETE | VPMTAP_BOX_CLAMPED)) || (boxCalls & 0xFFFFu) != 1u)
+		return;
+	t.boxViews = (boxFlags & VPMTAP_BOX_TWO_VIEWS) ? 2 : 1;
+	for(int v = 0; v < t.boxViews; ++v)
+	{
+		GroundBox& g = t.box[v];
+		g.x0 = box[v][0];
+		g.y0 = box[v][1];
+		g.x1 = box[v][2];
+		g.y1 = box[v][3];
+		g.ok = g.x0 <= g.x1 && g.y0 <= g.y1;
+		if(!g.ok)
+		{
+			t.boxViews = 0;
+			return;
+		}
+	}
+	t.boxExact = true;
+}
 
 template <class Payload>
 class CulledKeep
@@ -303,6 +364,13 @@ public:
 		uint32_t bit = ~0u;   // ticket 0789: its class's mode bit (VPMODE_CITIES / VPMODE_LANDMARKS)
 		Payload payload;
 	};
+	// ticket 0792: the exact-box counters (totals): taps whose exact box was used, refused for a sighting outside it (and
+	// those sightings), entries R3 removed by an exact box
+	struct ExactCounters
+	{
+		uint64_t taps = 0, refusedTaps = 0, outside = 0, removed = 0, noEvidence = 0;
+		float outsideMax = 0.0f;
+	};
 	struct Entry
 	{
 		uint64_t id = 0;
@@ -311,6 +379,7 @@ public:
 		GroundBox box;
 		uint32_t bit = ~0u;
 		int absent = 0;     // ticket 0789: complete taps since `last` that tapped its class and lacked it inside their box
+		bool exact = false; // ticket 0792: last seen in a tap whose exact box held it (its class's)
 		Payload payload;
 	};
 	void configure(const KeepOptions& o)
@@ -325,7 +394,9 @@ public:
 		m_map.clear();
 		m_have = false;
 		m_newest = 0;
+		m_exactRefused = -1;
 	}
+	const ExactCounters& exactCounters() const { return m_x; }   // ticket 0792
 	size_t size() const { return m_map.size(); }
 	bool has(uint64_t id) const { return m_map.count(id) != 0; }   // ticket 0789
 	uint64_t removed() const { return m_removed; }   // ticket 0789: R3 removals so far
@@ -355,6 +426,7 @@ public:
 		const GroundBox bc = CullGroundBox(tapVp), bf = CullGroundBox(frameVp);
 		if(!bf.ok || (!bc.ok && (!m_o.store || t.complete)))
 			return;
+		const bool exact = m_o.store && m_o.exactBox && t.boxExact && t.complete && t.present != m_exactRefused;   // ticket 0792
 		for(const auto& kv : m_map)
 		{
 			const Entry& e = kv.second;
@@ -374,12 +446,14 @@ public:
 					st->cut++;
 				continue;
 			}
-			const float dc = GroundBoxOutside(bc, e.x, e.y, wrapPeriod);
-			if(dc > m_o.culledBy)
+			// ticket 0792: the exact box of tap C for its class (inside by more than the guard; the band is neither)
+			const bool ex = exact && (e.bit & t.boxBit);
+			const float dc = ex ? ExactBoxOutside(t, e.x, e.y) : GroundBoxOutside(bc, e.x, e.y, wrapPeriod);
+			if(ex ? dc > -m_o.exactGuard : dc > m_o.culledBy)
 			{
 				if(same)
 					continue;   // a still camera: nothing re-enters
-				const float dl = GroundBoxOutside(e.box, e.x, e.y, wrapPeriod);
+				const float dl = e.exact ? 0.0f : GroundBoxOutside(e.box, e.x, e.y, wrapPeriod);
 				if(!(dc > dl + m_o.approach))
 					continue;
 				out.push_back(&e);
@@ -426,18 +500,49 @@ public:
 			m_map.clear();
 		m_have = true;
 		m_newest = present;
-		if(m_o.store && t.complete && held && tapVp)
+		// ticket 0792: the tap's exact box, unless a sighting of its class lies outside it (then refused for this tap)
+		bool exact = m_o.store && m_o.exactBox && t.boxExact && t.complete;
+		if(!t.evidence)
+			m_x.noEvidence++;
+		if(exact)
 		{
-			const GroundBox bc = CullGroundBox(tapVp);
-			if(bc.ok)
+			uint64_t out = 0;
+			for(const Seen& s : seen)
+				if(s.bit & t.boxBit)
+				{
+					const float d = ExactBoxOutside(t, s.x, s.y);
+					if(d > m_o.exactGuard)
+					{
+						out++;
+						m_x.outsideMax = (std::max)(m_x.outsideMax, (std::min)(d, 1e9f));
+					}
+				}
+			if(out)
+			{
+				exact = false;
+				m_exactRefused = present;
+				m_x.refusedTaps++;
+				m_x.outside += out;
+			}
+			else
+				m_x.taps++;
+		}
+		if(m_o.store && t.complete && t.evidence && held && (tapVp || exact))
+		{
+			const GroundBox bc = tapVp ? CullGroundBox(tapVp) : GroundBox();
+			if(bc.ok || exact)
 				for(auto it = m_map.begin(); it != m_map.end();)
 				{
 					Entry& e = it->second;
-					if((e.bit & t.tappedBits) && !held->count(e.id) && GroundBoxOutside(bc, e.x, e.y, wrapPeriod) <= m_o.culledBy &&
-					   ++e.absent >= m_o.refuteTaps)
+					const bool ex = exact && (e.bit & t.boxBit);
+					const bool inside = ex ? ExactBoxOutside(t, e.x, e.y) <= -m_o.exactGuard
+					                       : bc.ok && GroundBoxOutside(bc, e.x, e.y, wrapPeriod) <= m_o.culledBy;
+					if((e.bit & t.tappedBits) && !held->count(e.id) && inside && ++e.absent >= m_o.refuteTaps)
 					{
 						it = m_map.erase(it);
 						m_removed++;
+						if(ex)
+							m_x.removed++;
 					}
 					else
 						++it;
@@ -453,6 +558,7 @@ public:
 			e.box = s.box;
 			e.bit = s.bit;
 			e.absent = 0;
+			e.exact = exact && (s.bit & t.boxBit);   // ticket 0792
 			e.payload = s.payload;
 		}
 		if(m_o.maxAgePresents > 0)
@@ -484,6 +590,8 @@ private:
 	bool m_have = false;
 	int64_t m_newest = 0;
 	uint64_t m_removed = 0, m_evicted = 0;
+	int64_t m_exactRefused = -1;   // ticket 0792: the tap whose exact box a sighting refuted
+	ExactCounters m_x;
 };
 
 struct LayerDrawStats
@@ -512,6 +620,11 @@ struct LayerDrawStats
 	// not draw them either), of those the ones the store held (missedKnown: a rule refused them; 0 is the store's aim), and
 	// the frames with any missed
 	uint64_t missed = 0, missedKnown = 0, missedFrames = 0, missedChecked = 0;
+	// ticket 0792 (scene pass, totals): the exact landmark box (CulledKeep::ExactCounters)
+	uint64_t exactTaps = 0, exactRefused = 0, exactOutside = 0, exactRemoved = 0;
+	float exactOutsideMax = 0.0f;
+	uint64_t missedLandmarks = 0;   // of `missed`, the landmark class
+	uint64_t exactNoEvidence = 0;   // taps of the INCOMPLETE flag (no R3 evidence)
 };
 
 // Ticket 0789 (R5, architect-2026-11-25-retained-world.md 6.3): one identity set the server published, by key: the key's
@@ -637,6 +750,14 @@ struct ModelsCounters
 	// store, frames with any missed
 	uint64_t missedChecked = 0, missed = 0, missedKnown = 0, missedFrames = 0;
 	bool layerOpen = false, deviceOk = false, setAcked = false;
+	// ticket 0792: the landmark cull box: accepted taps whose header carried a box (valid), of them exact (KeepTapBox),
+	// patched by the composite's pass-through, sweep strips, incomplete, with more than one snapshot in the frame; the
+	// scene store's exact-box counters (taps used, refused, sightings outside, R3 removals by it, the largest distance)
+	int64_t boxTaps = 0, boxExact = 0, boxPatched = 0, boxSweep = 0, boxIncomplete = 0, boxMulti = 0;
+	uint64_t exactTaps = 0, exactRefused = 0, exactOutside = 0, exactRemoved = 0;
+	float exactOutsideMax = 0.0f;
+	uint64_t missedLandmarks = 0;
+	uint64_t exactNoEvidence = 0;
 };
 
 class ModelsScene

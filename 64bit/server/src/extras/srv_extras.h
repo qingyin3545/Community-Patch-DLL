@@ -97,13 +97,18 @@ struct RoadLayoutChoice
 	int layout = 1;     // 1: the tidy layout, variant (e) (the ring rule); 2: all connections (every neighbouring pair joined)
 	int junction = 0;   // layout 2 only: a plot centre with 4-6 links: 0 through, 1 cross, 2 ring, 3 rosette (roads::Junction)
 	int jitter = 0;     // layout 2 only: each plot's pass point moved by a fixed per-plot offset of up to this (0..7 iso samples)
+	// ticket 0807 (either layout; MC #19459): the look of a city connection's plots (route states 6 and 7), roads and
+	// railroads separately, RoadConnectionLook / RailConnectionLook's value 0..6 (ConnectionLookOf: 0 stock's connection
+	// band, 1-3 1.25x / 1.5x / 1.75x, 4-6 two lanes at 1x / 1.5x / 1.75x)
+	int roadConn = 0, railConn = 0;
 };
 inline RoadLayoutChoice& RoadLayoutChoiceSlot()
 {
 	static RoadLayoutChoice c;
 	return c;
 }
-// The ranges the parsers check (layout 1..2, junction 0..3, jitter 0..7); false with why naming the first value out of range.
+// The ranges the parsers check (layout 1..2, junction 0..3, jitter 0..7; ticket 0807: the connection looks 0..6);
+// false with why naming the first value out of range.
 inline bool ValidRoadLayoutChoice(const RoadLayoutChoice& c, std::string& why)
 {
 	if(c.layout < 1 || c.layout > 2)
@@ -112,6 +117,10 @@ inline bool ValidRoadLayoutChoice(const RoadLayoutChoice& c, std::string& why)
 		why = "junction " + std::to_string(c.junction) + " is not 0..3";
 	else if(c.jitter < 0 || c.jitter > 7)
 		why = "jitter " + std::to_string(c.jitter) + " is not 0..7";
+	else if(c.roadConn < 0 || c.roadConn > 6)
+		why = "road connection look " + std::to_string(c.roadConn) + " is not 0..6";
+	else if(c.railConn < 0 || c.railConn > 6)
+		why = "railroad connection look " + std::to_string(c.railConn) + " is not 0..6";
 	else
 		return true;
 	return false;

@@ -83,6 +83,8 @@
 //                              the system (ticket 4964; build 4390913's VAs: 0x51E1B0, 0x8A86B6, 0x9D6B74). Called once per frame after the camera is written,
 //                              before the frame's lists: the publish point of lockstep=1 on the stand-in.
 //   --fake-uv-every N          call it only every Nth frame (the others have no UpdateViews: publish at Present)
+//   --fake-strategic-on PATH   (ticket 0880) while PATH exists the strategic view: GVS+0x758 = 2 and no fake UpdateViews;
+//                              when it is gone, the map again (view mode 1, UpdateViews); looked for every 5 ms
 //   --uv-work-us N             spin N us after the fake UpdateViews (the EXE's work before its scene-clear list)
 //   --fake-cam-move-after-uv   shift view 0 by one unit after the fake UpdateViews (premise 3's negative case: the camera
 //                              at Present differs from the one at UpdateViews)
@@ -636,7 +638,24 @@ struct FakeOpts
 	wchar_t depthDump[MAX_PATH] = L"";   // --depth-dump
 	double depthDumpAt = 3.0;       // --depth-dump-at
 	wchar_t depthDumpOn[MAX_PATH] = L"";   // --depth-dump-on (0494)
+	wchar_t strategicOn[MAX_PATH] = L"";   // --fake-strategic-on (0880)
 } FO;
+// --fake-strategic-on PATH (ticket 0880): while PATH exists, the strategic view (GVS+0x758 = 2, no fake UpdateViews); when
+// it is gone again, the map (view mode 1, UpdateViews as before). Looked for every 5 ms by the main thread.
+static volatile bool g_fakeStrategic;
+static void FakeStrategicLook(double el)
+{
+	static double nextLook = 0;
+	if (!FO.strategicOn[0] || el < nextLook) return;
+	nextLook = el + 0.005;
+	const bool on = GetFileAttributesW(FO.strategicOn) != INVALID_FILE_ATTRIBUTES;
+	if (on != g_fakeStrategic)
+	{
+		g_fakeStrategic = on;
+		Log("fake EXE: %s at %.3f s (--fake-strategic-on: view mode %d, %s)", on ? "strategic view ON" : "strategic view OFF, the map", el,
+			on ? 2 : 1, on ? "no UpdateViews" : "UpdateViews again");
+	}
+}
 // --fake-cam-bad (issue 3013): what the DLL must report for each (shell/tests/test_errors.py)
 enum { CB_NONE, CB_NULL_APP, CB_BAD_VPTR, CB_UNMAPPED_APP, CB_VIEWS0, CB_VIEWS9, CB_WRAP, CB_GRID_NOT_READY, CB_COUNT };
 static const wchar_t* kCamBadNames[CB_COUNT] = { L"none", L"null-app", L"bad-vptr", L"unmapped-app", L"views0", L"views9", L"wrap", L"grid-not-ready" };
@@ -672,6 +691,7 @@ static void FakeCamWrite(double el)
 	FW<float>(gvs + VPCAM_GVS_FOV, fov); FW<float>(gvs + VPCAM_GVS_ASPECT, aspect);
 	FW<float>(gvs + VPCAM_GVS_NEAR, nz); FW<float>(gvs + VPCAM_GVS_FAR, fz);
 	if (FO.modeAt > 0 && el >= FO.modeAt) FW<uint32_t>(gvs + VPCAM_GVS_VIEWMODE, (uint32_t)FO.mode);
+	else if (FO.strategicOn[0]) FW<uint32_t>(gvs + VPCAM_GVS_VIEWMODE, g_fakeStrategic ? 2u : 1u);   // ticket 0880
 	if (!views) return;
 	// view 0 = inverse(camWorld) (rigid: transposed rotation, -p R^T)
 	float v[16] = {};
@@ -837,6 +857,7 @@ static DWORD WINAPI UvWorker(LPVOID)
 static void FakeUvFrame(int64_t frame)
 {
 	if (!g_fakeUv || (FO.uvEvery > 1 && frame % FO.uvEvery)) return;
+	if (g_fakeStrategic) return;   // ticket 0880: the strategic view's frames have no UpdateViews of the world
 	if (FO.uvThread)
 	{
 		if (!g_uvThread)
@@ -940,6 +961,7 @@ static int ParseArgs()
 		else if (!wcscmp(a, L"--depth-dump")) wcsncpy_s(FO.depthDump, v, _TRUNCATE);
 		else if (!wcscmp(a, L"--depth-dump-at")) FO.depthDumpAt = _wtof(v);
 		else if (!wcscmp(a, L"--depth-dump-on")) wcsncpy_s(FO.depthDumpOn, v, _TRUNCATE);
+		else if (!wcscmp(a, L"--fake-strategic-on")) wcsncpy_s(FO.strategicOn, v, _TRUNCATE);
 		else if (!wcscmp(a, L"--fake-exe-bad"))
 		{
 			FO.bad = !wcscmp(v, L"tds") ? 1 : !wcscmp(v, L"sig") ? 2 : !wcscmp(v, L"mz") ? 3 : !wcscmp(v, L"pe") ? 4 : !wcscmp(v, L"soi") ? 5 : -1;
@@ -1244,6 +1266,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
 		}
 		if (O.extraChains > 0 && !extraMade && el >= 2.0) { extraMade = true; CreateExtraChains(inst); }
 
+		if (FO.on) FakeStrategicLook(el);   // ticket 0880: --fake-strategic-on (nothing otherwise)
 		if (FO.on && !FO.writerThread) FakeCamWrite(QpcToMs(Qpc() - g_fakeStart) / 1000.0);
 		FakeUvFrame(frame);   // issue 3304: --fake-uv (nothing otherwise)
 		if (g_rtv && O.game)

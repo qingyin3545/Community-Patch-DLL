@@ -179,8 +179,19 @@ General rules:
 | `server/src/`, `proxy/` | the one command of `BUILDING.md` (it builds the server and the proxy and runs the proxy's audit), then the test scripts of the area you touched under `server/tests/` and `proxy/tests/`; each script's header gives its command | the DLL source, a copy of the game |
 | `server/src/extras/`, `server/src/feed/` | `server/tests/extras/run_extras_test.py`, `server/tests/feed/run_feed_test.py`, `server/tests/feed/run_render_events_test.py`, each with `--out <dir>` and once with `--asan` (see section 5.4) | the toolchain |
 | `shell/` | `cmd /c shell\build.cmd` (set `C5_SHELL_BUILD` to an output folder), then the stand-in tests in `shell/tests/` | the toolchain |
-| `tools/x64-dll/`, `tools/exebuild/`, `tools/release/` | `python -I -m pytest -q -p no:cacheprovider <that folder>/tests` | Python |
+| `tools/x64-dll/`, `tools/exebuild/`, `tools/release/` | `python -I -m pytest -q -p no:cacheprovider -rs <that folder>/tests` | Python with pytest |
 | the DLL source | section 4.6 and section 5.3 | both DLL builds, a copy of the game |
+
+In this folder the three pytest folders of the table pass or skip. A test skips, and `-rs` prints what it needs, when
+its input is the maintainers' own and is not published here: their release descriptors (the tests that only need a
+valid descriptor copy the examples in `tools/release/tests/data/` instead), their local settings
+(`deps/local-settings.ini`; the example beside it is here), the EXE address tables and EXE copies made from your own
+game (setting `exe_tables`, `tools/exebuild/gen_table.py`; with them set, those tests run), their machine lock and
+build kits under `perf/`, the 5.4.8 pins, the release tiers and the test-farm tools. Say in your pull request which
+skips you saw (a skipped test is not a passed test). The two hermetic server runners
+`server/tests/crashdump/run_crashdump_test.py` and `server/tests/runfolder/run_runfolder_test.py` also run from this
+folder with `--out <dir>` (the toolchain; each prints one warning that the proxy's own test runtime is not here). The
+maintainers run all of these on every published copy of this folder before it goes out.
 
 [`research/06-tooling-and-workflows/runbook.md`](research/06-tooling-and-workflows/runbook.md) is the list of exact
 commands, with how long each takes and what it needs; `test-health-on-main.md` beside it lists every test folder.
@@ -284,6 +295,19 @@ Open it against the branch that holds this folder. One topic per pull request. T
 
 Do not attach pictures of the game, saves, logs, dumps or scene recordings: describe them in words, and keep them
 where a maintainer can ask for them.
+
+**How a pull request lands.** A pull request is merged here, on GitHub, as one squashed commit under its author's
+name, together with the release that carries it: when that release is published, the pull request is merged first and
+the release's own commit follows on top of it. Until then it stays open, and a merge waits for the next release.
+
+- **It is tested on Windows first.** Before it is merged, the maintainers build the change and run it on Windows
+  with the game, as section 5 describes, and say in the pull request what they ran.
+- **The maintainers may add commits on top.** A fix they make to your change after review, or an adjustment that a
+  release needs, comes as their own commit after yours; your commit keeps your name and your words.
+- **Base it on the branch as it is.** A pull request against an older state of this folder may need a rebase before
+  it can be merged; the maintainers ask for one when it does.
+- **A change outside this folder** (the game DLL's own source) is taken with it only when the pinned DLL commit
+  moves to carry it (section 4.6); the pull request says which files those are.
 
 **If you are an agent, or work with one.** Contributions written by coding agents are welcome on the same terms.
 The person who opens the pull request answers for it: they have read the change, and every check the description

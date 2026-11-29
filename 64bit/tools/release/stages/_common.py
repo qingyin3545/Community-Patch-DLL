@@ -26,9 +26,25 @@ def read_lock(path: Path) -> dict:
     return out
 
 
+def _vp_release():
+    """tools/x64-dll/vp_release.py by path (one-off 9087): the build setting C5_VP_RELEASE."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('vp_release', REPO / 'tools' / 'x64-dll' / 'vp_release.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def deps_dir(ctx=None) -> Path:
-    """deps/ of the repository (read only); config `deps_dir` is a test hook."""
-    return Path((ctx.config.get('deps_dir') if ctx else None) or REPO / 'deps')
+    """deps/ of the repository (read only), or the folder of the VP release C5_VP_RELEASE names (one-off 9087:
+    deps/vp-5.4.8 for 5.4.8); config `deps_dir` is a test hook."""
+    return Path((ctx.config.get('deps_dir') if ctx else None) or _vp_release().deps_dir())
+
+
+def model_dir(ctx=None) -> Path:
+    """proxy/model, or the proxy model folder of the VP release C5_VP_RELEASE names (one-off 9087); config `model_dir`
+    is a test hook."""
+    return Path((ctx.config.get('model_dir') if ctx else None) or _vp_release().model_dir())
 
 
 def pins(ctx=None):

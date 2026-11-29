@@ -29,8 +29,9 @@
 //
 // Lifetime: Install from ProxyShell::OnBoot (mode=on; the EXE's main thread, DllGetGameContext); never in mode=off (the
 // 32-bit DLL's game does not stall its main thread). OnUpdate from ProxyShell::OnUpdate logs what changed (at most one
-// line per 10 s). OnUnload (DLL_PROCESS_DETACH, loader lock, no logging) gives both slots their previous values back if
-// they still hold the thunks, removes the helper's hook and ends the helper thread.
+// line per 10 s). OnShutdown (SetDLLIFace(NULL)) and OnUnload (DLL_PROCESS_DETACH, loader lock) give both slots their
+// previous values back if they still hold the thunks, remove the helper's hook and stop the helper thread in order
+// (ticket 0812: it leaves by itself, never killed).
 #pragma once
 #include <windows.h>
 #include <stddef.h>
@@ -42,7 +43,11 @@ namespace ProxyKbHook
 void Install();
 // From ProxyShell::OnUpdate (the game-core thread). Cheap when nothing changed.
 void OnUpdate();
-// From ProxyShell::OnUnload (loader lock). Logs nothing.
+// Ticket 0812: from ProxyShell::OnShutdown (SetDLLIFace(NULL), before the loader lock): both slots back, the helper's
+// hook removed and its thread joined (2 s; one that does not end pins the image with a LOUD line). One line into `line`.
+void OnShutdown(char* line, size_t cap);
+// From ProxyShell::OnUnload (loader lock): the same for what is left; the helper leaves by ExitThread, never killed
+// (proxy_thread_stop.h). Logs only a LOUD line of a helper that does not stop in order.
 void OnUnload();
 // One line for the status: "keyboard hook: <status>; requests ..., swallowed ...".
 void StatusLine(char* out, size_t cap);

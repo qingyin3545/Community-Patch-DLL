@@ -69,6 +69,64 @@ inline int VpExeBuildFromHeader(uint32_t timeDateStamp, uint32_t sizeOfImage)
 	return kVpExeBuildUnknown;
 }
 
+// Ticket 0863 (fork issue #11): the game's other two EXEs of the known builds. Steam's Play menu offers three versions
+// of Civilization V; the patch runs only in the DirectX 11 one (CivilizationV_DX11.exe, the list above). A start of the
+// DirectX 9 EXE (CivilizationV.exe) or the Touch EXE (CivilizationV_Tablet.exe) of a known build is not a new build:
+// the proxy says so in its own words and keeps the patch on (proxy_session.cpp DecideBoot). Values from the install
+// diff of the two builds (research/02-exe-internals/evidence/0582/install-diff-4390913-to-26577625.md): PE
+// TimeDateStamp and SizeOfImage, both must match as for the DX11 list. Not a build of the table: no address is ever
+// read or written in these EXEs, and tools/exebuild, the installer and the server do not use this list.
+// V(variant, steam build, PE TimeDateStamp, SizeOfImage).
+#define VPEXE_OTHER_EXES(V) \
+	V(kVpExeVariantDx9,    "4390913",  0x546CCB59u, 0x05A74000u) \
+	V(kVpExeVariantTablet, "4390913",  0x546CD5F8u, 0x0651B000u) \
+	V(kVpExeVariantDx9,    "26577625", 0x6AF3818Fu, 0x058FF000u) \
+	V(kVpExeVariantTablet, "26577625", 0x6AF385BAu, 0x063A5000u)
+
+enum
+{
+	kVpExeVariantNone = -1,  // not one of the EXEs above
+	kVpExeVariantDx9 = 0,    // CivilizationV.exe, Steam's "DirectX 9" choice
+	kVpExeVariantTablet = 1  // CivilizationV_Tablet.exe, Steam's Touch choice
+};
+
+// The variant of the other EXE with this stamp and SizeOfImage (kVpExeVariantNone when none), and its Steam build
+// (*steamBuild, may be NULL; set to NULL when none).
+inline int VpExeOtherFromHeader(uint32_t timeDateStamp, uint32_t sizeOfImage, const char** steamBuild)
+{
+	struct Row
+	{
+		int variant;
+		const char* steamBuild;
+		uint32_t timeDateStamp;
+		uint32_t sizeOfImage;
+	};
+#define VPEXE_OTHER_ROW_(v, sb, ts, soi) { v, sb, ts, soi },
+	static const Row kRows[] = { VPEXE_OTHER_EXES(VPEXE_OTHER_ROW_) };
+#undef VPEXE_OTHER_ROW_
+	if (steamBuild) *steamBuild = 0;
+	for (size_t i = 0; i < sizeof(kRows) / sizeof(kRows[0]); ++i)
+		if (kRows[i].timeDateStamp == timeDateStamp && kRows[i].sizeOfImage == sizeOfImage)
+		{
+			if (steamBuild) *steamBuild = kRows[i].steamBuild;
+			return kRows[i].variant;
+		}
+	return kVpExeVariantNone;
+}
+
+// The variant's file name and Steam's name for it, for logs and player texts ("" for none).
+inline const char* VpExeVariantFile(int variant)
+{
+	return variant == kVpExeVariantDx9      ? "CivilizationV.exe"
+	       : variant == kVpExeVariantTablet ? "CivilizationV_Tablet.exe"
+	                                        : "";
+}
+
+inline const char* VpExeVariantName(int variant)
+{
+	return variant == kVpExeVariantDx9 ? "DirectX 9" : variant == kVpExeVariantTablet ? "Touch" : "";
+}
+
 // Reads the PE headers of an image (mapped, or the first bytes of the file: the header fields used are at the same
 // offsets in both). bytes = how many bytes at image are readable. *stamp and *sizeOfImage (each may be NULL) get the
 // values read, 0 when the image is not a 32-bit PE. Never reads past bytes.

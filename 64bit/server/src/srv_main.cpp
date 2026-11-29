@@ -14,6 +14,7 @@
 #include "srv_crashdump.h"	// issue 3522: the server's own minidump for the error report
 #include "srv_guard.h"
 #include "srv_hidden_embark.h"	// ticket 0573: [Performance] HiddenEmbarks into the DLL
+#include "srv_defer_ai_diplomacy.h"	// ticket 0787: [Extras] DeferAIDiplomacy into the DLL
 #include "feed/srv_render_events.h"	// ticket 4932: the DLL's render messages (export VP64RenderEvent)
 #include "srv_options.h"
 #include "srv_power.h"	// bug 0118: power-throttling opt-out (header only)
@@ -550,6 +551,7 @@ namespace
 			return;
 		}
 		Report("%s", SrvHiddenEmbark::Apply(s_hDll, false).c_str());   // ticket 0573 (no report in direct mode)
+		Report("%s", SrvDeferAIDiplomacy::Apply(s_hDll, false).c_str());   // ticket 0787 (before every start and load)
 		Report("%s", SrvRenderEvents::Apply(s_hDll).c_str());          // ticket 4932
 		SrvSetContext(s_pContext);
 		s_pContext->SetGameDatabase(s_pDb);
@@ -1247,6 +1249,9 @@ int main(int argc, char** argv)
 		const std::string he = SrvHiddenEmbark::Summary();   // ticket 0573 ("" when the DLL has no export)
 		if(!he.empty())
 			Report("%s", he.c_str());
+		const std::string da = SrvDeferAIDiplomacy::Summary();   // ticket 0787 ("" when the DLL has no export)
+		if(!da.empty())
+			Report("%s", da.c_str());
 		const std::string re = SrvRenderEvents::Summary();   // ticket 4932 ("" when the DLL sends nothing)
 		if(!re.empty())
 			Report("%s", re.c_str());

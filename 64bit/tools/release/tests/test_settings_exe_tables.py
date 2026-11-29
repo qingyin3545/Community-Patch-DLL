@@ -42,6 +42,11 @@ def test_no_default_and_require_names_it(tmp_path):
 
 def test_repository_settings_file_names_it():
     st = load()
+    if not (SETTINGS.parents[2] / 'tracker').is_dir() and not st.DEFAULT_FILE.is_file():
+        # ticket 0857: an export carries the example of the settings file, not this repository's own
+        example = st.DEFAULT_FILE.with_name('local-settings.example.ini')
+        assert 'exe_tables' in example.read_text(encoding='utf-8')
+        return
     assert 'exe_tables' in st.read_file(st.DEFAULT_FILE)
 
 

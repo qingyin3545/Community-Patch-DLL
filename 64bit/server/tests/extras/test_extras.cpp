@@ -782,6 +782,72 @@ static void TestRoadLayoutChoice()
 			       r2, s2.c_str(), d2b);
 		CHECK(ok);
 	}
+	// ticket 0807: the city connections' look, under either layout; the default is 1x and one strip (the output as before)
+	{
+		CHECK(def.roadConn == 0 && def.railConn == 0);
+		CHECK(tidy.connectionWidth[0] == 1.0f && tidy.connectionWidth[1] == 1.0f && !tidy.connectionLanes[0] &&
+		      !tidy.connectionLanes[1]);
+		const float wantC[7] = {1.0f, 1.25f, 1.5f, 1.75f, 1.0f, 1.5f, 1.75f};
+		for(int layout = 1; layout <= 2; ++layout)
+			for(int vc = 0; vc <= 6; ++vc)
+			{
+				RoadLayoutChoice x;
+				x.layout = layout;
+				x.roadConn = vc;
+				x.railConn = 6 - vc;   // the two kinds separate
+				std::string whyc;
+				CHECK(ValidRoadLayoutChoice(x, whyc));
+				const rx::LayoutOptions a = RoadStyleFor(x);
+				float w = 0;
+				bool l = false;
+				ConnectionLookOf(vc, w, l);
+				CHECK(a.connectionWidth[0] == wantC[vc] && a.connectionWidth[1] == wantC[6 - vc] && a.connectionLanes[0] == (vc >= 4) &&
+				      a.connectionLanes[1] == (6 - vc >= 4) && w == wantC[vc] && l == (vc >= 4));
+			}
+		{   // clamped (the parsers refuse these first)
+			float w = 0;
+			bool l = true;
+			ConnectionLookOf(-1, w, l);
+			CHECK(w == 1.0f && !l);
+			ConnectionLookOf(9, w, l);
+			CHECK(w == 1.75f && l);
+		}
+		const struct
+		{
+			int road, rail;
+			const char* why;
+		} badc[] = {{7, 0, "road connection look 7 is not 0..6"}, {-1, 0, "road connection look -1"},
+		            {0, 7, "railroad connection look 7 is not 0..6"}, {0, -1, "railroad connection look -1"}};
+		for(const auto& b : badc)
+		{
+			RoadLayoutChoice x;
+			x.roadConn = b.road;
+			x.railConn = b.rail;
+			std::string whyc;
+			const bool ok = !ValidRoadLayoutChoice(x, whyc) && whyc.find(b.why) != std::string::npos;
+			if(!ok)
+				printf("  ValidRoadLayoutChoice connection %d %d: %s\n", b.road, b.rail, whyc.c_str());
+			CHECK(ok);
+		}
+		RoadLayoutChoice x;
+		x.roadConn = 2;
+		x.railConn = 4;
+		CHECK(RoadLayoutChoiceText(x) == "layout 1 (tidy, variant (e)); city connections: roads 1.50x, railroads 1.00x two lanes");
+		// a production with the look: the same network and decal count as the plain one (a width changes no piece), and the
+		// load's line names the look
+		size_t dd = 0;
+		uint32_t rr = 0;
+		std::string ss;
+		CHECK(ProduceDense(x, dd, rr, ss));
+		size_t d1 = 0;
+		uint32_t r1 = 0;
+		std::string s1;
+		CHECK(ProduceDense(def, d1, r1, s1));
+		const bool ok = dd == d1 && rr == r1 && ss.find("city connections: roads 1.50x") != std::string::npos;
+		if(!ok)
+			printf("  dense with the connection look: %zu decals (%zu plain), %u left out (%u), %s\n", dd, d1, rr, r1, ss.c_str());
+		CHECK(ok);
+	}
 }
 
 int main()

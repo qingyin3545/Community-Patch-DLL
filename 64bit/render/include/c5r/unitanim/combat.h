@@ -341,7 +341,7 @@ struct CombatParams {
     // -> the start position of figure i: the slot the post-fight placement draws it in, as FightMotion's walk after the
     // end ranks them), not the figure's own slot (stock closes that gap outside the fight); the limit cuts a walk (the
     // after-end walk then finishes it). Off: Done with 1000 at once, the walk after the fight's end (the rule before
-    // 4742). A comparison knob.
+    // 4742). A comparison knob. 5069: walk_home_nearest (below, on by default) replaces the rank order by stock's pairing.
     bool walk_home = true;
     float walk_home_min_move = 1.0f;   // world units
     // 4748 (W59; unit-combat-server.md 18.21, MC #10313): a melee attack on a city strikes from where the attacking
@@ -544,6 +544,52 @@ struct CombatParams {
     // strikes from where it stands, byte for byte the rule before 5061.
     bool defender_step = true;
     float defender_step_slack = 1.0f;   // world units [I: keeps a stepped figure from shuffling at its reach's edge]
+    // 5069 (W177; unit-combat-server.md 18.50): stock's survivors walk home to the nearest place of their unit's
+    // formation. W91's live sampler [L, re-read in 18.50] records each figure's target: at the release stock writes the
+    // target of every survivor of a side at once, a fresh layout of the survivors' places, and the pairing of survivors
+    // to places is close to the one with the least longest walk (stock's longest walk 33.9 / 19.6 units median for the
+    // foot attacker / defender against 31.4 / 19.2 for that pairing; 4742's rank order walks further). On (with
+    // walk_home): at a participant's first walk home its survivors (not Dying / Removed) are paired, once, with the m
+    // places 4742 uses (place r: the start slot of the standing figure whose index is r, r < m; a missing index is the
+    // survivor's own start slot, 4742's gap rule): the least longest distance, then the least total, a survivor of
+    // another member than place r's figure only when no pairing avoids it; every later walker of the participant takes
+    // its entry. Each place is taken once; the walk, its stop on the place and its reface are 4742's. The pairing goes
+    // into CombatResult::homes, and FightMotion's walk after the end takes the same places. Off: rank i of the survivors
+    // -> place i (4742), byte for byte. A parity fix; on by default.
+    bool walk_home_nearest = true;
+    // 5068 (W176; unit-combat-server.md 18.49): stock's phase 3 of a type 2 fight for every attacking figure. W91's live
+    // foot fights [L, read per figure in 18.49] send all 12 attacking figures into the run charge (0xC) at the phase-3
+    // start; the 4-5 per fight that strike before the first landing end at the two AttackRadius values of the nearest
+    // defender figure (0743's reach), the others are about one rank behind them at the first landing (27.2 units from
+    // the nearest defender figure, median; their charge stops with an own figure 9.7 units in front) and close to the
+    // reach in phase 4 (16.4 at the walk home). Route S moved only the figures holding a strike (18.44 "Also not here").
+    // On: in a type 2 fight, an attacking figure of a land member without RushAttackFormation (not a ship, not a flyer),
+    // in a melee attack with both sides placed and melee_reach on, that gets no strike to hold steps toward the nearest
+    // defender figure no striker or other stepping figure aims at (else the nearest standing one; stock's chooser 18.44),
+    // as 5061 (b) does for the defender: to the reach plus attacker_step_rank until the attacker's first landing, to the
+    // reach from attacker_step_close_wait after it, again whenever the nearest standing defender figure is out of that reach by more than
+    // attacker_step_slack, while a strike is still due. Riders, ships, aircraft, ranged attacks, city targets and type 1
+    // fights are unchanged. Off: byte for byte the rule before 5068 (only the figures holding a strike move).
+    bool attacker_step = true;
+    float attacker_step_rank = 10.0f;   // world units [L 18.49: one rank behind the strikers until the first landing]
+    float attacker_step_slack = 1.0f;   // world units [I: as defender_step_slack, its own so that 5061's is not read]
+    // s from the attacker's first landing before a figure without a strike closes in to the reach: the defender steps first
+    // (stock's defender figures charge 0.03 s after the first landing, the attacker's reach 17 units of a defender figure
+    // 0.30 s after it, median [L 18.49]; a 10 unit close-in at run speed lasts about 0.2 s). 0: at once, which left the
+    // defender's step-in less to do (5061's defender strike p95 12.0 -> 11.5 on W91's cases, 18.49)
+    float attacker_step_close_wait = 0.1f;
+    // 5063 (W187; unit-combat-server.md 18.38, 18.51): a city defender answers a melee attack with its own volley. Stock
+    // fires the defending city owner era's CITY_BOMBARD_* VisEffect at the attacker's dying figures, one volley, at a
+    // class-fixed time 0.63-0.73 s before the attacker's throw; the deaths fall at its landings, before the throw; a
+    // ranged attack gets none [L 18.38]. On, with city_effect named (the caller's: the defending owner's era bucket) and
+    // the attacker's deaths planned: when part 0's first strike on the city starts (the strike's request; live its clip
+    // starts later), city_answer_delay after it, the city's centre launches one shot per planned death still open
+    // (city_stagger apart, each landing city_flight after it leaves, through CombatResult::launches as 0742's volley),
+    // and each landing kills one; the attacker's first hit on the city then kills only the deaths no answer covers (it
+    // fires the answer first when it comes before it). A ranged, air or nuclear attack, a figureless attacker, no
+    // planned death or an empty city_effect: no answer. Off: byte for byte the rule before 5063 (the deaths at that hit).
+    bool city_answer = true;
+    double city_answer_delay = 0.0;   // s after part 0's first strike start on the city [I: 18.51; the live pair's knob]
 };
 
 // ---------------------------------------------------------------------------------------------- the output
@@ -646,6 +692,13 @@ struct SideOutcome {
                                      // the nuke's plot, a damage member whose figures were not given)
 };
 
+// 5069: a survivor's home place (CombatResult::homes)
+struct HomePlace {
+    int32_t player = -1, id = -1;
+    uint16_t figure = 0;
+    int32_t place = -1;
+};
+
 struct CombatResult {
     CombatStatus status;
     double end = 0;                  // seconds: every figure finished, or the limit
@@ -664,6 +717,10 @@ struct CombatResult {
                                      // aircraft's flights out and back always, timed by CombatParams::air_flight
                                      // without positions)
     std::vector<SideOutcome> others; // 4777: the interceptor (when named), then the damage members in input order
+    // 5069 (CombatParams::walk_home_nearest; additive): each survivor's place r in its participant's pairing (the r-th
+    // place 4742 counts, the r-th figure the placement after the fight draws), one entry per survivor of a participant
+    // that walked home, in the pairing's order. Empty with the knob off (the rank order: rank i -> place i).
+    std::vector<HomePlace> homes;
 };
 
 // Runs one combat. `attacker` / `defender` are the units' figures (ignored for a city side; pass an empty one; 4776: a

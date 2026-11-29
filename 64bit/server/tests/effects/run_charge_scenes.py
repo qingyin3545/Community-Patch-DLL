@@ -5,7 +5,7 @@ by build_trigger_scene.py; unit-combat-server.md 18.13).
     python -I server/tests/effects/run_charge_scenes.py --exe TRIGGER_SCENE.EXE --game INSTALL --db DB --work DIR
         [--charge-any | --no-charge-any] [--all-held] [--no-rush-ride-through] [--no-defender-waits]
         [--no-ride-cases] [--no-defender-step] [--no-victory-word [--expect-fail]] [--no-ride-strikes] [--only-rides]
-        [--csv OUT.csv]
+        [--no-attacker-step] [--csv OUT.csv]
 
 The case: S15's fight, UNIT_SHOSHONE_PATHFINDER (6 figures, RunCharge and AttackCharge, no rush formation) at 28 -> 57
 damage attacking a UNIT_BARBARIAN_WARRIOR (10 figures) at 75 -> 100 (killed), seed 1, with one long frame of 0.7 s
@@ -150,6 +150,8 @@ def main():
                     help='5072 off: the riders walk home in the step of the last landing (the rule before 5072); '
                          'drops the tail bar')
     ap.add_argument('--no-victory-word', action='store_true', help='5059 off: victory by the 1800 of the machine alone (the rule before 5059)')
+    ap.add_argument('--no-attacker-step', action='store_true',
+                    help='5068 off: only the type 2 attacking figures holding a strike move (the rule before 5068)')
     ap.add_argument('--expect-fail', action='store_true',
                     help='5059: with --no-victory-word, pass only when the victory cases show victory (the bar catches it)')
     ap.add_argument('--csv', default=None)
@@ -187,6 +189,8 @@ def main():
             cmd.append('--no-ride-strikes')
         if a.no_type2_end_after_dying:   # 5072
             cmd.append('--no-type2-end-after-dying')
+        if a.no_attacker_step:   # 5068
+            cmd.append('--no-attacker-step')
         p = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
         text = (p.stdout + p.stderr).strip()
         line = next((l for l in text.splitlines() if l.startswith('trigger_scene:')), text[-300:])

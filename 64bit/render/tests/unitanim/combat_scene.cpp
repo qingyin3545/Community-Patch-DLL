@@ -22,6 +22,10 @@
 //       [--no-defender-step]   (5061: CombatParams::defender_step off, the type 2 defender strikes where it stands)
 //       [--no-victory-word]   (5059: CombatParams::victory_needs_word off, the rule before 5059: victory by the
 //       machine's 1800 alone)
+//       [--no-walk-home-nearest]   (5069: CombatParams::walk_home_nearest off, rank i of the survivors -> place i, 4742)
+//       [--no-attacker-step] [--attacker-step-rank U] [--attacker-step-close-wait S]   (5068: CombatParams::
+//       attacker_step off, only the type 2 attacker's figures holding a strike move, the rule before 5068;
+//       attacker_step_rank in world units; attacker_step_close_wait in seconds)
 //   4777 (the special fights, unit-combat-server.md "Special cases (4777)"):
 //       --attacker PLAYER:city:CITY_ID:X:Y:-:0:MAX_HP     a city's ranged strike (with --ranged --no-retaliate)
 //       --defender PLAYER:plot:0:X:Y:-:0:100             the nuke's plot target (with --nuclear N)
@@ -141,6 +145,10 @@ int main(int argc, char** argv) {
     bool phase2 = false;    // 0743: --type2-phase2 (CombatParams::type2_phase2 on, as the server runs since 5067)
     bool noStep = false;    // 5061: --no-defender-step (CombatParams::defender_step off, the rule before 5061)
     bool noVictoryWord = false;   // 5059: --no-victory-word (CombatParams::victory_needs_word off, the rule before 5059)
+    bool noNearest = false;   // 5069: --no-walk-home-nearest (CombatParams::walk_home_nearest off, the rule before 5069)
+    bool noAttStep = false;       // 5068: --no-attacker-step (CombatParams::attacker_step off, the rule before 5068)
+    float attStepRank = CombatParams().attacker_step_rank;   // 5068: --attacker-step-rank
+    float attStepWait = CombatParams().attacker_step_close_wait;   // 5068: --attacker-step-close-wait
     float cityReach = CombatParams().city_reach;
     int nuclear = 0, attackerDamage = -1, interceptorDamage = -1;
     double effectWait = CombatParams().effect_wait;
@@ -213,6 +221,10 @@ int main(int argc, char** argv) {
         if (a == "--type2-phase2") { phase2 = true; continue; }   // 0743: the server's default since 5067
         if (a == "--no-defender-step") { noStep = true; continue; }   // 5061: the type 2 defender stands
         if (a == "--no-victory-word") { noVictoryWord = true; continue; }   // 5059: victory by the machine's 1800 alone
+        if (a == "--no-walk-home-nearest") { noNearest = true; continue; }   // 5069: rank i -> place i (4742)
+        if (a == "--no-attacker-step") { noAttStep = true; continue; }   // 5068: only the strikers move
+        if (a == "--attacker-step-rank" && next(v)) { attStepRank = static_cast<float>(std::atof(v.c_str())); continue; }   // 5068
+        if (a == "--attacker-step-close-wait" && next(v)) { attStepWait = static_cast<float>(std::atof(v.c_str())); continue; }
         // 4733: a side drawn with another art row (an embarked unit's ART_DEF_UNIT_TRANSPORT, as the server picks it)
         if (a == "--attacker-art" && next(v)) { A.art = v; continue; }
         if (a == "--defender-art" && next(v)) { D.art = v; continue; }
@@ -421,6 +433,10 @@ int main(int argc, char** argv) {
     params.type2_phase2 = phase2;                       // 0743: --type2-phase2
     params.defender_step = !noStep;                     // 5061: --no-defender-step
     params.victory_needs_word = !noVictoryWord;          // 5059
+    params.walk_home_nearest = !noNearest;               // 5069: --no-walk-home-nearest
+    params.attacker_step = !noAttStep;                   // 5068: --no-attacker-step
+    params.attacker_step_rank = attStepRank;             // 5068: --attacker-step-rank
+    params.attacker_step_close_wait = attStepWait;       // 5068: --attacker-step-close-wait
     CombatResult r;
     std::vector<TimelineFrame> liveFrames;
     // 4776 (--positions): the figures' start positions from the unit placement over the stand-in field; 4777: every unit

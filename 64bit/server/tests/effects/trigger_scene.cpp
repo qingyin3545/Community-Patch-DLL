@@ -72,6 +72,17 @@
 //       defender's land figures run to stock's reach of the attackers from the attacker's first landing on; off: they
 //       strike from where they stand, the rule before 5061; a line `defstep: defenderStep= defMoves= defMovers=
 //       defFirstMove= end=`)
+//       [--no-walk-home-nearest] (5069, CombatParams::walk_home_nearest, on by default: the survivors walk home to their
+//       places by stock's pairing (the least longest walk); off: rank i -> place i, 4742's rule. A line `home:
+//       walkHomeNearest= walkers= window= longest= longestS= total= homes= dupPlaces= offPlace=` gives the walks home
+//       (moves begun at a Done 1400 step): first start to last arrival, the longest walk in units and seconds, the
+//       walks' total, the core's pairing entries, two walkers of one unit aiming at one point, and walks that do not
+//       end on a start position of their unit (both 0 by the rule)); the environment variable C5_TRIGGER_SCENE_NO_5069=1
+//       starts it off, for a runner's byte identity with a main build)
+//       [--attacker-step | --no-attacker-step] (5068, CombatParams::attacker_step, on by default: in fight type 2 every
+//       attacking land figure charges in phase 3, those without a strike to a rank behind the strikers until the first
+//       landing; off: only the figures holding a strike move, the rule before 5068; a line `attstep: attackerStep=
+//       attStepMoves= attStepMovers= attMoversBeforeLanding= attFigures= attFirstLanding= end=`)
 //       [--striker-weapon | --no-striker-weapon] (5052 (W), the product's TriggerStreamConfig::strikerWeapon, default
 //       ON since MC #10847: a defender that does not strike back (srv_trigger_emitter.h DefenderStrikes) takes the
 //       attacker's figure-0 weapon for $(WEAPON); --no-striker-weapon: its own, the rule before 5052)
@@ -88,6 +99,12 @@
 //       city attacker's strike names CombatParams::city_effect, Eras.CityBombardEffectTag of --city-era's era (not
 //       given: no name); --no-city-shot: the rule before 5062; a line "cityshot: on=0|1 era=ERA effect=NAME|- cityHits=N"
 //       follows the names lines only for a city attacker)
+//       [--no-city-answer] (5063, the product's AnimRunner::setCityAnswer, render_units_trigger_city_answer, on by
+//       default: a city DEFENDER answers a melee attack with a volley, CombatParams::city_answer, named by
+//       Eras.CityBombardEffectTag of --city-era's era (not given: no name, so no answer); --no-city-answer: the rule
+//       before 5063; the environment variable C5_TRIGGER_SCENE_NO_5063=1 starts it off, for a runner's byte identity with
+//       a main build; a line "cityanswer: era=ERA effect=NAME|- launches=N deaths=N" follows the names lines only for a
+//       melee on a city with the switch on and the era given)
 //       [--trigger-terrain | --no-trigger-terrain] [--plot X:Y:TERRAIN_TYPE:FEATURE_TYPE]... (5052 (T), the product's
 //       plotTerrain, default ON since MC #11356 (5052 part D, W89; was off): $(TERRAIN) from the unit's plot in the table
 //       the scene hands in, every plot not given without terrain or feature (so DIRT: a scene without --plot names every
@@ -103,6 +120,10 @@
 //       transfersAtRate=" (fight time but wallEnd, the real seconds from the fight's start frame to its OwnerEnd;
 //       transfersAtRate: projectiles released in the phase at the rate, whose flights keep their real-time path) with the
 //       mode on or with --quick-report)
+//       [--quick-sounds-off] (0798, Quick Combat Animations T3, EmitterParams::quickSounds, on by default: a Sound
+//       trigger of a unit at a rate above 1 is taken in real seconds and its one-shots thinned to their 1x density per
+//       unit and script; off: the rates ignored by the emitter. A line "qsounds: on= rated= thinned=" follows the
+//       quick: line)
 //   Always (5052): a line "names: ..." gives the two knobs (and 5055's strikerMelee, strikerFallback at its end), the
 //       $(WEAPON) values taken from the striker (strikerNamed),
 //       the non-striking units whose striker is a city (strikerCity), the plot tags' sources, and the tags a check needs
@@ -577,11 +598,24 @@ int main(int argc, char** argv)
 	bool victoryWord = CombatParams().victory_needs_word;                    // 5059: --no-victory-word
 	bool type2Phase2 = CombatParams().type2_phase2;                          // 5067 S1: --[no-]type2-phase2
 	bool defenderStep = CombatParams().defender_step;                        // 5061: --[no-]defender-step
+	bool walkHomeNearest = CombatParams().walk_home_nearest;                 // 5069: --no-walk-home-nearest
+	// 5069 (W177): C5_TRIGGER_SCENE_NO_5069=1 starts the knob off (rank i -> place i), so every runner's arm can be
+	// compared with a main build byte for byte without a flag of its own (5053's pattern); the flag above still wins
+	if(const char* no5069 = std::getenv("C5_TRIGGER_SCENE_NO_5069"))
+		if(no5069[0] == '1')
+			walkHomeNearest = false;
+	bool attackerStep = CombatParams().attacker_step;                        // 5068: --[no-]attacker-step
 	bool strikerWeapon = true;    // 5052 (W): --[no-]striker-weapon (the product's default, TriggerStreamConfig: on)
 	bool strikerMelee = true;     // 5055: --[no-]striker-melee (the product's default, TriggerStreamConfig: on)
 	bool cityEraOn = true;        // 5058: --no-city-era (the product's default, TriggerStreamConfig::cityEra: on)
 	int32_t cityEraArg = -1;      // 5058: --city-era ERA (-1: not given, the era not known)
 	bool cityShotOn = true;       // 5062: --no-city-shot (the product's default, AnimRunner::setCityShot: on)
+	bool cityAnswerOn = CombatParams().city_answer;   // 5063: --no-city-answer (the product's default: on)
+	// 5063 (W187): C5_TRIGGER_SCENE_NO_5063=1 starts it off (the rule before 5063), so every runner's arm can be compared
+	// with a main build byte for byte without a flag of its own (5053's pattern); the flag above still turns it off
+	if(const char* no5063 = std::getenv("C5_TRIGGER_SCENE_NO_5063"))
+		if(no5063[0] == '1')
+			cityAnswerOn = false;
 	bool triggerTerrain = true;   // 5052 (T): --[no-]trigger-terrain (the product's default, TriggerStreamConfig: on since
 	                              // MC #11356; off: --terrain TAG, the rule before 5052)
 	std::vector<std::string> plotArgs;   // 5052 (T): --plot X:Y:TERRAIN_TYPE:FEATURE_TYPE (FEATURE_TYPE "-": none)
@@ -595,6 +629,7 @@ int main(int argc, char** argv)
 	double hitchDt = 0;
 	QuickCombat quick;            // 0796: --quick-v2, --quick-rate, --quick-pre-rate, --quick-react (off: rate 0)
 	bool quickReport = false;     // 0796: --quick-report (the quick: line with the mode off too)
+	bool quickSounds = true;      // 0798: --quick-sounds-off (EmitterParams::quickSounds)
 	for(int i = 1; i < argc; ++i)
 	{
 		const std::string a = argv[i];
@@ -779,6 +814,16 @@ int main(int argc, char** argv)
 			defenderStep = a == "--defender-step";
 			continue;
 		}
+		if(a == "--no-walk-home-nearest")   // 5069: rank i of the survivors -> place i (the rule before 5069, 4742's)
+		{
+			walkHomeNearest = false;
+			continue;
+		}
+		if(a == "--attacker-step" || a == "--no-attacker-step")   // 5068: every type 2 attacking figure charges / strikers only
+		{
+			attackerStep = a == "--attacker-step";
+			continue;
+		}
 		if(a == "--no-attack-from-stance")   // 5050 (b): Ready requests 1600 at once (the rule before 5050)
 		{
 			attackFromStance = false;
@@ -869,6 +914,11 @@ int main(int argc, char** argv)
 			cityEraOn = false;
 			continue;
 		}
+		if(a == "--no-city-answer")   // 5063
+		{
+			cityAnswerOn = false;
+			continue;
+		}
 		if(a == "--no-city-shot")   // 5062
 		{
 			cityShotOn = false;
@@ -894,6 +944,11 @@ int main(int argc, char** argv)
 			if(split(v, ':').size() != 4)
 				return fail(2, "bad --plot " + v);
 			plotArgs.push_back(v);
+			continue;
+		}
+		if(a == "--quick-sounds-off")   // 0798: EmitterParams::quickSounds off (the rates ignored by the emitter)
+		{
+			quickSounds = false;
 			continue;
 		}
 		return fail(2, "unknown or incomplete argument " + a);
@@ -1120,6 +1175,8 @@ int main(int argc, char** argv)
 	player.params.victory_needs_word = victoryWord;                   // 5059
 	player.params.type2_phase2 = type2Phase2;                         // 5067 S1
 	player.params.defender_step = defenderStep;                       // 5061
+	player.params.walk_home_nearest = walkHomeNearest;                // 5069
+	player.params.attacker_step = attackerStep;                       // 5068
 	// 5062 (the product's AnimRunner rule, unit-combat-server.md 18.37): a city's own strike names its projectile, the
 	// Eras.CityBombardEffectTag of its owner's era (--city-era ERA; not given: not known, no name); --no-city-shot: none
 	std::string cityShot;
@@ -1132,6 +1189,20 @@ int main(int argc, char** argv)
 					cityShot = r[1].text;
 		player.params.city_effect = cityShot;
 	}
+	// 5063 (the product's AnimRunner rule, unit-combat-server.md 18.51): a city DEFENDER answers a melee attack with its
+	// owner era's volley, named by the same tag (--city-era ERA; not given: no name, so no answer); --no-city-answer: none
+	std::string cityAnswer;
+	const bool cityAnswerCase = D.city >= 0 && A.city < 0 && !ranged && cityAnswerOn && cityEraArg >= 0;
+	if(cityAnswerCase)
+	{
+		std::vector<c5m::DbRow> rows;
+		if(tables.rows("Eras", {"ID", "CityBombardEffectTag"}, rows, &e))
+			for(auto& r : rows)
+				if(r.size() == 2 && !r[0].null && !r[1].null && std::atoi(r[0].text.c_str()) == cityEraArg)
+					cityAnswer = r[1].text;
+		player.params.city_effect = cityAnswer;
+	}
+	player.params.city_answer = cityAnswerOn;   // 5063
 	player.quick = quick;   // 0796
 	player.ctl = &c;
 	CombatUnitFigures fa, fd;
@@ -1284,6 +1355,7 @@ int main(int argc, char** argv)
 	ep.movementInFight = !strictMovement;
 	ep.loopsByFight = !loopsByInstance;
 	ep.tierGate = tierGate;   // 4737
+	ep.quickSounds = quickSounds;   // 0798
 	TriggerEmitter em(tee, ep);
 	em.setScripts(&scripts);
 	em.setSubstitutions(&subs);
@@ -1538,7 +1610,7 @@ int main(int argc, char** argv)
 		if(geo)
 			geo->beginFrame(c);   // 4728: this frame's pose programs
 		std::vector<TriggerIn> trig;
-		triggersOf(c.triggers(), em, trig);
+		triggersOf(c, em, trig);   // 0798: with each unit's clip-clock rate (as the server's AnimTriggerTap)
 		for(auto& t : trig)
 			if(t.type == TrigType::Sound)
 			{
@@ -1735,6 +1807,14 @@ int main(int argc, char** argv)
 			std::printf("cityshot: on=%d era=%d effect=%s cityHits=%zu\n", cityShotOn ? 1 : 0, (int)cityEraArg,
 			            cityShot.empty() ? "-" : cityShot.c_str(), cityHits);
 		}
+		if(cityAnswerCase)   // 5063: only for a melee on a city with the switch on and the era given (as before otherwise)
+		{
+			size_t deaths = 0;
+			for(const CombatHit& h : player.run.result().hits)
+				deaths += h.city && h.projectile && h.result == HitResult::Death ? 1 : 0;
+			std::printf("cityanswer: era=%d effect=%s launches=%zu deaths=%zu\n", (int)cityEraArg,
+			            cityAnswer.empty() ? "-" : cityAnswer.c_str(), player.run.result().launches.size(), deaths);
+		}
 	}
 	{
 		// 4735: the turns the core made and the run loops sent (a loop of a movement clip), per side
@@ -1808,6 +1888,48 @@ int main(int argc, char** argv)
 		            loopStart.size());
 	}
 	{
+		// 5069: the walks home (a move begun at a Done step of its figure): first start to last arrival, the longest walk
+		// (units, seconds), the total, the core's pairing entries (CombatResult::homes), two walkers of one unit that aim at
+		// one point, and walks that end on no start position of their unit
+		const CombatResult& hr = player.run.result();
+		std::vector<const FigureMove*> walks;
+		for(const FigureStep& s : hr.steps)
+			if(s.state == FigState::Done)
+				for(const FigureMove& mv : hr.moves)
+					if(!mv.turn && mv.player == s.player && mv.id == s.id && mv.figure == s.figure && mv.t0 == s.time)
+					{
+						walks.push_back(&mv);
+						break;
+					}
+		double w0 = -1, w1 = -1, longest = 0, longestS = 0, total = 0;
+		size_t dup = 0, off = 0;
+		for(size_t i = 0; i < walks.size(); ++i)
+		{
+			const FigureMove& mv = *walks[i];
+			const double len = std::sqrt(double(mv.x1 - mv.x0) * (mv.x1 - mv.x0) + double(mv.y1 - mv.y0) * (mv.y1 - mv.y0));
+			total += len;
+			longest = std::max(longest, len);
+			longestS = std::max(longestS, mv.t1 - mv.t0);
+			if(w0 < 0 || mv.t0 < w0)
+				w0 = mv.t0;
+			w1 = std::max(w1, mv.t1);
+			for(size_t j = 0; j < i; ++j)
+				if(walks[j]->player == mv.player && walks[j]->id == mv.id && std::fabs(walks[j]->x1 - mv.x1) < 0.01f &&
+				   std::fabs(walks[j]->y1 - mv.y1) < 0.01f)
+					++dup;
+			const CombatUnitFigures& u = mv.player == fa.player && mv.id == fa.id ? fa : fd;
+			bool on = false;
+			for(size_t k = 0; k < u.x.size() && k < u.y.size(); ++k)
+				if(std::fabs(u.x[k] - mv.x1) < 0.01f && std::fabs(u.y[k] - mv.y1) < 0.01f)
+					on = true;
+			if(!on)
+				++off;
+		}
+		std::printf("home: walkHomeNearest=%d walkers=%zu window=%.3f longest=%.2f longestS=%.3f total=%.1f homes=%zu "
+		            "dupPlaces=%zu offPlace=%zu\n", walkHomeNearest ? 1 : 0, walks.size(), walks.empty() ? 0.0 : w1 - w0,
+		            longest, longestS, total, hr.homes.size(), dup, off);
+	}
+	{
 		// 4745 + 4747: the reform runs per side (FigState::Reform steps), the last reform arrival (its move's end), the first
 		// strike (a Strike step) and the first landing of either side; -1 when none
 		const CombatResult& rr = player.run.result();
@@ -1847,6 +1969,9 @@ int main(int argc, char** argv)
 			            "wallEnd=%.3f atLimit=%d endReason=%d transfersAtRate=%llu\n", quick.on() ? quick.rate : 1.0,
 			            quick.on() ? quick.pre_rate : 1.0, quick.react, runUp, landing, player.rateFrom, endElapsed, quickWallEnd,
 			            rr.at_limit ? 1 : 0, (int)endReason, (unsigned long long)quickLateTransfers);
+			// 0798: the emitter's sound rule at the rate (EmitterParams::quickSounds)
+			std::printf("qsounds: on=%d rated=%llu thinned=%llu\n", quickSounds ? 1 : 0,
+			            (unsigned long long)em.counters().rated, (unsigned long long)em.counters().thinned);
 		}
 		if(dumpCore)
 		{
@@ -2118,6 +2243,27 @@ int main(int argc, char** argv)
 		std::printf("defstep: defenderStep=%d defMoves=%zu defMovers=%zu defFirstMove=%.3f defMaxRun=%.2f "
 		            "attFirstLanding=%.3f end=%.3f\n", defenderStep ? 1 : 0, defMoves, defMovers.size(), defFirstMove,
 		            defMaxRun, attFirst, vr.end);
+		// 5068: the type 2 attacker's step (unit-combat-server.md 18.49): its approaches and charges with no target (the
+		// steps of figures without a strike), the figures that made one, the figures that moved before the first landing
+		size_t attStepMoves = 0;
+		std::set<uint16_t> attStepMovers, attEarlyMovers, attFigs;
+		for(const FigureStep& s : vr.steps)
+		{
+			if(!(s.player == A.player && s.id == A.id))
+				continue;
+			attFigs.insert(s.figure);
+			if(s.state != FigState::Approach && s.state != FigState::Charge)
+				continue;
+			if(attFirst < 0 || s.time < attFirst)
+				attEarlyMovers.insert(s.figure);
+			if(s.target_player >= 0)
+				continue;
+			++attStepMoves;
+			attStepMovers.insert(s.figure);
+		}
+		std::printf("attstep: attackerStep=%d attStepMoves=%zu attStepMovers=%zu attMoversBeforeLanding=%zu attFigures=%zu "
+		            "attFirstLanding=%.3f end=%.3f\n", attackerStep ? 1 : 0, attStepMoves, attStepMovers.size(),
+		            attEarlyMovers.size(), attFigs.size(), attFirst, vr.end);
 	}
 	{
 		// 5053: the fight's end after the deaths (unit-combat-server.md 18.26)

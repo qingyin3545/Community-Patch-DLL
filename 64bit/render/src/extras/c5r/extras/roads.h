@@ -141,7 +141,22 @@ struct LayoutOptions {
     float mergeLength = 16.0f;      // style Line: the legs of a branch's curve into the through-line (0: straight into it)
     float leafCurve = 14.0f;        // style Line: the legs of the end curve of a run cut short inside a cluster (0: none)
     float priority = 0.7f;          // the route curves' priority (Main_Road's, terrain-decals.md 2.2)
+    // Ticket 0807: the plots of a city connection (route states 6 and 7: kBandRoadTrade, kBandRailTrade; the DLL's
+    // CvPlot::IsCityConnection of the plot's owner, roads.md 4i) drawn wider or as two lanes, roads ([0]) and railroads
+    // ([1]) separately. 1 and false (the defaults): the band's measured width, the output byte for byte as before.
+    float connectionWidth[2] = {1.0f, 1.0f};   // the strip's half width times this (1 .. 2)
+    bool connectionLanes[2] = {false, false};  // two strips with a gap between them, together as wide as the one strip
 };
+
+// Ticket 0807: the two-lane look. Each lane is the band's strip (its three v rows) of kLaneHalf x the drawn half width,
+// centred kLaneCentre x the drawn half width either side of the centre line: the lanes' outer edges lie where the one
+// strip's edges lie, with a gap of 2 x (kLaneCentre - kLaneHalf) x the half width between them.
+const float kLaneHalf = 0.4f;
+const float kLaneCentre = 0.6f;
+// The half width (iso samples) a plot of band `b` is drawn with under `o`: bandLook(b).halfWidth, times
+// o.connectionWidth for the two connection bands. The outer edge also under connectionLanes.
+float drawnHalfWidth(Band b, const LayoutOptions& o);
+bool drawnLanes(Band b, const LayoutOptions& o);
 
 // One texture band: the three v rows (edge, centre, edge), the u span one texture repeat uses, the repeat's length along
 // the road and the half width of the strip (iso samples). Measured from the recorded route curves (roads.md 1).
@@ -183,8 +198,10 @@ const uint8_t kRoadFootprintBit = 0x02;
 class RoadFootprint : public forest::CutSource {
 public:
     // Errors: BadLayout (the world rectangle not finite or empty, more than 16384 cells on an axis, a table of `r` of the
-    // wrong length, an owner outside the map). On an error the mask is empty.
-    Status build(const MapIn& m, const RoadDecals& r, const float worldRect[4], float margin = 3.0f);
+    // wrong length, an owner outside the map). On an error the mask is empty. `o` (ticket 0807): the layout's options, for
+    // the drawn half width of connection plots (drawnHalfWidth); null: the band's measured width.
+    Status build(const MapIn& m, const RoadDecals& r, const float worldRect[4], float margin = 3.0f,
+                 const LayoutOptions* o = nullptr);
     void setFrame(float ox, float oy) { ox_ = ox; oy_ = oy; }
     uint8_t bitsAt(float worldX, float worldY) const override;
     bool cell(int32_t col, int32_t row) const;
@@ -290,6 +307,8 @@ struct BridgePlacement {
     float edgeDist = 0;             // the bridge's centre from the edge's middle (iso samples)
     float shift = 0;                // Move: how far its centre moved (iso samples)
     float turnDeg = 0;              // Move: the turn about z (degrees, -90 .. 90)
+    float deckScale = 1;            // Move (ticket 0807): the scale across our heading (a wider city connection: its drawn
+                                    // half width over the band's, the larger of the edge's two plots; 1 otherwise)
     float rows[16] = {};            // Move: the new instance rows (row vectors: world = (x, y, z, 1) rows), else rowsIn
 };
 // rowsIn: the bridge's four instance rows as the tap holds them (row vectors; row 3 the origin); fit: fitBridgeMesh of its

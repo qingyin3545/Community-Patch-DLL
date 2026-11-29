@@ -344,6 +344,36 @@ bool ServerHook_ICvPreGame2_SetDLCAvailable(ICvPreGame2* self, vpipc::Reader& ar
 	return true;
 }
 
+// Ticket 0864: SrvFileSystem::Exist asks the EXE's own file system (kRtH_FileExist, vp_wire.h) on this thread's
+// channel, nested in the served call that made the DLL ask (CvPreGame::canReadyLocalPlayer from canReadyLocalPlayer or
+// setReady). Returns 1 / 0, or -1 when it cannot ask (not a service thread, the call failed): the server then checks the
+// disk itself. Set by RemoteMain (srv_remote_main.cpp).
+int VpRemoteFileExist(const char* sz, const wchar_t* wsz)
+{
+	if(SrvRemote::ThreadChannel() < 0)
+		return -1;
+	vpipc::Channel& ch = SrvRt::Chan();
+	vpipc::Writer& w = SrvRt::Begin(ch, vpw::kRtH_FileExist);
+	if(sz)
+	{
+		w.u32(vpw::kExistChar);
+		w.str(sz);
+	}
+	else
+	{
+		w.u32(vpw::kExistWide);
+		w.wstr(wsz ? wsz : L"");
+	}
+	vpipc::Reader r;
+	if(!SrvRt::End(ch, vpw::kRtH_FileExist, r))
+		return -1;
+	const bool res = r.b();
+	if(!r.ok())
+		return -1;
+	SrvRt::DecodeCheck(vpw::kRtH_FileExist, r);
+	return res ? 1 : 0;
+}
+
 // ICvPreGame1::loadFromIni(FIGameIniParser&): CALL self, u32 token. The DLL reads through a RemoteIniParser whose
 // GetKeyValue calls are kRtH_IniGetKeyValue (vp_wire.h) on this thread's channel, nested in this call.
 bool ServerHook_ICvPreGame2_loadFromIni(ICvPreGame2* self, vpipc::Reader& args, vpipc::Writer& ret, vpipc::Channel& ch)

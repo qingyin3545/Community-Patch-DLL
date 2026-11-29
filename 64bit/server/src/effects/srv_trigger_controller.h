@@ -53,4 +53,13 @@ inline void triggersOf(const std::vector<c5r::unitanim::TriggerEvent>& in, const
 			out.push_back(triggerInOf(e));
 }
 
+// 0798: the same, each trigger with its unit's clip-clock rate of the controller's last apply (Controller::rateOf; 1 for
+// a unit without one), so the emitter can take the trigger's offset and duration in real seconds.
+inline void triggersOf(const c5r::unitanim::Controller& c, const TriggerEmitter& em, std::vector<TriggerIn>& out)
+{
+	triggersOf(c.triggers(), em, out);
+	for(TriggerIn& t : out)
+		t.rate = c.rateOf(c5r::unitanim::Controller::UnitKey(t.player, t.unit));
+}
+
 }  // namespace srveffects

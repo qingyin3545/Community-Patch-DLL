@@ -29,6 +29,12 @@ MC.
 the laptop, 0 differences). Laptop grade A, at rest: copy at Unmap 2.18 -> 0.64 ms per present, E -1.23 ms, interval
 unchanged (server-bound). The workstation series is owed.
 
+**0878 (2026-11-28, section 9): the direct maps' read.** Fork #13's AMD report: about 4,050 direct maps a present read
+with memcpy from write-combined memory, 12-14 ms. Now a direct map on memory `VirtualQuery` flags write-combined or
+uncached is read with streaming loads (same bytes: 2.16 GB compared live, 0 differences); cached memory keeps memcpy.
+NVIDIA not worse (oldpc grade A: copy -0.002 [-0.017, +0.012] ms); write-combined direct maps on the laptop: copy -1.23 ms
+a present. AMD not measured.
+
 Definitions (per Present N of the target swap chain, all QPC on one clock; `shell/evidence/0715/split0715.py`) `[C:
 shell/composite/shell_composite.cpp at e7dc4b12c]`:
 
@@ -1001,3 +1007,341 @@ the workstation's CPU. The series is ready to run in the next window: `shell/evi
 - Whether the fence before the streaming loads is needed (7.5): it stays, and it is not timed apart.
 - Oldpc was not run.
 
+
+## 9. Ticket 0878: the direct maps' read at Unmap with streaming loads (impl-0878, account B, 2026-11-28)
+
+The cause (lead-0686, fork #13's diagnostic report; `research/08-performance/frame-rate-phase2.md` 4.2) `[L: the player's
+counters; I: the mechanism]`: on an RX 9070 XT the model capture's Unmap work is 12.2-14.5 ms a present, about 4,050
+**direct** maps a present (against 4 cached) read with plain `memcpy` from the driver's pointer at 104 MB/s. A direct map is
+one the EXE writes into the driver's memory itself: constant buffers (left out of 0719's cached map because NVIDIA gives
+them cached memory), `WRITE_NO_OVERWRITE` and `WRITE` maps, a full open-map table, and every map with
+`model_map_cache=0`. 0758's streaming read covered only the cached maps' tail. Evidence and commands:
+`perf/evidence/0878/README.md`. Marks: `[C]` read in the code, `[L]` measured, `[I]` inferred.
+
+**Result.**
+- A direct map whose memory `VirtualQuery` reports write-combined or uncached is now read with 0758's streaming loads;
+  cached memory keeps memcpy (9.1). **Same bytes** `[L]`: 216 offline cases on three adapters, the stand-in at every key value, and live on
+  the laptop 2.16 GB of direct reads compared with memcpy's, 0 differences (9.2-9.6).
+- **NVIDIA not worse** `[L, grade A]`: oldpc RTX 2080, 6 jobs an arm: copy at Unmap 0.202 -> 0.200 ms a present,
+  -0.002 [-0.017, +0.012]; E -0.019 [-0.050, +0.013]. All of NVIDIA's direct maps are cached constant buffers, so they
+  are read as before (9.7).
+- **The write-combined case** `[L, grade B]`: the laptop with `model_map_cache=0` (vertex buffers read directly from
+  write-combined memory): copy 1.73 -> 0.50 ms a present (-1.23 [-1.33, -1.14]), E -1.12 [-1.63, -0.60] (9.7).
+- **AMD is not measured**: no AMD GPU here. Fork #13's next diagnostic report decides (9.8).
+- No VP64Options key (D255); TEST ONLY switch `model_direct_stream`.
+
+### 9.1 What changed `[C: shell/composite/unit_filter.cpp, tail_read.h on branch task-0878-direct-map-copy]`
+
+- **A direct map's read** in `OnUnmap` (`memcpy(sh->data, m.data, m.bytes)` when `m.data` is the driver's pointer) is now
+  `TailRead(level, ...)`: 0758's streaming-load copy (`MFENCE`, `VMOVNTDQA` / `MOVNTDQA`, unaligned stores, the ends by
+  memcpy), on the same thread, in the same order and place in the hook. The cached maps' staging copy keeps memcpy.
+- **Chosen per map by the memory's protection** (`DirectIsWc`): `VirtualQuery`'s `Protect` has `PAGE_WRITECOMBINE`
+  (0x400) or `PAGE_NOCACHE` (0x200) -> streaming loads; otherwise memcpy. Asked once per buffer and context (the
+  answer is kept on its shadow: a buffer's memory kind is fixed when the driver creates it, and its renames come from the
+  same kind `[I]`); `direct_vq` counts the calls. A wrong answer can only cost time: both reads give the same bytes on any
+  memory. (A per-region cache was the first form; it missed about 14 times a present live, 9.5.)
+  Why not streaming loads everywhere (the ticket's step 1 as written): on cached memory they are slower than memcpy for
+  the small maps that dominate on NVIDIA (9.2: 150-156 against 24-51 ns for a 256-352 B constant buffer, about 881 maps
+  a present on the workstation, 7.1), so "everywhere" would add about 0.1 ms a present there `[I: bench x count]`.
+- **The level once at the init**, the CPU's best (0758's `TailReadLevel`). TEST ONLY key `model_direct_stream`
+  (`[composite]` or `VPSHELL_MODEL_DIRECT_STREAM`): unset / `auto` / `1` = the default above; `0` = memcpy everywhere
+  (the read before 0878: the A/B's base); `sse41`, `avx2` = that level on write-combined memory (at most the CPU's best);
+  `all` = streaming loads on every direct map, cached ones too (step 1's literal form); `verify` = as `all`, and every
+  direct read read again with memcpy into a 4 KB stack buffer and compared (`direct_diff`). A bad value is a CONFIG ERROR
+  line and auto. The 0758 parse is shared (`StreamKey`); `model_tail_stream` is unchanged.
+- **Counters** in `modelfilter 1s:` / `totals:` after `tail_diff`: `map_direct_wc` (direct maps on write-combined or
+  uncached memory), `direct_kb` (bytes read from the driver's pointer by direct maps), `direct_ms` (the direct maps' whole
+  Unmap work, inside `copy_ms`, from the same two clock reads: no extra `QpcNow`), `direct_read` (the level; `/all` with
+  `all` or `verify`), `direct_vq`, `direct_vkb`, `direct_diff`. Lines logged once: `model_filter: direct read: <level>
+  (this CPU: <best>); ...` at the first Present, and `model_filter: direct maps: the first write-combined/uncached one:
+  protect 0x...` / `the first cached one: ...` at the first direct map of each kind, so a player's report shows which
+  memory its driver hands out.
+- **No VP64Options key** (D255): the same bytes, nothing added; the switches are TEST ONLY diagnostics. The server's input
+  does not change, so rule A does not apply. A CPU without SSE4.1 reads with memcpy as before.
+
+### 9.2 Bench `--directread` (workstation, 2026-11-28 17:05, RTX 4080, CPU avx2; an indication: other teams' builds ran) `[L]`
+
+`unit_filter_host.exe --directread 300` (`shell/tests/unit_filter_host.cpp DirectReadBench`): each direct kind written
+whole by the host in the map, then `[0, n)` read at each level into a guarded destination (doff 0 and 8), 300 rounds,
+the read timed by TSC. **72 cases, every read equal to memcpy's and to the host's bytes, nothing written outside the
+destination.** `perf/evidence/0878/directread-ws-2026-11-28.txt`.
+
+| Kind (median ns, doff 0) | protect | memcpy | sse4.1 | avx2 |
+|---|---|---|---|---|
+| constant buffer 256 B, WRITE_DISCARD | 0x4 (cached) | 24 | 156 | 150 |
+| constant buffer 352 B | 0x4 | 51 | 156 | 155 |
+| constant buffer 4 KB | 0x4 | 158 | 355 | 254 |
+| constant buffer 64 KB | 0x4 | 1,879 | 4,261 | 2,556 |
+| vertex buffer, NO_OVERWRITE, 256 B written and read | 0x404 (write-combined) | 24 | 142 | 134 |
+| same, 4 KB | 0x404 | 11,900 | 835 | 497 |
+| same, 64 KB | 0x404 | 181,796 | 12,414 | 8,925 |
+| same, 256 KB | 0x404 | 739,779 | 48,811 | 38,651 |
+| vertex buffer, WRITE_DISCARD, 4 KB / 64 KB / 256 KB | 0x404 | 10,979 / 185,649 / 704,868 | 976 / 14,685 / 54,080 | 777 / 7,577 / 35,288 |
+
+- **VirtualQuery tells the two memories apart on NVIDIA** `[L]`: the constant buffers are `PAGE_READWRITE` (0x4), the
+  dynamic vertex buffers `PAGE_READWRITE | PAGE_WRITECOMBINE` (0x404). One call costs 0.6-20 us (larger with more
+  regions in the process: the 7 MB rename ring of the discard maps), so it is cached, never made per map.
+- **A small write-combined read straight after the CPU wrote it is fast with memcpy on this Intel CPU** (24 ns for 256 B):
+  the loads are served while the lines are still in the core's write-combining buffers `[I]`; the `MFENCE` first drains
+  them (134-142 ns). From 4 KB on the streaming read is 14-24x faster. The fork #13 player's direct maps cost about
+  3.5 us each for about 370 B (1.5 MB over 4,050 maps a present) `[L: their counters]`: their reads are not served that
+  way, which is where the streaming read pays `[I]`.
+
+### 9.3 Same bytes in the stand-in `[L, workstation RTX 4080, 2026-11-28 17:0x-17:2x]`
+
+`shell/tests/test_unit_filter_tailread.py` (14 new cases beside 0758's 9): the offline bench at 40 rounds (9.2's checks),
+then the model stand-in (test_model_filter.py's host, `--map-check`: the driver's buffers checked against what the host
+wrote) with `model_direct_stream` unset, `0`, `sse41`, `avx2`, `all`, `verify` and a bad value, crossed with
+`model_map_cache` 1 / verify / 0 and the map patterns whole, noover (WRITE_NO_OVERWRITE only), split and def (the deferred
+context's maps). Each run: the drops and records as before, `rec_diff` 0 with cache verify (every record read equal to the
+direct path's memcpy copy), with key verify `direct_diff` 0 and `direct_vkb` = `direct_kb`, the level and mode named,
+`direct_vq` between 1 and `map_direct`. What the stand-in's logs show on the RTX 4080: its constant buffers are
+`protect 0x4` (read with memcpy by default), its vertex buffers' direct maps `0x404` (read with avx2); with
+`model_map_cache=0` 18-32 of 37-51 direct maps are write-combined; 3-5 `VirtualQuery` calls a run. Checks, plain build:
+test_unit_filter, test_model_filter, test_farm_guard and the tail/direct file, **139 passed** (314 s); ASan build, the
+tail/direct file and test_model_filter, **81 passed** (214 s), no ASan report; the other tests that build the changed
+sources (`tools/exebuild/compiled_by.py`: test_cpu_meshes, test_model_programs_table, test_landmark_box), **42 passed**.
+On the final build (one `VirtualQuery` per buffer, commit 0d2c27c27) all seven files together: **181 passed** (331 s),
+and under ASan the tail/direct file with test_model_filter **81 passed** (203 s), no ASan report.
+
+### 9.4 The bench on the laptop's two adapters (quiet testbed jobs 20261128-172545-fc04 HD 630 and -172616-39a4 Quadro P3000, 17:25-17:26 EST, `undisturbed=True`) `[L]`
+
+`perf/evidence/0878/laptop/directread-{hd630,quadro}-2026-11-28.txt`; i7-7700HQ, avx2. **72 cases each, every read equal.**
+
+| Median ns (doff 0) | HD 630 protect | HD 630 memcpy / avx2 | Quadro protect | Quadro memcpy / sse4.1 / avx2 |
+|---|---|---|---|---|
+| constant buffer 256 B | 0x4 | 22 / 39 | 0x4 | 17 / 62 / 36 |
+| constant buffer 4 KB | 0x4 | 114 / 164 | 0x4 | 122 / 302 / 206 |
+| vertex buffer NO_OVERWRITE 256 B | 0x4 | 17 / 41 | 0x404 | 22 / 42 / 103 |
+| vertex buffer NO_OVERWRITE 4 KB | 0x4 | 128 / 171 | 0x404 | 6,737 / 555 / 379 |
+| vertex buffer NO_OVERWRITE 256 KB | 0x4 | 7,889 / 10,814 | 0x404 | 596,112 / 30,422 / 21,951 |
+| vertex buffer DISCARD 4 KB / 256 KB | 0x4 | 104 / 7,864 (memcpy) | 0x404 | 7,446 / 588,999 (memcpy), 397 / 22,055 (avx2) |
+
+- **The integrated GPU's driver hands out cached memory for every kind, and says so** (`protect 0x4`): the default reads
+  it with memcpy, the fastest there. The discrete NVIDIA GPU's dynamic vertex buffers are `0x404`, its constant buffers
+  `0x4`, as on the RTX 4080. 0867 6.1's 80x between the two adapters is this protection flag `[L]`.
+- `VirtualQuery` costs 1.3-42 us a call on this CPU (the most where the 7 MB rename ring makes many regions) `[L]`: the
+  composite keeps its answers (9.1) and counts its calls (`direct_vq`).
+
+### 9.5 Live: the verify job on the laptop `[L, laptop Quadro P3000, testbed job 20261128-172748-d6fe, 2026-11-28 17:28-17:33 EST]`
+
+`series0878.sh` arm V: 0.1b5h1's layout (server, x64 DLL, proxy, the shipped composite ini, purity.tsv) with the h1+0878
+composite (`mksrc_h1.sh`), VP 5.5 copy tb1-55, VP55-HUGE_0350-B, every quality option High, AA off, vsync off,
+`model_direct_stream=verify`, `model_map_cache=verify`, `model_tail_stream=verify`; restored by hash (rc 0).
+- **Same bytes** `[L]`: 4,339,381 direct maps, **1,088,097 KB read by streaming loads and again by memcpy, `direct_diff`
+  0**; `rec_diff` 0 over 1,583,672 KB of record reads, `verify_bad` 0 over 924,436 KB forwarded, `late_pages` 0,
+  `place_miss` 0, 5,821 frames published.
+- **Every direct map on this NVIDIA GPU is cached memory** (`map_direct_wc` 0; the first one `protect 0x4`, a 9,968 KB
+  region): about 750 maps and 190 KB a present (about 250 B each) in game `[L]`. So on NVIDIA the default reads them
+  with memcpy exactly as before 0878; only the classification is new.
+- **The first classification (a per-region cache, 16 regions a context, emptied every second) missed about 14 times a
+  present** (`direct_vq` 467-808 a second at 36-59 presents a second, 5 contexts) `[L]`: at 1.3-42 us a call (9.4) up to
+  about 0.1-0.5 ms a present. Replaced the same day by one `VirtualQuery` per buffer and context (`DirectIsWc` on the
+  shadow), which this job did not run; the job of 9.6 did.
+
+### 9.6 Live: the verify job on the final build `[L, laptop, testbed job 20261128-174119-2a43, 2026-11-28 17:41-17:46 EST]`
+
+The same arm V as 9.5 on the build with one `VirtualQuery` per buffer (commit 0d2c27c27's composite diff on h1; the
+composite of 9.7's sets):
+- **Same bytes**: 4,272,427 direct maps, **1,071,300 KB read both ways, `direct_diff` 0**; `rec_diff` 0 over 1,570,860 KB,
+  `verify_bad` 0 over 907,796 KB, `late_pages` 0, `place_miss` 0, 5,717 frames published; restored by hash (rc 0).
+- **`direct_vq` 16 for the whole run** (0 a second in game), against 467-808 a second in 9.5. The direct maps' Unmap
+  work over the run fell from 5,279 to 1,857 ms (both with every read done twice by verify): the region cache's misses
+  had cost about 0.6 ms a present on this laptop `[L: the two runs' totals; I: that the rest is equal]`.
+- Over the 1.5 GB of the two live verify jobs and the stand-in, no byte has differed.
+
+### 9.7 The two timed sets `[L: oldpc and laptop, 2026-11-28; quiet headed testbed jobs, one at a time]`
+
+**Method** (`perf/evidence/0878/series0878.sh`, `an0878.py`): each job is `job_m1440.py --arm idle` on the host's VP 5.5
+copy tb1-55 with VP55-HUGE_0350-B at the load's view, every quality option High, AA off, `WaitForVSync` 0, the 60 s idle
+window (no input), statistics logging and AI logging as job5043 sets them; the layout is 0.1b5h1's payload by SHA-256 with
+the h1+0878 composite (9.6's build) and the shipped composite ini; every job restored by hash and `provision.py verify`
+rc 0. The arm is the composite's key in the job's environment: `D0`/`N0` = `VPSHELL_MODEL_DIRECT_STREAM=0` (memcpy on
+every direct map: the read before 0878), `DA`/`NA` = no key (the product default); `N*` also
+`VPSHELL_MODEL_MAP_CACHE=0`. Per job, the composite's `modelfilter 1s:` seconds inside the idle window are summed and
+divided by the lockstep CSV's presents in them; E and interval are the CSV's means over the window (0754's definitions).
+Arms by launch means, Welch 95 %. Foreign load 0.14-0.29 cores (`undisturbed=False` in every job: the owner's logged-on
+session, D64); runs by job ids in `perf/evidence/0878/series/`.
+
+**Set 1, NVIDIA not worse: oldpc, RTX 2080, ABBA x 3 (`D0 DA DA D0 ...`), 6 jobs an arm, 17:45-18:46 EST, grade A**
+
+| At rest, per present | D0 (memcpy) | DA (default) | DA - D0, Welch 95 % | detectable |
+|---|---|---|---|---|
+| copy at Unmap `copy_ms` | 0.2020 (sd 0.0007) | 0.1999 (sd 0.0027) | **-0.0021 [-0.0165, +0.0123]** | 0.029 |
+| the direct maps' share `direct_ms` | 0.1476 (sd 0.0007) | 0.1467 (sd 0.0015) | -0.0009 `[I: about +-0.0016]` | |
+| direct maps / KB / write-combined | 821 / 205.8 / 0 | 822 / 205.9 / 0 | | |
+| `direct_vq` a present | 0 | 0 | | |
+| E | 4.188 (sd 0.014) | 4.170 (sd 0.029) | -0.019 [-0.050, +0.013] | 0.063 |
+| interval | 6.131 (sd 0.061) | 6.161 (sd 0.031) | +0.030 [-0.036, +0.096] | 0.132 |
+
+- **Not worse, and by construction** `[L; C]`: every direct map on this NVIDIA GPU is cached memory (`map_direct_wc` 0,
+  as on the laptop, 9.5), so the default reads them with memcpy as before; the classification costs one `VirtualQuery` per
+  buffer at the start and nothing after. No difference was detected at 0.03 ms (copy) and 0.06 ms (E). (The
+  script's Welch line for `direct_ms` printed nan, not looked into; the bound in the table is by hand: se 0.00068,
+  Welch df about 7, t 2.365.)
+
+**Set 2, the AMD stand-in: the laptop, Quadro P3000, `model_map_cache=0` (every map direct, the dynamic vertex buffers
+read from the driver's write-combined memory), ABBA x 2 (`N0 NA NA N0 N0 NA NA N0`), 4 jobs an arm, 17:47-18:35 EST,
+grade B (4 an arm)**
+
+| At rest, per present | N0 (memcpy) | NA (default) | NA - N0, Welch 95 % | detectable |
+|---|---|---|---|---|
+| copy at Unmap `copy_ms` (= `direct_ms`: every map direct) | 1.733 (sd 0.062) | 0.499 (sd 0.011) | **-1.234 [-1.334, -1.135]** | 0.20 |
+| direct maps / KB / write-combined | 758 / 380.6 / 3 | 758 / 380.3 / 3 | | |
+| E | 11.40 (sd 0.27) | 10.28 (sd 0.30) | **-1.12 [-1.63, -0.60]** | 1.03 |
+| interval | 16.27 (sd 0.41) | 15.84 (sd 0.33) | -0.43 [-1.11, +0.25] | 1.36 |
+
+- **Why it moved** `[L counters; I mechanism]`: of the 758 direct maps a present, 3 are the instance and vertex buffers
+  the cached map would have staged (write-combined, about 190 of the 380 KB); the other 755 are cached constant buffers,
+  read with memcpy in both arms. Those 3 maps' memcpy read is about 1.2 ms (about 155 MB/s, the uncached rate of 7.1 and
+  1.6); with `VMOVNTDQA` it is a few tenths of a ms. The copy falls by 1.23 ms, and E by about the same (-1.12): the EXE
+  sets these frames' E; the interval does not move significantly, as in 0758 (8.4) the laptop's frames wait for the server.
+- This is the nearest local form of fork #13's case (direct maps from write-combined memory), not AMD's: there 4,050
+  small maps a present were write-combined (about 370 B each), here 3 large ones are.
+
+### 9.8 Not verified
+
+- **AMD: nothing here measures an AMD GPU.** The project has none (workstation RTX 4080, oldpc RTX 2080, laptop Quadro
+  P3000 and HD 630). What AMD's driver hands out for constant buffers and whether `VirtualQuery` reports it as
+  `PAGE_WRITECOMBINE` / `PAGE_NOCACHE` is inferred `[I]` from the rate in fork #13's report (104 MB/s) and from Windows
+  mapping every vendor's CPU-visible allocations through the same kernel path; on NVIDIA and Intel the flag matched the
+  measured rate in every case (9.2, 9.4). If AMD's memory were write-combined but not flagged, the default would read it
+  with memcpy as before: no gain, no loss. `model_direct_stream=all` would then be the test (step 1's literal form).
+  The player's next diagnostic report settles it: the line `model_filter: direct maps: the first write-combined/uncached
+  one: protect 0x...` and the counters `map_direct_wc`, `direct_ms`, `copy_ms` (acceptance (6): `copy_ms` under 1.5 ms a
+  present).
+- **The expected AMD gain** `[I]`: 4,050 maps of about 370 B (6 lines) each; streaming loads fill a line per bus read
+  where memcpy's 16-byte loads make about 23 uncached reads, plus a fence per map (100-130 ns on Intel, 9.2). Roughly
+  14 ms -> 2-4 ms a present; whether it reaches 1.5 ms is not known. If not, the ticket's step 2 (a cached staging for
+  write-combined constant-buffer maps, forwarded whole) is next; it changes the bytes the GPU reads in a map's unwritten
+  part, so it needs the MC's word (as route G of 7.3).
+- Small write-combined maps read right after the CPU wrote them are slower with the fence on Intel (256 B: 24 -> 134 ns,
+  9.2). Not seen live on NVIDIA (no such direct maps there); on AMD the report's 3.5 us a map says the memcpy read is not
+  served from the write-combining buffers there `[I]`.
+- The workstation (RTX 4080) live series was not run (no workstation timing for this ticket); the oldpc set stands for
+  NVIDIA. A CPU without SSE4.1 or without AVX2 was not run live (the levels ran offline and in the stand-in).
+- A moving camera was not timed (the idle window only); the direct maps are per draw and do not depend on the tail.
+
+## 10. Ticket 0876 step 0: the 2.1 ms of head + tail split by part (impl-0876, account B, 2026-11-28)
+
+The ticket's figure (frame-rate-1440p-vsync.md 4.2, the workstation's Large T200 at rest, beta 5): head 1.53 + tail 0.56 =
+2.1 ms, called "the patch's own EXE-side work". This section splits it with the timers beta 5 already has.
+
+### 10.1 What each stretch holds `[C: shell_composite.cpp, unit_filter.cpp at 5105e4f95]`
+
+Per present N, on the definitions at the top of this file:
+
+- **head = pub(N) - present(N-1)**, in two parts the probe separates (`t_prev_ret` is stamped in `Do_Present` after the
+  real `Present` returns):
+  - **hook + Present** = ret(N-1) - present(N-1). `OnPresent`'s work in this order: the camera read, the farm guard, the
+    probe row, the height-field tap, the bake tap (off), the water, overlay, decal, shadow, ice and cut taps, the forest
+    tap (off), the fog mask for the EXE's models, the landmark box, the unit/model filter's latch and the **model
+    publication** (`Publish`: `MapViewOfFile` of a 4 MB slot, a header, four `memcpy`s of the frame's draws, rows,
+    constants and targets, an FNV-1a hash of the whole image, `UnmapViewOfFile`, the control block), `LkTapsDone`
+    (`SetEvent`), the stats; then the real `Present` call.
+  - **return -> UpdateViews** = pub(N) - ret(N-1): the EXE's message pump and its frame up to `UpdateViews` (where the
+    camera is published). The patch's code there is the proxy's EXE->DLL calls and the publish itself (5 us).
+- **tail = present(N) - max(ins, wait1)**:
+  - **take** = t_ins_end(N) - max(ins, wait1): the composite's take and draw of the server's picture at the insertion;
+  - **after** = present(N) - t_ins_end(N): every list the EXE executes after the scene clear (its 3D lists and the
+    interface), each through the composite's `ExecuteCommandList` hook (the model tap's `Place` on the 3D lists).
+- The composite's own timers: `publish_ms` (the publication, inside hook + Present), `copy_ms` (the copy at Unmap with
+  its forward, inside E), `draw_ms` (the model tap on the recording threads, not the main thread), `pacing self_us`
+  (the instruments), `cam_us_mean`, `uv_us_mean`.
+
+### 10.2 Results `[L]`
+
+oldpc (i7-6700K, RTX 2080, 1920 x 1080 at 60 Hz, visible window, vsync OFF, every option High), tb1-55, VP 5.5, EXE
+build of the copy, save VP55-HUGE_0350-B at the load's view, the 60 s window at rest; beta 5 (0.1b5) as laid by
+`mkship_m1440.sh` (composite `a0435a2e...`, server `5bda9674...`; `ring_sync=fence`, exact lockstep). Launch means,
+t 95 %, ms per present:
+
+Jobs 2026-11-28 16:44-17:44 EST, order P N N P P N (`series0876.sh`; the two failed N jobs of 9.5 not counted), every
+one rc 0, restored by SHA-256 (`restored_equal_before` true), the quiet proof `alone=True` (foreign cores 0.15-0.20).
+P = the shipped ini; N = decal, shadow, ice, water and cut taps, the fog mask for the EXE's models and the landmark box
+off (the overlay tap stays: 9.5). `oldpc-an.txt`:
+
+| stretch | P (n = 3) | N, taps off (n = 3) | N - P (Welch 95 %) |
+|---|---|---|---|
+| **head** | **1.133 [+-0.005]** | 1.134 | +0.001 [+-0.018] |
+| - hook + Present | 0.504 [+-0.005] | 0.498 | -0.006 [+-0.007] |
+| -- the model publication (`publish_ms`) | **0.367 [+-0.007]** | 0.380 | +0.013 [+-0.009] |
+| -- the rest: the taps, the farm guard, the filter latch, the stats, the real Present call | 0.137 [+-0.003] | 0.117 | **-0.020 [+-0.003]** |
+| - return -> UpdateViews | 0.629 [+-0.003] | 0.637 | +0.007 [+-0.022] |
+| **tail** | **0.309 [+-0.002]** | 0.321 | +0.012 [+-0.003] |
+| - take (the composite's take and draw) | 0.023 [+-0.001] | 0.023 | 0 |
+| - after (the EXE's lists after the scene clear, through the hook) | 0.286 [+-0.002] | 0.297 | +0.011 [+-0.004] |
+| head + tail | 1.442 [+-0.005] | 1.455 | +0.013 [+-0.017] |
+| E / wait / interval | 4.160 / 0.455 / 6.067 | 4.138 / 0.330 / 5.931 | |
+
+Stock's whole frame in the same place on the same day: 5.414 [+-0.021] ms (m1440's S0, n = 3). m1440's three P0
+launches (14:36-15:33, the same layout) give the same split to 0.01 ms (`existing-an.txt`): head 1.132 = 0.503 + 0.629,
+tail 0.309 = 0.023 + 0.286, publication 0.367. Instruments 0.001, camera read 0.0005, the UpdateViews publish 0.005 ms a
+present.
+
+The workstation's Large T200 and huge T350 at rest (lead-0686's m1440 window-tier launches, read again with no new
+run; that series had no probe, so hook + Present and return -> UpdateViews, take and after are not separated there):
+
+| save | head | of it the publication | tail | E | wait | interval |
+|---|---|---|---|---|---|---|
+| Large T200 (n = 3) | 1.533 [+-0.099] | **0.665 [+-0.043]** (43 %) | 0.564 [+-0.039] | 4.981 | 1.951 | 9.037 |
+| huge T350 (n = 2) | 1.252 [+-0.176] | 0.434 [+-0.085] (35 %) | 0.392 [+-0.120] | 4.063 | 1.181 | 6.895 |
+
+The EXE->DLL calls at rest (oldpc P0, the proxy's per-method seconds over the whole run times the calls per frame in the
+window): about 20 crossing calls a frame, about **0.06 ms a frame** `[I: whole-run mean time per call]`, most of it
+`rt:LockSync` (9.9 a frame, 2.4 us each) and `ICvGame1::Update` (0.04 a frame, 359 us).
+
+### 10.3 Reading
+
+1. **Most of head + tail is the EXE's own frame, not the patch's code** `[L split; I for stock's share]`. On oldpc's
+   1.44 ms: return -> UpdateViews 0.63 ms and the lists after the scene clear 0.29 ms are work stock's frame has too
+   (0754's stock-like arm on the workstation at rest: 0.62 and 0.15 ms, 6.2). The patch's code inside them is small:
+   the EXE->DLL calls about 0.06 ms a frame `[I]`, and the `ExecuteCommandList` hook on the later lists (`Place`), not
+   timed in beta 5 (at most the 0.1-0.2 ms excess of `after` over stock-like `[I]`). The composite's take and draw at
+   the insertion is 0.023 ms on the CPU.
+2. **The model publication is the one large part of the patch's own work, and it grows with the models drawn** `[L]`:
+   0.37 ms on oldpc's huge save, 0.43 ms on the workstation's huge save, **0.67 ms on the workstation's Large T200 (43 %
+   of its head)**. It is `Publish` on the main thread (9.1): a map and unmap of a 4 MB slot view per present, four
+   copies, and an FNV-1a hash of the whole image.
+3. **The Present hook's taps cost 0.020 [+-0.003] ms a present at rest on the main thread** `[L]` (six taps, the fog
+   mask for the EXE's models and the landmark box together). Moving them off the main thread can save at most that much
+   at rest. Not measured while the camera moves (the water, decal and cut taps work on change).
+4. What is left in N's hook + Present (0.117 ms) is the real Present call, the farm guard, the overlay tap, the filter
+   latch, `LkTapsDone` and the stats. The stock-like `pres->ret` on the workstation was 0.20 ms (beta 4, 6.2), so most
+   of it is the Present call `[I]`.
+5. **For step 1 and the ticket's target** `[I]`: on the workstation's Large T200 the movable patch-own parts are the
+   publication (0.67 ms), the taps (about 0.02-0.03 ms) and some of the tail's excess over stock-like (0.56 against
+   0.15 ms, the hook's `Place` on the later lists, not split). Taking the publication off the main thread is worth
+   about 0.6 ms of head there; the 1 ms target needs the tail's `Place` work too, and that first needs a timer in
+   beta 5's `ExecuteCommandList` hook. The taps are not worth a move for the frame at rest.
+6. N's side effects: its publication is 0.013 ms longer and its `after` 0.011 ms longer than P's (the fog mask and the
+   landmark box off change which models the EXE draws and taps `[I]`); its wait is shorter (the server draws no water,
+   decals, shadows or ice).
+
+### 10.5 Two traps met on the way `[L]`
+
+- **`overlay_tap=0` ends the game on purpose.** The server's fog needs the overlay pair, so with the tap off it writes
+  `server-fatal` code `render-fog` ("render_fow=1 needs the overlay pair (the mask shares its window), but the overlay
+  tap is OFF") and ends the game (job `20261128-165141-97b1`, 16:54). `srv_fow_scene.cpp` does it by design (D118).
+  The decal, shadow, ice and cut taps only log a LOUD line when off. A diagnostic arm keeps the overlay tap.
+- **capture_job's in-game wait polls a closed game until its 1500 s timeout.** In that job the game had ended at 16:54,
+  and the loop kept polling ("Lua channel silent") until 17:17, then restored cleanly. That cost 23 min of oldpc.
+- Beta 5's shipped `shell_composite.ini` has no `landmark_box` line (the code's default is 1). `job0876.py` appends the
+  key to the ini's only section.
+
+### 10.4 Not verified
+
+- No stock-like probe arm on oldpc. Which part of return -> UpdateViews, the Present call and `after` stock's own frame
+  has too is taken from 0754's workstation `stockp` at rest (beta 4: return -> UpdateViews 0.62, `pres->ret` 0.20,
+  `sc->pres` 0.15 ms, section 6.2) `[I]` for this build and machine.
+- The publication's parts (map, copies, hash, unmap) are not timed apart: one timer covers `Publish`. The frame image's
+  size is not logged.
+- `Place` and the other `ExecuteCommandList` hook work inside `after` are not timed in beta 5 (M1's diagnostic timers
+  only).
+- The overlay tap could not be switched off (9.5): its cost stays inside N's hook + Present.
+- Moving camera: not run (the frame at rest only, as the ticket's target).
+- The workstation Large T200 split is by the CSV and the counters only (no probe in that series), and the workstation was
+  not timed for this ticket (D106). oldpc ran the huge save only.
+- No screenshots were taken (the jobs record none).
+
+(Copied at 0878's merge from perf/evidence/0876/README.md section 9, renumbered 10.)

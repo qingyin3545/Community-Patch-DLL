@@ -5,6 +5,9 @@ run-time headers, and that no generated table can reach git.
 
 Needs the golden EXE copies (read only) and the local tables of both builds in the exe_tables folder (setting exe_tables,
 C5_EXE_TABLES); a test whose input is absent FAILS naming it (a skipped test counts as a failed run, COMMON rule 9).
+In the exported 64bit/ folder (no tracker/; ticket 0857) the same absent input SKIPS naming it instead: the tables and
+the EXE copies are made from the contributor's own game, the toolchains are theirs, and this repository's .gitignore and
+git checkout are not there.
 Assertion messages name symbols and counts, never a VA of a new build (D202).
 """
 from __future__ import annotations
@@ -37,11 +40,19 @@ CLANG = r'C:\Program Files\LLVM\bin\clang-cl.exe'
 VS2008 = r'C:\Program Files (x86)\Microsoft Visual Studio 9.0\Common7\Tools\vsvars32.bat'
 VCVARS64 = r'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat'
 INCLUDE = REPO / 'exebuild' / 'include'
+IN_EXPORT = not (REPO / 'tracker').is_dir()   # ticket 0857: the exported 64bit/ folder
+
+
+def absent(why: str):
+    """An input this test needs is not there: a failure in this repository (COMMON rule 9), a skip in an export."""
+    if IN_EXPORT:
+        pytest.skip(f'an export: {why}')
+    pytest.fail(why)
 
 
 def need(p: Path, what: str) -> Path:
     if not Path(p).exists():
-        pytest.fail(f'{what} missing: {p}')
+        absent(f'{what} missing: {p}')
     return Path(p)
 
 
@@ -133,7 +144,7 @@ def tables_dir():
     try:
         return table.tables_dir()
     except table.TableError as e:
-        pytest.fail(str(e))
+        absent(str(e))
 
 
 def test_identity_table_equals_anchors():
@@ -157,7 +168,7 @@ def test_pilot_values_agree_with_0582_map():
     has; reports counts and names only."""
     m = tables_dir() / NEW / 'map-product-vas-from-0582.csv'
     if not m.is_file():
-        pytest.fail(f'0582 map missing: {m} (setting `{table.SETTING}` / {table.SETTING_ENV}; the lead keeps the local '
+        absent(f'0582 map missing: {m} (setting `{table.SETTING}` / {table.SETTING_ENV}; the lead keeps the local '
                     f'copy there)')
     mp = {}
     with open(m, encoding='utf-8') as f:
@@ -348,6 +359,7 @@ def test_lookalike_vtable_entries_not_carried_elsewhere():
     9 places in the old .text; the old byte windows carried them `back16 high` to addresses that are not the new
     vtable's entries. With the gate they are carried to the new vtable's entry at the same index, or not at all."""
     import addr_match as am
+    tables_dir()   # table.va of the new build reads the local tables (absent: fails here, skips in an export)
     if 'pac_util_vftable' not in {s.name for s in table.symbols()}:
         pytest.fail('pac_util_vftable not in the catalogue (proxy carry 4963)')
     old, new = am.Img(str(need(OLD_EXE, 'golden old EXE'))), am.Img(str(need(NEW_EXE, 'golden new EXE')))
@@ -566,6 +578,7 @@ def test_emit_with_a_stale_table_fails(tmp_path):
 
 
 def test_emit_writes_only_when_changed(tmp_path):
+    tables_dir()   # the local tables (absent: fails here, skips in an export)
     p = emit_header.emit(tmp_path / 'gen')
     m = p.stat().st_mtime_ns
     os.utime(p, ns=(m - 10_000_000_000, m - 10_000_000_000))
@@ -578,7 +591,21 @@ def git(*args):
     return subprocess.run(['git', '-C', str(REPO)] + list(args), capture_output=True, text=True, errors='replace')
 
 
+def needs_checkout():
+    """Ticket 0857: an export copied outside any git checkout has nothing tracked to check."""
+    if IN_EXPORT and git('rev-parse', '--is-inside-work-tree').returncode != 0:
+        pytest.skip('an export outside a git checkout: nothing is tracked here')
+
+
+def needs_ignore_rules():
+    """Ticket 0857: the ignore rules these tests check are this repository's .gitignore, which is not exported."""
+    needs_checkout()
+    if IN_EXPORT and not (REPO / '.gitignore').is_file():
+        pytest.skip("an export: this repository's .gitignore (the rules that keep the tables out of git) is not exported")
+
+
 def test_no_generated_table_is_tracked():
+    needs_checkout()
     assert table.tracked_forbidden() == []
 
 
@@ -587,10 +614,12 @@ def test_no_generated_table_is_tracked():
                                   'proxy/gen/vp_exe_tables.gen.h', 'x/exe-builds/26577625/a.csv',
                                   'research/02-exe-internals/evidence/0582/map-product-vas-4390913-to-26577625.csv'])
 def test_table_names_are_ignored(path):
+    needs_ignore_rules()
     assert git('check-ignore', '-q', '--no-index', path).returncode == 0, f'{path} is not ignored'
 
 
 def test_a_table_json_cannot_be_staged():
+    needs_ignore_rules()
     d = HERE / '_tmp_stage_probe'
     d.mkdir(exist_ok=True)
     f = d / 'table.json'
@@ -708,6 +737,7 @@ def test_runtime_headers_on_a_fake_image(tmp_path, arch):
 
 @pytest.mark.parametrize('arch', ['x86', 'x64'])
 def test_real_generated_header_compiles(tmp_path, arch):
+    tables_dir()   # the local tables (absent: fails here, skips in an export)
     gen = emit_header.emit(tmp_path / 'gen').parent
     src = tmp_path / 'use_real.cpp'
     src.write_text('#include "vp_exe_patterns.h"\n#include <stdio.h>\n'

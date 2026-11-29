@@ -8,7 +8,8 @@ Every Windows path is a raw string (COMMON.md rule 12).
 The DLL source (issue 3503, epic 3500): every script of the model chain takes `--src <fork source>` and resolves it with
 resolve_source() below (a git checkout at the lock's commit without tracked changes, or a plain copy whose source
 fingerprint equals the lock's; `--lock` names another lock file, for a release candidate; `--unlocked` accepts any
-fork-shaped tree, labelled by `--commit`). use_source() then sets FORK and PINNED_COMMIT here and in the environment
+fork-shaped tree, labelled by `--commit`; without deps/dll.lock, in an export built in the upstream layout, any
+fork-shaped tree, unpinned, mode 'upstream', ticket 0777). use_source() then sets FORK and PINNED_COMMIT here and in the environment
 (VP_PROXY_GEN_SRC, VP_PROXY_GEN_COMMIT), so worker processes of the scripts see the same source. Without `--src` and
 without VP_PROXY_GEN_SRC, FORK_DEFAULT is used, unchecked: since ticket 4708 that is the one DLL source setting of
 tools/x64-dll/dll_source.py (VP_DLL_SRC, else deps/dll-source.ini, else the upstream layout `..`), here the fork clone,
@@ -42,7 +43,23 @@ PINNED_COMMIT = os.environ.get('VP_PROXY_GEN_COMMIT') or COMMIT_DEFAULT
 BUILD_ROOT = os.environ.get('VP_PROXY_GEN_WORK') or os.path.join(tempfile.gettempdir(), 'claude', 'team2100')
 PROXY = os.path.join(REPO, 'proxy')
 X64_BUILD = os.path.join(REPO, 'tools', 'x64-dll', 'build.py')   # the deps/dll.lock reader and source fingerprint
-DLL_LOCK = os.path.join(REPO, 'deps', 'dll.lock')
+VP_RELEASE_PY = os.path.join(REPO, 'tools', 'x64-dll', 'vp_release.py')   # one-off 9087: the build setting C5_VP_RELEASE
+
+
+def load_vp_release():
+    """tools/x64-dll/vp_release.py, loaded by path (one-off 9087)."""
+    spec = importlib.util.spec_from_file_location('vp_release', VP_RELEASE_PY)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+vp_release = load_vp_release()
+# One-off 9087: the lock and the proxy model folder of the VP release in force (C5_VP_RELEASE; unset: deps/dll.lock and
+# proxy/model, main's pins). SHARED_MODEL_DIR holds what every release shares: consumers.tsv and inputs/.
+DLL_LOCK = str(vp_release.dll_lock())
+MODEL_DIR = str(vp_release.model_dir())
+SHARED_MODEL_DIR = os.path.join(PROXY, 'model')
 
 
 class SourceError(Exception):
@@ -62,7 +79,9 @@ def resolve_source(src, lock=None, unlocked=False, commit=None):
     lock: a lock file in deps/dll.lock's format (default deps/dll.lock); its `commit` and `fingerprint` lines are used.
     mode 'git': a git checkout at the lock's commit without tracked changes; 'copy': a plain copy (no .git) whose source
     fingerprint (tools/x64-dll/build.py fingerprint_dir) equals the lock's; 'unlocked': any fork-shaped tree, only with
-    unlocked=True, labelled by `commit` (else the git HEAD, else 'unknown'). Raises SourceError otherwise."""
+    unlocked=True, labelled by `commit` (else the git HEAD, else 'unknown'); 'upstream' (ticket 0777): no lock given and
+    no deps/dll.lock (an export in the upstream layout), any fork-shaped tree, no pin, head the git HEAD (else `commit`,
+    else 'unknown'). Raises SourceError otherwise."""
     if not src:
         raise SourceError('--src is required (a DLL fork source: a git checkout or a plain copy at the lock commit)')
     root = os.path.abspath(src)
@@ -77,6 +96,13 @@ def resolve_source(src, lock=None, unlocked=False, commit=None):
         label = commit or head or 'unknown'
         return {'src': root, 'head': label, 'mode': 'unlocked', 'lock_commit': '',
                 'note': '--unlocked: %s %s' % ('git checkout at' if is_git else 'plain copy labelled', label[:12])}
+    if not lock and not os.path.isfile(lock_path):
+        # ticket 0777: no deps/dll.lock (an export in the upstream layout): the source as it is, no pin, described from
+        # its git (tools/x64-dll/build.py upstream_source_info); --commit labels a source without git
+        up = xb.upstream_source_info(xb.Path(root))
+        label = up['head'] if up['git'] else (commit or 'unknown')
+        return {'src': root, 'head': label, 'mode': 'upstream', 'lock_commit': '', 'describe': up['describe'],
+                'dirty': up['dirty'], 'git': up['git'], 'note': up['note']}
     if not os.path.isfile(lock_path):
         raise SourceError('--lock %s: no such file' % lock_path)
     lk = xb.read_dll_lock(xb.Path(lock_path))

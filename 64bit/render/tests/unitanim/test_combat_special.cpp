@@ -8,6 +8,7 @@
 // only (no game files; the names are test strings).
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <set>
 #include <sstream>
@@ -935,7 +936,7 @@ namespace {
 struct Walk {
     size_t walkers = 0, refaces = 0;
     double start = -1, arrive = -1;
-    bool homes_ok = true;     // every walk ends at the start slot of the walker's rank
+    bool homes_ok = true;     // every walk ends at the start slot of the walker's rank (5069: of its place)
     bool refaces_ok = true;   // every walker refaces (1000) at its arrival, within one step
 };
 // the walks of `player` in `r`: Done steps that request the run (1400) and their moves; `u` the side's figures as given
@@ -954,6 +955,8 @@ Walk walksOf(const CombatResult& r, int32_t player, const CombatUnitFigures& u, 
         int rank = 0;
         for (uint16_t g : u.standing)
             if (g < s.figure && !died.count(g)) ++rank;
+        for (const HomePlace& h : r.homes)   // 5069 (walk_home_nearest, on by default): the place of the core's pairing
+            if (h.player == s.player && h.id == s.id && h.figure == s.figure) rank = h.place;
         const FigureMove* mv = nullptr;
         for (auto& m : r.moves)
             if (!m.turn && m.player == s.player && m.id == s.id && m.figure == s.figure && m.t0 == s.time) mv = &m;
@@ -1082,6 +1085,7 @@ C5R_TEST(h3_melee_survivors_walk_home_inside_the_fight) {
 C5R_TEST(h1_a_reformed_ranged_attacker_walks_back_from_its_re_laid_slots) {
     Clips clips;
     CombatParams p;
+    p.walk_home_nearest = false;   // 5069 W177: as written (4742's rank order); the default arm at the end takes it
     const CombatInput in = record(0, 40, kCombatRanged);
     const CombatUnitFigures A = facingWay(placed(unit(0, 1, {reformer(rifle("A", 3), 1)}), 0, 0), -1, 0);
     const CombatUnitFigures D = facingWay(placed(unit(63, 2, {soldier("S", 6)}), 128, 0), -1, 0);
@@ -1102,6 +1106,14 @@ C5R_TEST(h1_a_reformed_ranged_attacker_walks_back_from_its_re_laid_slots) {
     CHECK(w.start <= r0.end + 1e-9);
     CHECK(r.end >= w.arrive - 1e-9 && r.end >= r0.end - 1e-9);
     CHECK(r.end <= std::max(w.arrive, r0.end) + p.step + 1e-9);
+    // 5069 (walk_home_nearest, the default): the re-laid figures (x 0, -4, -8) take the nearest places (x 8, 4, 0: 8
+    // units each, the least longest walk) instead of their own (0, 16 units): three walkers, the walk half as long
+    const CombatResult rn = choreograph(in, A, D, clips, CombatParams());
+    const Walk wn = walksOf(rn, 0, A, p.step);
+    CHECK_EQ(wn.walkers, 3u);
+    CHECK(wn.homes_ok && wn.refaces_ok);
+    CHECK_NEAR(wn.arrive - wn.start, 8.0 / 50.0, 1e-4);
+    CHECK(sameHits(rn, r0));
 }
 
 // H2 (siege, a two-figure gun crew that shuffles: its walk home lies inside ShortMoveRadius): the walk is a 1450 shuffle
@@ -1109,6 +1121,7 @@ C5R_TEST(h1_a_reformed_ranged_attacker_walks_back_from_its_re_laid_slots) {
 C5R_TEST(h2_a_siege_crew_shuffles_home_inside_short_move_radius) {
     Clips clips;
     CombatParams p;
+    p.walk_home_nearest = false;   // 5069 W177: as written (4742's rank order: slot 1 walks back 8 units)
     const CombatInput in = record(0, 30, kCombatRanged);
     CombatMemberArt gun = reformer(rifle("C", 2), 1);
     gun.motion.short_move_radius = 24.0f;
@@ -1128,6 +1141,18 @@ C5R_TEST(h2_a_siege_crew_shuffles_home_inside_short_move_radius) {
             CHECK_NEAR(m.t1 - m.t0, 8.0 / 22.4, 1e-4);   // the reform turned slot 1 from x 4 to x -4: 8 units back
         }
     CHECK_EQ(shuffles, 1u);
+    // 5069 (walk_home_nearest, the default): figures at x 0 and -4 take the places x 4 and 0 (4 units each), both shuffle
+    const CombatResult rn = choreograph(in, A, D, clips, CombatParams());
+    const Walk wn = walksOf(rn, 0, A, p.step);
+    CHECK_EQ(wn.walkers, 2u);
+    CHECK(wn.homes_ok && wn.refaces_ok);
+    size_t nshuffles = 0;
+    for (auto& m : rn.moves)
+        if (m.player == 0 && m.t0 >= wn.start - 1e-9 && m.code == 1450) {
+            ++nshuffles;
+            CHECK_NEAR(m.t1 - m.t0, 4.0 / 22.4, 1e-4);
+        }
+    CHECK_EQ(nshuffles, 2u);
 }
 
 // The 12 s limit cuts a walk: the fight ends at its limit, the walking figure's move ends where it was, it is not
@@ -1166,6 +1191,106 @@ C5R_TEST(the_limit_cuts_a_walk_home_and_no_positions_means_no_walk) {
     const CombatResult a = choreograph(in, An, Dn, clips, p), b = choreograph(in, An, Dn, clips, off);
     CHECK(sameResult(a, b));
     CHECK_EQ(countSteps(a, 0, FigState::Done, 1400), 0u);
+}
+
+// 5069 (CombatParams::walk_home_nearest, unit-combat-server.md 18.50): the survivors walk home to the places of the
+// pairing with the least longest walk (stock's survivors run to the nearest place of their formation [L W91]), not rank i
+// -> place i. An 8-figure unit in two ranks of four (the odd figures in front) that loses 2-5 figures (seeds 1-8, the
+// attacker's damage 25-60): every walker ends on one of the m places, no two on one, the core's pairing names every
+// survivor once and differs from the rank order in some seed, the longest walk is never longer than the rank order's and
+// shorter in some seed, the
+// hits and deaths are those of the rank order, and FightMotion leaves nothing to walk after the end (its walk after the
+// end takes the same places). Fails on the code before 5069 (no CombatResult::homes; the rank order). H1's default arm
+// above has the shorter walk (8 units against the rank order's 16).
+C5R_TEST(n1_survivors_walk_home_to_the_nearest_places_of_their_formation) {
+    Clips clips;
+    CHECK(CombatParams().walk_home_nearest);   // on by default (a parity fix)
+    CombatUnitFigures A = unit(0, 1, {soldier("S", 8)});
+    A.x.clear();
+    A.y.clear();
+    for (uint32_t i = 0; i < 8; ++i) {   // two ranks: the odd figures in front (x 12), the even ones behind (x 0)
+        A.x.push_back(i % 2 ? 12.0f : 0.0f);
+        A.y.push_back(-18.0f + 12.0f * static_cast<float>(i / 2));
+    }
+    A.has_centre = true;
+    A.centre_x = 6;
+    A.centre_y = 0;
+    A = facingWay(A, 1, 0);
+    const CombatUnitFigures D = facingWay(placed(unit(63, 2, {soldier("W", 8)}), 44, -14), -1, 0);
+    size_t shorter = 0, walked = 0, differs = 0;
+    for (uint64_t seed = 1; seed <= 8; ++seed) {
+        const CombatInput in = record(20 + 5 * static_cast<int32_t>(seed), 60, kCombatDefenderRetaliates);
+        CombatParams on, off;
+        on.seed = off.seed = seed;
+        off.walk_home_nearest = false;
+        const CombatResult r = choreograph(in, A, D, clips, on), r0 = choreograph(in, A, D, clips, off);
+        CHECK(r.status.ok() && r0.status.ok() && !r.at_limit && !r0.at_limit);
+        CHECK(r0.homes.empty());
+        CHECK(sameHits(r, r0));
+        CHECK_EQ(r.attacker.died, r0.attacker.died);
+        CHECK_EQ(r.defender.died, r0.defender.died);
+        const uint32_t m = A.figures() - r.attacker.died;
+        // the core's pairing: every survivor of the attacker once, each place 0..m-1 once
+        std::set<int32_t> places;
+        std::set<uint16_t> named;
+        for (const HomePlace& h : r.homes)
+            if (h.player == 0) {
+                CHECK(h.place >= 0 && h.place < static_cast<int32_t>(m));
+                places.insert(h.place);
+                named.insert(h.figure);
+                int32_t rank = 0;   // 4742's place for it: its rank among the survivors in figure order
+                for (uint16_t g = 0; g < h.figure; ++g) {
+                    bool dead = false;
+                    for (auto& s : r.steps)
+                        if (s.player == 0 && s.figure == g && (s.state == FigState::Dying || s.state == FigState::Removed))
+                            dead = true;
+                    if (!dead) ++rank;
+                }
+                if (rank != h.place) ++differs;
+            }
+        CHECK_EQ(places.size(), static_cast<size_t>(m));
+        CHECK_EQ(named.size(), static_cast<size_t>(m));
+        const Walk w = walksOf(r, 0, A, on.step), w0 = walksOf(r0, 0, A, off.step);
+        CHECK(w.homes_ok && w0.homes_ok && w.refaces_ok);
+        CHECK_EQ(w.walkers, w0.walkers);
+        // the walks: every walker ends on a place, no two on one; the longest against the rank order's
+        double longest = 0, longest0 = 0;
+        std::set<std::pair<float, float>> ends;
+        for (const CombatResult* res : {&r, &r0})
+            for (const FigureMove& mv : res->moves) {
+                if (mv.player != 0 || mv.turn) continue;
+                bool walk = false;
+                for (auto& s : res->steps)
+                    if (s.player == 0 && s.figure == mv.figure && s.state == FigState::Done && s.code == 1400 && s.time == mv.t0)
+                        walk = true;
+                if (!walk) continue;
+                const double len = std::hypot(static_cast<double>(mv.x1 - mv.x0), static_cast<double>(mv.y1 - mv.y0));
+                if (res == &r) {
+                    longest = std::max(longest, len);
+                    CHECK(ends.insert(std::make_pair(mv.x1, mv.y1)).second);
+                    bool onPlace = false;
+                    for (uint32_t k = 0; k < m; ++k)
+                        if (mv.x1 == A.x[k] && mv.y1 == A.y[k]) onPlace = true;
+                    CHECK(onPlace);
+                } else {
+                    longest0 = std::max(longest0, len);
+                }
+            }
+        if (w.walkers) ++walked;
+        std::printf("n1 seed %llu: survivors %u walkers %zu longest %.2f (rank order %.2f), off the rank so far %zu\n",
+                    static_cast<unsigned long long>(seed), m, w.walkers, longest, longest0, differs);
+        CHECK(longest <= longest0 + 1e-6);
+        if (longest < longest0 - 0.5) ++shorter;
+        // nothing left to walk after the end: the walk after the end takes the core's places
+        FightMotion fm;
+        CHECK(fm.build(r, A, D).ok());
+        std::vector<c5r::units::FigureOffset> offs;
+        CHECK(!fm.offsets(r.end + 0.2, 0, 1, afterPlacement(A, m), offs));
+    }
+    CHECK(walked >= 6u);
+    CHECK(differs >= 1u);
+    CHECK(shorter >= 1u);   // W177 2026-11-26: 4 of 8 (seeds 1-4: 32.39 against 33.61 units)
+    std::printf("n1: the longest walk shorter than the rank order's in %zu of 8 seeds\n", shorter);
 }
 
 // 4748 (W58, unit-combat-server.md 18.21): a melee attack on a city. Stock (type 0, phases 1, 2, 4) lets the attacking
@@ -1239,6 +1364,147 @@ C5R_TEST(a_melee_attack_on_a_city_strikes_from_where_the_figures_stand) {
         CHECK(movedOff > 0u);
         CHECK(firstStrikeStep(o, 0) > firstStrikeStep(r, 0));
         CHECK(o.end > r.end);
+    }
+}
+
+// ---- 5063 (W187; unit-combat-server.md 18.38, 18.51): the defending city answers a melee attack with its volley
+namespace {
+// the attacker's first hit on the city (a strike of participant 0's figures, not the city's own shot)
+double firstHitOnCity(const CombatResult& r) {
+    double t = 1e9;
+    for (auto& h : r.hits)
+        if (h.player == 0 && !h.city && h.target_player == 63) t = std::min(t, h.time);
+    return t;
+}
+size_t attackerDeaths(const CombatResult& r, bool projectile) {
+    size_t n = 0;
+    for (auto& h : r.hits)
+        if (h.target_player == 0 && h.result == HitResult::Death && h.city && h.projectile == projectile) ++n;
+    return n;
+}
+}  // namespace
+
+C5R_TEST(a_city_answers_a_melee_with_a_volley) {
+    Clips clips;
+    CombatParams p;
+    p.city_effect = "TEST_CITY_IMPACT";
+    p.city_sound = "TEST_CITY_SHOT";
+    for (const CombatMemberArt& m : {soldier("S", 6), rider("L", 5)}) {
+        const CombatInput in = onCity(25);
+        const CombatUnitFigures A = placed(unit(0, 1, {m}), 0, 0);
+        const CombatResult r = choreograph(in, A, centre(128, 0), clips, p);
+        CHECK(r.status.ok() && !r.at_limit);
+        CHECK(r.attacker.planned > 0);
+        CHECK_EQ(r.attacker.died, r.attacker.planned);
+        // one shot per planned death, from the city's centre, each at the attacker, launched with the first strike
+        CHECK_EQ(r.launches.size(), static_cast<size_t>(r.attacker.planned));
+        const double start = firstStrikeStep(r, 0);
+        for (size_t k = 0; k < r.launches.size(); ++k) {
+            const CombatHit& s = r.launches[k];
+            CHECK(s.city && s.projectile && s.shot == static_cast<int32_t>(k));
+            CHECK(s.player == 63 && s.id == -1 && s.target_player == 0 && s.target_id == 1);
+            CHECK(s.has_origin && s.origin[0] == 128 && s.origin[1] == 0);
+            CHECK(s.effect == "TEST_CITY_IMPACT" && s.sound == "TEST_CITY_SHOT");
+            CHECK(s.result == HitResult::Death);
+            CHECK_NEAR(s.launch, start + p.step + static_cast<double>(k) * p.city_stagger, 1e-9);
+            CHECK_NEAR(s.time, s.launch + p.city_flight, 1e-9);
+        }
+        // every death is a landing of the answer, at its shot's landing time; none from the attacker's hit on the city
+        CHECK_EQ(attackerDeaths(r, true), static_cast<size_t>(r.attacker.planned));
+        CHECK_EQ(attackerDeaths(r, false), 0u);
+        for (auto& h : r.hits)
+            if (h.target_player == 0 && h.result == HitResult::Death) {
+                CHECK(h.shot >= 0 && h.shot < static_cast<int32_t>(r.launches.size()));
+                if (h.shot >= 0 && h.shot < static_cast<int32_t>(r.launches.size()))
+                    CHECK_NEAR(h.time, r.launches[static_cast<size_t>(h.shot)].time, 1e-9);
+                CHECK(h.has_origin && h.origin[0] == 128);
+            }
+        CHECK(firstHitOnCity(r) < 1e9);
+        // off: no launch; the deaths fall at the attacker's hit on the city, from its centre, as before 5063
+        CombatParams off = p;
+        off.city_answer = false;
+        const CombatResult o = choreograph(in, A, centre(128, 0), clips, off);
+        CHECK(o.status.ok() && !o.at_limit);
+        CHECK(o.launches.empty());
+        CHECK_EQ(attackerDeaths(o, true), 0u);
+        CHECK_EQ(attackerDeaths(o, false), static_cast<size_t>(o.attacker.planned));
+        for (auto& h : o.hits)
+            if (h.target_player == 0 && h.result == HitResult::Death) CHECK_NEAR(h.time, firstHitOnCity(o), 1e-9);
+        // no effect named: no answer, the same fight as off but for the names
+        CombatParams unnamed = off;
+        unnamed.city_answer = true;
+        unnamed.city_effect.clear();
+        const CombatResult u = choreograph(in, A, centre(128, 0), clips, unnamed);
+        CHECK(u.launches.empty());
+        CHECK_EQ(u.hits.size(), o.hits.size());
+        CHECK_EQ(u.steps.size(), o.steps.size());
+        CHECK_NEAR(u.end, o.end, 1e-9);
+        // the delay knob moves the volley
+        CombatParams later = p;
+        later.city_answer_delay = 0.3;
+        const CombatResult d = choreograph(in, A, centre(128, 0), clips, later);
+        CHECK(!d.launches.empty());
+        if (!d.launches.empty()) CHECK(d.launches[0].launch >= firstStrikeStep(d, 0) + 0.3 - 1e-9);
+        CHECK_EQ(d.attacker.died, d.attacker.planned);
+    }
+    // no planned death: no volley, the fight as off
+    {
+        const CombatInput in = onCity(0);
+        const CombatUnitFigures A = placed(unit(0, 1, {soldier("S", 6)}), 0, 0);
+        CombatParams off = p;
+        off.city_answer = false;
+        const CombatResult r = choreograph(in, A, centre(128, 0), clips, p);
+        const CombatResult o = choreograph(in, A, centre(128, 0), clips, off);
+        CHECK(r.status.ok() && !r.at_limit);
+        CHECK_EQ(r.attacker.planned, 0u);
+        CHECK(r.launches.empty());
+        CHECK(sameResult(r, o));
+    }
+    // a ranged attack on the city: no answer (stock's Catapult, 18.38)
+    {
+        CombatInput in = record(25, 30, kCombatRanged | kCombatDefenderRetaliates);
+        in.kind = kCombatKindCity;
+        in.defender.unit = -1;
+        in.defender.city = 7;
+        in.defender.max_hp = 200;
+        const CombatUnitFigures A = placed(unit(0, 1, {rifle("R", 6)}), 0, 0);
+        const CombatResult r = choreograph(in, A, centre(128, 0), clips, p);
+        CHECK(r.status.ok());
+        CHECK(r.launches.empty());
+        CHECK_EQ(attackerDeaths(r, true), 0u);
+    }
+    // a killed attacker: every figure falls to the answer, none is spared, and the fight ends before its limit
+    {
+        const CombatInput in = onCity(100);
+        const CombatUnitFigures A = placed(unit(0, 1, {soldier("S", 6)}), 0, 0);
+        const CombatResult r = choreograph(in, A, centre(128, 0), clips, p);
+        CHECK(r.status.ok() && !r.at_limit);
+        CHECK_EQ(r.attacker.planned, 6u);
+        CHECK_EQ(r.attacker.died, 6u);
+        CHECK_EQ(r.launches.size(), 6u);
+        CHECK_EQ(attackerDeaths(r, true), 6u);
+    }
+    // W190 (18.51.3): an attacker without figure positions (live: not placed in the frame before) but with its root: the
+    // answer's shots aim at the root, so the routes can fly them; without a root they have no position, as before W190
+    {
+        const CombatInput in = onCity(25);
+        CombatUnitFigures A = unit(0, 1, {soldier("S", 6)});
+        A.has_centre = true;
+        A.centre_x = 10;
+        A.centre_y = 20;
+        const CombatResult r = choreograph(in, A, centre(128, 0), clips, p);
+        CHECK(r.status.ok() && !r.at_limit);
+        CHECK(r.attacker.planned > 0);
+        CHECK_EQ(r.launches.size(), static_cast<size_t>(r.attacker.planned));
+        for (const CombatHit& s : r.launches) {
+            CHECK(s.has_origin && s.origin[0] == 128 && s.origin[1] == 0);
+            CHECK(s.has_pos && s.pos[0] == 10 && s.pos[1] == 20);
+        }
+        CHECK_EQ(r.attacker.died, r.attacker.planned);
+        const CombatResult n = choreograph(in, unit(0, 1, {soldier("S", 6)}), centre(128, 0), clips, p);
+        CHECK(n.status.ok());
+        CHECK_EQ(n.launches.size(), r.launches.size());
+        for (const CombatHit& s : n.launches) CHECK(!s.has_pos);
     }
 }
 

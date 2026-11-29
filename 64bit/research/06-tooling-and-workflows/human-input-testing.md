@@ -1877,7 +1877,7 @@ wall time and load check: `tools/hi/evidence/0771/saves.tsv`; drivers in `tools/
 |---|---|---|---|
 | `VP55-HUGE_0350-B` (the huge reference, below) | `87fbdfec...6f8af1a8` | 1,977,604 | `VP8P-HUGE_0350` and its copies (c499d3c6) |
 | `VP55-HUGE_0350` (REJECTED: ends at 394, below) | `b3338aa7...a2efe2d` | 2,125,826 | `VP8P-HUGE_0350` = `Release-5.4.8-HUGE_0350` = `TB-HUGE_0350` = `HI-KIT-MODERN-HUGE-T350` (c499d3c6) |
-| `HI-0771-LC21B55-T200` | `3a660ea8...6539825` | 1,751,160 | `9071-LC21B-T200` = `HI-KIT-MEDIEVAL-LARGE-T200` = `HI-4508-LARGE-T200` (e3da1d17) |
+| `HI-0771-LC21B55-T200` | `3a660ea8...6539825` | 1,751,160 | `9071-LC21B-T200` = `HI-KIT-MEDIEVAL-LARGE-T200` = `HI-4508-LARGE-T200` (e3da1d17); NOT the kit's era-medieval save on 5.5: its Netherlands are Renaissance at T200 (ticket 0836, 2026-11-27; the 5.5 kit save is `HI-KIT-MEDIEVAL-LARGE-55-T200`, validation-tiers.md 26) |
 | `HI-4506-LARGE-SCENE-55` | `c5ad17b4...aeba0e344` | 1,752,484 | `HI-4506-LARGE-SCENE` (c01bb2bf) |
 | `HI-0771-L30M43-55-T200` | `a942b7e5...cdc2c4b8294` | 2,134,639 | `HI-0580-L30M43-T200` (43eb3f95) |
 | `HI-0580-LARGE-M43-SCENE-55` | `bf7ab4bd...63d0c424d` | 2,136,063 | `HI-0580-LARGE-M43-SCENE` (96b54368) |

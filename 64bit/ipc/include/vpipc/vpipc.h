@@ -110,6 +110,13 @@ struct EndpointConfig {
     PeerEventHook onPeerEvent = nullptr;
     void* hookCtx = nullptr;
     TestOverrides test;
+    // Optional (ticket 0820, for the proxy): the monitor thread stores 1 into *monitorStarted first thing in its
+    // procedure and into *monitorLeaving just before it calls ExitThread, its only way out (it never returns into
+    // the library's code). An owner that has to stop it under the loader lock, where a thread can never be joined,
+    // watches these (research/03-dll-engine-boundary/proxy-design.md 39.5). Memory the caller keeps while the
+    // thread lives; nullptr = not stored.
+    volatile long* monitorStarted = nullptr;
+    volatile long* monitorLeaving = nullptr;
 
     EndpointConfig() { default_channels(channels, &channelCount); }
 };
@@ -176,6 +183,14 @@ public:
     Status wait_for_server(uint32_t timeoutMs);  // client: until CONNECTED
     void set_resync_hook(ResyncHook hook, void* ctx);
     Status close();                              // orderly; peer sees PeerClosed
+    // Ticket 0820: asks the monitor thread to stop and returns at once, without waiting: the form for an owner under
+    // the loader lock, where a wait on the thread never ends (close() and the destructor wait for it). Sets the
+    // monitor's stop event; the monitor leaves after its current tick, through EndpointConfig::monitorLeaving and
+    // ExitThread. Returns the monitor thread's handle (a Win32 HANDLE, now the caller's: it closes it) for the
+    // caller's own bounded check and *tid its id; nullptr (*tid 0) when no monitor runs or when called on the
+    // monitor thread itself (then only the event is set). The endpoint forgets the thread: a later close() or delete
+    // does not wait for it, so delete the endpoint only after the thread has ended or left.
+    void* stop_monitor_nowait(uint32_t* tid);
 
     uint32_t channel_count() const;
     Channel& channel(uint32_t index);

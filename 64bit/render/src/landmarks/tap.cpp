@@ -190,6 +190,9 @@ Status readTap(const uint8_t* data, size_t size, TapFrame& out) {
     out.dropped[1] = h.dropped[1];
     out.passedTapped = h.passedTapped;
     out.truncated = h.truncated;
+    out.boxFlags = h.boxFlags;   // ticket 0792
+    out.boxCalls = h.boxCalls;
+    std::memcpy(out.box, h.box, sizeof out.box);
     out.rows.resize(h.rowCount);
     if (h.rowCount) std::memcpy(out.rows.data(), data + h.rowOffset, h.rowCount * 16ull);
     out.targets.resize(h.targetCount);
@@ -262,6 +265,9 @@ Status writeTap(const TapFrame& f, std::vector<uint8_t>& out) {
     h.dropped[1] = f.dropped[1];
     h.passedTapped = f.passedTapped;
     h.truncated = f.truncated;
+    h.boxFlags = f.boxFlags;   // ticket 0792
+    h.boxCalls = f.boxCalls;
+    std::memcpy(h.box, f.box, sizeof h.box);
     out.assign(h.imageBytes, 0);
     for (size_t i = 0; i < f.draws.size(); ++i) {
         const TapDraw& d = f.draws[i];

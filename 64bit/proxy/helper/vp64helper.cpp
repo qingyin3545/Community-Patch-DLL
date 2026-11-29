@@ -53,6 +53,11 @@
 //         usable side file (on never ran, or the file was lost or damaged) the file is left as it is and the output
 //         line says so (issue 0378: a key at 1 may be the player's own; nothing is reset to 0).
 // status  prints config.ini's and VP64Options.ini's states and the keys that differ, and mode / failed from vpproxy.ini.
+//         Then (ticket 0872, K15's grey world) the game DLL lines: whether the CvGameCore_Expansion2.dll beside the
+//         helper is the proxy (shell_composite.sha256's proxy line; else the kept x86 DLL's bytes mean it is not), every
+//         other CvGameCore_Expansion2.dll under <folder of config.ini>\MODS (two levels), and, only while config.ini
+//         holds the patch's settings (on or partial), one "status: WARNING: " line in plain words when the game would
+//         load another DLL. The report verb carries the same lines under [game DLL] and puts the warning first.
 //         Exit 0 off, 3 on (both files), 4 partial (or the two files differ), 5 no config.ini (or no [DisableSystems]).
 // failed  started by the proxy (issue 3523) after it has written the report folder, when the 64-bit path fails in a
 //         D33 session: waits until the EXE (--pid) has ended (S0, release-driver.md W3c.2: the EXE writes config.ini only
@@ -64,7 +69,9 @@
 //         (the patch is off already): off-switch (ticket 0635: the patch was switched off) and exe-build (ticket 0588:
 //         an EXE build this patch does not support, where every start would end with no play). Stage fallback-dll (ticket
 //         0721: the 32-bit DLL could not be loaded, so the proxy ended the game rather than hand the EXE no context; also
-//         in a stock session) changes nothing and has no Remove button: its words ask for a new installation. Every step is logged to
+//         in a stock session) changes nothing and has no Remove button: its words ask for a new installation. Stage
+//         exe-not-dx11 (ticket 0863: the DX9 or Touch EXE of a supported build) changes nothing and has no Remove button:
+//         its first line says the patch runs only in the DirectX 11 version and stays on. Every step is logged to
 //         <report>\helper.log. The EXE not ended within --deadline-s (default 180): nothing is restored and nothing is
 //         set, no Remove button, the popup says so (exit 3). config.ini not restorable (a switch-off stage): failed= is
 //         not written (exit 4). Exit 0 done, 1 the report folder is missing (the rest done), 2 usage. A Remove that fails
@@ -76,8 +83,9 @@
 //         variant (save-variant, ticket 0354): the save cannot be loaded with the installed version, so the game had
 //         to end; the EXE itself crashed (exe-crash, ticket 0418: the server wrote the report and started the popup):
 //         the game crashed, not the server; the DLL in the server stopped on a failed check (dll-fatal, ticket 0422: the
-//         server wrote the report and started the popup): the game stopped on an internal check in the game's DLL.
-//         Exit 0, 1 report folder missing, 2 usage.
+//         server wrote the report and started the popup): the game stopped on an internal check in the game's DLL; the
+//         game was started in its DirectX 9 or Touch version (exe-not-dx11, ticket 0863): the patch runs only in the
+//         DirectX 11 version and stays on. Exit 0, 1 report folder missing, 2 usage.
 //
 // The popup: (ticket 0511) first the server's own reason when report.txt's [failure] names one ("server's reason: ",
 // proxy_report.cpp ServerReason), what happened, what the report holds (the first line of <report>\popup-summary.txt
@@ -93,6 +101,9 @@
 
 #include <windows.h>
 #include <shellapi.h>
+
+#include "proxy_hags.h"  // proxy/src, header only (ticket 0869: the HAGS line)
+#include "../../shell/common/vp_overlays.h"  // header only, by path (ticket 0877: RTSS and the known overlays)
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -121,6 +132,12 @@ const char* const kStageOffSwitch = "off-switch";   // ticket 0635: proxy_rt.cpp
 const char* const kStageExeBuild = "exe-build";     // ticket 0588: proxy_rt.cpp's EXE-build gate (an unsupported build)
 const char* const kStageSaveMods = "save-mods";     // ticket 0681: proxy_rt.cpp, the server's code save-mod-mismatch
 const char* const kStageFallbackDll = "fallback-dll";  // ticket 0721: proxy_rt.cpp BootOff, the 32-bit DLL not loaded
+const char* const kStageNotDx11 = "exe-not-dx11";      // ticket 0863: proxy_session.cpp DecideBoot, the DX9 or Touch EXE
+// Ticket 0863 (fork issue #11): the game was started in its DirectX 9 or Touch version, where the patch does not run.
+// Not a failure: the popup's first line says so, nothing is changed, and there is no Remove button.
+const wchar_t* const kNotDx11Head =
+	L"The 64-bit patch runs only in the DirectX 11 version of Civilization V, and this game was started in another "
+	L"version. This is not a failure of the patch, and nothing was changed: the patch stays on.";
 // Ticket 0681: the popup's first line for a save made with other mods (the server's summary line follows it); nothing
 // technical before it (MC #10855): the server's reason goes after the summary as its details.
 const wchar_t* const kSaveModsHead =
@@ -595,6 +612,223 @@ int CmdOff(const std::wstring& cfg, const std::wstring& ini, const std::wstring&
 	return ok ? 0 : 1;
 }
 
+// ---- ticket 0872: the grey world (known-crash-causes K15) ------------------------------------------------------------
+// config.ini keeps the patch's settings (D33) while the game loads another DLL than the patch's proxy: every game then
+// shows a grey or flat dark red map without terrain, and nothing of the patch runs to say so. The helper sits beside the
+// proxy, so it can look: (1) is the DLL beside it still the proxy (shell_composite.sha256's "proxy" line, the manifest the
+// proxy itself checks, proxy_shell.cpp; without it, the same bytes as the kept CvGameCore_Expansion2_x86.dll mean Vox
+// Populi's DLL is back in the proxy's place: Vox Populi installed again over the patch); (2) is another
+// CvGameCore_Expansion2.dll under the player's MODS folder (Vox Populi also in MODS beside the modpack form, a second
+// copy, a mod with a DLL of its own): when the mods holding it are activated, the game loads that DLL instead [I:
+// 0860's finding 4]. Read only; SHA-256 through bcrypt.dll by name (the helper's imports stay kernel32, user32, gdi32,
+// shell32, as SystemLines' advapi32).
+const wchar_t* const kGameDll = L"CvGameCore_Expansion2.dll";
+
+bool Sha256OfFile(const std::wstring& path, std::string* hex)
+{
+	typedef LONG(WINAPI * OpenAlgFn)(void**, const wchar_t*, const wchar_t*, ULONG);
+	typedef LONG(WINAPI * CreateHashFn)(void*, void**, unsigned char*, ULONG, unsigned char*, ULONG, ULONG);
+	typedef LONG(WINAPI * HashDataFn)(void*, unsigned char*, ULONG, ULONG);
+	typedef LONG(WINAPI * FinishHashFn)(void*, unsigned char*, ULONG, ULONG);
+	typedef LONG(WINAPI * DestroyHashFn)(void*);
+	typedef LONG(WINAPI * CloseAlgFn)(void*, ULONG);
+	hex->clear();
+	HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+	                       FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+	if (h == INVALID_HANDLE_VALUE) return false;
+	HMODULE bc = LoadLibraryW(L"bcrypt.dll");
+	OpenAlgFn openAlg = bc ? (OpenAlgFn)GetProcAddress(bc, "BCryptOpenAlgorithmProvider") : NULL;
+	CreateHashFn createHash = bc ? (CreateHashFn)GetProcAddress(bc, "BCryptCreateHash") : NULL;
+	HashDataFn hashData = bc ? (HashDataFn)GetProcAddress(bc, "BCryptHashData") : NULL;
+	FinishHashFn finishHash = bc ? (FinishHashFn)GetProcAddress(bc, "BCryptFinishHash") : NULL;
+	DestroyHashFn destroyHash = bc ? (DestroyHashFn)GetProcAddress(bc, "BCryptDestroyHash") : NULL;
+	CloseAlgFn closeAlg = bc ? (CloseAlgFn)GetProcAddress(bc, "BCryptCloseAlgorithmProvider") : NULL;
+	void* alg = NULL;
+	void* hash = NULL;
+	bool ok = false;
+	std::vector<unsigned char> buf(1 << 16);
+	unsigned char out[32];
+	if (openAlg && createHash && hashData && finishHash && destroyHash && closeAlg &&
+	    openAlg(&alg, L"SHA256", NULL, 0) == 0 && createHash(alg, &hash, NULL, 0, NULL, 0, 0) == 0)
+	{
+		ok = true;
+		for (;;)
+		{
+			DWORD got = 0;
+			if (!ReadFile(h, &buf[0], (DWORD)buf.size(), &got, NULL) || (got && hashData(hash, &buf[0], got, 0) != 0))
+			{
+				ok = false;
+				break;
+			}
+			if (got == 0) break;
+		}
+		ok = ok && finishHash(hash, out, 32, 0) == 0;
+	}
+	if (ok)
+	{
+		char b[3];
+		for (int i = 0; i < 32; ++i)
+		{
+			_snprintf_s(b, 3, _TRUNCATE, "%02x", out[i]);
+			*hex += b;
+		}
+	}
+	if (hash) destroyHash(hash);
+	if (alg) closeAlg(alg, 0);
+	if (bc) FreeLibrary(bc);
+	CloseHandle(h);
+	return ok;
+}
+
+bool FileThere(const std::wstring& p)
+{
+	DWORD a = GetFileAttributesW(p.c_str());
+	return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// shell_composite.sha256's "proxy <64 hex>" line (proxy/tools/shell_manifest.py's format), lower case; "" when none.
+std::string ManifestProxySha(const std::wstring& manifest)
+{
+	std::string text;
+	if (!ReadSmallFile(manifest, &text)) return std::string();
+	size_t at = 0;
+	while (at < text.size())
+	{
+		size_t nl = text.find('\n', at);
+		if (nl == std::string::npos) nl = text.size();
+		const std::string line = Trim(text.substr(at, nl - at));
+		at = nl + 1;
+		if (line.compare(0, 6, "proxy ") != 0 && line.compare(0, 6, "proxy\t") != 0) continue;
+		std::string h = Trim(line.substr(6));
+		if (h.size() != 64) return std::string();
+		for (size_t i = 0; i < h.size(); ++i)
+		{
+			char c = h[i];
+			if (c >= 'A' && c <= 'F') h[i] = (char)(c - 'A' + 'a');
+			else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return std::string();
+		}
+		return h;
+	}
+	return std::string();
+}
+
+// Every CvGameCore_Expansion2.dll in dir and its sub-folders down to depth levels (no links followed), except in the
+// folder skip; at most 32.
+void FindGameDlls(const std::wstring& dir, int depth, const std::wstring& skip, std::vector<std::wstring>* out)
+{
+	if (out->size() >= 32) return;
+	if (_wcsicmp(FullPath(dir).c_str(), skip.c_str()) != 0 && FileThere(dir + L"\\" + kGameDll))
+		out->push_back(dir + L"\\" + kGameDll);
+	if (depth <= 0) return;
+	std::vector<std::wstring> subs;
+	WIN32_FIND_DATAW fd;
+	HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+	if (h == INVALID_HANDLE_VALUE) return;
+	do
+		if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+		    wcscmp(fd.cFileName, L".") != 0 && wcscmp(fd.cFileName, L"..") != 0)
+			subs.push_back(fd.cFileName);
+	while (FindNextFileW(h, &fd));
+	FindClose(h);
+	std::sort(subs.begin(), subs.end());
+	for (size_t i = 0; i < subs.size(); ++i) FindGameDlls(dir + L"\\" + subs[i], depth - 1, skip, out);
+}
+
+struct GameDll
+{
+	std::vector<std::wstring> lines;  // what was found, one fact per line
+	std::wstring warning;             // the plain message for the player; empty when the game will load the proxy
+	GameDll() {}
+};
+
+// self: the helper's folder (the proxy's); cfg: config.ini (its folder holds MODS); patchOn: config.ini holds the
+// patch's settings (on or partial), the only state in which a DLL that is not the proxy draws the grey world.
+GameDll CheckGameDll(const std::wstring& self, const std::wstring& cfg, bool patchOn)
+{
+	GameDll g;
+	const std::wstring here = FullPath(self);
+	const std::wstring dll = here + L"\\" + kGameDll;
+	const std::wstring kept = here + L"\\CvGameCore_Expansion2_x86.dll";
+	std::string dllSha, keptSha;
+	const bool haveKept = FileThere(kept) && Sha256OfFile(kept, &keptSha);
+	const std::string want = ManifestProxySha(here + L"\\shell_composite.sha256");
+	bool notProxy = false;
+	if (!FileThere(dll))
+		g.lines.push_back(L"game DLL: none in " + here + L" (the game cannot load the patch from this folder)");
+	else if (!Sha256OfFile(dll, &dllSha))
+		g.lines.push_back(L"game DLL: " + dll + L" cannot be read (Windows error " + Num(GetLastError()) + L")");
+	else if (!want.empty() && dllSha == want)
+		g.lines.push_back(L"game DLL: " + dll + L" is the patch's proxy (SHA-256 " + Widen(dllSha.substr(0, 16)) +
+		                  L"..., as shell_composite.sha256 names it)");
+	else if (!want.empty())
+	{
+		notProxy = true;
+		g.lines.push_back(L"game DLL: " + dll + L" is NOT the patch's proxy (SHA-256 " + Widen(dllSha.substr(0, 16)) +
+		                  L"..., shell_composite.sha256 names " + Widen(want.substr(0, 16)) + L"...)" +
+		                  (haveKept && dllSha == keptSha ? L"; it is the kept Vox Populi DLL's bytes" : L""));
+	}
+	else if (haveKept && dllSha == keptSha)
+	{
+		notProxy = true;
+		g.lines.push_back(L"game DLL: " + dll + L" is NOT the patch's proxy: it has the bytes of the kept Vox Populi DLL "
+		                  L"CvGameCore_Expansion2_x86.dll (SHA-256 " + Widen(dllSha.substr(0, 16)) + L"...)");
+	}
+	else
+		g.lines.push_back(L"game DLL: " + dll + L" (SHA-256 " + Widen(dllSha.substr(0, 16)) +
+		                  L"...) not checked: no shell_composite.sha256 beside the helper names the proxy");
+	// other game DLLs under the player's MODS folder (the folder of config.ini: My Games)
+	std::wstring mods;
+	{
+		const size_t k = cfg.find_last_of(L"\\/");
+		if (k != std::wstring::npos) mods = FullPath(cfg.substr(0, k) + L"\\MODS");
+	}
+	std::vector<std::wstring> others;
+	if (!mods.empty() && IsDir(mods)) FindGameDlls(mods, 2, here, &others);
+	for (size_t i = 0; i < others.size(); ++i)
+	{
+		std::string s;
+		const bool same = haveKept && Sha256OfFile(others[i], &s) && s == keptSha;
+		g.lines.push_back(L"game DLL also in MODS: " + others[i] +
+		                  (same ? L" (the bytes of the Vox Populi DLL kept beside the patch)" : L""));
+	}
+	if (others.empty()) g.lines.push_back(L"game DLL also in MODS: none" + (mods.empty() ? L"" : L" (" + mods + L")"));
+	if (!patchOn) return g;
+	const std::wstring off = L" Or switch the patch off: close the game and run \"vp64helper.exe off\" in " + here +
+	                         L" (it puts your own game settings back).";
+	if (notProxy)
+		g.warning = L"The game's DLL in " + here + L" is no longer the patch's: Vox Populi was probably installed "
+		            L"again over the patch. While config.ini keeps the patch's settings, every game shows a grey or flat "
+		            L"red map without terrain. Run the patch's installer again, after Vox Populi (it puts your own "
+		            L"settings back first)." + off;
+	else if (!others.empty())
+	{
+		const bool inMods = !mods.empty() && here.size() > mods.size() && _wcsnicmp(here.c_str(), mods.c_str(), mods.size()) == 0 &&
+		                    here[mods.size()] == L'\\';
+		g.warning = L"Another game DLL is in your MODS folder (" + others[0] +
+		            (others.size() > 1 ? L" and " + Num((unsigned long)(others.size() - 1)) + L" more" : std::wstring()) +
+		            L"). When the mods that hold it are activated, the game loads that DLL instead of the patch's, and "
+		            L"every game shows a grey or flat red map without terrain while config.ini keeps the patch's settings. " +
+		            (inMods ? L"Keep only one Vox Populi in MODS, and activate only that one."
+		                    : L"With Vox Populi as a modpack, activate nothing in MODS: start games from the main menu, not "
+		                      L"from the Mods menu, or remove the copy in MODS.") +
+		            off;
+	}
+	return g;
+}
+
+// ---- ticket 0877: overlays (fork issue #14: with RivaTuner Statistics Server running the world stays grey) ---------
+// What the helper can see from outside the game: the known overlay programs running now (VpOverlays::RunningPrograms)
+// and the compositor's own LOUD overlay lines in shell_composite.log (the last game: RTSS's hook module found in the
+// EXE's process, a Present hook taken over). The warning names RTSS for the player, with the way out.
+struct OverlayCheck
+{
+	std::string programs;                 // the "overlay programs running: ..." line, with its line end
+	std::vector<std::string> shellLines;  // up to 4 distinct "LOUD: overlay" lines of the last game's shell_composite.log
+	std::wstring warning;                 // the player's message; empty when no grave overlay is seen
+};
+OverlayCheck CheckOverlays(const std::wstring& compositeLog);
+std::wstring CompositeLogPath(const std::wstring& self, const std::wstring& cfg);
+
 int CmdStatus(const std::wstring& cfg, const std::wstring& ini, const std::wstring& opt)
 {
 	cfgini::Result d;
@@ -625,6 +859,17 @@ int CmdStatus(const std::wstring& cfg, const std::wstring& ini, const std::wstri
 		Out(L"status: mode: " + (IniGet(ini, "mode", &mode) ? Widen(mode) : std::wstring(L"(not set)")));
 		Out(L"status: failed: " + (IniGet(ini, "failed", &failed) ? Widen(failed) : std::wstring(L"(not set)")));
 	}
+	// ticket 0872: the DLL the game would load (K15's grey world); lines only, the exit code stays the switch's
+	const GameDll g = CheckGameDll(ExeDir(), cfg, cst == cfgini::State::On || cst == cfgini::State::Partial);
+	for (size_t i = 0; i < g.lines.size(); ++i) Out(L"status: " + g.lines[i]);
+	if (!g.warning.empty()) Out(L"status: WARNING: " + g.warning);
+	// ticket 0877: overlays (lines only, the exit code stays the switch's)
+	const OverlayCheck oc = CheckOverlays(CompositeLogPath(ExeDir(), cfg));
+	std::string pl = oc.programs;
+	if (!pl.empty() && pl[pl.size() - 1] == '\n') pl.erase(pl.size() - 1);
+	Out(L"status: " + Widen(pl));
+	for (size_t i = 0; i < oc.shellLines.size(); ++i) Out(L"status: last game (shell_composite.log): " + Widen(oc.shellLines[i]));
+	if (!oc.warning.empty()) Out(L"status: WARNING: " + oc.warning);
 	switch (st)
 	{
 	case cfgini::State::Off: return 0;
@@ -892,7 +1137,8 @@ int CmdFailed(DWORD pid, const std::wstring& reportArg, const std::wstring& cfg,
 	// D240 (ticket 0682): after a failure the patch stays on. Two stages keep the switch-off of before D240: off-switch
 	// (above) and exe-build (ticket 0588: this EXE build is not supported, so every start would end with no play).
 	const bool switchOff = offSwitch || stage == kStageExeBuild;
-	if (stage != kStageFallbackDll)  // ticket 0721: that stage says its own line below
+	const bool notDx11 = stage == kStageNotDx11;  // ticket 0863: nothing restored or set, no Remove button
+	if (stage != kStageFallbackDll && !notDx11)  // ticket 0721: that stage says its own line below (0863: this one too)
 	log(switchOff ? L"stage " + Widen(stage) + L": the patch is switched off after the EXE's end (no Remove button)"
 	              : L"stage " + (stage.empty() ? std::wstring(L"(none named)") : Widen(stage)) +
 	                    L": the patch stays on (D240); the popup offers \"" + kRemoveLabel + L"\"");
@@ -924,7 +1170,10 @@ int CmdFailed(DWORD pid, const std::wstring& reportArg, const std::wstring& cfg,
 	if (!ended)
 	{
 		log(L"nothing restored, nothing set: config.ini still holds the patch's settings");
-		if (switchOff)
+		if (notDx11)
+			p.lines.push_back(std::wstring(kNotDx11Head) + L" The game did not close within " + Num(deadlineS) +
+			                  L" seconds; close it, then start the DirectX 11 version.");
+		else if (switchOff)
 			p.lines.push_back((offSwitch ? offHead + L" But the game did not close within "
 			                             : L"The 64-bit part of the patch failed, and the game did not close within ") +
 			                  Num(deadlineS) + L" seconds. Close the game, then run \"vp64helper off\" (beside the patch's DLL) "
@@ -935,6 +1184,13 @@ int CmdFailed(DWORD pid, const std::wstring& reportArg, const std::wstring& cfg,
 			                  L"patch instead, close the game, then run \"vp64helper off\" (beside the patch's DLL); the next "
 			                  L"start is then the normal game.");
 		code = 3;
+	}
+	else if (notDx11)
+	{
+		// Ticket 0863: the DX9 or Touch EXE of a build the patch supports: the next DirectX 11 start uses the patch.
+		log(L"stage exe-not-dx11: the game was started in its DirectX 9 or Touch version; nothing restored, nothing set, "
+		    L"no Remove button: the patch stays on for the next start of the DirectX 11 version");
+		p.lines.push_back(std::wstring(kNotDx11Head) + L" The game was ended before the map appeared.");
 	}
 	else if (stage == kStageFallbackDll)
 	{
@@ -1366,8 +1622,50 @@ std::string SystemLines()
 			mode = FmtA("%lux%lu, %lu bpp, %lu Hz", dm.dmPelsWidth, dm.dmPelsHeight, dm.dmBitsPerPel, dm.dmDisplayFrequency);
 		s += FmtA("display %lu%s: %s; %s; %s\n", i, primary ? " (primary)" : "", dd.DeviceString, drv.c_str(), mode.c_str());
 	}
+	s += ProxyHags::Line(regOpen, regQuery, regClose);  // ticket 0869: read only, the same line as SystemText's
 	if (adv) FreeLibrary(adv);
+	s += VpOverlays::ProgramsLine();  // ticket 0877: RTSS and the known overlay programs running now
 	return s;
+}
+
+std::wstring CompositeLogPath(const std::wstring& self, const std::wstring& cfg)
+{
+	const std::wstring user = UserFolderFor(self + L"\\shell_composite.dll", cfg);
+	return (user.empty() ? self : user + L"\\Logs") + L"\\shell_composite.log";
+}
+
+OverlayCheck CheckOverlays(const std::wstring& compositeLog)
+{
+	OverlayCheck c;
+	std::string err;
+	const std::vector<VpOverlays::Found> running = VpOverlays::RunningPrograms(&err);
+	c.programs = "overlay programs running: " +
+	             (err.empty() ? VpOverlays::Describe(running, "none of the known ones") : "not readable (" + err + ")") + "\n";
+	// the compositor's lines: the start and the end of the log (the scan's line comes at its load, in the start)
+	std::string text;
+	bool cut = false;
+	DWORD rerr = 0;
+	if (ReadForReport(compositeLog, &text, &cut, &rerr))
+	{
+		size_t at = 0;
+		while (c.shellLines.size() < 4 && (at = text.find("LOUD: overlay", at)) != std::string::npos)
+		{
+			size_t e = text.find_first_of("\r\n", at);
+			if (e == std::string::npos) e = text.size();
+			const std::string l = text.substr(at, std::min<size_t>(e - at, 400));
+			if (std::find(c.shellLines.begin(), c.shellLines.end(), l) == c.shellLines.end()) c.shellLines.push_back(l);
+			at = e;
+		}
+	}
+	if (VpOverlays::AnyGrave(running))
+		c.warning = L"RivaTuner Statistics Server (RTSS) is running: with it the 64-bit patch's world stays grey. ";
+	else if (!c.shellLines.empty())
+		c.warning = L"In the last game RivaTuner Statistics Server (RTSS) or another overlay was hooked into the game "
+		            L"(shell_composite.log): with RTSS the 64-bit patch's world stays grey. ";
+	if (!c.warning.empty())
+		c.warning += L"Close RivaTuner Statistics Server (and MSI Afterburner, which starts it) before you start the game, "
+		             L"or set RTSS's Application detection level to None for CivilizationV_DX11.exe and server.exe.";
+	return c;
 }
 
 // ---- a stored (uncompressed) zip of the report's files: no compression library, no new import (GitHub issues take a
@@ -1663,6 +1961,7 @@ int CmdReport(const std::wstring& cfg, const std::wstring& ini, const std::wstri
 	     (proxyBuild.empty() ? std::string("(no run folder or no vpproxy.log in it)") : ToUtf8(proxyBuild)) + "\n";
 	r += "x64 folder: " + ToUtf8(x64Dir) + "\n";
 	r += "\n[switch] (as vp64helper status reads it)\n";
+	std::wstring grey;  // ticket 0872: the grey-world warning, also said to the player first
 	{
 		const char* names[] = {"off", "on", "partial", "nofile"};
 		cfgini::Result d;
@@ -1679,6 +1978,28 @@ int CmdReport(const std::wstring& cfg, const std::wstring& ini, const std::wstri
 		std::string mode, failed;
 		r += "vpproxy.ini mode: " + (IniGet(ini, "mode", &mode) ? mode : std::string("(not set)")) + "\n";
 		r += "vpproxy.ini failed: " + (IniGet(ini, "failed", &failed) ? failed : std::string("(not set)")) + "\n";
+		// ticket 0872: the DLL the game would load (K15's grey world)
+		const GameDll g = CheckGameDll(self, cfg, cst == cfgini::State::On || cst == cfgini::State::Partial);
+		r += "\n[game DLL] (ticket 0872: is the game's DLL the patch's?)\n";
+		for (size_t i = 0; i < g.lines.size(); ++i) r += ToUtf8(g.lines[i]) + "\n";
+		// The EXE writes config.ini early in its front end at every start, and nowhere else (release-driver.md W3c.2), and
+		// the proxy's run folders are named by their local start time: the two times side by side tell a reader whether the
+		// last start of the game made a run folder. No verdict: in the modpack form the proxy may boot before the EXE's
+		// write (not measured), so the order alone proves nothing.
+		WIN32_FILE_ATTRIBUTE_DATA ca;
+		FILETIME lt;
+		SYSTEMTIME cs;
+		if (GetFileAttributesExW(cfg.c_str(), GetFileExInfoStandard, &ca) && FileTimeToLocalFileTime(&ca.ftLastWriteTime, &lt) &&
+		    FileTimeToSystemTime(&lt, &cs))
+			r += FmtA("config.ini last written: %04u-%02u-%02u %02u:%02u:%02u (local time; the game writes it early at each "
+			          "start)\n", cs.wYear, cs.wMonth, cs.wDay, cs.wHour, cs.wMinute, cs.wSecond);
+		r += "newest run folder of the patch: " +
+		     (runs.empty() ? std::string("none (the 64-bit part never booted from this run root)") : ToUtf8(runs.back())) + "\n";
+		if (!g.warning.empty())
+		{
+			r += "WARNING: " + ToUtf8(g.warning) + "\n";
+			grey = g.warning;
+		}
 	}
 	r += "\n[runs]\n";
 	r += "run root: " + ToUtf8(runRoot) + " (" + ToUtf8(runRule) + ")\n";
@@ -1693,6 +2014,12 @@ int CmdReport(const std::wstring& cfg, const std::wstring& ini, const std::wstri
 	}
 	r += "shell_composite.log: " + ToUtf8(compositeLog) + "\n";
 	r += "\n[system]\n" + SystemLines();
+	// ticket 0877: the compositor's overlay lines of the last game, and the warning (RTSS: fork issue #14's grey world)
+	const OverlayCheck oc = CheckOverlays(compositeLog);
+	r += "overlay lines of the last game (shell_composite.log): " +
+	     std::string(oc.shellLines.empty() ? "none\n" : FmtA("%u\n", (unsigned)oc.shellLines.size()));
+	for (size_t i = 0; i < oc.shellLines.size(); ++i) r += "  " + ScrubText(oc.shellLines[i]) + "\n";
+	if (!oc.warning.empty()) r += "WARNING: " + ToUtf8(oc.warning) + "\n";
 	r += "\n[attachments] (in this folder and in the zip)\n";
 	for (size_t i = 0; i < attached.size(); ++i) r += attached[i] + "\n";
 	if (attached.empty()) r += "(none)\n";
@@ -1727,6 +2054,8 @@ int CmdReport(const std::wstring& cfg, const std::wstring& ini, const std::wstri
 	const bool zipped = WriteNewFile(zip, zbytes, &err);
 
 	std::vector<std::wstring> say;
+	if (!grey.empty()) say.push_back(L"WARNING: " + grey);   // ticket 0872: first, it may be the whole answer
+	if (!oc.warning.empty()) say.push_back(L"WARNING: " + oc.warning);   // ticket 0877: likewise (RTSS)
 	say.push_back(L"A diagnostic report was written to " + dir + L" (report.txt and " + Num((unsigned long)attached.size()) +
 	              L" file(s)).");
 	if (zipped)
@@ -1900,6 +2229,9 @@ int main()  // narrow entry: a wide one does not link with VC9 libcmt + lld (rel
 		// line under this one names the check).
 		else if (stage == "dll-fatal")
 			p.lines.push_back(L"The game stopped on an internal check in the game's DLL, so the game had to end.");
+		// Ticket 0863: the game was started in its DirectX 9 or Touch version (config.ini stock: it goes on as 32-bit)
+		else if (stage == kStageNotDx11)
+			p.lines.push_back(kNotDx11Head);
 		else
 			p.lines.push_back(L"The 64-bit part of the patch could not run. This game goes on as the normal (32-bit) game.");
 		ReportLines(p, report, options);

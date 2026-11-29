@@ -740,7 +740,7 @@ Read from the render thread's code: `srv_render_host.cpp` `Loop` and `DrawFrame`
 | 1 | Camera block `VPShellCamera`: views, proj, camWorld, status, presentCount, frameStamp, viewport, bb size, grid constants, wrap | `Scene::decide` (`SnapCamera`, `presentCount`), the overlay's wrap period, the water's decide | `cameras.bin` (2.6) |
 | 2 | Height field (C5HF through the height-field tap `VPShellTap`) | `Scene::tapPoll` -> `applyField` | `heightfield/*.c5hf` (2.1) |
 | 3 | Water tap image (river mesh, coast-wave chunks, the Water object's fields, Wave_System object and waves) | `WaterScene::poll` -> `WaterTapReader::poll` | `water/*.wtap` (2.2); the copy in force per frame: `water_frames.bin` (format version 11, ticket 0622, section 42) |
-| 4 | Overlay pair (2048 x 2048 x 12 texture, OverlayProj per view, generation, presentCount) | `Scene::overlayPoll` -> `OverlaySource::acquire` | `overlay/*.ovl` + `frames.bin` (2.3) |
+| 4 | Overlay pair (2048 x 2048 x 12 texture, OverlayProj per view, generation, presentCount; since ticket 0858 also 1024 x 1024 x 11 at Overlay Detail Low) | `Scene::overlayPoll` -> `OverlaySource::acquire` | `overlay/*.ovl` + `frames.bin` (2.3); **gap at Overlay Detail Low** (below) |
 | 5 | Feed: drained batches (events incl. `kSnapshot`, `kOverflow`, `kUiMirror`; changed plots; snapshot generation; map size) | host `Loop` (`SrvFeed::Drain`) -> `Scene::plotsChanged` | `feed.bin` DRAIN (2.5) |
 | 6 | Feed: plot tables (`SrvFeed::CopyPlots`) | `ResidencySource::takeBaseline`, `onPlotsChanged` | `feed.bin` PLOTS (2.5) |
 | 7 | Wall clock: `QpcToMs(Qpc())` into `WaterScene::decide` (water clock, wave dt) | `Scene::draw` (srv_render_scene.cpp line 644) | `frames.bin` nowMs + `water_clock.bin` (2.7, 6) |
@@ -766,6 +766,20 @@ Read from the render thread's code: `srv_render_host.cpp` `Loop` and `DrawFrame`
 
 (Row 16 replaced 2026-11-15 by 3911; it read "Epic 0168 ... not on main at b81d4dae ... known future gap". Rows 17-19
 added 2026-11-15 by 0364. Rows 20-21 added 2026-11-19 by 4888.)
+
+**Gap note, row 4 at Overlay Detail Low (ticket 0858, 2026-11-28, rule A) [C, L].** Since ticket 0858 the live server
+draws the overlay at Overlay Detail Low too (`GraphicsSettingsDX11.ini` `OverlayLevel` 0: the EXE's target, the tap's
+slots and the bound texture are 1024 x 1024, 11 mips; `../05-graphics-composition/overlay-system.md` 13.7). Before it the
+tap failed at Low and no game played, so nothing was recorded there. The bundle format holds the overlay at 2048 x 2048,
+12 mips only (`srv_scene_bundle.h` `kOverlaySize`, `kOverlayMips`, the `.ovl` table). At Low the recorder refuses the
+member with its reason (`writeOverlay`: "texels 1024x1024 x 11 mips, 5592404 bytes: not the tap's 2048 x 2048 x 12"),
+counts a record error and finishes the bundle incomplete; the game and the recording session go on
+(`server/tests/render/scenebundle/recorder_test.cpp` case `overlay_low` [L 2026-11-28]). No bundle of the library is
+affected: every one was recorded before 0858, when a game at Low could not play, so each holds 2048 x 12 [C, by the
+format's check]. So a
+Low recording is not possible until the format takes the 1024 member (the encoder, the table, `EncodeOverlay`,
+`sceneshot`'s reader and `writeOverlay`'s check; a later ticket), and the terrain's `OverlaySize` is 2048.0 in both
+(stock's constant, 0858), so nothing else in a replay depends on the level.
 
 Not inputs: the reflection target t4 (an empty texture the water scene creates), the distance-fog globals and shadow
 blend (the module's stock defaults; fog.w from the camera height), the terrain renderer's constants (from the field and

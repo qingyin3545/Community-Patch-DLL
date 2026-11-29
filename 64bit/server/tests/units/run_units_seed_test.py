@@ -16,6 +16,8 @@ server/tests/feed/run_feed_test.py (issue 3303).
    heap block); the canary must be caught (heap-buffer-overflow), then the tests and the two recorded replays must pass
    with no ASan report. All
    run under shell/tools/memcap.py (2048 MB job cap).
+In a copy without server/evidence/ (the published folder) the recorded replays of 2 and 3 are not run, after one
+warning line; without perf/quietlock/gate.py the runner warns and goes on. With both present nothing changes.
 Exit 0 when every part passes, 1 when one fails, 2 when a build fails. Python standard library.
 """
 import argparse
@@ -43,6 +45,9 @@ RECORDED = [('c3_replay.txt', 'X total checks 17 units 899 equal 899'),
             # issue 4469: the CAT_0009 copy's recorded feed through three era changes of Polynesia (embarked units
             # re-created by Embark(true), land workers by Created; 4469's run r1, unit-formations.md 12.7.11)
             ('../4469/r1_replay.txt', 'X total checks 11 units 369 equal 369')]
+# the published folder carries no evidence folder (the export's allow-list keeps every `evidence/` private): without
+# server/evidence/ at all the recorded replays are not run, after one warning line; a missing file under it still fails
+NO_EVIDENCE = not (REPO / 'server' / 'evidence').is_dir()
 
 
 def load_x64build():
@@ -118,7 +123,7 @@ def asan(out):
         return 1
     print('asan tests: OK (exit 0, no AddressSanitizer report)')
     # issue 4462: the recorded replays under ASan too (the allocator's group, late passes and era / paradrop paths)
-    for name, want in RECORDED:
+    for name, want in ([] if NO_EVIDENCE else RECORDED):
         cp = run(memcap + [str(out / 'test_units_seed_asan.exe'), '--replay', str(EVIDENCE / name)], cwd=str(out), env=env)
         text = cp.stdout + cp.stderr
         if cp.returncode != 0 or 'AddressSanitizer' in text or want not in text:
@@ -133,7 +138,7 @@ def recorded_replays(exe, out):
     """Issue 4462: the allocator on 4458's recorded feeds against the reader (899 / 899 and 34 / 34), and the X check's
     own negatives (a wrong index fails with exit 1 and names the unit; a malformed X or H line is refused, exit 2)."""
     fails = 0
-    for name, want in RECORDED:
+    for name, want in ([] if NO_EVIDENCE else RECORDED):
         cp = run([str(exe), '--replay', str(EVIDENCE / name)])
         ok = cp.returncode == 0 and want in cp.stdout.splitlines() and 'outOfStep 0' in cp.stdout
         print(f'recorded replay {name}: exit {cp.returncode}, '
@@ -172,8 +177,9 @@ def main():
         import gate
         gate.require('the seed allocator tests (server/tests/units/run_units_seed_test.py)', None)
     except ImportError:
-        print('run_units_seed_test: perf/quietlock/gate.py not found', file=sys.stderr)
-        return 2
+        print('run_units_seed_test: warning: perf/quietlock/gate.py not found; going on', file=sys.stderr)
+    if NO_EVIDENCE:
+        print('run_units_seed_test: warning: server/evidence/ not found; the recorded replays are not run', file=sys.stderr)
     out = a.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     x64build = load_x64build()

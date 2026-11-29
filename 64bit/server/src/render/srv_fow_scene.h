@@ -26,7 +26,8 @@
 // cloud draw: each LOUD (once per reason, or the first three) and counted.
 //
 // Inputs: the event feed (SrvFeed, drained by the host: onBatch) and its plot table (PlotRecord::fow: bit 0 revealed,
-// bit 1 visible, of the active player's team; c5r::fow::stateFromFowBits); the overlay pair (srv_overlay_tap.h
+// bit 1 visible, of the active player's team; c5r::fow::stateFromFowBits) with the EXE-side whole-map override over it
+// (ticket 0865: the feed's kUiMirror kind-9 records of the proxy's Lua bridge, exeWholeRecords below); the overlay pair (srv_overlay_tap.h
 // OverlayFrame, frame N-1 with its texels); the camera block (views, projection, the world box 0xD90FCC / 0xD90FD8, the
 // wrap); FOWLevel from the player's GraphicsSettingsDX11.ini (or render_fow_level). No DLL access.
 // Every call on the render thread. The modules and the plot table sit behind FowModules / FowPlotTable so that the
@@ -160,6 +161,26 @@ struct FowTerrainInputs
 	float windowProj[VPSHELL_OVERLAY_MAX_VIEWS][16] = {};
 };
 
+// ---- ticket 0813: the composite's insertion counters (shell/common/vp_frame.h VPFramePublish, writer the composite) ----
+// The host copies them from the frame section's publish block every pass (FowScene::setComposite). While the fog holds
+// its install, the composite's insertion of every published frame counts as heldSkips (or misses, when it did not wait),
+// never framesDrawn; only an insertion that never ran leaves all of drawn, exact, held, missed and wait-off where they
+// were. So when the install's wait ends with frames published at UpdateViews and none of these moved, the composite
+// never found the scene's insertion point in the EXE's frame (0804's MSAA path with AllowLeaderAA = 1 before its fix 2;
+// research/05-graphics-composition/shared-texture-and-compositor.md 16.10), not a missing overlay pair.
+struct FowCompositeCounts
+{
+	bool known = false;          // the publish block was read (a composite with a frame section has published)
+	uint32_t source = 0;         // VPFramePublish::source (VPFramePubSource: 1 = UpdateViews, 2 = Present)
+	int64_t frameId = 0;         // the newest published frame id
+	int64_t framesDrawn = 0, framesExact = 0, heldSkips = 0, misses = 0, waitOffFrames = 0;
+	int64_t insertions() const { return framesDrawn + framesExact + heldSkips + misses + waitOffFrames; }
+};
+// The install failure's text when the composite never inserted (the D125 reason; the leading words are not one of
+// FatalWords' module prefixes, so the popup's summary is "could no longer draw the game's world"). published: frames
+// published at UpdateViews in the wait; the counters: the composite's, unchanged over the wait.
+std::string NoInsertionText(int64_t published, const FowCompositeCounts& c, const std::string& waited);
+
 class FowScene
 {
 public:
@@ -260,6 +281,10 @@ public:
 	// ticket 0339: the EXE's pid (the main section's tap blocks; 0 = not known) for the mask handed to the EXE's model draws
 	// (srv_fow_mask_pub.h). The scene sets it every frame; without it nothing is handed over.
 	void setExePid(uint32_t pid) { m_exePid = pid; }
+	// ticket 0813: the composite's insertion counters of this pass (the host, before the scene's decide; FowCompositeCounts)
+	void setComposite(const FowCompositeCounts& c) { m_comp = c; }
+	// true when the install failed because the composite never inserted (the failure's text is NoInsertionText's)
+	bool failedNoInsertion() const { return m_noInsertion; }
 	FowMaskPublisher& maskPublisher() { return m_pub; }   // tests: the section name, the counters
 	const c5r::fow::MaskStats& lastMaskStats() const { return m_maskStats; }
 	const c5r::fow::CloudStats& lastCloudStats() const { return m_cloudStats; }
@@ -299,6 +324,24 @@ public:
 	// ticket 0674: frames whose mask window was made from the camera (`camwin=` of the fog 1s line), and frames whose camera
 	// footprint could not be made (a degenerate camera: the pair's window kept)
 	int64_t cameraWindowFrames = 0, footprintErrors = 0;
+	// ticket 0865 (fork issue #9; fog-of-war.md 13.5): the EXE-side whole-map override. A whole-map
+	// Events.HexFOWStateChanged the EXE raised (FOW_SetAll: InGame Editor+'s Reveal map / Cover map, the '~' debug panel's
+	// Reveal All), posted by the proxy's Lua bridge (proxy_ui_bridge.h kKindFowWhole: SrvFeed::kUiMirror with flags 9, a[0]
+	// the event's fowType 0 unexplored / 1 seen / 2 visible), sets every plot to that state, as stock's FluidFOW handler does
+	// with its "all plots" byte (3.2). A later per-plot event gives that plot back to the DLL's table: the DLL's own
+	// (kFowChanged, not setAll) or the bridge's kind 10 (the EXE's first per-plot raise of that plot after the whole-map one,
+	// a[2], a[3] the hex: the EXE raises its fog events from a queue after the DLL calls were served, 13.6); the table's re-reads (the load snapshot, the per-turn re-read, an overflow, a gap) keep the override; a
+	// new game or a save load (kLoadBegin: stock's per-game FluidFOW init) and a DLL setAll event clear it. Applied in feed
+	// order: the DLL's per-plot events before the record are covered by it, those after it are not.
+	int64_t exeWholeRecords = 0, exeWholeBad = 0, exePlotRecords = 0, exeOverrideClears = 0, exeOverrideResets = 0;
+	// Ticket 0897 (fog-of-war.md 13.8): a whole-map record with fowType 0 (unexplored) DURING A LOAD (from the session's
+	// start or a kLoadBegin until the fog's first drawn frame of that load) is the load's own FluidFOW reset, not a player's
+	// Cover map: it starts no override (counted here, one note line each up to 20). Taken as an override it hid every
+	// revealed plot of the load's first table, and the install's wait ended the game (0.1b5h2's take, 2026-11-28).
+	int64_t exeWholeLoadResets = 0;
+	bool exeInLoad() const { return m_inLoad; }
+	bool exeOverrideOn() const { return m_overOn; }
+	uint32_t exeOverridePlots() const { return m_overCount; }   // plots that still take the override's state
 	bool maskWindowCamera() const { return m_opt.maskWindowCamera; }   // render_fow_mask_window = camera
 
 private:
@@ -333,6 +376,14 @@ private:
 	uint32_t m_revealed = 0;          // plots not unexplored
 	uint32_t m_lastSeq = 0;
 	uint64_t m_lastDropped = 0;
+	// ticket 0865: the EXE-side whole-map override (exeWholeRecords above); m_over[i] = 1: plot i takes m_overState
+	bool m_overOn = false;
+	bool m_inLoad = true;   // ticket 0897: a load runs (the session's first, or since a kLoadBegin) until the fog draws a frame
+	c5r::fow::PlotState m_overState = c5r::fow::PlotState::Visible;
+	std::vector<uint8_t> m_over;
+	uint32_t m_overCount = 0;
+	void overrideOff(const char* why);
+	bool overrideClear(size_t plot);
 	// the pair the mask was built with (the last good one is kept while the tap is stale or lost)
 	bool m_havePair = false;
 	uint32_t m_pairViews = 0, m_pairGen = 0, m_pairSlot = 0xFFFFFFFFu;
@@ -371,7 +422,10 @@ private:
 	int64_t m_gaps = 0;
 	double m_firstWantOwnMs = 0, m_firstWantGapMs = 0;   // at the first wanted frame (the install's start)
 	int64_t m_firstWantGaps = 0;
-	double m_holdOwnMs = 0;                               // m_ownMs at the hold episode's start
+	// ticket 0813: the composite's counters now and at the install's first wanted frame (taken when first known)
+	FowCompositeCounts m_comp, m_compBase;
+	bool m_haveCompBase = false, m_noInsertion = false;
+	double m_holdOwnMs = 0;                              // m_ownMs at the hold episode's start
 	void tickClock(double nowMs);
 	std::string waitedText(double nowMs) const;   // "... ms wall time, ... in N gaps ..." of the install's wait
 	int64_t m_heldStamp = -1;
@@ -415,6 +469,7 @@ private:
 	int m_withSec = 0, m_heldSec = 0, m_builtSec = 0;
 	// once-per-reason LOUD texts
 	std::string m_lastBuildErr, m_lastCloudErr, m_lastBadPair, m_lastOutside, m_lastBits, m_lastGap, m_lastSize;
+	std::string m_lastExeWhole;   // ticket 0865
 };
 
 // One step of the fatal route, run by the host after every Scene::poll() (as OverlayFatalStep): when the fog's install

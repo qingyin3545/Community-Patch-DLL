@@ -300,6 +300,7 @@ C5R_TEST(melee_reach_stops_at_the_two_attack_radii_of_the_nearest_figure) {
     CombatParams on;
     on.seed = 3;
     on.walk_home = false;   // 4742: the approach moves only
+    on.attacker_step = false;   // 5068: the strikers' runs only (the figures without a strike step a rank short, 18.49)
     CHECK(on.melee_reach);  // on by default
     CombatParams off = on;
     off.melee_reach = false;

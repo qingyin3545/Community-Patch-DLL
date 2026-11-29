@@ -36,6 +36,9 @@ ROWS = [('method', 'ICvUnit1::GetFacingDirection(bool) const'), ('lua', 'Player.
 ROW_CITED_AT = {('method', 'ICvUnit1::GetFacingDirection(bool) const'): '1b87dd185',
                 ('lua', 'Player.GetCapitalCity'): 'a2627c8ac', ('lua', 'Plot.GetPlotCity'): 'a2627c8ac',
                 ('method', 'ICvPlayer1::GetUnit(int)'): 'a2627c8ac'}
+# One-off 9087: the VP 5.4.8 lists (C5_VP_RELEASE=5.4.8, proxy/model-vp-5.4.8) are beta 4's: all four cited at 1b87dd185.
+if bp.tc.vp_release.release() == '5.4.8':
+    ROW_CITED_AT = {k: '1b87dd185' for k in ROW_CITED_AT}
 
 
 def fake_derive(dropped, rc=0):
@@ -131,7 +134,8 @@ import gen_pure_list  # noqa: E402
 
 
 def _lock_commit():
-    for line in (REPO / 'deps' / 'dll.lock').read_text(encoding='utf-8').splitlines():
+    # one-off 9087: the lock of the VP release in force (deps/dll.lock unless C5_VP_RELEASE)
+    for line in Path(bp.x64build.DLL_LOCK).read_text(encoding='utf-8').splitlines():
         k, sep, v = line.partition('=')
         if sep and not line[:1].isspace() and k.strip() == 'commit':
             return v.strip()
