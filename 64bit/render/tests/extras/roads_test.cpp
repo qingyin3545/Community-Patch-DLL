@@ -1332,4 +1332,183 @@ C5R_TEST(bridge_follows_the_jitter)
     CHECK(found);
 }
 
+C5R_TEST(bridge_deck_follows_the_connection_width)
+{
+    // ticket 0807: a railroad connection along row 4 ((2,4) .. (7,4)) and the EXE's bridge over the edge (4,4)-(5,4), turned
+    // 35 degrees: under the defaults the rows are the plain placement's bit for bit (deckScale 1); with the connection drawn
+    // 1.75x (or as two lanes at 1.75x) the deck is 1.75 times as wide across our heading, as long along it, still centred on
+    // our crossing, its height kept; a plain railroad's bridge is not scaled by a connection look
+    for (Band band : {kBandRailTrade, kBandRail}) {
+        MapIn m = blank(12, 10);
+        for (int x = 2; x <= 7; ++x) setBand(m, x, 4, band);
+        Network n;
+        CHECK_OK(buildNetwork(m, n));
+        const LayoutOptions base = variantE();
+        const float ox = 100.0f, oy = 250.0f;
+        float sx, sy;
+        plotCentre(4, 4, sx, sy);
+        const float midX = sx + 32.0f, midY = sy * kIsoY;
+        const std::vector<uint8_t> vb = bridgeMesh(35.0f, 0.0f, 0.0f, 20);
+        BridgeFit f;
+        CHECK_OK(fitBridgeMesh(vb.data(), vb.size(), 20, f));
+        float rows[16];
+        identityAt(rows, midX - ox + 2.0f, midY - oy - 2.2f);
+        const BridgePlacement p0 = placeBridge(m, n, base, rows, f, ox, oy);
+        CHECK(p0.action == BridgeAction::Move && p0.deckScale == 1.0f);
+        for (int lanes = 0; lanes < 2; ++lanes) {
+            LayoutOptions wide = base;
+            wide.connectionWidth[1] = 1.75f;
+            wide.connectionLanes[1] = lanes == 1;
+            const BridgePlacement p = placeBridge(m, n, wide, rows, f, ox, oy);
+            CHECK(p.action == BridgeAction::Move && p.edgeKey == p0.edgeKey && p.turnDeg == p0.turnDeg);
+            const float want = band == kBandRailTrade ? 1.75f : 1.0f;
+            CHECK(std::fabs(p.deckScale - want) < 1e-5f);
+            if (band == kBandRail) {
+                for (int k = 0; k < 16; ++k) CHECK(p.rows[k] == p0.rows[k]);
+                continue;
+            }
+            float cx0, cy0, cz0, cx1, cy1, cz1;
+            applyRows(p0.rows, f.cx, f.cy, f.cz, cx0, cy0, cz0);
+            applyRows(p.rows, f.cx, f.cy, f.cz, cx1, cy1, cz1);
+            CHECK(std::fabs(cx1 - cx0) < 1e-3f && std::fabs(cy1 - cy0) < 1e-3f && std::fabs(cz1 - cz0) < 1e-4f);
+            // along: a unit step on the mesh's long axis stays a unit step (east); across: its normal is 1.75 times as long
+            float ax, ay, az, nx, ny, nz;
+            applyRows(p.rows, f.cx + f.ax, f.cy + f.ay, f.cz, ax, ay, az);
+            CHECK(std::fabs(std::fabs(ax - cx1) - 1.0f) < 1e-3f && std::fabs(ay - cy1) < 1e-3f);
+            applyRows(p.rows, f.cx - f.ay, f.cy + f.ax, f.cz, nx, ny, nz);
+            CHECK(std::fabs(nx - cx1) < 1e-3f && std::fabs(std::fabs(ny - cy1) - 1.75f) < 1e-3f && std::fabs(nz - cz1) < 1e-4f);
+        }
+    }
+}
+
+// ---- city connections drawn wider or as two lanes (ticket 0807, docs/extras/roads.md 4i) ----
+
+namespace {
+
+float halfPos(uint16_t h)   // a non-negative half float (the vertices' positions, normalised to the rectangle)
+{
+    const int e = (h >> 10) & 31, man = h & 1023;
+    return e ? std::ldexp(1.0f + man / 1024.0f, e - 15) : std::ldexp(man / 1024.0f, -14);
+}
+
+// the vertices' distances (iso) from the straight centre line y = cyIso of the decals of `plot`: the largest and smallest
+void spread(const RoadDecals& r, uint32_t plot, float cyIso, float& lo, float& hi)
+{
+    lo = 1e9f;
+    hi = 0;
+    for (size_t k = 0; k < r.decals.size(); ++k) {
+        if (r.owner[k] != plot) continue;
+        const decal::Decal& d = r.decals[k];
+        for (uint32_t v = d.firstVertex; v < d.firstVertex + d.vertexCount; ++v) {
+            const float y = d.rect[1] + halfPos(r.vertices[v].py) * (d.rect[3] - d.rect[1]);
+            const float dist = std::fabs(y * kIsoY - cyIso);
+            lo = (std::min)(lo, dist);
+            hi = (std::max)(hi, dist);
+        }
+    }
+}
+
+}  // namespace
+
+C5R_TEST(connection_width_and_lanes)
+{
+    // a west-east connection road on row 3 (plots 2..7, route state 6), a plain railroad on row 6 (plots 2..7), a
+    // connection railroad on row 9: each drawn width is the band's times the option; lanes leave a gap round the centre
+    MapIn m = blank(12, 12);
+    for (int x = 2; x <= 7; ++x) {
+        setBand(m, x, 3, kBandRoadTrade);
+        setBand(m, x, 6, kBandRail);
+        setBand(m, x, 9, kBandRailTrade);
+    }
+    const uint32_t roadPlot = 3 * 12 + 4, plainPlot = 6 * 12 + 4, railPlot = 9 * 12 + 4;
+    float cx, cyRoad, cyPlain, cyRail;
+    plotCentre(4, 3, cx, cyRoad);
+    plotCentre(4, 6, cx, cyPlain);
+    plotCentre(4, 9, cx, cyRail);
+    LayoutOptions base = variantE();
+    Network n;
+    RoadDecals ref;
+    CHECK_OK(produce(m, base, n, ref));
+    // the defaults give the output byte for byte as before: the explicit 1x / one strip is the same
+    LayoutOptions same = base;
+    same.connectionWidth[0] = same.connectionWidth[1] = 1.0f;
+    same.connectionLanes[0] = same.connectionLanes[1] = false;
+    RoadDecals r1;
+    CHECK_OK(layOut(m, n, same, r1));
+    CHECK(sameDecals(ref, r1));
+    float lo, hi;
+    spread(ref, roadPlot, cyRoad * kIsoY, lo, hi);
+    CHECK(std::fabs(hi - bandLook(kBandRoadTrade).halfWidth) < 0.05f && lo < 0.05f);
+    const float scales[4] = {1.0f, 1.25f, 1.5f, 1.75f};
+    for (float s : scales)
+        for (int lanes = 0; lanes < 2; ++lanes) {
+            LayoutOptions o = base;
+            o.connectionWidth[0] = s;            // roads
+            o.connectionWidth[1] = 2.75f - s;    // railroads another width: the two are separate
+            o.connectionLanes[0] = lanes == 1;
+            o.connectionLanes[1] = lanes == 0;
+            RoadDecals r;
+            CHECK_OK(layOut(m, n, o, r));
+            CHECK_EQ(r.decals.size(), ref.decals.size());   // one decal per piece, lanes or not
+            const float wRoad = bandLook(kBandRoadTrade).halfWidth * s, wRail = bandLook(kBandRailTrade).halfWidth * (2.75f - s);
+            CHECK(std::fabs(drawnHalfWidth(kBandRoadTrade, o) - wRoad) < 1e-5f && drawnLanes(kBandRoadTrade, o) == (lanes == 1));
+            CHECK(std::fabs(drawnHalfWidth(kBandRailTrade, o) - wRail) < 1e-5f && drawnLanes(kBandRailTrade, o) == (lanes == 0));
+            CHECK(drawnHalfWidth(kBandRoad, o) == bandLook(kBandRoad).halfWidth && !drawnLanes(kBandRail, o));
+            spread(r, roadPlot, cyRoad * kIsoY, lo, hi);
+            CHECK(std::fabs(hi - wRoad) < 0.06f);
+            if (lanes) CHECK(std::fabs(lo - (kLaneCentre - kLaneHalf) * wRoad) < 0.06f);   // the gap
+            else CHECK(lo < 0.06f);
+            spread(r, railPlot, cyRail * kIsoY, lo, hi);
+            CHECK(std::fabs(hi - wRail) < 0.06f);
+            if (!lanes) CHECK(std::fabs(lo - (kLaneCentre - kLaneHalf) * wRail) < 0.06f);
+            else CHECK(lo < 0.06f);
+            // the plain railroad is not a connection: its decals are the reference's, byte for byte
+            for (size_t k = 0; k < r.decals.size(); ++k)
+                if (r.owner[k] / 12 == 6) CHECK_EQ(r.decals[k].hash, ref.decals[k].hash);
+            spread(r, plainPlot, cyPlain * kIsoY, lo, hi);
+            CHECK(std::fabs(hi - bandLook(kBandRail).halfWidth) < 0.05f);
+            // the centre lines do not move with the width (the bridges' and the neighbours' rule, roads.md 4h)
+            CHECK_EQ(r.lines.size(), ref.lines.size());
+            CHECK(std::equal(r.lines.begin(), r.lines.end(), ref.lines.begin(),
+                             [](float a, float b) { return (std::isnan(a) && std::isnan(b)) || a == b; }));
+        }
+    // the trees' cut follows the drawn width: 8 samples (6.9 iso) off the centre line is under a 1.75x road + 3 only
+    const float world[4] = {0, 0, 64.0f * 12 - 1, 64.0f * 16 - 1};
+    LayoutOptions wide = base;
+    wide.connectionWidth[0] = 1.75f;
+    RoadDecals rw;
+    CHECK_OK(layOut(m, n, wide, rw));
+    RoadFootprint narrow, broad;
+    CHECK_OK(narrow.build(m, rw, world, 3.0f));
+    CHECK_OK(broad.build(m, rw, world, 3.0f, &wide));
+    const int32_t col = static_cast<int32_t>(cx) / 2, row = static_cast<int32_t>(cyRoad) / 2 + 4;
+    CHECK(!narrow.cell(col, row) && broad.cell(col, row));
+    CHECK(broad.cellsSet() > narrow.cellsSet());
+    // the bridges (roads.md 4h) are placed the same at every width and with lanes: the crossing and the heading of every
+    // joined edge of the connection road are the base style's
+    LayoutOptions lanesWide = base;
+    lanesWide.connectionWidth[0] = lanesWide.connectionWidth[1] = 1.75f;
+    lanesWide.connectionLanes[0] = lanesWide.connectionLanes[1] = true;
+    for (int x = 2; x <= 7; ++x)
+        for (int d = 0; d < kDirs; ++d) {
+            float px, py;
+            plotCentre(x, 3, px, py);
+            float X0, Y0, dx0, dy0, X1, Y1, dx1, dy1;
+            const bool j0 = edgeCrossing(m, n, base, x, 3, px, py * kIsoY, d, X0, Y0, dx0, dy0);
+            const bool j1 = edgeCrossing(m, n, lanesWide, x, 3, px, py * kIsoY, d, X1, Y1, dx1, dy1);
+            CHECK_EQ(j0, j1);
+            if (j0) CHECK(X0 == X1 && Y0 == Y1 && dx0 == dx1 && dy0 == dy1);
+        }
+    // out of range is refused (E6: the caller keeps the roads in force)
+    const float badWidths[4] = {0.99f, 2.01f, std::nanf(""), -1.0f};
+    for (float b : badWidths)
+        for (int kind = 0; kind < 2; ++kind) {
+            LayoutOptions o = base;
+            o.connectionWidth[kind] = b;
+            RoadDecals r;
+            CHECK_ERR(layOut(m, n, o, r), Err::BadLayout);
+            CHECK(r.empty());
+        }
+}
+
 C5R_TEST_MAIN

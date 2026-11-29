@@ -17,8 +17,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import descriptor  # noqa: E402
 from descriptor import DescriptorError  # noqa: E402
+sys.path.insert(0, str(HERE))
+import export_fixture as xf  # noqa: E402  (ticket 0857: the example descriptor in an export)
 
-GOOD = json.loads((descriptor.RELEASES_DIR / 'Release-5.4.8.json').read_text(encoding='utf-8'))
+GOOD = xf.descriptor_raw('Release-5.4.8')   # ticket 0857: in an export, the example's fields
 TAG = 'Release-5.4.8'
 
 
@@ -72,6 +74,9 @@ def with_(field, value):
 
 
 class Committed(unittest.TestCase):
+    def setUp(self):
+        xf.skip_without_releases()   # ticket 0857: these read the committed descriptors themselves
+
     def test_current_is_5_4_8_with_the_old_tool_values(self):
         with Env(None):
             d = descriptor.load()
@@ -343,6 +348,7 @@ class Fields(unittest.TestCase):
     def test_i3_options(self):   # ticket 0574
         def i3(options='absent'):
             d = copy.deepcopy(GOOD)
+            d.pop('options', None)   # ticket 0837: GOOD (Release-5.4.8.json) carries the shipped set
             d['shell_config'] = 'i3'
             if options != 'absent':
                 d['options'] = options
@@ -356,6 +362,7 @@ class Fields(unittest.TestCase):
                          {'AiUpdateTickMs': -1})                            # negative values are values
         for shell in (None, 'thin', 'i2'):                                  # options only with i3
             d = copy.deepcopy(GOOD)
+            d.pop('options', None)   # ticket 0837
             if shell:
                 d['shell_config'] = shell
             else:
@@ -429,6 +436,7 @@ class Cli(unittest.TestCase):
         return rc, out.getvalue(), err.getvalue()
 
     def test_field(self):
+        xf.skip_without_releases()   # ticket 0857: reads the committed descriptors
         rc, out, _ = self.run_main(['--field', 'economic_strategies'])
         self.assertEqual((rc, out.strip()), (0, '37'))
 
@@ -439,6 +447,7 @@ class Cli(unittest.TestCase):
         self.assertIn('unknown release', err)
 
     def test_unknown_field_exits_2(self):
+        xf.skip_without_releases()   # ticket 0857: reads the committed descriptors
         rc, _, err = self.run_main(['--field', 'nope'])
         self.assertEqual(rc, 2)
         self.assertIn('nope: not in the descriptor', err)

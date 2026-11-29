@@ -94,7 +94,8 @@ namespace
 	// K from server.cfg feed_rolling_plots (default kRollDefault; 0 off, for comparisons), read again at each snapshot.
 	// Log (all plain, never per plot): one line per LeaveUpdate where the rolling refresh or the plot-state path (MC #9712,
 	// below) found any change ("feed: plots found changed at turn T: by the plot-state path N (x,y: ...), by the rolling
-	// refresh M (x,y: ...); ..."); one cost line per turn change after a turn with passes; the K at each snapshot. It runs whenever the feed is on (render=1 or
+	// refresh M (x,y: ...), by the plot message P (x,y: ...); ..." - the third path is ticket 0656's); one cost line per
+	// turn change after a turn with passes; the K at each snapshot. It runs whenever the feed is on (render=1 or
 	// feed=1), whatever live terrain's switch says. Core thread only, except the counters (Interlocked, as the others).
 	const int kRollDefault = 256;
 	const int kRollMax = 1 << 20;
@@ -112,6 +113,14 @@ namespace
 	std::vector<uint8_t> s_stateMark;
 	volatile LONG64 s_nStateFound = 0;
 	LONG64 s_statePrev = 0;
+	// Ticket 0656: the DLL's render message kind 1002 (OnPlotChangedMessage) marks its plot dirty the same way, at the
+	// setter itself (CvPlot::setTerrainType; setPlotType without bRebuildGraphics). s_msgMark (under s_lock) as
+	// s_stateMark; a plot both named is credited to the message (it is sent at the change, the layout pass later).
+	// s_nMsgMarks counts the messages taken (plot >= 0, feed on), s_nMsgFound the records the message path found changed,
+	// s_msgPrev its total at the previous turn change.
+	std::vector<uint8_t> s_msgMark;
+	volatile LONG64 s_nMsgMarks = 0, s_nMsgFound = 0;
+	LONG64 s_msgPrev = 0;
 	FILE* s_pPerTurn = NULL;
 	bool s_bPerTurnTried = false;
 
@@ -151,6 +160,19 @@ namespace
 		if((size_t)iIndex >= s_stateMark.size())
 			s_stateMark.resize((size_t)iIndex + 1, 0);
 		s_stateMark[(size_t)iIndex] = 1;
+		ReleaseSRWLockExclusive(&s_lock);
+	}
+
+	// ticket 0656: MarkDirty for the DLL's plot message, the plot also marked as named by that path
+	void MarkDirtyByMessage(int32_t iIndex)
+	{
+		MarkDirty(iIndex);
+		if(iIndex < 0 || (size_t)iIndex >= kDirtyCap)
+			return;
+		AcquireSRWLockExclusive(&s_lock);
+		if((size_t)iIndex >= s_msgMark.size())
+			s_msgMark.resize((size_t)iIndex + 1, 0);
+		s_msgMark[(size_t)iIndex] = 1;
 		ReleaseSRWLockExclusive(&s_lock);
 	}
 
@@ -349,11 +371,13 @@ namespace
 				const LONG64 nRd = s_nRollReads - s_rollPrev[1], nFd = s_nRollFound - s_rollPrev[2];
 				const double ms = TicksToMs(s_qwRollTicks - s_rollPrev[3]);
 				SrvLog("feed: rolling refresh in turn %d: %lld passes, %lld plots read, %lld found, %.3f ms (%.4f ms per "
-				       "pass, longest %.4f ms); K %d; the plot-state path found %lld", s_lastTurn, (long long)nPasses,
-				       (long long)nRd, (long long)nFd, ms, ms / (double)nPasses, TicksToMs(s_qwRollMax), s_rollK,
-				       (long long)(s_nStateFound - s_statePrev));
+				       "pass, longest %.4f ms); K %d; the plot-state path found %lld; the plot-message path found %lld",
+				       s_lastTurn, (long long)nPasses, (long long)nRd, (long long)nFd, ms, ms / (double)nPasses,
+				       TicksToMs(s_qwRollMax), s_rollK, (long long)(s_nStateFound - s_statePrev),
+				       (long long)(s_nMsgFound - s_msgPrev));
 			}
 			s_statePrev = s_nStateFound;
+			s_msgPrev = s_nMsgFound;
 			s_rollPrev[0] = s_nRollPasses;
 			s_rollPrev[1] = s_nRollReads;
 			s_rollPrev[2] = s_nRollFound;
@@ -362,15 +386,23 @@ namespace
 		}
 		std::vector<uint32_t> dirty;
 		TakeDirty(dirty);
-		// MC #9712: which of the dirty plots a GameplayPlotStateChange named (their marks cleared with the list)
+		// MC #9712: which of the dirty plots a GameplayPlotStateChange named (their marks cleared with the list); ticket
+		// 0656: which the DLL's plot message named (byState 2; it wins over the plot-state path)
 		std::vector<uint8_t> byState(dirty.size(), 0);
 		AcquireSRWLockExclusive(&s_lock);
 		for(size_t k = 0; k < dirty.size(); ++k)
+		{
 			if(dirty[k] < s_stateMark.size() && s_stateMark[dirty[k]])
 			{
 				byState[k] = 1;
 				s_stateMark[dirty[k]] = 0;
 			}
+			if(dirty[k] < s_msgMark.size() && s_msgMark[dirty[k]])
+			{
+				byState[k] = 2;
+				s_msgMark[dirty[k]] = 0;
+			}
+		}
 		ReleaseSRWLockExclusive(&s_lock);
 		// the rolling refresh runs between turns only (a snapshot or a turn change reads every plot anyway)
 		const bool bRoll = !bSnapshot && !bFull && s_rollK > 0 && s_w > 0 && s_h > 0;
@@ -500,7 +532,7 @@ namespace
 		}
 		else
 		{
-			uint32_t nStateFound = 0, stateFirst[4] = {}, nFound = 0, nRead = 0, first[4] = {};
+			uint32_t nStateFound = 0, stateFirst[4] = {}, nFound = 0, nRead = 0, first[4] = {}, nMsgFound = 0, msgFirst[4] = {};
 			LARGE_INTEGER r0 = {}, r1 = {};
 			for(size_t k = 0; k < dirty.size(); ++k)
 			{
@@ -515,7 +547,13 @@ namespace
 				if(SrvFeed::UpdatePlot(idx, SrvFeed::kFGetterAll, v))
 				{
 					InterlockedIncrement64(&s_nRefreshDirtyChanged);
-					if(byState[k])   // MC #9712: a change the plot-state path found (named by the per-update line)
+					if(byState[k] == 2)   // ticket 0656: a change the DLL's plot message found
+					{
+						if(nMsgFound < 4)
+							msgFirst[nMsgFound] = idx;
+						++nMsgFound;
+					}
+					else if(byState[k])   // MC #9712: a change the plot-state path found (named by the per-update line)
 					{
 						if(nStateFound < 4)
 							stateFirst[nStateFound] = idx;
@@ -528,6 +566,8 @@ namespace
 				InterlockedIncrement64(&s_nRefreshDirty);
 			if(nStateFound)
 				InterlockedExchangeAdd64(&s_nStateFound, nStateFound);
+			if(nMsgFound)
+				InterlockedExchangeAdd64(&s_nMsgFound, nMsgFound);
 			// the rolling refresh, after the dirty plots (a plot read there is found unchanged here: only plots the
 			// notifications missed count as found). Its reads are in nReads too (the totals' plot reads and read time).
 			if(bRoll && pMap->PlotNum(0, 1) != (int)w)
@@ -573,13 +613,13 @@ namespace
 					InterlockedExchangeAdd64(&s_nRollFound, nFound);
 			}
 			// one plain line per LeaveUpdate that found any change by either path, with the path per plot (MC #9712 (iii))
-			if(nFound || nStateFound)
+			if(nFound || nStateFound || nMsgFound)
 			{
-				char szState[96] = {}, szRoll[96] = {};
-				const uint32_t* lists[2] = {stateFirst, first};
-				const uint32_t counts[2] = {nStateFound, nFound};
-				char* outs[2] = {szState, szRoll};
-				for(int L = 0; L < 2; ++L)
+				char szState[96] = {}, szRoll[96] = {}, szMsg[96] = {};
+				const uint32_t* lists[3] = {stateFirst, first, msgFirst};
+				const uint32_t counts[3] = {nStateFound, nFound, nMsgFound};
+				char* outs[3] = {szState, szRoll, szMsg};
+				for(int L = 0; L < 3; ++L)
 				{
 					int at = 0;
 					for(uint32_t q = 0; q < counts[L] && q < 4 && at >= 0 && at < 96; ++q)
@@ -588,12 +628,13 @@ namespace
 					if(counts[L] > 4 && at >= 0 && at < 96)
 						snprintf(outs[L] + at, 96 - (size_t)at, " ...");
 				}
+				// ticket 0656: the plot-message path is the third, after the two of MC #9712 (their text unchanged)
 				SrvLog("feed: plots found changed at turn %d: by the plot-state path %u (x,y: %s), by the rolling refresh "
-				       "%u (x,y: %s); rolling %u plots read in %.3f ms; totals: plot-state %lld, rolling %lld passes, %lld "
-				       "read, %lld found, %.1f ms",
-				       iTurn, nStateFound, szState, nFound, szRoll, nRead, TicksToMs(r1.QuadPart - r0.QuadPart),
-				       (long long)s_nStateFound, (long long)s_nRollPasses, (long long)s_nRollReads, (long long)s_nRollFound,
-				       TicksToMs(s_qwRollTicks));
+				       "%u (x,y: %s), by the plot message %u (x,y: %s); rolling %u plots read in %.3f ms; totals: plot-state "
+				       "%lld, plot message %lld, rolling %lld passes, %lld read, %lld found, %.1f ms",
+				       iTurn, nStateFound, szState, nFound, szRoll, nMsgFound, szMsg, nRead,
+				       TicksToMs(r1.QuadPart - r0.QuadPart), (long long)s_nStateFound, (long long)s_nMsgFound,
+				       (long long)s_nRollPasses, (long long)s_nRollReads, (long long)s_nRollFound, TicksToMs(s_qwRollTicks));
 			}
 		}
 		QueryPerformanceCounter(&t1);
@@ -966,6 +1007,21 @@ void OnPlotOnly(uint16_t uKind, ICvPlot1* pPlot)
 	}
 }
 
+void OnPlotChangedMessage(int iPlot)
+{
+	if(!SrvFeed::Enabled() || iPlot < 0)
+		return;
+	try
+	{
+		InterlockedIncrement64(&s_nMsgMarks);
+		MarkDirtyByMessage((int32_t)iPlot);   // the event itself was pushed by the export (kind 1002)
+	}
+	catch(...)
+	{
+		NoteException("the DLL's plot message (kind 1002)");
+	}
+}
+
 void OnBorder(ICvPlot1* pPlot)
 {
 	if(!SrvFeed::Enabled())
@@ -1101,6 +1157,11 @@ void WriteTotals(FILE* f)
 	           "them %lld\n",
 	        (long long)s_nLoadSnapshots, (long long)s_nLoadSkipped, (long long)s_nLoadRefreshes,
 	        (long long)s_nLoadRefreshChanged);
+	// tickets 4914 and 0656: who found the plot changes no turn change carried
+	fprintf(f, "feed plot paths (4914, 0656): rolling refresh %lld passes, %lld read, %lld found; plot-state path found "
+	           "%lld; plot messages %lld taken, %lld found\n",
+	        (long long)s_nRollPasses, (long long)s_nRollReads, (long long)s_nRollFound, (long long)s_nStateFound,
+	        (long long)s_nMsgMarks, (long long)s_nMsgFound);
 	// issue 4452: the unit feed
 	const SrvFeed::Counters2 c2 = SrvFeed::GetCounters2();
 	fprintf(f, "feed units: %s; unit events %llu (dropped %llu, side table full %llu), loads %lld, table inserts %llu, "

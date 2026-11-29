@@ -260,7 +260,7 @@ def purity_drop_env(ctx, env: dict):
     f = ctx.dir('inputs') / 'purity-allowed-drops.tsv'
     f.write_bytes(('# purity_allowed_drops of the release descriptor (ticket 0574)\n'
                    + ''.join(f'{k}\t{n}\n' for k, n in drops)).encode('utf-8'))
-    base = REPO / 'proxy' / 'model' / 'purity-baseline.json'
+    base = _common.model_dir(ctx) / 'purity-baseline.json'   # one-off 9087: proxy/model unless C5_VP_RELEASE
     try:
         import json
         commit = json.loads(base.read_text(encoding='utf-8'))['audited_at']

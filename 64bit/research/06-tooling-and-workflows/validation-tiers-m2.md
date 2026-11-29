@@ -606,13 +606,19 @@ Branch `task-5023-43civ-oldexe` (from the team head e89952866). `[C: code and he
   `INTERMEDIATE_M43` = survey, branches, testdata, lock, tierraise, build, narrowing, model, purity (pack needs them),
   pack, wholegames, hi_journey, tierreport. This is the study's column-I row "build, pack, both m43 journeys, the
   30-major game if the DLL changed". Minutes `INTERMEDIATE_M43_MINUTES` (build 38, wholegames 127, hi_journey 42 `[I]`
-  study 6). The hotfix plan is the same for every count. `take_tier.py` now builds the plan from the take's count (after
+  study 6). The hotfix plan is the same for every count (corrected 2026-11-27, ticket 0834: no longer; the m43 hotfix
+  plan leaves offline and savetest out, whose 22-slot games a 43-civ DLL cannot be played on, and wholegames (MC #19100), and `plans.dropped()`
+  records why; validation-tiers.md 25 (b); hermetic only, not tested live). `take_tier.py` now builds the plan from the take's count (after
   `build_config`, so a resumed work folder's count counts) and refuses a `--base-take` of another count (exit 2;
   `base_major()` reads the base state's `config.major_civs`, 22 when absent). `tiers/stages/wholegames.py`: in tier I
   with N > 22 only the original's `MAJOR_GAMES` below N (l30, the 30-major Large game; `C5_RELEASE_WHOLEGAMES_GAMES=l30`
   for the call), passed as the hotfix's subset is (`subset_pass(res, subset)`), carried by the store while the DLLs are
   byte-identical (the key holds `major_civs`, so m43 records stay apart). hi_journey picks `release-basic-m43` and
-  `release-large-m43` itself (the original's `take_major`/`chosen`), on the installed layout. `plans.HOLDS_BY_TIER`
+  `release-large-m43` itself (the original's `take_major`/`chosen`), on the installed layout. (Corrected 2026-11-27,
+  ticket 0834: as built here the stage could not reach the installed layout: its installer step passed the m43 take
+  as `--work` alone, which build_installer.py refuses for a 43 pack, so it failed before any claim on beta 5's take;
+  since 0834 it builds the test installer from both takes, `--work <std take> --work43 <this take>` with
+  `C5_RELEASE_HI_STD_WORK`, validation-tiers.md 25 (a); hermetic only, still not tested live.) `plans.HOLDS_BY_TIER`
   still gives wholegames four headless places in a 43-civ take that plays one game (it holds too much, no harm).
   The command:
   `python -I tools/release/tiers/take_tier.py <tag> --tier intermediate --major-civs 43 --base-take <the last accepted
@@ -971,4 +977,125 @@ not made in M2.
      commit it repeats; the compositor never repeats byte for byte. [validation-tiers.md](validation-tiers.md) 23.
 4. *The 43-civ build inside the tier* (`--major-civs 43`, INTERMEDIATE_M43): **not run.** Its plan and its build and pack
    stages pass on hermetic tests only (7.1). Not live: the m43 build and pack, and wholegames holding 4 headless places
-   for a 43-civ take that plays one game.
+   for a 43-civ take that plays one game. The m43 hi_journey: refused at its installer step on beta 5's take (ticket
+   0759, 2026-11-27 09:21 and 09:24 `[L]`); fixed by 0834 (validation-tiers.md 25), which is hermetic only: still not
+   tested live (2026-11-27).
+
+## 9. The flash stage: every candidate passes or fails on camera flashes (ticket 0794, D269 step H, 2026-11-27)
+
+Built by impl-0794 under lead-0673 on `task-0794-flash-tier`; the Architect's proposal
+`research/07-architecture-decisions/architect-2026-11-25-retained-world.md` section 8 [C: code and tests; L: the live
+proofs in 9.4].
+
+### 9.1 What it is
+- Stage `flash` in `INTERMEDIATE` after `sweep` (`tools/release/tiers/plans.py`), not in the hotfix tier, not in the
+  43-civ plan (dropped with the column-I reason: the standard take of the same tag plays it). `DEPENDS` build, pack;
+  `USES` purity. `HOLDS {}`: its games run on the laptop, so it takes no workstation place and runs beside the
+  workstation's stages after the suites barrier. Minutes 55 `[L]` (9.4; first set to 45 `[I]` from 0736's and 0790's job
+  times).
+- Files: `tools/release/tiers/stages/flash.py` (the stage; `execute()` is the one code path of `run(ctx)` and of the
+  test-only entry point `flash.py run --test-only`), `flashscore.py` (the scorer), `flash_seam.lua` (the zoom case's
+  plot), tests `tools/release/tests/test_tier_intermediate.py` classes `FlashPlan`, `FlashGate`, `FlashScore`,
+  `FlashScoreRecorded`, `FlashStage`; the committed reference numbers `server/evidence/0794/`.
+- **The scorer is a port, not an import** (lead-0673's choice, 2026-11-27): `flashscore.py` holds
+  `server/evidence/0790/flash0790.py`'s functions from `grey` to `tip_masks` unchanged (motion, tile scores, the 0832
+  tooltip mask) and computes g1, t1, t2, st as flash0790's `scan_case` does. A change to flash0790's scoring must be
+  copied by hand; `FlashScore.test_equal_to_flash0790_on_the_same_frames` (synthetic frames) and `FlashScoreRecorded`
+  (laptop job 20261127-164204-d5cb's zoom1x6_r2, 231 frames, against the committed table; runs where those frames are,
+  `FLASH0794_D5CB`) fail when the two drift apart. New in the port: runs of k = 3 (t3: three pictures each unlike the
+  picture before and after the run; Fi's tile grid max-pooled i times; per-tile minimum) and `max_gap_ms` per case.
+- The scorer needs OpenCV, which is only in the user site of the workstation's Python (`python -I -c "import cv2"`
+  fails, numpy and Pillow are in the base install) [L 2026-11-27]: the stage runs it as a subprocess of the plain
+  interpreter (`C5_RELEASE_FLASH_PYTHON`, default the driver's interpreter without `-I`); exit 3 = no OpenCV.
+
+### 9.2 The rule
+- A flash is a run of two or more displayed pictures (k = 2..3) each unlike both the picture before the run and the one
+  after it, while those two are alike. Per case (the repeat stripped) and per k, FAIL when the product's top t<k> is
+  above max(stock's top t<k> on the same case, 6.0) + 0. 6.0 is flash0790's FLOOR (quiet tops 1.2-5.6); the literal
+  rule fails on noise (stock 1.2, product 1.4 on 0736's fixed build). The fail names set, case and repeat, the frames
+  `f<first>-f<last>`, the score, stock's top, the threshold, and every other run over it.
+- **Cuts** (corrected 2026-11-28 on lead-0673's review; it replaces "runs touching a cut are left out of t2/t3"): a run
+  whose pictures A..B touch a cut (a whole-frame aligned difference above 25, CUT) is left out of t2/t3 ONLY when A and
+  B differ as well (aligned difference A..B above CUT: a camera cut or a far jump's flight). With A and B alike (the
+  rule's own "the pictures before and after are alike", in its whole-frame form) the run stays judged: a whole-frame
+  flash (the scene replaced for two pictures and back, as 0844's leader room over the world, or a black or white pair)
+  makes both ends of its run cuts. The summary's t2/t3 also keep runs that cover most of the frame (flash0790 sets t2 to
+  nan above 70 % of the tiles, WHOLE). Tests: synthetic A, B, B', A with B a whole other scene FAILS naming f8-f9; a
+  camera cut A, B, C that stays does not fail [C]. The old form would not have gated a whole-frame flash in any case.
+- The `jump` and `aijump` cases are shown, NOT gated: a far jump's flight moves the camera tens of plots a picture in
+  both arms (main's rest set 2026-11-28: jump_r1 t2 stock 52.15 / product 71.52 on the flight; 21.80 / 25.37 with the
+  camera-cut runs out, on fast flight pictures; frames read: the same flight in both arms, no flash) [L].
+- Not gated, shown in the report as such: t1 (a one-frame blip: by the ticket's rule one frame is not a flash; a real
+  two-frame flash scores t1 near 0, e.g. d5cb r2 f167 t1 -0.29 against t2 47.11 [C]) and st (the settle after a cut).
+- Never a pass without a judgement (D118): a job the laptop does not start within 45 min (cancelled only while still
+  queued: `tb.py cancel` on a running headed job kills it without its restore, runbook 4.15) or a submit that fails is
+  FAILED "BLOCKED"; a capture_job exit other than 0; a product job without `purity: loaded`; a case with fewer than 5
+  different pictures or a gap of more than 2 s between two frames (the laptop's hibernation of 0846 left 278 s); a
+  product case without its stock case; a product zoom0736 job without evidence of the seam (below): VOID.
+
+### 9.3 The cases and the arms
+- `zoom0736` (0736's zoom flash, pan-coherence.md 3.4-3.4.3): capture_job `--cases zoom --repeats 3 --zoom-in-first 30
+  --zoom-ticks 1 --zoom-steps 6 --look-at setup --setup-lua tools/release/tiers/stages/flash_seam.lua`. The flash needs
+  the EXE's camera to drop its wrap view during the zoom (about 600 world units from the seam at x 15 of 128 in 0736's
+  repro) AND fog in view. The late-game test save has no fog near the seam in its middle rows (9.4), so the Lua
+  UN-REVEALS for the active team one block (seam distances 5-14, 13 rows, in the map's middle half, on the side and row
+  with the fewest plots the team sees; seen plots stay revealed) and looks at its edge (seam distance 15, half fog, as
+  the owner's ruins). Test instances only, both arms alike, nothing else changed, no save written (lead-0673 #20414;
+  MC-B's grant #20416). `CvPlot::setRevealed(team, false)` calls `updateFog(true)` for the active team [C: CvPlot.cpp
+  of the 5.5 pin]. It returns `ok|X,Y|d=15 fog=<n> near=<n> unrevealed=<n> block=<x0-x1,y0-y1> seen=<n>` (capture.json
+  `setup_lua`, `look_at_setup`; in the report). The owner's ruins save is never used. **Seam evidence** in the product
+  job: the server's note "the camera has 1 view(s), the mask's pair 2" or a fog line's `viewcut=` above 0 (builds with
+  0736's fix), or the compositor's per-second `stats` lines showing both `cam_views=1` and `cam_views=2` (C5 job d5cb:
+  116 seconds of 1, 39 of 2) [C: the logs of 2026-11-27]. Neither, or the Lua's `nofog`: VOID.
+- `rest0790` (pan-coherence.md 5.22): `--cases keys,drag,fastdrag,zoom,still,jump --fast-drags 4 --repeats 1`.
+- `ai0790` (5.23, `--ai-turn`): available (`C5_RELEASE_FLASH_SETS`), not default (about 25 min more).
+- Machine: the laptop through `tb.py` jobs (`--headed`: dupcap records a visible window, D63; MC-B grants the place;
+  one job at a time). A VP 5.5 take (`take_vp`): copy `tb1-55`, `TESTBED_SAVES=<root>/base/saves55`, VP55-HUGE_0350-B;
+  else the slot's 5.4.8 instance and TB-HUGE_0350. Common flags `--uncapped --quick on`.
+- Stock first, then product, fresh every run: the threshold is stock's top on the same cases, machine and day; stock's
+  inputs (the laptop instance's DLL and EXE) are not in the take, so the results store cannot key a carried stock
+  record. `C5_RELEASE_FLASH_STOCK=<set>=<fetched job>` scores recorded stock jobs instead (recorded, never deleted).
+- Product: the take's `x64_bin` (copied without its PDBs to `<out>/ship/bin`: a take's bin is about 195 MB),
+  `proxy_dll`, `composite_dll`, pack's `purity.tsv` (`VP_PROXY_PURITY`), `--options` = ServerRenderer = 1 plus the
+  descriptor's `[Renderer]` (capture_job writes only `[Renderer]`; the descriptor's `[Performance]` keys are not laid).
+  A take without a compositor (thin) FAILS: there is no product world to test.
+- Frames: fetched (`--max-mb 0.5`: the reduced grey frames) to `<work>/flash/<arm>-<set>-<job>`; after the gate the
+  failing cases (product and the same stock case) move to `C5_RELEASE_FLASH_KEEP_ROOT` (default
+  `F:/c5-64bit-work/<who>/flash/<tag>`), every other case folder is deleted (a rest job is about 220 MB).
+
+### 9.4 Live proofs (test-only, the entry point; laptop tb1-55, VP 5.5, VP55-HUGE_0350-B, 2026-11-28 01:15-03:37) [L]
+Through `flash.py run --test-only` (lead-0673 #20155: the entry point, which shares `execute()` with `run(ctx)`; no take
+with build and pack exists on main or of 0.1b5h1, MC #20170). Laptop on mains, critical-battery action on AC "do
+nothing" (`server/evidence/0794/power0794.py`, job 20261128-011533-dc2e). Every job: exit 0, capture_job's restore
+with `provision_verify_rc` 0. Builds: **C5** = `F:/c5-64bit-work/0790/ship` (server 131a5e4b..., proxy a6bad5cb...,
+composite d4df9e9e..., equal to `server/evidence/0790/c5/ship-SHA256.txt`; built from 8a220301f = 7b58a8214 + tracker
+(pan-coherence.md 5.22); 0736's fix da9f9a10e is not its ancestor; the ship 0736's C5 arm flashed on, 3.4) [C];
+**main** = this branch's base f67403f87 (product sources equal da9f9a10e's: no product file changed after it [C]):
+server 09beaa27..., proxy 9e8aa083..., composite 42ade770..., the same x64 DLL 2019c9d3... and purity.tsv de0c99ae....
+
+| run | jobs 20261128- (stock / product) | result | stage wall time |
+|---|---|---|---|
+| C5 zoom, first Lua (fog ranked first) | 011641-7664 / 012525-edec | VOID: plot (107, 76), d = 20, the map's top; compositor cam_views 0-1 only | 18 min |
+| C5 zoom, d = 15 first, mid rows | 013616-18a1 / 014459-d7af | PASS with no fog in view: (15, 40) fully revealed, t2 2.37 / 2.31 (gave the no-fog VOID rule) | 18 min |
+| C5 zoom, fog within 4 plots, all rows | 015608-5f37 / 020434-9e47 | VOID: (110, 75), d = 17 near the pole: one camera view only | 18 min |
+| main rest0790 | 021432-623c / 022716-f7e2 | PASS on the final rule (first FAIL on jump_r1 f89-f90, the flight: the cut and jump rules above); top product t2 elsewhere 3.56 | 34 min |
+| **C5 zoom, un-reveal Lua (final)** | 025736-f479 / 030712-673c | **FAIL: "zoom0736 zoom1x6_r1 frames f83-f84: a 2-frame flash, score 11.90 > 6.00 (stock's top 2.44)"; also f175-f176 10.57**; block 5-14 x 34-46, 130 plots un-revealed, plot (15, 40); cam_views 0-2 | 20 min |
+| **main zoom, un-reveal Lua (final)** | 031744-d800 / 032637-8462 | **PASS**: t2 2.57 / 2.99, t3 2.23 / 2.83; the server's 0736 cut fired (`viewcut=` in 4 seconds, the note once) | 19 min |
+
+So the stage FAILS beta 5's C5 cut on the zoom flash and names its frames, and PASSES main on both sets. The C5 flash on
+the made fog edge scores 11.9 (one of three repeats; f175-f176 in the same repeat) against 36-67 on the owner's ruins
+save (3.4) [I: a plain block has less cloud edge than the ruins']. The C5 fail's frames (both arms) are kept on
+`F:/c5-64bit-work/0794/flash/c5d/`, main's jump case on `F:/c5-64bit-work/0794/flash/main/`.
+**Re-judged offline under the corrected cut rule** (2026-11-28 11:4x, the recorded frames: C5's kept on F:, main's
+fetched again from the laptop's job folders; `flashscore.py` at the fix, then the gate) [L]: **C5 zoom FAIL**
+unchanged ("zoom1x6_r1 frames f83-f84 ... 11.90 > 6.00", stock 2.44; also f175-f176 10.57; no camera-cut runs);
+**main zoom PASS** (t2 2.57 / 2.99, t3 2.23 / 2.83); **main rest0790 PASS** (every gated case's t2 and t3 under 6:
+the highest product t2 3.56 (zoom3x4), t3 4.74 (zoom3x4); camera-cut runs left out: drag0300l 7, drag1000l 7, jump 26;
+jump not gated, t2 21.80 / 25.37). Script and output: `C:/c5-64bit-work/0794/rejudge.py`, `rejudge/rejudge.txt` (scratch).
+**Time** [L]: a zoom pair 19-20 min wall (jobs 7-8 min each, 90 s apart, fetch and scoring overlapped), the rest pair
+34 min: the default sets about 55 min (plans.py's minutes entry, [L] from these runs; was 45 [I]). Off the
+workstation's critical path while the laptop is free.
+**Not done (remaining):** a real tier take with `--only flash` (none exists, MC #20170: the first real run is the next intermediate tier (beta 6), not 0.1b5h1's hotfix tier,
+which has no flash stage; corrected by lead-0673 2026-11-28, was 'first 0.1b5h1's intermediate tier'); the AI-turn set live; VP 5.4.8 (instance tb1, TB-HUGE_0350: not run); the default sets in ONE run (the
+proofs ran zoom and rest as separate entry-point runs, the rest proof re-judged offline after the cut and jump rules
+were added, from its recorded scores).

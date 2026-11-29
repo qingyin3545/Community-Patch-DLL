@@ -465,9 +465,13 @@ one frame pair; the rule is a box in world units, below.*
   0x6025F0 on the views snapshot, which copies the whole 0x84C-byte snapshot into +0xFC. The snapshot is built by
   0x617F30 (called at the end of UpdateViews 0x51DF70 and of the other view writers, `../02-exe-internals/camera-and-picking.md` 4)
   and handed to the A manager's list at `[0x1A0E518 / 0x1A0E51C + 0x600 x channel]` (lock 0xCBA9F0, init bit
-  0xCC733C, the lock of `../02-exe-internals/farm-builder-guard.md` 13.4). The landmark vis system registers its
-  listener (object 0xDB13D8, method 0x6025F0) from its startup 0x6711A0 through 0x4C5A70, which first removes an older
-  registration (0x84C3E0). The snapshot's box fields (+0x730 min, +0x760 max) are the globals **0xDA1B60 / 0xDA1B90**
+  0xCC733C, the lock of `../02-exe-internals/farm-builder-guard.md` 13.4). The landmark vis system's listener is
+  object 0xDB13D8, method 0x6025F0. *(Corrected 2026-11-27, ticket 0792, from a byte read of build 4390913 [C]: 0x4C5A70,
+  called from the reset 0x6711A0, is the UNREGISTER group (0x84C3E0 is type 34's unregister: it finds the node by object
+  and function and removes it); the registration is the vis init 0x636590 -> group 0x73BAF0 -> type 34's register 0x84CCE0
+  (lock, list add 0x861760, unlock). The engine's start-up 0x629BE8 calls the reset, then the init, on the object. Replaces:
+  "registers its listener from its startup 0x6711A0 through 0x4C5A70, which first removes an older registration
+  (0x84C3E0)".)* The snapshot's box fields (+0x730 min, +0x760 max) are the globals **0xDA1B60 / 0xDA1B90**
   (+0xC per view): the bounding box of the four frustum side edges cut at z = 0 and z = 127.5, as the water's footprint
   0x5D0370 computes it (`water-system.md` 10.2), **not** clamped to the world box (0xDA1B00 / 0xDA1B30 are the clamped
   pair the water uses).
@@ -529,9 +533,145 @@ one frame pair; the rule is a box in world units, below.*
     - The node's risk against 0655's pattern: the same list form, lock and walk as the type-33 area probe, on another
       type slot: type 33's list word is 0x1A0E514 (`farm-builder-guard.md` 13.4), this list's is 0x1A0E51C, the next
       8-byte handler/list pair [I]; whether the handler VA 0x63E530 is the same listener walk as type 59's is not checked
-      (a byte compare of the two, offline, before the swap is built). [I] No greater risk;
+      (a byte compare of the two, offline, before the swap is built). *(Answered 2026-11-27, ticket 0792 [C]: 0x63E530 is
+      the catalogue's `fg_type_handler`, the one handler every type has; type 34's slot is the A manager's index + 0x118, its
+      list + 0x11C, and the snapshot builder calls that slot's handler directly, synchronously, at the end of UpdateViews.)* [I] No greater risk;
       one difference: this listener runs every frame, the area probe's only on posts, so a pass-through costs a
       0x84C-byte copy per frame.
+
+#### 7.7.2 The cull box under the patch: what was built (ticket 0792, D269 step F, impl-0792, 2026-11-27)
+
+The Architect's retained world, 6.2 (`../07-architecture-decisions/architect-2026-11-25-retained-world.md`): the box of
+7.7.1 under the patch's control, behind the server's model store (`model-store.md`, ticket 0789). Marks as above; the
+EXE reads are of the golden copies with `dumpbin` (scratch on F:, behaviour only, D83), the build-26577625 values are in
+the local table only (D202).
+
+**The EXE's side, read again for the route [C, build 4390913; every pattern below also on 26577625 by the generator]:**
+- The listener 0x6025F0 is 24 bytes: `rep movs` of 0x213 dwords (0x84C bytes) from its argument into `this + 0xFC`, ret 4.
+  Nothing else: the snapshot can be handed as a copy.
+- The snapshot builder 0x617F30 builds the snapshot on its stack (`esp + 0x50`; the box globals 0xDA1B60 / 0xDA1B90 into
+  its +0x730 / +0x760) and calls type 34's handler `[index * 0x600 + 0x1A0E518]` (the A manager's slot 34, the
+  catalogue's `fg_type_handler`) with it, synchronously: the listener runs inside UpdateViews, on the main thread.
+- Render Landmarks 0x6187D0: the view count `+0x90C` clamped to 2; for each instance with flag bits 0x40 and 0-1, the
+  first view v (0, then 1) whose open region `(min - L, max + L)` holds the origin (+0x478 / +0x47C of the entry) is
+  stored in the draw record (+0x14 of the record at `+0x32E0`): the view (wrap copy) the instance is drawn with. So two
+  views' boxes must stay disjoint, or an instance of view 1 would be drawn with view 0's camera. L is the `.rdata` literal
+  64.0 (0x9E0AA8), read by the patch at run time.
+- The registration (corrected in 7.7.1 above): the init 0x636590 -> group 0x73BAF0 -> type 34's register 0x84CCE0; the
+  reset 0x6711A0 -> group 0x4C5A70 -> type 34's UNregister 0x84C3E0, which finds the node by object AND function: a node
+  whose function word the patch swapped is not found, so a restart of the vis system leaves it beside the new one (the
+  farm guard's case, `../02-exe-internals/farm-builder-guard.md` 1): the patch retires it to an inert word.
+
+**What was built [C, code and unit tests; not live yet]:**
+- `shell/composite/landmark_box.{h,cpp}` (in the composite, which is pinned and never unloads): 10 byte patterns (13 new
+  catalogue symbols `lb_*` in `exebuild/symbols/shell.tsv`, plus `fg_a_lock`, `fg_a_lockinit`, `qg_channel_index`,
+  `fg_type_handler`, `fg_iat_interlockedcompareexchange`, `cam_aabb`; `lb_views_lists` on 26577625 by a hand-review
+  answer, the channel index + 0x11C with one hit of the register's shape). At each Present (before the model filter's):
+  the node word of the vis object's listener on type 34 is swapped under the A manager's lock to `LandmarkBox_Pass`
+  (key `landmark_box`, default 1); the pass-through copies the snapshot, sets its two boxes and calls the EXE's listener
+  with the copy, only while the model filter's latch drops the landmark class and the filter can drop it.
+  - The margin: the side the view-0 box's centre moved to since the last snapshot grows by motion x 1.5 + 64 (at most
+    2,048); nothing at rest, nothing on a move above 2,048 in one snapshot (a jump: the store covers it).
+  - The sweep: after a load (a new grid seq), once the class has been the server's for 30 Presents, 16 snapshots in a row
+    each add one strip of the world box (`cam_aabb`, cut across x) to the box(es).
+  - Two views (a wrapping map): each grows freely on its outer side; the gap between them is shared so that the raw boxes
+    stay 128 apart (the test regions then only touch); boxes that already meet are left as the EXE made them. Unit test:
+    400 random box pairs x 8 strips, no overlap, no box shrinks, every sampled point of the world covered by one sweep.
+  - The box for the tap: at every Present the vis system's own copy (+0xFC + 0x730 / 0x760 / 0x810, i.e. what the frame's
+    walk tested whoever wrote it) as the inner integer box of the open region, with the calls through the node since the
+    last Present.
+- `shell/common/shell_model_tap.h`: `VPModelTapFrame`'s six reserved words are now `boxFlags` (`VPMTAP_BOX_VALID`,
+  `_TWO_VIEWS`, `_PATCHED`, `_SWEEP`, `_CLAMPED`, `_INCOMPLETE`), `box[2][4]` (int16 world units), `boxCalls`; the layout
+  and the hash (header not hashed) are unchanged, so recorded `.mtap` files and bundles read as before (all zero = no box).
+  `unit_filter.cpp` sets `_INCOMPLETE` when a family draw of the frame was passed without a record for a bound (no shadow
+  copy, the byte budget, no memory, a mismatch, a bound, a CPU-built mesh without geometry): such a frame is no evidence of
+  absence (the byte budget does NOT count in the header's `truncated`: a complete tap could lack a submitted draw).
+- The server (`srv_models_scene.{h,cpp}`, `srv_model_layer_c5r.cpp`, `render/.../tap.{h,cpp}`): `KeepTapBox` makes a
+  tap's box exact when VALID, one call through the patch's node, not INCOMPLETE, not CLAMPED. For a landmark-class entry
+  of the scene store and an exact tap, R3 and the absent rule use "inside an exact box by more than 48 units"
+  (`exactGuard`) instead of the rebuilt box (5.13's up-to-110-unit error is gone); the 48-unit band is neither; an entry
+  last seen in an exact tap was inside its box, so its re-entry test is `dc > approach`. That is what draws a first entry
+  on a far jump the frame it enters: an instance the sweep put in the store, far from its tap's camera, is a re-entry at
+  the new camera (unit test `store_rule` (13): drawn with the exact box, not drawn with the rebuilt one). A tap whose
+  landmark sighting lies outside its own exact box by more than the guard is refused as exact for that tap (counted:
+  `outside`), so a mismatch between the rows' origin and the EXE's origin field shows in the log and removes nothing. The
+  reflection pass keeps the rebuilt box. Test switch `C5_RENDER_MODELS_EXACT_BOX=0`. Counters on the `models store:` line:
+  ` box taps= exact= patched= sweep= incomplete= multi= used= refused= outside= outside_max= removed_exact=`.
+- No VP64Options key (D255: a parity fix, the flash against stock); the composite's five keys are test switches.
+
+**Live check on EXE 4390913 [L, 2026-11-27 14:03-14:47 EST, c5h-c hidden, MC-B #18689 / #19337].** Layout: beta 4
+hotfix 1 (cand7, VP 5.4.8) with this branch's composite and a 5.4.8 server built from 0791's tree plus this branch
+(`server/evidence/0792/mklayout0792.sh`, runbook 4.31); `ServerCities = 1`, `ServerLandmarks = 1`; a copy of the
+instance's huge T350 save; drive: 0791's camera tour (UI.LookAt over a 6 x 4 grid of the map, 3 s a point, two rounds:
+far jumps) and 40 s of drags (`live0792.sh`). The residual flash is the server's own `missed` counter (`model-store.md` 1:
+instances the compositor DROPPED in tap P, on screen at frame P, drawn by nobody in frame P), split by class
+(`missed_lm`); `window0792.py` sums it over a phase. Same instance, save and drive per arm; `landmark_box=1|0` in the
+composite ini.
+
+| arm | server | landmark box | tour window (110 s): frames checked / landmark instances missed / frames with any missed | the load's first seconds: landmark instances missed | store removals (run) | exact taps refused (run) |
+|---|---|---|---|---|---|---|
+| b1 | first build | off | 2,209 / 262 / 46 | 0 | 12 | - |
+| a1 | first build (guard 2) | on | 2,370 / 43 / 20 | 82 | 443 | 860 (2,708 sightings outside, max 29.4 units) |
+| a2 | fixed (guard 48, INCOMPLETE no evidence) | on | 2,295 / 15 / 19 | 0 | 70 | 0 |
+| b2r | fixed | off | 2,293 / 248 / 46 | 12 | 0 | - |
+| n1 (EXE 26577625, c5h-new-a, 15:32-15:41) | fixed | on | 2,291 / 16 / 21 | 13 | 70 | 0 |
+
+- What worked as built: the 10 patterns matched, the node swapped once (list of 6, channel 0), the sweep ran its 16
+  strips 30 Presents after the class became the server's, the margin followed the motion (a2: 2,359 widened snapshots,
+  jumps 8), one views snapshot per frame in every frame (`multi=0`), the walk's box always the last one handed (mismatch
+  0), no copy fault. A first entry on a far jump: the landmark misses of the tour fell from 262 to 15 (-94 %).
+- Two faults found by a1 and fixed before a2: the rows' origin of a landmark lies up to 29.4 units outside the box the
+  walk tested its EXE origin with (farm buildings and improvements are placed off their plot's origin), so the 2-unit
+  guard refused 860 taps and removed too early: `exactGuard` is 48; and the sweep's first frames grow the dynamic
+  instance buffers past the compositor's copies (30 INCOMPLETE taps), which R3 still counted as evidence (443 removals
+  against 12, and 82 landmark misses in the load's first seconds): an INCOMPLETE tap now counts nothing (`no_evidence`).
+- a2, b2r and n1 ran without cand7's `purity.tsv` (cleared from C: between the arms): every engine call crosses to the
+  server, which slows the game; a1 and b1 had it, so compare a2 with b2r (the same build and conditions; b2's first try
+  was cut by the workstation's reboot at 14:52 and rerun as b2r at 15:20 after a restore by hash): the landmark misses
+  of the tour 248 -> 15 (-94 %), of the load's first seconds 12 -> 0; misses of the city class (blocks, not this box)
+  stay about the same (all classes 457 -> 205).
+- Build 26577625 (n1): the 10 patterns matched from the local table (D202: addresses not quoted), the same node (list of
+  6, channel 0), sweep, margin and counters as on 4390913; tour landmark misses 16, refused 0.
+- Arms logged LOUD still-camera bridges (a2 19, n1 17: absent instances drawn at a still camera, R3's counter as
+  designed; their cause is not read here).
+
+**The product layout on VP 5.5 [L, 2026-11-27 20:43-20:57 EST, impl-0792's successor, c5h-55-c (mods55, EXE 26577625)
+hidden, MC-B #19998].** Branch `task-0792-landmark-cull-box` with main d519d423a merged in (merge 9b439096b: clean, 0844's
+`SceneTargetGuard` and 0792's landmark box both in `shell_composite.cpp`); `server/build_server.py` on the 5.5 pins
+(`keep/pins-5.5`, no LTO link) and `shell/build.cmd` of that tree, laid by `server/evidence/0600/lay.py` (prep, helper on;
+server.exe `2ecc3e7b42e8...`, proxy `f34c32dc1d28...`, composite `d60fdc4c1de5...`, x64 DLL `2019c9d3a6ff...`), the beta's
+`[Renderer]` set (ServerRenderer, Units, Cities, Landmarks, FarmFields, Combat 1; Arc, Path 0), no `purity.tsv`, a copy of
+the instance's VP55 huge T350 save (`87fbdfec...`). Drive per arm (`server/evidence/0792/smoke55_0792.sh`): 20 s settle,
+key pans 1.5 s in four directions, 6 wheel steps out, 10 in, 4 out, 0791's tour one round (24 far jumps, 3 s a point), 30 s
+of 0789's drags; ten pictures per arm in Visual Checks issue 0792, DIAGNOSTIC. Arms `landmark_box=1` then `=0`, one launch
+each; counters from `read0792.py` / `window0792.py`:
+
+| arm | pans + zooms: frames / landmark misses | tour (83 s): frames / landmark misses / all classes / frames with any missed | drags: frames / misses | exact taps (refused) | LOUD still-camera bridges |
+|---|---|---|---|---|---|
+| box1, `landmark_box=1` | 1,197 / 0 | 2,330 / 66 / 309 / 10 | 1,002 / 0 | 6,629 of 6,656 (0) | 4 |
+| nobox1, `landmark_box=0` | 1,243 / 0 | 2,301 / 491 / 737 / 22 | 1,031 / 0 | 0 | 0 |
+
+- The route works on the 5.5 product layout as on 4390913 and 26577625 above: the 10 patterns matched from the local
+  table, the views listener swapped once (list of 6, channel 0), the sweep's 16 strips after the load, 5,968 snapshots
+  through the pass-through (1,723 widened, 4 jumps), no copy fault, one snapshot per frame, `outside` 0.
+- Tour landmark misses 491 -> 66 (-87 %). Every one of box1's 66 fell in the second of the tour's first far jump
+  (20:47:39, 4 frames), in which the server also published a new identity set (generation 12, cities 672 -> 673, then 698:
+  model parts the EXE loaded for the newly visited region); the other 23 jumps missed no landmark. nobox1 missed 425 in
+  its first jump's second and 66 over the rest of the tour. [I] The first-jump residual is what this section's last
+  open point names (what the EXE loads when it first submits far landmarks), not the box: not read here.
+- Key pans, wheel zooms and drags missed no landmark in either arm on this save (the pans here end at the polar ice and
+  the drags over the ocean after the tour's last point: few landmarks reach the leading edge; the edge case is the tour's).
+  The pictures show no landmark missing at a screen edge [L, by eye, 10 pictures per arm; a picture is one frame, the
+  counters are the per-frame check].
+- box1 logged 4 LOUD still-camera bridges (at the load 402 + 11, at 20:48:16 188, one of 1): absent instances drawn at a
+  still camera, R3's counter as designed (a2 and n1 above logged 19 and 17); nobox1 none. Their cause is not read here.
+
+**Not verified (2026-11-27; the product-layout line corrected the same day by the 5.5 run above):** the exact R3 removal itself (`removed_exact` stayed 0 with the 48-unit
+guard on these drives: the removals were the rebuilt box's); a picture of a frame; the cost of the sweep's frames and of the margin (`modelfilter` `copy_ms`, the server's `models`
+stage); whether city blocks go through this box (they keep the rebuilt box: only the landmark class uses the exact one);
+what the EXE loads when it submits far landmarks for the first time (LOD, textures; the 5.5 run's whole residual sat in
+the first far jump's second, with an identity-set change). (Replaced: "the product layout (main, VP 5.5) live" -- run
+2026-11-27 20:43-20:57, above.)
 
 ### 7.8 What the server supplies, and where the live-terrain height add goes
 

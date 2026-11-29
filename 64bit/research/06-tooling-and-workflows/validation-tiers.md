@@ -113,6 +113,11 @@ the base take:
   made against them), and every stock input is present on both sides and equal. A carried row has `ran: false`,
   `carried: true` and no seconds; `outputs.carried_parts.stock` is tierlib's carried dict. A carried base row carries
   on, naming the take that ran it.
+- **A take of more than 22 majors (ticket 0834, 2026-11-27, `[C]` hermetic only).** Until 0834 the installer step
+  ran `build_installer.py --work <this take>` for every take, and build_installer.py refuses a 43 pack as `--work`
+  ("its pack is for 43 major civilizations, this option takes the 22 one"): every m43 hi_journey, in the tiers and in
+  the validated plan (which plays the tier's way since 0671), failed before any claim (impl-0759 #18989, beta 5's
+  m43/tier2 09:21 and m43/run 09:24, 2026-11-27). Now see section 25.
 - **A base take by today's driver** records no `stock_inputs`: its stock is never carried (fresh_why names the missing
   hashes; `fallback_dll` alone is taken from its `layout.fallback_sha256` when it ran on the installed layout).
 - **D162.** The tier module's `art_check` counts a carried stock route only with a complete carried dict; `art_line`
@@ -1019,3 +1024,332 @@ set as 0734's `env.sh`. Scripts: `tools/release/evidence/0751/`.
   byte-reproducible; not examined]`. Installer `0.1b4h1-std-only`: 10,157,334 B, SHA-256
   99a406bdca3a6b3a1136cf003ead4c125879357959d72fb0e970c86db8500a31, 05:07:29. Wall clock from the checkout to the
   installer: 03:45-05:07, 82 min (the tier's 76 min, with units, suites and rule A beside it).
+
+## 25. The 43-civ take's plans as built (ticket 0834, 2026-11-27) [C, hermetic tests only; not run live]
+
+Found by beta 5's take (ticket 0759, impl-0759 #18971 and #18989, MC-B #18993; the MC's ruling #18995). Two faults of
+the m43 tier path, both test-plan faults, neither on a player path.
+
+**(a) The m43 hi_journey builds its test installer from both takes** (merge request 1 of 0834).
+`tools/release/tiers/stages/hi_journey.py` `build_installer()`, which the tiers' hi_journey, oldexe, modpack and
+sweep stages and the validated plan's hi_journey (0671's `tier_module()`) all call:
+- A standard take: unchanged (`--work <this take> --out <dir> --test-build --release-name <its layout name>`).
+- A take of more than 22 majors (`take_major`): `--work <the standard take> --work43 <this take> --out <dir>
+  --test-build --release-name <the standard take's layout name>`, ticket 0643's form
+  (`tools/release/evidence/0643/s20_m43_run.sh`). The standard take is named by `C5_RELEASE_HI_STD_WORK` (a work
+  folder of the same tag, build and pack ok, 22 majors, not this take's own folder); without it, or with a folder that
+  fails one of those checks, the stage FAILS before it builds or claims anything, and says which check failed.
+  The standard take's path and the SHA-256 of its `state.json` are part of an m43 take's stage inputs
+  (`inputs.std_take`) and of `outputs.installer` (`std_work`, `std_state_sha256`, `variants: [std, m43]`); a standard
+  take's inputs do not change.
+- The player's state set before the install is still `<work>/inputs/player-x86/CvGameCore_Expansion2.dll`, which the
+  pack stage of an m43 take writes from the tag's `(3b) 43 Civs Community Patch/CvGameCore_Expansion2.dll`; new for
+  m43: the stage checks that the pack's outputs name the same major count and that the copy hashes to the pack's
+  `player_dll_sha256`, else it fails before the claim. The installer then lays its m43 variant (patch64.iss: the
+  variant by the hash of the installed VP DLL). After the removal the DLL the instance had before is put back by
+  SHA-256 (as for a standard take, MC #9582).
+- Then, as for a standard take: the product route on the installed layout (checked against this take's m43 build
+  hashes), the removal, and the stock route fresh on the stage-laid layout with the m43 build's -ia DLL. Product and
+  stock rows go into the stage's one record, so `take_release.py --owner-check` (and so `build_installer.py --work43`
+  without `--test-build`) can read both routes of `release-basic-m43` and `release-large-m43` from it.
+- Run with: `C5_RELEASE_HI_STD_WORK=<the std take's work> python -I tools/release/tiers/take_tier.py <tag> --tier
+  hotfix --major-civs 43 ...` (or `--tier intermediate`, or `take_release.py <tag> --tier validated --major-civs 43`).
+- Tests: `tools/release/tests/test_tier_hi_journey_m43.py`, 10 tests (offline; the fixtures of test_tier_hi_journey.py):
+  the standard arguments unchanged; the m43 arguments, the 43-civ DLL set before the install and put back after, product
+  then stock in one record, D162 yes from both the tier module and the original; the six refusals before any claim;
+  the validated plan's tier module building the same arguments.
+- Not live-tested: no m43 tier hi_journey has run through this code. Beta 5 ran 0643's form by hand (impl-0759).
+
+**(b) The m43 plans leave offline and savetest out, the m43 hotfix plan wholegames too, with the reasons recorded**
+(merge request 2 of 0834; widened by the MC #19100 the same morning).
+- The fault `[C, symbolized]` (impl-0759 #18971, 2026-11-27): offline's verify (`tools/release/stages/offline.py`)
+  always plays `server/specs/continents-tiny-fixed-seed.json` (22 slots), also with `--major-civs 43`; the 43 DLL's
+  `CvGame::InitPlayers` (CvGame.cpp:744) calls `getCivilizationInfo` for a slot the 22-slot host never set, and the
+  server dies in `ICvGame1::Init2` (0xC0000005, PeerDied, FATAL exit 3). savetest's games (`run_d10`: Tiny, Standard,
+  Huge and the descriptor's reference save) are 22-slot games as well. The intermediate m43 plan (ticket 5023) already
+  left both out; the hotfix plan did not ("the same for every count").
+- `tools/release/tiers/plans.py`: `HOTFIX_M43` = `HOTFIX` without offline, savetest and wholegames;
+  `stages('hotfix', N > 22)` returns it. `dropped(tier, major)` gives `{stage: why}` of the stages a plan leaves out for
+  its count against the tier's standard plan: hotfix m43 offline and savetest (`M43_22_SLOT_WHY`) and wholegames
+  (`M43_HOTFIX_WHOLEGAMES_WHY`, MC #19100: "the hotfix budget has no game above 22 majors; the intermediate's l30 is the
+  43-civ whole-game check"; the hotfix tier's wholegames asked the original for `tc`, 22 slots, for every count, and the
+  original refuses an N > 22 run without a game above 22 majors, a STOP, `tools/release/stages/wholegames.py` `[C]`);
+  intermediate m43 offline and savetest with
+  the same reason, every other stage it leaves out with `M43_COLUMN_I_WHY` (the study's column-I row; played by the
+  standard take of the tag). `{}` for 22 majors, so a standard take's plan, report and output are unchanged.
+- Recorded: `take_tier.py` prints one line at the start of every run of an m43 take ("take_tier: the hotfix plan of a
+  43-major take leaves out offline, savetest (...); wholegames (...)"), and the tier report (`tiers/stages/tierreport.py`) has
+  `left_out` in tier-report.json and a section "Left out of this plan" in tier-report.md (absent for a standard take).
+  `--only offline` / `--from savetest` on an m43 hotfix take are refused as "not a stage of the hotfix tier" (exit 2).
+- The m43 hotfix take's 43-civ check is then the m43 journeys (hi_journey, part (a)); the intermediate m43 take's are
+  wholegames (l30) and the m43 journeys.
+- **take_release.py's own plans (MC #19100):** `tier_stages(tier, stages_dir, major)` leaves `left_out(major)` out of
+  the candidate and the validated plan of a take of more than 22 majors: offline and savetest, `MAJOR_LEFT_OUT_WHY`
+  (the same 22-slot reason). `main()` builds the plan from the configured count (given now or recorded in the state),
+  prints "take_release: the validated plan of a 43-major take leaves out offline, savetest (...)", and refuses
+  `--only`/`--from` of a left-out stage (exit 2). `stages/report.py` (the validated report) shows each left-out stage
+  with status `left out` and its reason and does not count it against the verdict "validated". The validated m43 take's
+  43-civ checks: wholegames (the original's games above 22 majors) and hi_journey (part (a)). drift and fixchecks stay
+  in that plan (not examined for 43 civs).
+- Tests: `tools/release/tests/test_tier_plans_m43.py`, 10 tests (the tiers' stage lists for std and m43, the reasons,
+  the tier report's section, take_tier's line and its refusal of `--only offline`; take_release's candidate and
+  validated stage lists for 22 and 43, its line and refusals of `--only offline` / `--from savetest` for 43, a standard
+  take not refused for the plan, the validated report's `left out` rows and verdict);
+  `test_tier_intermediate.py` `M43Plan.test_standard_plans_unchanged_by_the_count` changed from "the hotfix plan is the
+  same for every count" to the 0834 rule.
+- Not live-tested (2026-11-27): no m43 hotfix take has run with this plan; beta 5's m43 hotfix tier ran
+  `--only hi_journey` and `--only tierreport` by hand (MC #18977).
+
+## 26. The sweep's kit save per VP release (ticket 0836, 2026-11-27)
+
+**Why** `[C]`: beta 5's intermediate tier (ticket 0759, MC-B #19083) could not run its sweep: the kit save
+`HI-KIT-MEDIEVAL-LARGE-T200` (e3da1d17) is a VP 5.4.8 save, and no 5.4.8 save loads on a 5.5 build (upstream adds
+`m_iNextObjectID` to `CvPlayer::Serialize` with no save-version guard; human-input-testing.md 8.11).
+
+**How the sweep picks its kit (code, 2026-11-27)** `[C, hermetic tests]`:
+- `tools/hi/kit/kit.json` names its release, `"vp": "5.4.8"`; the VP 5.5 kit is `tools/hi/kit/kit-55.json` (`"vp": "5.5"`,
+  the five situations of the medieval save only: `era-medieval` and, on the same save, `mid-game`, `border-contact`,
+  `world-congress`, `events`). A kit without `vp` is read as 5.4.8.
+- `tools/hi/phase/phase.py` `TIER_PLANS["intermediate"]["saves"]`: 5.4.8 -> `HI-KIT-MEDIEVAL-LARGE-T200`, 5.5 ->
+  `HI-KIT-MEDIEVAL-LARGE-55-T200`. `plan --tier intermediate` takes the save of the kit's own `vp` and refuses (exit 2)
+  a kit whose `era-medieval` is another save, or a release the tier has no save for. The plan's `kit` records `vp`.
+- `tools/release/tiers/stages/sweep.py` step 0 (`kit_choice`): the take's release is the original hi_journey's
+  `take_vp` (C5_RELEASE_HI_VP, else `Release-X.Y` in the tag, else in the descriptor's tag). The kit is
+  C5_RELEASE_SWEEP_KIT when set, else `KITS_BY_VP` (5.5: `kit-55.json`), else the default `kit.json`. A kit that names
+  a release other than the take's is a STOP before any claim ("no save of one release loads on another"); a take whose
+  tag names no release gets the default kit with no check. The claim asks `pool.py --profile mods<release digits>` of
+  the kit's release (5.5: `mods55`, 5.4.8: `mods548`), and an instance of another profile (one named by
+  C5_RELEASE_SWEEP_INSTANCE) is released and a STOP. Before 0836 a 5.5 take's sweep claimed the pool's default
+  `mods548` profile. Outputs `kit` {vp, kit, source, kit_vp, profile}.
+- Tests: `tools/release/tests/test_tier_sweep.py` class `VpRelease` (7), `tools/hi/phase/tests/test_phase_tier.py`
+  (per-VP plan, 5 new).
+
+**The 5.5 kit save** `[L, 2026-11-27, workstation]`:
+- 0771's 5.5 twin of the 5.4.8 kit save, `HI-0771-LC21B55-T200` (3a660ea8, seeds 9071/9072), has the Netherlands in
+  the **Renaissance** at T200 (its `final-state.json`: 31 techs; 10 of 20 living majors Renaissance), so it does not
+  hold the kit's `era:ERA_MEDIEVAL`. The headless game is deterministic (0771: same seeds, same final state), so new
+  seeds were tried, everything else 0771's exact inputs (Release-5.5 tag DLL fd2fc01f, database 1f487697, loc
+  ff9a0997, the toolkit game folder without the modpack and VT DLC, CP v152 + VP v17, `--no-addins --no-profiles`,
+  low priority, quietlock): `tools/hi/evidence/0836/scripts/c5h_kit55.sh`, specs `tools/hi/evidence/0836/specs/`.
+- Three games side by side, 13:06-13:20 EST (14 min each, run folders on C:): seeds 9073/9074 Renaissance (rejected),
+  9075/9076 Medieval with 2 cities (spare), **9077/9078 Medieval, 4 cities, 20 of 21 majors alive: taken**.
+  Record: `tools/hi/evidence/0836/saves.tsv`.
+- `HI-KIT-MEDIEVAL-LARGE-55-T200`: SHA-256 `699e9bde711724905d9439a56350f30899a08a5e83aee974196502b5cc66332c`,
+  1,841,527 B, at `F:/c5-64bit-work/0398/kit/saves/` (the kit's path) and `C:/c5-64bit-work/keep/vp55-saves/` (README
+  and SHA256.txt there); in the `saves55` item of `tools/testbed/bases.json` for the hosts' `base/saves55`.
+  `kit.py --kit tools/hi/kit/kit-55.json verify` (offline: files, hashes, reach names): ok for all five situations.
+- **Live verify** `[L, 2026-11-27 14:15-14:18, c5h-55-a on F:, mods55, EXE 26577625, hidden]`:
+  `tools/hi/evidence/0836/scripts/verify55.sh c5h-55-a` (claim; `provision.py set-dll --dll` the vp55-ia DLL 63e997c1;
+  `kit.py --kit tools/hi/kit/kit-55.json verify -i c5h-55-a --out F:/c5-64bit-work/0398/kit/verify-55`; cli.py stop;
+  `set-dll --previous`, checked by hash; the placed save removed by hash; release). In game 173 s after launch; turn
+  200, player 0 Netherlands, ERA_MEDIEVAL, 20 majors and 19 city states alive, 87 x 59, MAX_MAJOR_CIVS 22; reach all
+  true (border_contact, met_any_major, league, cities_several); fingerprint 19ca2b7a...; stopped, no box. All five
+  situations ok; the result is in `kit-55.json` (`verified`) and `F:/c5-64bit-work/0398/kit/verify-55/`.
+- **TRAP: a mods55 instance's resting DLL may be the tag's own** (c5h-55-a: fd2fc01f, no Lua channel, after another
+  ticket's `set-proxy --original`). `kit.py verify` then waits its full 1500 s for "in game" that the judge can never
+  see (13:43-14:10, 27 min lost). Lay the -ia DLL first and put the instance's DLL back by hash (the driver does). Also
+  build the harness natives in a fresh worktree before the first launch (runbook section 0; one more lost try).
+- **Hosts**: `commission.py --host oldpc --scratch F:/c5-64bit-work/0836/scratch ship-bases --only saves55`
+  2026-11-27 14:20:20-14:20:29: 7 files verified by SHA-256 in oldpc's `base/saves55`.
+- **Not done** (2026-11-27): the sweep run on a 5.5 build (acceptance 3). MC-B #19274: no second take on C: beside
+  beta 5's re-take (disk); it runs with this code in a later 5.5 take after the merge (the MC's ruling for beta 5:
+  sweep NOT RUN).
+- **Laptop**: not shipped: `tb.py --host laptop status` 2026-11-27 14:20 and 14:22, "ssh: connect to host ... port 22:
+  Connection timed out". When it answers: the same command with `--host laptop` (between that host's jobs).
+## 27. The fifth beta candidate's take: a new VP release (5.5) on its own cut (ticket 0759, 2026-11-27) [L]
+
+*Renumbered 2026-11-28 (was a second section 25; a merge had left conflict markers around sections 25-27, removed with both sides kept).*
+
+The beta 5 candidate: cut C5 = main 7b58a8214 (the MC's CUT, Fri 2026-11-27 05:5x), pins x64-vp55 a2627c8ac (release-pgo,
+profile vp64-a2627c8ac.profdata) and i0-vp55 dc6b8ad48, VP 5.5 (tag Release-5.5, two-part, base commit b0bce8c2f). One
+clean detached checkout `C:/c5-64bit-work/0759/wt`, every folder on C: (F: was saturated from about 07:20). Scripts and
+small evidence: `tools/release/evidence/0759/` (env.sh, base.sh, tier.sh, export.sh, clean_run.py, cmp.sh, rulea.sh,
+suites.sh, installer.sh, hij_m43.sh, mkdesc.py, mkdesc2.py, treehash.py, ia_resolve.py, the resolved -ia patch,
+acceptance.txt, known-crash-list.txt). Pool and job owner `0759`.
+
+**The form** (MC #18576, the D232 form on a new release): no accepted VP 5.5 base take existed, and a hotfix tier over
+5.4.8's `cand1/run` stops at `tierraise` (VP release and DLL pin changed). So: (A) `take_release.py Release-5.5
+--base-commit b0bce8c2f --tier validated --carry pins --for-owner` stages survey..pack one by one (`--only`), the
+standard take `std/run` and the 43-civ take `m43/run` (`--major-civs 43`); `store.py import` of both; (B) the hotfix
+tier over each with `--base-unaccepted --require-adoption`; (C) the intermediate tier over the hotfix tier takes.
+Descriptor `Release-5.5-beta5.json` = the committed `tools/release/releases/Release-5.5.json` with only `notes`
+changed, then `Release-5.5-beta5c.json` (below) for the tiers.
+
+**Traps met, in order** `[L]` (each cost the time named; the commands are in runbook 1.11-1.13):
+- **One LTO link place, a whole-build holder beside a take** (06:20-07:05, 45 min): ticket 0777's `cleanbuild.py`
+  (`clean_run.py` form) holds the place for its WHOLE build (render, server, proxy on F:), not just its link; both base
+  takes' release-pgo links waited behind it. Ask MC-B to hold other links for the take's two links before it starts.
+- **The -ia instruments patch does not apply to the 5.5 i0 pin** (STOP build CL 3): `tools/d10/evidence/0766/
+  ia-b0bce8c2f-0766.patch` was made on the tag b0bce8c2f; on i0-vp55 dc6b8ad48 three hunks reject: `CvGame::update()`
+  (the pin's bug-0116 `m_iCacheStamp++`), `LuaSupport::CallHook(bool&)` (the pin's #13395 `DeferHook`) and
+  `CvLuaSupport.h` (the pin's `DeferredHookScope` at the namespace end). Resolved as 9045/4968 did, both sides kept
+  (`ia_resolve.py`; the pollers first, then the cache stamp, then 5.5's `UpdateDeferredLayout()`): patch
+  `ia-dc6b8ad48-0759.patch` (39 files; applies with plain `git apply`, the patched tree equal to the resolved one), passed
+  as `--ia-patch` (ticket 0825 takes it into `stages/build.py`'s IA_PATCHES). TRAP: a changed `--ia-patch` is a changed
+  build input, so the resumed build stage rebuilt the x64 DLL from scratch (compile + LTO link again, about 8 min each
+  take); pass `--ia-patch` from the first run, and pass the SAME one to every tier over that base, or `--require-adoption`
+  STOPs ("build input ia_patch changed").
+- **The descriptor's game folder on a saturated F:** (08:00-08:46, 46 min): the tiers' `testdata` stage copies the
+  descriptor's `game_dir` (`F:/c5-64bit-work/0764/take/testdata/game`, 709 MB, 7,091 files); at 06:07 the base takes
+  copied it in 11 s, at 07:56 on the saturated F: at 1 MB/min (an estimated 6 h). Both copy jobs stopped with
+  `quietlock.py stop` (MC-B #18803), the tiers rerun in fresh folders (`tier2`) with `Release-5.5-beta5c.json`, whose only
+  other change is `game_dir` = the std base take's C: copy; proven equal by tree hash (`treehash.py`: path, size,
+  SHA-256 per file, sorted): both `97850528a36e464e290d71469e20aaa1170807c6102e96c916527af5b742772e`, 7,091 files, the
+  two listings byte-identical (the F: side read 08:14-08:57); also the database built from the C: copy has the
+  descriptor's `test_db_sha256` (d27ffe6b..., 830 of 830 tables identical) and its CP DLL the descriptor's
+  `stock_x86_dll_sha256`.
+- **Whole adoption still links the PGO DLL again** `[L]`: with `ADOPTION: WHOLE` the hotfix tier's build stage then runs
+  the original build stage (`orig.run(_Ctx(ctx, given))`), whose release-pgo DLL step compiled and linked again (std
+  08:50-09:01, m43 08:51-09:09, the LTO place held); the stage then checks the laid DLL and the whole layout against
+  the base's hashes, and both were byte-equal (stage ok), so a release-pgo LTO build of the same commit is
+  reproducible here. `[I]`: the adopted x64 record does not satisfy the release-pgo step's input key; not traced.
+- **The hotfix tier over a take of the same cut selects no suites**: `suites` runs only the always-suites
+  (safety-static 55/55, export-gate PASS, 115 s), the diff being empty; the hotfix selection was run by hand
+  (`suites.sh hotfix`, 09:26-09:38): exebuild-tables 62/62 (`--game-files`), safety-static 55/55, proxy-gen 33/33,
+  shell-tables 23/23, installer 132/132 (hidden desktop since 0728), release-hotfix 327/327; export gate
+  `check.py --rev 7b58a8214 --since 7b58a8214` PASS.
+- **Two crashes in the offline stage's verify leg, both of the test harness, none on a player path** (MC ruling #18977,
+  D185 root causes `[C]`; tickets 0833 and 0834):
+  - *Standard (0833):* the 32-bit proxy in the civ5-headless host faults at SHUTDOWN, after `SetDLLIFace(NULL)` and the
+    server's clean exit 0: 0xC0000005 read of freed memory in `lua51_Win32.dll+0x21D5`, symbolized (llvm-symbolizer on
+    the proxy PDB) `ProxyLua_InertImage` (proxy_lua.cpp) <- `ProxyLuaExec::OnShutdown` (proxy_luaexec.cpp:783) <-
+    `ProxyRtInt::Shutdown` (proxy_rt.cpp:2456): ticket 0805's K33 step, which runs `CallCFunction` on the persistent
+    `VP_LUAEXEC` thread. The host closes its Lua VM FIRST (civ5-headless `host/driver/HHMain.cpp` shutdown:
+    `pScripts->Shutdown()` = `lua_close`, then `SetDLLIFace(NULL)`), so the thread is dangling; the EXE keeps its VM
+    across `SetDLLIFace(NULL)`, Exit to Windows included (0805's live session 6, proxy-design.md 38.7). The step has no
+    switch: the thread is made unconditionally at `CacheGameDatabaseData` and `OnShutdown` is called unconditionally.
+    Beta 4 hotfix 1 (0751, the same host build `20261116-0452-landmasses`) passed the same leg in 34.66 s before 0805.
+    0833: the host calls `SetDLLIFace(NULL)` before `lua_close` (the EXE's order); before the candidate reaches the owner
+    the standard verify leg is rerun on C5 with that host fix alone and must pass. The first `offline` try also failed
+    once in `test_proxy_rt` (239/240: d28 "a clean exit deletes the database copies in db\ and keeps the foreign file",
+    0747's check, the db folder listed empty) and passed on the rerun [I: `newest_log` took the first boot's run folder].
+  - *43-civ (0834):* the x64 SERVER faults in `ICvGame1::Init2` (PeerDied, FATAL exit 3): 0xC0000005 at
+    `CvGlobals::getCivilizationInfo` inlined in `CvGame::InitPlayers` (CvGame.cpp:744, the pregame colour fallback
+    `GC.getCivilizationInfo(CvPreGame::civilization(p))`), symbolized from the m43 DLL's PDB. `stages/offline.py`'s
+    verify always plays `server/specs/continents-tiny-fixed-seed.json` (22 slots) through the 22-slot c5h host, also
+    for `--major-civs 43`, so the 43 DLL reads pregame slots the host never set. The intermediate tier's 43 plan leaves
+    `offline` and `savetest` out for this reason; the hotfix plan (`plans.stages('hotfix', 43)`) did not.
+- **The 43-civ journeys cannot run through either journeys stage** `[C]`: the tier's `hi_journey` (and the validated
+  plan, which plays the tier's way since 0671) builds its test installer with `--work <this take>` only, and
+  `build_installer.py` refuses a 43 pack there ("its pack is for 43 major civilizations ... this option takes the 22
+  one"; m43/tier2 09:21, m43/run 09:24, before any claim). 0643's two-run form (installed product route, then a fresh
+  stock route) leaves two records, and `owner_check()` (and `build_installer --work43`) needs both routes in ONE
+  record, so it cannot feed the real installer. Ticket 0834 fixes the tier's stage for a 43 take (the MC's choice (i),
+  #18999): its tools part (f7f654e3c: `tools/release/tiers/stages/hi_journey.py` and its test, 10/10 passed in the
+  take's tree) was cherry-picked onto C5 in a SECOND detached checkout `C:/c5-64bit-work/0759/wt43` (7da6c0337), so
+  the standard take's checkout stayed exactly C5; with `C5_RELEASE_HI_STD_WORK=<the standard tier take>` the m43
+  stage builds the test installer from both takes (34 s), sets the instance's CP DLL to the tag's 43-civ VP DLL, the
+  installer lays the m43 variant, and both routes land in one record.
+
+**THE FIRST TAKE WAS THIN, and is void** (found by one-off 9087, the MC #19133, 2026-11-27 10:4x) `[C]`: `mkdesc.py`
+copied the committed `tools/release/releases/Release-5.5.json`, which has no `shell_config` and no `options` (beta 4's
+`cand6/Release-5.4.8-beta4.json` added `shell_config: i3` and the first beta's option set by hand). Without
+`shell_config` the build stage builds no compositor (`layout/*/proxy/bin` held only the proxy and vp64helper) and the
+installer writes no option set, so the journeys' product route below ran without the server renderer, and the
+installer built from it (`0.1b5`, SHA-256 d819933f..., 18,749,970 B) was declared void (moved to
+`C:/c5-64bit-work/0759/void-thin-take/`, never installed). Rule for every release descriptor: start from the LAST
+release candidate's descriptor (shell_config and options included), not from `tools/release/releases/<tag>.json`; a
+check that refuses a release descriptor without `shell_config` is the MC's follow-up ticket. The re-take uses
+`Release-5.5-beta5i3.json` (re-take paragraph below). What stays valid from the thin take: the export, the clean build,
+rule A, the suites, the crash root causes, 0834's live proof, and the live check of 0805's shutdown step (independent of
+the compositor).
+
+**The standard hotfix tier's result on the thin take** (`std/tier2`, 08:45-10:33 with the resumes): tierreport `GATE FAIL ... at
+offline` only (the 0833 fault, as ruled); survey, testdata, lock, tierraise, build (whole adoption), pack, suites,
+savetest (D10 tiny + standard, 499 s), wholegames (Tiny Continents x64 = x86, both Science at T476; x64 396 s, x86
+599 s) and hi_journey PASS; narrowing, census, model, purity CARRIED from `std/run`. The D162 journeys on c5h-55-c
+(mods55, EXE 26577625), the installer's test build laid by the stage: product release-basic 614 s, release-large 425 s;
+removal exit 0; stock release-basic 617 s, release-large 406 s. **The live check of 0805's shutdown step**: the
+product release-basic ends with Exit to Windows, and its vpproxy.log has `SetDLLIFace(00000000)`, `server ... exited
+with code 0`, `shutdown: Lua: this image's values made inert on the persistent thread (ran): 1 metamethods removed ...
+3472 functions ... freed`, the exe-crash filter removed, and no exe-crash.txt [L]: the EXE side of the step is clean.
+release-large ends at the menu and is stopped by the harness, so it has no orderly shutdown. One crash after a passed
+journey: stock release-basic at its final quit (pid 21148, 0xC0000005, no box, 10:22:54, 7 s before the replay's
+exit 0): K24, the -ia test DLL's unload path, as in sections 22 and 24. `take_release.py Release-5.5 --owner-check
+--work std/tier2`: yes, played on server 096db527..., x64 DLL 8ffaa9d1..., proxy 82d014c9..., -ia DLL 936e1a9d....
+The thin take's m43 journeys (0834's first live run, m43/tier2 from wt43, 10:34-11:21): all four routes passed in one
+record (basic-m43 product 538.9 s / stock 551.9 s, 6 of 6 checkpoints each; large-m43 product 420.7 s / stock 411.2 s,
+5 of 5), the stock basic-m43 quit crash again K24; owner-check yes. Valid as a proof of 0834's path, void as D162 for
+the release (thin layout).
+
+**The re-take** (MC #19133/#19147, 11:30-): descriptor `Release-5.5-beta5i3.json` (`mkdesc3.py`) = beta5c + beta 4's
+`shell_config: i3` and option set, field by field (Renderer ServerUnits/ServerCombat/ServerCities/ServerLandmarks/
+ServerFarmFields 1, ServerArc/ServerPath 0; Performance AiUpdateTickMs 0, AiSkipVisualDrain 1, AiDrainUnordered 1,
+HiddenEmbarks 1, GameEventsOneCrossing 0); the option decisions since beta 4 (D249-D284) change no shipped value of
+these keys, and the keys added since ship at the defaults the patch writes. `game_dir` moved again, to
+`C:/c5-64bit-work/0759/game55` (tree hash 97850528... again): a take copies `game_dir` into its own
+`<work>/testdata/game`, so a descriptor must never name a folder inside the work it is used for. The base takes were
+re-taken in place from `testdata` (a descriptor that gains `shell_config` makes the build stage refuse the old
+candidate descriptor: "the descriptor this stage reads ... says nothing (thin)"): std 11:38-12:28 (DLL relinked
+byte-equal 8ffaa9d1..., compositor 228 s), m43 11:42-12:37. TRAP: a hotfix tier's light stages must run from the BASE's
+checkout: from wt43 (C5 + 0834) the build stage refuses whole adoption ("repository commit changed") and
+`--require-adoption` STOPs; so the m43 tier ran survey..pack from `wt` and only `hi_journey` from `wt43`. The std verify
+leg ran with ticket 0833's host build placed beside the old one (civ5-headless
+`out/Release/20261127-0833-shutdown-order`, SHA-256 86bd1fd9..., MC-B #19212), recorded as the tools-only deviation
+"c5h host 20261127-0833-shutdown-order 86bd1fd9 (0833)".
+- Std hotfix tier `std/tier3` (12:30-): whole adoption, the layout now with `proxy/bin/shell_composite.dll`
+  (14c17945...); offline PASS: rt 240/240 (283 s), hutest, scenarios, **verify PASS on 0833's host** (55.2 s, Lua errors
+  0, K33's step "ran"); suites (always-suites), savetest, wholegames (Tiny Continents x64 = x86) ok.
+- M43 hotfix tier `m43/tier3`: survey..pack from `wt` (whole adoption), hi_journey from `wt43` 13:10-13:55 on the
+  installer-laid m43 variant WITH the compositor (vpproxy.log `shell: [Renderer] ServerRenderer = 1: composite ...`)
+  and the i3 option set in VP64Options.ini: release-basic-m43 product 557.1 s / stock 536.7 s (6 of 6),
+  release-large-m43 product 436.6 s / stock 405.1 s (5 of 5); the product basic's Exit to Windows ran K33's step
+  cleanly; one K24 after the stock basic's quit (13:45:47); owner-check yes (x64 DLL 4a39feaa..., -ia da0cea2b...).
+- Std hotfix tier `std/tier3`: **GATE PASS** at 14:45 (offline, suites, savetest, wholegames and hi_journey PASS;
+  narrowing, census, model, purity CARRIED). D162 on c5h-55-c, installer-laid with the compositor: release-basic product
+  693.0 s / stock 630.4 s (6 of 6), release-large product 422.5 s / stock 396.1 s (5 of 5); K24 once after the stock
+  basic quit (14:34:52). Played on server 096db527..., x64 DLL 8ffaa9d1..., proxy 82d014c9..., -ia d3f114f6....
+- **The installer** (`installer.sh std/tier3 m43/tier3`, 14:48-14:49): `build_installer.py --work std/tier3 --work43
+  m43/tier3 --release-name 0.1b5 --source-commit 0f2b39a0ab3e77682da70b1ac6beb4444529d60b --source-dll-commit
+  c70b3f66fac6d9251d029c0cdc3cc31364404659` (owner-check exit 0 on both first): `<Desktop>/c5-64bit-patch-deliverables/
+  0.1b5/VP64-Patch-0.1b5-for-VP5.5.exe`, 19,389,126 B, SHA-256
+  34f0a9c9faa06eac7c3560cf38769ae5016a705f8ff008e9d3bd0f5ee92168a8; build record: shell_config i3, the 12-key option
+  set, variants std+m43; the notice names both export commits (D261). Wall clock from the CUT checkout: 06:01-14:49
+  (the thin take and its re-take included).
+- A workstation reboot at about 14:52 ended the scene-set bootstrap and the m43 intermediate build; restarting the
+  bootstrap first needed `git worktree prune` (its `src` worktree was registered but gone: "a missing but already
+  registered worktree").
+- TRAP `[L]` (15:45): the m43 INTERMEDIATE tier run from `wt43` rebuilt the x64 DLL (the intermediate tier always
+  builds) and its build stage STOPPED, "LOUD: same x64 build key ..., different bytes" (B3367296... against the base's
+  4A39FEAA...): the DLL's `__DATE__`/`__TIME__` come from `SOURCE_DATE_EPOCH` = the commit time of the tools checkout's
+  HEAD (upstream-export-clean-build.md 5), and wt43's commit 7da6c0337 is not C5. Run every building stage from the
+  base's own commit; only the stage that needs the deviation (hi_journey) from the second checkout.
+- The intermediate tiers of the re-take, before they were stopped for the 0844 re-take (D288, 17:37): std/inter3
+  light stages ok, the 35 no-game suites all passed on C5 (two barriers, 10:52-11:28 cut by the THIN stop, and 14:57-15:17:
+  harness 2267, queue 123, release-intermediate 170, perf-tests 329, export-tests 161 ... ), offline PASS (verify on
+  0833's host), scenes PASS (146 equal, 0 differ, 17 bundles), savetest PASS (tiny, standard and huge, 1337 s),
+  fixchecks ok (0084, 0103 PASS; 0096 the new build's PASS line), wholegames PASS (four games one after another,
+  4802 s, because the take's env set `C5_RELEASE_TESTBEDS=local`; `local1,...,local4` plays them side by side); m43/inter3:
+  wholegames l30 PASS (the 30-major game, x64 = x86, 4572 s); both stopped before their journeys by STOP files.
+  TRAP: never edit a bash script while it runs: bash reads it as it goes, and the std loop then ran a garbled line
+  after its stage (exit 126 after a passed stage; nothing else harmed).
+
+**The 0844 re-take** (D288, MC #19696, 17:37-): source `task-0844-on-c5-cut` = C5 + bc762875b (the composite never takes
+an AI leader screen's offscreen target for the scene), checkout `wt5`; the m43 journeys from `wt5m` = C5 + 0834's tools
+part + the same fix (a9ba2d6f9). Hotfix tiers over the re-take's accepted tiers (`std/tier5` over `std/tier3`,
+`m43/tier5` over `m43/tier3`; `BASE_SFX=3`, no `--require-adoption`: across commits only the DLLs are adopted, server,
+proxy and compositor are built). TRAP `[L]`: the build stage relinks the PGO DLL even when adopting it, and from
+bc762875b it came out 3A111932... (17:58 FAILED: "the laid-out x64 DLL is not the adopted one"); with
+`SOURCE_DATE_EPOCH=1795771363` (C5's commit time; `tools/x64-dll/build.py` takes the caller's value) the relink gives the
+shipped 8FFAA9D1... byte for byte, and the stage passes. std/tier5: build, offline (verify PASS), suites (shell-tables
+23, safety-static 55, export-gate PASS; shell-tests and shell-frame need a build: NOT RUN in the tier, run in 0844's own
+merge checks), savetest, wholegames (carried) ok. m43/tier5 D162 on the installer-laid m43 variant with the fixed
+composite (33ea8fb6...): release-basic-m43 product 634.7 s, release-large-m43 product 505.3 s, all checkpoints ok, stock
+carried from m43/tier3 (D221); owner-check yes. std/tier5 **GATE PASS** 19:21 (wholegames CARRIED, the rest PASS):
+release-basic product 642.4 s, release-large product 423.8 s, stock carried from std/tier3.
+- **The installer of the 0844 re-take** (19:22, from `wt5`, `installer.sh std/tier5 m43/tier5`, owner-check exit 0 on
+  both): `<Desktop>/c5-64bit-patch-deliverables/0.1b5/VP64-Patch-0.1b5-for-VP5.5.exe`, 19,395,669 B, SHA-256
+  c49187eedf73ebf768ddf5a75ad2f321cdf0fb6ec1d596b0a26cfae2a8e3055c (i3, std+m43, the same export commits). The 14:50
+  installer (34f0a9c9..., leader-screen fault) moved whole to `C:/c5-64bit-work/0759/void-leader-latch/0.1b5` first,
+  its hashes checked after the move.
+- **Upgrade over the same version** `[L]` (c5h-55-c, `leader.sh`): the instance's CP DLL must first be the tag's VP
+  DLL (`provision.py set-dll --dll <tier>/inputs/player-x86/CvGameCore_Expansion2.dll`, fd2fc01f...; with the -ia test
+  DLL the installer refuses, exit 7 "not one of a Vox Populi release"); the 14:50 0.1b5 installed (exit 0), the new 0.1b5
+  over it exit 0 on the `update` path (VP64Options.ini kept, every option "already in"), record `release 0.1b5`,
+  `config i3`, composite the fixed a0435a2e...; removal exit 0; `set-dll --previous` put the -ia DLL back.
+- **The leader-screen check** `[L]` (owner's save copy C5-0844-CATHERINE-0205AD-1450, mods cp,vp, the
+  DC45_WorkerPlanner.dds texture box pressed under MC-B's override #19817): first screen after the load = Elizabeth's
+  trade offer. Product arm (installer-laid new 0.1b5) and stock arm (same instance, patch removed, the VP 5.5 -ia DLL):
+  the same picture (leader room only, no world, no white squares); pictures in Visual Checks issue 0844 (product-L1,
+  stock-L1) for lead-0673's judgement. A leader screen silences the Lua channel, so the harness's safe stop refuses
+  ("needs a decision"); answering the screen with REFUSE (a click at 0.459, 0.978) first lets it stop.

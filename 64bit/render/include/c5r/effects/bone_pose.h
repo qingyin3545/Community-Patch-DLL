@@ -8,8 +8,14 @@
 // clip's file basis brought to the stock unit basis, world = parent's world x local), then placed as the palette rows
 // place a figure: the bone's point p goes to s Rz(yaw) p + T (the member's Scale scales the model's positions, not its
 // rotations) and its rotation R to Rz(yaw) R (columns normalised: a bone's scale-shear is not an orientation).
-// A blended program (two clips at once) is posed with the clip of the larger weight at each blend [I: one bone point
-// for an effect start; the drawn figure blends], counted.
+// A blended program (two clips at once) whose blends are all unmasked is posed with the clip of the larger weight at
+// each blend [I: one bone point for an effect start; the drawn figure blends], counted (`blends`): during an unmasked
+// crossfade the bone is the dominant side's, a known difference from the drawn figure (lead-0673 #19352).
+// 0838: a program with a masked blend (a Blend node with a track mask: the aim layer of the mechanized and modern-ship
+// members, unit-controller.md 13.3) is posed as the unit module draws it: the masks resolved for the bone's skeleton
+// by resolveTrackMasks (controller_pose.h, 0617's rule) and the whole program blended per bone (a mirror of pose.cpp's
+// programWorld), counted (`masked`). Before 0838 the dominant side of the mobile SAM's masked aim blend was the aim
+// clip, so its rockets stayed at the rest place while the fortify clip raised the launcher (unit-server-scene.md 19.17).
 //
 // Own PoseModel and ClipCache (one per poser; the fighting members' clips only). Not thread-safe. Nothing throws.
 #pragma once
@@ -18,8 +24,11 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
+#include "c5models/anim.h"
 #include "c5models/art.h"
+#include "c5models/gr2.h"
 #include "c5r/unitanim/pose_program.h"
 #include "c5r/units/art.h"
 #include "c5r/units/pose.h"
@@ -36,7 +45,9 @@ struct FigureFrame {
 
 struct BonePoseCounts {
     size_t asks = 0, ok = 0;
-    size_t blends = 0;            // programs with a blend: posed with one clip
+    size_t blends = 0;            // programs with unmasked blends only: posed with one clip
+    size_t masked = 0;            // 0838: programs with a masked blend: posed with the whole program
+    size_t memoHits = 0;          // 0838: of them, answered from the world of an earlier ask of the same program
     size_t noBone = 0;            // the bone is in no skeleton of the member's model
     size_t modelFails = 0;        // the .gr2 could not be read or prepared (once per model, then answered from the cache)
     size_t clipFails = 0;         // the clip could not be bound or sampled
@@ -56,10 +67,23 @@ public:
 
 private:
     const units::PoseModel* model(const units::MemberArt& m, std::string& why);
+    bool place(const c5m::Mat4& W, const FigureFrame& f, const std::string& key, const std::string& bone, float pos[3],
+               float orient[4], std::string* why);
     c5m::FileProvider& files_;
     const c5m::StringDatabase* strings_;
     units::ClipCache cache_;
     std::map<std::string, std::unique_ptr<units::PoseModel>> models_;
+    std::map<const units::PoseModel*, std::unique_ptr<c5m::FileInfo>> skeletons_;   // 0838: skeletons only
+    // 0838: the skeleton's world of the last kWorldMemo masked asks, by (model, skeleton, program as asked)
+    struct WorldMemo {
+        const units::PoseModel* pm = nullptr;
+        int32_t skeleton = -1;
+        unitanim::PoseProgram prog;
+        std::vector<c5m::Mat4> world;
+    };
+    static const size_t kWorldMemo = 4;
+    WorldMemo memo_[kWorldMemo];
+    size_t memoNext_ = 0;
     std::map<std::string, std::string> failed_;                 // model key -> why
     BonePoseCounts counts_;
 };

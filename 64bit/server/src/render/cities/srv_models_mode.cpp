@@ -62,15 +62,18 @@ void ModelModeWriter::configure(bool cities, bool landmarks, uint32_t pid, int64
 	m_bits = 0;
 	m_haveFirstFrame = false;
 	m_firstFrame = 0;
+	m_lastDrawnQpc = 0;
+	m_inst = ModelInstallCounters();
 	m_failed = false;
 	m_failWhy.clear();
 	m_changes = 0;
 	// ticket 4885: m_open is the layer's (it opens once per process), so configure keeps it
 	if(cities || landmarks)
 		say("models mode: the model bits' writer is on (cities %d, landmarks %d; no_frame_ms=%.0f hold_ms=%.0f of step time, a "
-		    "step adding at most %.0f ms; install_ms=%.0f from the later of the load's first drawn frame and the model layer's "
-		    "open; open_stall_ms=%.0f open_max_ms=%.0f)",
-		    cities ? 1 : 0, landmarks ? 1 : 0, m_noFrameMs, m_holdMs, kModelsStepGapMs, m_installMs, m_openStallMs, m_openMaxMs);
+		    "step adding at most %.0f ms; install_ms=%.0f of drawn-frame time (a drawn frame adding at most %.0f ms) from the "
+		    "later of the load's first drawn frame and the model layer's open; open_stall_ms=%.0f open_max_ms=%.0f)",
+		    cities ? 1 : 0, landmarks ? 1 : 0, m_noFrameMs, m_holdMs, kModelsStepGapMs, m_installMs, kModelsInstallFrameGapMs,
+		    m_openStallMs, m_openMaxMs);
 }
 
 // Ticket 0641: the step clock. A step adds the wall time since the previous one, at most kModelsStepGapMs; a longer gap is a
@@ -161,6 +164,10 @@ void ModelModeWriter::onOpenEnd(bool ok, const char* why, int64_t qpc)
 		return;
 	if(ok)
 	{
+		// ticket 0874: the install bound's clock starts again at the open's end (the later start); the next drawn frame
+		// counts from here
+		if(m_haveFirstFrame && qpc > m_firstFrame)
+			m_inst = ModelInstallCounters();
 		say("models mode: the model layer is open after %.0f ms (longest time without progress %.0f ms): the install bound "
 		    "(%.0f ms) counts from here",
 		    m_open.openMs, m_open.maxGapMs, m_installMs);
@@ -280,6 +287,8 @@ void ModelModeWriter::onLoadBegin(int64_t qpc)
 		m_phase[i] = kStarting;
 	}
 	m_haveFirstFrame = false;
+	m_lastDrawnQpc = 0;
+	m_inst = ModelInstallCounters();   // ticket 0874
 	say("models mode: a load begins: the model bits are 0 until the load's first ready frame");
 }
 
@@ -325,17 +334,62 @@ void ModelModeWriter::checkFilter(int64_t qpc)
 	}
 }
 
+// ticket 4885: the install bound counts from the later of the load's first drawn frame and the open's end (before the open
+// begins: from the load's first drawn frame, the wait for the game database copy)
+int64_t ModelModeWriter::installFrom() const
+{
+	int64_t from = m_firstFrame;
+	if(m_open.state == ModelOpenCounters::kOpen && m_open.endQpc > from)
+		from = m_open.endQpc;
+	return from;
+}
+
+bool ModelModeWriter::waiting() const
+{
+	for(int i = 0; i < kBits; ++i)
+		if(m_on[i] && m_phase[i] == kStarting)
+			return true;
+	return false;
+}
+
+// Ticket 0874: a drawn frame adds the wall time since the previous drawn frame (or since the later start, when that is
+// later) to the install bound's clock, at most kModelsInstallFrameGapMs; nothing while the open runs (ticket 4885) or while
+// no bit waits. A longer gap is a stretch in which the server drew nothing: the EXE asked for no world picture (the
+// strategic view: camera NOT_MAP, the server HIDDEN), the game was not presenting, or the server stalled.
+void ModelModeWriter::installStep(int64_t qpc)
+{
+	if(m_open.state == ModelOpenCounters::kRunning || !waiting() || m_installMs <= 0)
+		return;
+	int64_t from = installFrom();
+	if(m_lastDrawnQpc > from)
+		from = m_lastDrawnQpc;
+	if(qpc <= from)
+		return;
+	double gap = ms(from, qpc);
+	if(gap > m_inst.maxGapMs)
+		m_inst.maxGapMs = gap;
+	if(gap > kModelsInstallFrameGapMs)
+	{
+		m_inst.gaps++;
+		m_inst.hiddenMs += gap - kModelsInstallFrameGapMs;
+		if(m_inst.gaps <= 20 || m_inst.gaps % 100 == 0)
+			say("models mode: no drawn frame for %.0f ms while a model bit waits (the EXE asked for no world picture, as in "
+			    "the strategic view, or the server did not draw; %llu such gaps): the install bound counts %.0f ms of it "
+			    "(%.0f of %.0f ms counted, %.0f ms not counted)",
+			    gap, (unsigned long long)m_inst.gaps, kModelsInstallFrameGapMs, m_inst.frameMs + kModelsInstallFrameGapMs,
+			    m_installMs, m_inst.hiddenMs);
+		gap = kModelsInstallFrameGapMs;
+	}
+	m_inst.frameMs += gap;
+}
+
 void ModelModeWriter::checkBounds(int64_t qpc)
 {
 	if(checkOpen(qpc))
 		return;
-	// ticket 4885: the install bound does not run while the layer opens, and counts from the later of the load's first
-	// drawn frame and the open's end (before the open begins: from the load's first drawn frame, the wait for the game
-	// database copy)
+	// ticket 4885: the install bound does not run while the layer opens; ticket 0874: it counts drawn-frame time
+	// (installStep), so a stretch without a world picture does not end the game
 	const bool opening = m_open.state == ModelOpenCounters::kRunning;
-	int64_t installFrom = m_firstFrame;
-	if(m_open.state == ModelOpenCounters::kOpen && m_open.endQpc > installFrom)
-		installFrom = m_open.endQpc;
 	for(int i = 0; i < kBits; ++i)
 	{
 		if(m_phase[i] == kLost && lostMs(i) > m_holdMs)
@@ -348,8 +402,13 @@ void ModelModeWriter::checkBounds(int64_t qpc)
 			         BitName(i), lostMs(i), ms(m_lostAt[i], qpc), kModelsStepGapMs, m_holdMs);
 			fail(i, why);
 		}
-		else if(m_phase[i] == kStarting && m_installMs > 0 && m_haveFirstFrame && !opening && ms(installFrom, qpc) > m_installMs)
+		else if(m_phase[i] == kStarting && m_installMs > 0 && m_haveFirstFrame && !opening && m_inst.frameMs > m_installMs)
 		{
+			// ticket 0874: the clock behind the fatal text, for the log (the text itself stays as before)
+			say("models mode: %s: the install bound ran out: %.0f ms of drawn-frame time (%.0f ms wall since the later start; "
+			    "%.0f ms without a drawn frame not counted, %llu gaps, the longest %.0f ms)",
+			    BitName(i), m_inst.frameMs, ms(installFrom(), qpc), m_inst.hiddenMs, (unsigned long long)m_inst.gaps,
+			    m_inst.maxGapMs);
 			char why[640];
 			if(m_open.state == ModelOpenCounters::kOpen)
 				snprintf(why, sizeof(why),
@@ -398,6 +457,9 @@ void ModelModeWriter::onFrame(const bool ready[kBits], int64_t lastFrameQpc, int
 		m_haveFirstFrame = true;
 		m_firstFrame = qpc;
 	}
+	else
+		installStep(qpc);   // ticket 0874: this frame's share of the install bound's clock
+	m_lastDrawnQpc = qpc;
 	const bool fr = fresh();
 	uint32_t bits = m_bits;
 	for(int i = 0; i < kBits; ++i)
@@ -493,6 +555,12 @@ void ModelModeWriter::appendLine(char* out, size_t n) const
 		         kOpenStates[(unsigned)m_open.state < 4 ? m_open.state : 0], m_open.openMs, m_open.maxGapMs,
 		         (unsigned long long)m_open.progress, (unsigned long long)m_open.stallFatal, (unsigned long long)m_open.maxFatal,
 		         (unsigned long long)m_open.failFatal);
+	while(used < n && out[used])
+		used++;
+	// ticket 0874: the install bound's clock (drawn-frame time), the wall time without a drawn frame it did not count
+	if(anyOn() && used + 1 < n)
+		snprintf(out + used, n - used, " | install frame_ms=%.0f hidden_ms=%.0f gaps=%llu max_gap_ms=%.0f", m_inst.frameMs,
+		         m_inst.hiddenMs, (unsigned long long)m_inst.gaps, m_inst.maxGapMs);
 }
 
 }  // namespace srvmodels

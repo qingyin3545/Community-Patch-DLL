@@ -13,6 +13,7 @@
 #include <string.h>
 #include <string>
 #include "farm_guard.h"
+#include "vp_walk_effects.h"   // ticket 0795: the prop names of the tread filter's mode 2
 #include "shell_exe.h"   // ticket 4965: fake images of both builds, the build labels and symbol names
 #include "vp_farm_points.h"   // ticket 0657: the server's points block
 #include <vector>
@@ -1862,7 +1863,7 @@ int wmain(int argc, wchar_t** argv)
 		e.gridSeq = 2;
 		FarmGuard_OnPresent(e); Sleep(150); FarmGuard_OnPresent(e);
 		CHECK(LogHas("treads (0784) on: type-0x28 records 7, dropped 4 (2 + 2), passed 3 (effect player's treads 1, unreadable 0)"));
-		CHECK(LogHas("farm_guard: treads (ticket 0784): 7 type-0x28 records through the filter in this process: dropped 4 (ART_DEF_VEFFECT_TANK_TREADS 2, ART_DEF_VEFFECT_TANK_TREADS_02 2)"));
+		CHECK(LogHas("farm_guard: treads (ticket 0784): 7 type-0x28 records through the filter in this process: dropped 4 (ART_DEF_VEFFECT_TANK_TREADS 2, ART_DEF_VEFFECT_TANK_TREADS_02 2, other props (0795, mode 2) 0)"));
 		// F. an unreadable payload: passed (the listener decides), counted
 		T28::Reset();
 		FarmGuard_TreadPass()((void*)&T28::g_main, nullptr, (void*)0x10);
@@ -1875,6 +1876,35 @@ int wmain(int argc, wchar_t** argv)
 		T28::Reset();
 		TWalk(evOther); TWalk(evT0);
 		CHECK(T28::g_main.calls == 1 && T28::g_scene.calls == 2);
+		// G2. ticket 0795: mode 2 (tread_filter=2, the proxy's while the server's prop route runs): every prop name of
+		// vp_walk_effects.h without the VP64 tag is dropped, a listed record of the shell's player and any other name pass; the
+		// node word does not change with the mode; back to mode 1 the other props pass again
+		{
+			const uint32_t hp = FgEffectNameHash("ART_DEF_VEFFECT_MOBILE_SAM_ROCKET_STATIC");
+			const uint32_t hc = FgEffectNameHash(kVpWalkEffectNames[VP_WALK_EFFECT_COUNT - 1]);
+			unsigned char evProp[0x70], evPropTagged[0x70], evLast[0x70];
+			Pay(evProp, hp, 0); Pay(evPropTagged, hp, FG_VP64_KEY_TAG); Pay(evLast, hc, 0xFFFFFFFFu);
+			T28::Reset();
+			TWalk(evProp);                                              // mode 1: a prop other than the treads passes
+			CHECK(T28::g_main.calls == 1 && St().treadDroppedProps == 0 && St().treadMode == 1);
+			const uint32_t d0 = St().treadDropped0, tagged = St().treadTagged;
+			e.treadFilter = 2;
+			FarmGuard_OnPresent(e);
+			CHECK(St().treadMode == 2 && tnodes[tn2].fn == PASS && St().treadSwaps == 2);
+			CHECK(LogHas("farm_guard: props (ticket 0795): mode 2: the EXE's own copies of the 12 prop names of vp_walk_effects.h are dropped"));
+			T28::Reset();
+			TWalk(evProp); TWalk(evPropTagged); TWalk(evT0); TWalk(evOther); TWalk(evLast);
+			CHECK(T28::g_main.calls == 2 && T28::g_main.hashes[0] == hp && T28::g_main.hashes[1] == 0x26800651u);
+			CHECK(St().treadDroppedProps == 2 && St().treadDropped0 == d0 + 1 && St().treadTagged == tagged + 1);
+			CHECK(T28::g_scene.calls == 5);                             // the scene's own node: every record
+			e.treadFilter = 1;
+			FarmGuard_OnPresent(e);
+			CHECK(St().treadMode == 1 && St().treadModeChanges == 2 && tnodes[tn2].fn == PASS);
+			CHECK(LogHas("farm_guard: props (ticket 0795): mode 1: only the two tread names are dropped again"));
+			T28::Reset();
+			TWalk(evProp); TWalk(evT0);
+			CHECK(T28::g_main.calls == 1 && T28::g_main.hashes[0] == hp && St().treadDroppedProps == 2);
+		}
 		// H. a held lock: nothing written; then the key off: the listener's own address back, every record passed
 		e.treadFilter = 0; tLock = 1;
 		FarmGuard_OnPresent(e);

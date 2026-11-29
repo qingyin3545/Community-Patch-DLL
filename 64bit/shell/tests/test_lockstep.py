@@ -42,6 +42,7 @@ INI_EXACT = dict(INI, lockstep_mode="exact")
 INI_BOUND_3400 = dict(INI, lockstep_bound_us="3400")
 EXACT, OLDER, NONE, NOPUB, NOINS = range(5)
 HELD = 5   # ticket 0691 (MC #11169): a frame the server held for EXE inputs (not waited for, no server world)
+NOTMAP = 6   # ticket 0866: an insertion without UpdateViews while the camera is not the map's (no server world)
 # Ticket 0490 (MC): the taps that read the real EXE refuse the stand-in's fake EXE and log "DISABLED", which finish()
 # refuses; since water_tap became 1 by default (3608, 2026-11-14 03:27) and decal, overlay, shadow, ice and cut followed,
 # 28 of these 36 tests failed on main. The stand-in runs with them off; finish() still refuses any other DISABLED line.
@@ -366,7 +367,10 @@ def test_tap_event_after_the_last_tap_of_each_present(lrun):
 
 def test_frames_without_updateviews_do_not_wait(lrun):
     """--fake-uv-every 2: every other frame has no UpdateViews; its camera is published at Present (source 2), it does
-    not wait and takes the newest frame (kind nopub); the UpdateViews frames stay exact."""
+    not wait and takes the newest frame (kind nopub); the UpdateViews frames stay exact. Ticket 0866: this holds while
+    the camera is the map's (view mode 1, the fake EXE's default): no frame is kind notmap. With the camera not the map's
+    (the strategic view) such a frame draws no world: test_leader_scene.py's
+    test_single_sampled_back_buffer_strategic_view_draws_no_world."""
     lrun.set_ini(**INI)
     lrun.start_lockstep_server(seconds=SERVER_S)
     lrun.start_host(*HOST, "--fake-uv-every", "2", seconds=6)
@@ -376,9 +380,11 @@ def test_frames_without_updateviews_do_not_wait(lrun):
     uv = [x for x in rows if x["pub_src"] == 1]
     assert len(nopub) > 100 and len(uv) > 100, (len(nopub), len(uv))
     assert all(x["pub_src"] == 2 and x["wait0_qpc"] == 0 and x["deadline_qpc"] == 0 for x in nopub)
+    assert not any(x["kind"] == NOTMAP for x in rows), sum(x["kind"] == NOTMAP for x in rows)
     check_misses_justified(uv)
     lines = lrun.ls_lines()
     assert sum(d["pub_present"] for d in lines) > 100
+    assert sum(d.get("notmap", 0) for d in lines) == 0, lines[-1]
 
 
 def release_setting(env: str, key: str) -> Path:
@@ -943,6 +949,115 @@ def test_exact_stuck_hold_takes_the_failure_route_once(lrun):
     rest = uv[i0:]
     assert len(rest) > 100 and all(x["kind"] == HELD and x["taken_f"] == 0 for x in rest), (len(rest), [x for x in rest if x["kind"] != HELD][:2])
     assert held_lines(lines)
+
+
+# Ticket 0880 (fork issue #12's reload path, impl-0874 [L] 2026-11-28): a reload straight into the strategic view before the
+# new load's field held frames for no-field, and the run's WALL clock ran on across the strategic view's frames (no world
+# UpdateViews: neither held nor drawn), so going back to the map after 75 s ended the game ("held frame ... for 80.5 s while
+# the EXE presented 21 frames"). The run's clock now counts its lockstep frames only. The stand-in: lockstep_server's
+# --hold-until (the hold ends when the test says, as the field's arrival ends it) and test_host's --fake-strategic-on (while
+# the file exists: view mode 2 and no UpdateViews, as the strategic view).
+PAUSED = "lockstep: held run paused at frame"
+RESUMED = "lockstep: held run resumed at frame"
+
+
+def strategic_hold_run(lrun, *server_extra, seconds):
+    """The held run's start in the map view (the --hold-on file), then the strategic view (the --fake-strategic-on file)
+    once the first held frame is logged; returns (strategic file, the time the strategic view was entered)."""
+    go, strat = lrun.dir / "hold.go", lrun.dir / "strategic.on"
+    lrun.start_lockstep_server("--hold-for-exe", "1,-1", "--hold-on", str(go), *server_extra, seconds=SERVER_S)
+    lrun.start_host(*HOST, "--fake-cam-pan", "400", "--fake-strategic-on", str(strat), seconds=seconds)
+    lrun.wait_log(r"lsprobe: hook ENABLED", timeout_s=HOOK_COMMIT_WAIT_S)
+    time.sleep(1.5)
+    go.write_text("go")
+    lrun.wait_log(r"LOUD: lockstep: held_skip:", timeout_s=10)
+    time.sleep(0.3)
+    strat.write_text("on")
+    lrun.wait_log(r"fake EXE: strategic view ON", which="host", timeout_s=5)
+    # synchronised on the host's own line, not on the composite's pause line: so the test runs to its behavioural
+    # asserts on a composite without the fix too (the failing control, 0880)
+    return strat, time.time()
+
+
+def strategic_off(lrun, strat):
+    strat.unlink()
+    lrun.wait_log(r"fake EXE: strategic view OFF", which="host", timeout_s=5)
+    return time.time()
+
+
+def held_end_numbers(line):
+    m = re.search(r"held run ended at frame \d+: (\d+) frames held, (\d+) ms counted, (\d+) ms wall, (\d+) frames without "
+                  r"UpdateViews not counted", line)
+    assert m, line
+    return tuple(int(x) for x in m.groups())
+
+
+def test_exact_held_run_paused_across_60s_of_strategic_view(lrun):
+    """Ticket 0880, acceptance (2) first part: a hold that starts in the map view (a reload's no-field hold) and lasts across
+    60 s of frames without UpdateViews (the strategic view), then ends a moment after the map view returns (the field
+    arrives), does NOT end the game at lockstep_hung_ms (3000 here, 20 times shorter than the stretch): no HOLD is STUCK line,
+    held_faults 0, no proxy call. The run's clock paused at the first strategic frame and resumed at the first held map
+    frame (one line each), and its end line shows under 3 s counted against over 60 s wall. The strategic frames draw no
+    world (kind notmap). Before the fix (main at ce7ed93c5) the first held frame after the stretch logged HOLD is STUCK with
+    the run's wall time, as on the laptop."""
+    lrun.set_ini(**dict(INI_EXACT, lockstep_hung_ms="3000", hung_sink_test="1"))
+    until = lrun.dir / "hold.until"
+    strat, t_on = strategic_hold_run(lrun, "--hold-until", str(until), seconds=80)
+    time.sleep(max(0.0, 60.0 - (time.time() - t_on)))
+    strategic_off(lrun, strat)
+    time.sleep(0.5)
+    until.write_text("clear")
+    lrun.wait_log(r"hold: over at present .* by --hold-until", which="server", timeout_s=10)
+    lrun.wait_log(r"lockstep: held run ended at frame", timeout_s=10)
+    lines = lrun.finish(timeout=60)
+    srv = lrun.server_log.read_text(errors="replace")
+    assert "hold: over at present" in srv and "by --hold-until" in srv, srv[-1500:]
+    assert not any("HOLD is STUCK" in ln for ln in lines), [ln for ln in lines if "HOLD is STUCK" in ln]
+    assert not any("hung_sink_test: ServerHung(" in ln for ln in lines)
+    ls, n = exact_counts(lrun)
+    assert n["hung_ends"] == 0 and int(sum(d["held_faults"] for d in ls)) == 0, n
+    paused = [ln for ln in lines if PAUSED in ln]
+    resumed = [ln for ln in lines if RESUMED in ln]
+    assert len(paused) == 1 and len(resumed) == 1, (paused, resumed)
+    ended = [ln for ln in lines if "lockstep: held run ended at frame" in ln]
+    assert len(ended) == 1, ended
+    frames, counted, wall, no_uv = held_end_numbers(ended[0])
+    assert counted < 3000 and wall > 60000 and no_uv > 100 and frames >= 2, ended[0]
+    assert lines.index(paused[0]) < lines.index(resumed[0]) < lines.index(ended[0])
+    rows = lrun.rows()
+    notmap = [x for x in rows if x["kind"] == NOTMAP]
+    assert len(notmap) > 100 and all(x["taken_f"] == 0 and x["wait0_qpc"] == 0 for x in notmap), len(notmap)
+    i1 = max(i for i, x in enumerate(rows) if x["kind"] == HELD)
+    after = [x for x in rows[i1 + 1:] if x["pub_src"] == 1]
+    assert len(after) > 50 and sum(x["kind"] == EXACT for x in after) >= 0.9 * len(after), (len(after), [x["kind"] for x in after][:20])
+
+
+def test_exact_stuck_hold_after_the_strategic_view_stays_fatal(lrun):
+    """Ticket 0880, acceptance (2) second part, NEGATIVE CONTROL: the same start, 6 s of strategic view (twice
+    lockstep_hung_ms = 3000), then back to the map with a hold that never clears: the hold stays fatal, by the map view's
+    held frames. One HOLD is STUCK line, held_faults 1, the proxy's call once with the 0691 text; its time is the counted
+    time (3.0-4.5 s, not the 6 s+ of wall time) and the line comes after the run resumed, about 3 s of map frames later."""
+    lrun.set_ini(**dict(INI_EXACT, lockstep_hung_ms="3000", hung_sink_test="1"))
+    strat, t_on = strategic_hold_run(lrun, seconds=20)
+    time.sleep(max(0.0, 6.0 - (time.time() - t_on)))
+    t_back = strategic_off(lrun, strat)
+    lrun.wait_log(r"LOUD: lockstep: the server's HOLD is STUCK", timeout_s=15)
+    t_stuck = time.time()
+    lines = lrun.finish(timeout=40)
+    stuck = [ln for ln in lines if "LOUD: lockstep: the server's HOLD is STUCK" in ln]
+    assert len(stuck) == 1, stuck
+    m = re.search(r"server held frame (\d+) for EXE inputs for ([\d.]+) s while the EXE presented (\d+) frames "
+                  r"\(hold reasons 0x80000001 fog-no-table test\)", stuck[0])
+    assert m and 3.0 <= float(m.group(2)) <= 4.5, stuck[0]
+    w = re.search(r"\(([\d.]+) s wall, (\d+) frames without UpdateViews not counted; ticket 0880\)", stuck[0])
+    assert w and float(w.group(1)) >= 6.0 + 1.5 and int(w.group(2)) > 100, stuck[0]
+    resumed = [ln for ln in lines if RESUMED in ln]
+    assert len(resumed) == 1 and lines.index(resumed[0]) < lines.index(stuck[0]), resumed
+    assert t_stuck - t_back >= 1.5, (t_back, t_stuck)   # the fault came from map time after the return, not at once
+    sink = [ln for ln in lines if "hung_sink_test: ServerHung(" in ln]
+    assert len(sink) == 1 and m.group(0) in sink[0], (sink, stuck)
+    ls, n = exact_counts(lrun)
+    assert n["hung_ends"] == 0 and int(sum(d["held_faults"] for d in ls)) == 1, n
 
 
 @pytest.mark.parametrize("key,value,want,shown", [

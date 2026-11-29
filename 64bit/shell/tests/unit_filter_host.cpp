@@ -37,6 +37,7 @@
 // awaited, for runs with hook_units=0) --ring ok|stale|pidother|failed|stopped|nomagic|rebuilding (issue 4761: the
 // liveness in the frame section's server block, the main header's magic and serverPid 0; --stale-until applies to it).
 // --tailread ROUNDS [--tr-adapter N] (ticket 0758): only the tail read's offline cases (TailReadBench), then exit.
+// --directread ROUNDS [--tr-adapter N] (ticket 0878): only the direct maps' read cases (DirectReadBench), then exit.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -128,6 +129,7 @@ static struct
 	bool mapCheck = false;
 	int tailRead = 0;                // ticket 0758: --tailread ROUNDS (TailReadBench below; no composite, no section)
 	int trAdapter = -1;              // ticket 0758: --tr-adapter N (DXGI order; -1 = the default adapter)
+	int directRead = 0;              // ticket 0878: --directread ROUNDS (DirectReadBench below; no composite, no section)
 } O;
 enum { MM_WHOLE, MM_SPLIT, MM_NOOVER, MM_COUNT };
 static const wchar_t* kMapModeNames[] = { L"whole", L"split", L"noover" };
@@ -1387,6 +1389,133 @@ static int TailReadBench(int rounds)
 	return allBad || allGuard || allPat ? 1 : 0;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Ticket 0878: --directread ROUNDS. The composite's read of a DIRECT map at Unmap (unit_filter.cpp OnUnmap: the bytes the
+// EXE wrote into the driver's pointer itself, read with tail_read.h's TailRead at g_directLevel) over the direct path's
+// kinds, each written whole by the host in the map, then [0, n) read at every level this CPU has into a guarded
+// destination at offset doff (0 and 8), compared with memcpy's of the same map (bad, read before or after alternately),
+// with the host's bytes (pattern) and for writes outside the destination (guard):
+//   cb      a DYNAMIC constant buffer of n bytes, WRITE_DISCARD (the EXE's ~880-4,050 maps a present: 256-352 B in the
+//           stand-in, about 250-370 B live)
+//   vbno    a 256 KB DYNAMIC vertex buffer, WRITE_NO_OVERWRITE, [0, n) written
+//   vbdisc  the same buffer, WRITE_DISCARD, [0, n) written (model_map_cache=0: every map direct)
+// The time of one read (TSC, calibrated against QPC) per round: median and mean in ns. VirtualQuery's protection of each
+// kind's pointer (the composite's map_direct_wc test: PAGE_WRITECOMBINE 0x400 / PAGE_NOCACHE 0x200) is logged once. Lines:
+//   "DR cpu=<best> adapter=<name> vendor=0x<id> tsc_mhz=<f>"
+//   "DK kind=<k> n=<bytes> protect=0x<p> wc=<0|1> region_kb=<VirtualQuery's RegionSize> vq_ns=<one VirtualQuery's time>"
+//   "DC kind=<k> n=<bytes> level=<name> doff=<o> rounds=<r> med_ns=<t> mean_ns=<t> bad=<k> guard=<k> pattern=<k>"
+//   "DR cases=<c> bad=<k> guard=<k> pattern=<k>"
+// Exit 0 when all three are 0, 1 otherwise, 3 when the device or a buffer cannot be made.
+// ---------------------------------------------------------------------------------------------------------------------
+static int DirectReadBench(int rounds)
+{
+	const int best = TailReadLevel();
+	ID3D11Device* dev = nullptr;
+	ID3D11DeviceContext* imm = nullptr;
+	D3D_FEATURE_LEVEL fl;
+	IDXGIAdapter1* pick = nullptr;
+	if (O.trAdapter >= 0)
+	{
+		IDXGIFactory1* fac = nullptr;
+		if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&fac)) || FAILED(fac->EnumAdapters1((UINT)O.trAdapter, &pick)))
+		{ SafeRelease(fac); Log("DR adapter %d not found", O.trAdapter); return 3; }
+		SafeRelease(fac);
+	}
+	HRESULT hr = D3D11CreateDevice(pick, pick ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev, &fl, &imm);
+	SafeRelease(pick);
+	if (FAILED(hr)) { Log("DR D3D11CreateDevice failed 0x%08lX", hr); return 3; }
+	DXGI_ADAPTER_DESC ad = {};
+	IDXGIDevice* xd = nullptr;
+	IDXGIAdapter* xa = nullptr;
+	if (SUCCEEDED(dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&xd)) && SUCCEEDED(xd->GetAdapter(&xa))) xa->GetDesc(&ad);
+	SafeRelease(xa);
+	SafeRelease(xd);
+	char name[128] = "";
+	WideCharToMultiByte(CP_UTF8, 0, ad.Description, -1, name, (int)sizeof(name), nullptr, nullptr);
+	for (char* c = name; *c; ++c) if (*c == ' ') *c = '_';
+	// the TSC against QPC over about 50 ms
+	const int64_t q0 = Qpc();
+	const uint64_t c0 = __rdtsc();
+	while ((double)(Qpc() - q0) / (double)g_freq.QuadPart < 0.05) {}
+	const double tscPerNs = (double)(__rdtsc() - c0) / ((double)(Qpc() - q0) * 1e9 / (double)g_freq.QuadPart);
+	Log("DR cpu=%s adapter=%s vendor=0x%04X tsc_mhz=%.0f", kTailReadNames[best], name, ad.VendorId, tscPerNs * 1000.0);
+	const UINT kVb = 256u * 1024u, kGuard = 64u;
+	struct Kind { const char* name; UINT bind; UINT width; D3D11_MAP map; std::vector<uint32_t> ns; };
+	Kind kinds[3] = {
+		{ "cb", D3D11_BIND_CONSTANT_BUFFER, 0, D3D11_MAP_WRITE_DISCARD, { 256, 352, 4096, 65536 } },
+		{ "vbno", D3D11_BIND_VERTEX_BUFFER, kVb, D3D11_MAP_WRITE_NO_OVERWRITE, { 256, 4096, 65536, 262144 } },
+		{ "vbdisc", D3D11_BIND_VERTEX_BUFFER, kVb, D3D11_MAP_WRITE_DISCARD, { 256, 4096, 65536, 262144 } },
+	};
+	std::vector<uint8_t> src(kVb + 4096), ref(kVb), dst(kVb + 2 * kGuard + 16);
+	for (size_t i = 0; i < src.size(); ++i) src[i] = (uint8_t)(i * 151u + 11u);
+	unsigned nCases = 0, allBad = 0, allGuard = 0, allPat = 0;
+	for (Kind& k : kinds)
+	{
+		for (uint32_t n : k.ns)
+		{
+			D3D11_BUFFER_DESC bd = {};
+			bd.ByteWidth = k.width ? k.width : n; bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = k.bind; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+			ID3D11Buffer* b = nullptr;
+			if (FAILED(dev->CreateBuffer(&bd, nullptr, &b))) { Log("DR CreateBuffer %s %u failed", k.name, n); SafeRelease(imm); SafeRelease(dev); return 3; }
+			bool told = false;
+			for (int level = TAILREAD_COPY; level <= best; ++level)
+			{
+				for (uint32_t doff : { 0u, 8u })
+				{
+					std::vector<double> t;
+					unsigned bad = 0, guard = 0, pat = 0;
+					for (int i = 0; i < rounds; ++i)
+					{
+						D3D11_MAPPED_SUBRESOURCE mp = {};
+						if (FAILED(imm->Map(b, 0, k.map, 0, &mp))) { Log("DR Map %s failed", k.name); SafeRelease(b); SafeRelease(imm); SafeRelease(dev); return 3; }
+						uint8_t* p = (uint8_t*)mp.pData;
+						const uint8_t* want = src.data() + (i * 64) % 4096;   // other bytes each round
+						memcpy(p, want, n);
+						if (!told)
+						{
+							MEMORY_BASIC_INFORMATION mi = {};
+							const uint64_t v0 = __rdtsc();
+							for (int q = 0; q < 64; ++q) VirtualQuery(p, &mi, sizeof(mi));   // the composite's cost per new region
+							const double vqNs = (double)(__rdtsc() - v0) / tscPerNs / 64.0;
+							Log("DK kind=%s n=%u protect=0x%lX wc=%d region_kb=%u vq_ns=%.0f", k.name, n, mi.Protect,
+							    (mi.Protect & (PAGE_WRITECOMBINE | PAGE_NOCACHE)) ? 1 : 0, (unsigned)(mi.RegionSize / 1024), vqNs);
+							told = true;
+						}
+						memset(dst.data(), 0xCD, dst.size());
+						uint8_t* const d = dst.data() + kGuard + doff;
+						const bool refFirst = (i & 1) != 0;
+						if (refFirst) memcpy(ref.data(), p, n);
+						_mm_lfence();
+						const uint64_t t0 = __rdtsc();
+						TailRead(level, d, p, n);
+						_mm_lfence();
+						const uint64_t t1 = __rdtsc();
+						if (!refFirst) memcpy(ref.data(), p, n);
+						if (memcmp(d, ref.data(), n)) ++bad;
+						for (size_t q = 0; q < dst.size(); ++q)
+							if ((q < kGuard + doff || q >= kGuard + doff + n) && dst[q] != 0xCD) { ++guard; break; }
+						if (memcmp(ref.data(), want, n)) ++pat;
+						imm->Unmap(b, 0);
+						if ((i & 15) == 15) imm->Flush();
+						t.push_back((double)(t1 - t0) / tscPerNs);
+					}
+					std::sort(t.begin(), t.end());
+					double sum = 0;
+					for (double x : t) sum += x;
+					Log("DC kind=%s n=%u level=%s doff=%u rounds=%d med_ns=%.0f mean_ns=%.0f bad=%u guard=%u pattern=%u", k.name, n, kTailReadNames[level], doff,
+					    rounds, t[t.size() / 2], sum / (double)t.size(), bad, guard, pat);
+					++nCases; allBad += bad; allGuard += guard; allPat += pat;
+				}
+				imm->Flush();
+			}
+			SafeRelease(b);
+		}
+	}
+	Log("DR cases=%u bad=%u guard=%u pattern=%u", nCases, allBad, allGuard, allPat);
+	SafeRelease(imm); SafeRelease(dev);
+	return allBad || allGuard || allPat ? 1 : 0;
+}
+
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
 {
 	QueryPerformanceFrequency(&g_freq);
@@ -1427,6 +1556,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
 		else if (!wcscmp(a, L"--map-def")) O.mapDef = true;
 		else if (!wcscmp(a, L"--map-check")) O.mapCheck = true;
 		else if (!wcscmp(a, L"--tailread")) { O.tailRead = _wtoi(v); ++i; if (O.tailRead < 1 || O.tailRead > 100000) return 2; }
+		else if (!wcscmp(a, L"--directread")) { O.directRead = _wtoi(v); ++i; if (O.directRead < 1 || O.directRead > 100000) return 2; }
 		else if (!wcscmp(a, L"--tr-adapter")) { O.trAdapter = _wtoi(v); ++i; if (O.trAdapter < 0 || O.trAdapter > 15) return 2; }
 		else if (!wcscmp(a, L"--cpu-pad")) { O.cpuPad = _wtoi(v); ++i; if (O.cpuPad < 0 || O.cpuPad > 4096 - 36) return 2; g_cVbN[1] = 60u + (UINT)O.cpuPad; }
 		else if (!wcscmp(a, L"--word"))
@@ -1449,6 +1579,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
 		Log("exit %d", trc);
 		if (g_log) fclose(g_log);
 		return trc;
+	}
+	if (O.directRead)   // ticket 0878
+	{
+		const int drc = DirectReadBench(O.directRead);
+		Log("exit %d", drc);
+		if (g_log) fclose(g_log);
+		return drc;
 	}
 	if (!O.dump[0] && (!O.dll[0] || (O.server != SRV_NONE && !O.section[0]))) { Log("--dll and --section are needed"); return 2; }
 	int rc = Run();

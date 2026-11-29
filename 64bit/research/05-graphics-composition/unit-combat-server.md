@@ -11968,7 +11968,8 @@ each survivor of a placed participant to its rank's start slot inside the fight,
     position, 18.45 (2)), so route S's longest walk is longer; the knob adds 0.03-0.17 s (the stepped defenders' walks).
     By the approved D2 rule (more than 0.1 s over stock) the walk-home knob would be due on W91's cases but not on
     W90's; it is not built (the 5 unit stop radius would take about 0.1 s off; most of the excess is 4742's rank rule,
-    open for the lead).
+    open for the lead). (See 18.50, 2026-11-26: on main after 5053 the foot window is about 1.23 s on W91's cases with
+    either pairing; its excess is the release, the attacker released 0.8 s before the defender, not the rank rule.)
   - **Why the defender's centroid stays short of 15.3, and what the attacker's all-12 charge would do** `[C, a local
     prototype, not in git: knob attacker_step (D1 (b) for an attacker figure without a strike, in phase 3) and
     claims (a step aims at the least claimed figure), C:/c5-64bit-work/0042/w139/proto-attacker-step.patch]`: on W91's
@@ -12583,6 +12584,1053 @@ byte-identical (12 of 12): 5072's rule leaves 5074's turned crews unchanged.
 commits only); pure_vp copy (EXE build 4390913), scene library copy equal to the F: master, 17 bundles; rulea_w168.sh]`:
 render-host 237 / 0 / 0, scenebundle-programs 4 / 0 / 0 (sceneshot_test inside its 1500 s floor), scenebundle-py 35 / 0 / 0,
 offline-equals-live 18 / 0 / 0; run_all exit 0, no 0xC0000142.
+
+### 18.49 Type 2 phase 3: all 12 attacking figures charge, those without a strike a rank short until the first landing; `CombatParams::attacker_step` (W176, ticket 5068, 2026-11-26)
+
+Written 2026-11-26 from 13:08 EST by w176-0042 (team-0042, account B), branch `w176-5068` from main 4a36d087a. Marks:
+`[L]` W91's live stock sampler lines (18.33: c5h-b, EXE build 4390913, Tiny turn 18; raw lines outside git, sha256 in
+18.45) read per attacking figure here; `[C]` this repository's code and offline runs; `[I]` a reading. No EXE code was
+read for this section (D83): the behaviour is the sampler's states and positions and 18.44's existing read of the target
+chooser. Readers (`server/evidence/0042/5068/w176/`): `stockatt_w176.py` (per attacking figure: its first 0xC span, where
+it ends and in which state, its state at the first landing, the charge spans per figure; `--timeline CASE` prints one
+fight's state changes), `stockstop_w176.py` (the `striker` / `other` split: a figure that strikes (state 10) before the
+first landing or not; per group its forward progress from its own start along the line between the two start centroids
+and its distance to the nearest defender figure at the first landing and at the attacker's first 0xB, each 0xC -> 1 stop
+with the nearest own figure in front, phase 3's time shares), `route_att_w176.py` (the same measures on route S's offline
+run folders), `allb176.sh` (builds and arms). Commands: `python -I -X utf8 server/evidence/0042/5068/w176/stockatt_w176.py
+--sim 1=<sim-w91-1.jsonl> --sim 2=<sim-w91-2.jsonl> --fights server/evidence/0042/5060/w91/fights_w91.csv` (seconds; the
+same arguments for `stockstop_w176.py`). "Foot" = W91's 12 foot fights (Swordsman, Spearman, Warrior, Longswordsman
+attackers), 144 attacking figures.
+
+**Stock's phase 3 per attacking figure** `[L]`:
+- **Every figure charges at once.** All 144 attacking figures enter 0xC in the very sample the phase-3 line comes (the
+  first span's start 0.000 s after phase 3's start for 144 of 144). The 12 Knight fights alike (`--mounted`: every
+  living rider, 56 of 60, at 0.000 s; route S's riders already all ride, 5057, and are not reached here).
+- **35 of 144 strike before the first landing** (2-6 per fight); at the first landing they stand 14.8 units (median; p10
+  9.6, p90 15.7) from the nearest defender figure, 18.44's reach (8 + 8), 20.1 units forward of their start.
+- **The other 109** (`other`, about 9 per fight) spend 88 % of phase 3 in 0xC (median; p10 56 %) and the rest in short
+  stops in state 1 (97 stops in phase 3, median 0.13 s, p90 0.20 s, then 0xC again); at every stop an own figure stands
+  9.7 units in front of the stopping one (median, within 60 degrees of its way to the nearest defender figure; p10 6.7,
+  p90 14.8): the figure is blocked by its own rank, which 18.44's chooser path test (0x421A90 there: a blocked straight
+  path is a fallback, the per-frame pass asks again) would give `[I]`. **At the first landing they stand 24.1 units
+  forward** of their start (p10 12.0, p90 33.5) and **27.2 units from the nearest defender figure** (p10 13.9, p90 44.3):
+  about one rank (10-11 units) behind the strikers. In phase 4 they charge again (spans per figure median 2, p90 4;
+  18.45 (1)'s 170 attacker re-charges) and at the attacker's first 0xB they stand 33.5 units forward and **16.4 units**
+  (p10 7.1, p90 30.3) from the nearest defender figure: at the reach.
+- The first span's end: 50 of 144 in 10 (a strike, 14.6 units from the nearest defender figure), 93 in 1 (a stop, 33.4
+  units from it, 0.30 s before the first landing, median), 1 in 3.
+
+**Why W139's prototype ran ahead in the approach** `[C, its run folders read by route_att_w176.py]`: the prototype's
+figures without a strike stepped straight to the reach (16) of their target in phase 3, so at the first hit they stood
+29.9 units forward and 17.7 from the nearest defender figure (stock: 24.1 and 27.2), and the side's centroid reached its
+strike-phase value before the first hit: approach p95 35.9 against stock's 28.0, the same as its strike p95 (35.9).
+Route S main (5061 on, no attacker step): the figures without a strike stay at 0.0 forward and 53.9 from the nearest
+defender figure until the walk home; 38 % of the attacking figures move before the first hit (stock 100 %).
+
+**The rule** (`CombatParams::attacker_step`, on by default, stock's; off = main byte for byte; `attacker_step_rank` 10.0
+world units, `attacker_step_slack` 1.0, `attacker_step_close_wait` 0.1 s; approved by lead-0042 #17621): in a type 2 fight (`Sim::type2_`), an attacking
+figure under 0743's `melee_reach` (a land member without `RushAttackFormation` in a melee attack, not a flyer), with both
+sides placed and a defender with figures, that gets no strike to hold in `Sim::look` steps (`Sim::attackerStep`, beside
+5061's `stepIn`): toward the nearest standing defender figure that no striker (`strikers`) and no other stepping figure
+(`Fig::aim`, held while it has no target) aims at, else the nearest standing one (18.44's chooser: unclaimed first, then
+the claimed, nearest); `moveTo` with its melee reach widened by `attacker_step_rank` until the attacker's first landing
+(`att_landed_`), and by nothing from `attacker_step_close_wait` after it (no step in between), cut at the first standing
+defender figure within that reach, the approach's
+clip (1120 with `charge_any` and the charge art, else 1400); it moves only when the nearest standing defender figure is
+beyond that reach by more than `attacker_step_slack`, and only while a strike is due (a landing pending or a side's need
+open, as 5061). Its arrival looks again: it strikes when a need opens, else steps again or waits in combat ready. So in
+phase 3 the figures without a strike charge with the strikers and stop a rank short of the reach, and from the first
+landing on they close to the reach. The value 10.0 is stock's rank as read above (the stops' own figure 9.7 in front;
+27.2 - 16 = 11.2 at the first landing) `[L]`, calibrated offline below. **The close-in wait** (0.1 s): stock's defender
+figures charge 0.03 s after the first landing (71 figures, p10-p90 0.03), while the attacker's figures without a strike
+are more than half of them still in 0xC at it (the median of 109 figures' 0 / 1 is 1) and come within 17 units of a defender figure 0.30 s after it (median;
+p90 0.94; 59 of 109 before the walk home) `[L, stockstop_w176.py]`. Route S's moves set a figure's position to its
+arrival point at the move's start, and the attacker (part 0) looks before the defender (part 1) in each step, so a
+close-in begun in the landing's step put the attacker at the reach before 5061's defender looked, and the defender had
+less to step: on W91's cases 5061's defender strike fell 7.3 / 12.0 to 4.9 / 11.5 (below). With the wait the defender
+steps first, and a close-in of about 10 units at run speed (about 0.2 s) begun 0.1 s after the landing arrives near
+stock's 0.30 s `[I]`.
+- Not reached: riders (`RushAttackFormation`; 5057's ride-through, 5072's hold), ships, aircraft, ranged attacks, city
+  targets, type 1 fights, fights without positions.
+- Code `[C]`: `render/src/unitanim/combat.cpp` (`Sim::asteps`, `Sim::attackerStep`, a `moveTo` argument `extra`, 0 for
+  every other caller, `Fig::aim`, one call in `Sim::look` after 5061's `stepIn`), `render/include/c5r/unitanim/combat.h`
+  (the three members, at the end of `CombatParams`).
+- Tests `[C]`: `test_combat.cpp` `a_type_2_attacker_s_figures_all_charge_in_phase_3` (12 attackers in three ranks on 9
+  defenders, seeds 1-4: on, every attacking figure moves before the first landing, every step without a target begun
+  before it ends 26.0 units (8 + 8 + 10) from the nearest standing defender figure, some step after it ends within 16;
+  off, fewer movers and no such step; deaths equal on and off; rank and slack not read when off; a rush attacker, an
+  archer defender and an unplaced fight the same on and off). `trigger_scene --no-attacker-step` and its `attstep:` line
+  (attStepMoves, attStepMovers, attMoversBeforeLanding, attFigures); `combat_scene --no-attacker-step` and
+  `--attacker-step-rank U`; `run_type2_scenes.py --attstep` (and `--expect-fail`), `--no-5068` on the type 2, trigger,
+  phase and walk home runners, `run_charge_scenes.py --no-attacker-step`.
+
+**W91's table rerun (acceptance (3))** `[C: 2026-11-26 13:40-14:21 EST, workstation, quietlock run, no LTO; branch
+w176-5068 and main 27d5aa20a's combat_scene (a git archive of that main on F:, built there); the pure_vp game copy (build
+4390913) and 0327's database copy read only; `TAG=<t> BASE=27d5aa20a bash server/evidence/0042/5068/w176/allb176.sh w|v`
+(W91's own 9 cases seeds 1-2: 12 foot fights; W90's strict type 2 set: 22 foot), each arm measured by route_w139.py
+measure + table_w91.py, figs_w139.py, walks_w139.py, route_att_w176.py, one line per arm by `sum176.py`; outputs under
+F:/c5-64bit-work/0042/w176/, not in git]`. Foot attackers, root-to-centroid offset median / p95 / max world units (18.33's
+measure):
+
+| set, arm | attacker approach | attacker strike | defender strike | figures without a strike at the first hit: forward / to the nearest defender figure |
+|---|---|---|---|---|
+| stock (W91) `[L]` | 12.9 / **28.0** / 29.9 | 29.6 / **35.6** / 37.8 | 9.9 / **15.3** / 16.5 | 24.1 / 27.2 (stockstop_w176.py) |
+| W91 cases, main = branch off | 5.5 / 12.7 / 14.2 | 8.5 / **15.1** / 15.1 | 7.3 / **12.0** / 12.3 | 0.0 / 53.9 |
+| W91 cases, on, close-in at once (wait 0) | 18.6 / 28.5 / 28.5 | 31.1 / 35.9 / 35.9 | 4.9 / 11.5 / 12.0 | 29.0 / 26.0 |
+| W91 cases, **on (defaults: rank 10, wait 0.1)** | 18.6 / **28.5** / 28.5 | 30.9 / **33.6** / 35.9 | 6.5 / **12.1** / 12.3 | 29.0 / 26.0 |
+| W91 cases, on, no close-in (wait 99) | 18.6 / 28.5 / 28.5 | 26.7 / 29.2 / 29.2 | 5.7 / 12.1 / 12.3 | 29.0 / 26.0 |
+| W90 set, main = branch off | 6.0 / 17.9 / 18.2 | 6.9 / **18.2** / 18.2 | 6.6 / **11.2** / 12.2 | 0.0 / 54.4 |
+| W90 set, on, wait 0 | 14.1 / 27.4 / 28.9 | 30.1 / 34.6 / 36.5 | 5.8 / 10.8 / 11.9 | 25.2 / 26.0 |
+| W90 set, **on (defaults)** | 14.1 / **27.4** / 28.9 | 29.1 / **34.6** / 36.5 | 6.2 / **11.6** / 12.2 | 25.2 / 26.0 |
+| W90 set, wait 0, rank 6 / 8 / 12 / 14 | p95 28.7 / 28.1 / 26.9 / 26.2 | p95 34.6 (all four) | p95 10.8 / 10.8 / 10.8 / 11.5 | 29.5 / 22.4, 27.5 / 24.0, 23.2 / 28.0, 21.2 / 30.0 |
+
+Reading `[C, I]`: the attacker's strike p95 goes from 15.1 to 33.6 (W91's cases) and from 18.2 to 34.6 (W90's set)
+against stock's 35.6, its median 30.9 / 29.1 against 29.6; the approach p95 stays at stock's (28.5 / 27.4 against 28.0,
+within 0.5 units; the prototype's 35.9 came from the run straight to the reach); the figures without a strike stand at
+the first hit 26.0 units from the nearest defender figure, stock 27.2. The rank 10 gives the approach and the first-hit distance nearest
+stock's (W90's set: rank 8 28.1 / 24.0, 10 27.4 / 26.0, 12 26.9 / 28.0 against 28.0 / 27.2; 10 and 12 are about equally
+near, 10 is the stops' 9.7 rounded). With the
+close-in at once 5061's defender strike fell (W91: 12.0 to 11.5 at p95, 7.3 to 4.9 at the median; W90: 11.2 to 10.8),
+with the 0.1 s wait it does not (W91 12.1, W90 11.6 at p95; the median 6.5 / 6.2 against 7.3 / 6.6 stays lower `[I: the
+strike frames now include the attacker's closer ranks, not traced]`); per figure the defender's steps are main's on
+W90's set (113 of 258 figures move more than 2 units, 138 moves, both main's) and on W91's (42 of 118). 0.05 s gives the
+same table. The walk window (first walk start to the last arrival, walks_w139.py): W90's set 1.030 -> 1.197 s (more
+attackers walk home: 157 walks against 86, from further forward), W91's cases 1.228 -> 1.206 s; stock's release ->
+removal is 0.667 s, the gap 5069 (18.50, W177's walk home to the nearest formation place) owns. Foot fight end mean
+3.408 -> 3.397 s (W90), 3.517 -> 3.458 s (W91); stock 4.79.
+
+**The runners and the off identity** `[C: 2026-11-26 14:22-14:59 EST, the same builds, trigger_scene of the branch and of
+main 27d5aa20a's tree; allb176.sh phases t, m, m2 (TAG c)]`: `run_type2_scenes.py --attstep` **PASS 24 / 24** (foot,
+seeds 1-3: before the first landing 4 of 12 attacking figures move off, 12 of 12 on, 16 steps by 8 figures, deaths equal, fight
+ends equal but melee seed 3, 2.933 -> 2.967 s; cavalry and controls byte-identical on and off), `--attstep --expect-fail` 6 / 6; 5061's `--step` 24 / 24;
+every default arm passes (type 2 24 / 24, trigger 19 / 19, charge 51 / 51, walk home 5 / 5, phase 4 / 4); test_combat
+32 run, 0 failed. **Off = main byte for byte**: `run_type2_scenes.py --exe-base <main> --no-5068` 24 / 24; trigger 19 of
+19 files, charge 75 of 75, walk home 10 of 10, phase 4 of 4, `--step` 48 of 48 equal (each runner on main's trigger_scene
+and on the branch's with `--no-5068` / `--no-attacker-step`, every file of the work folders compared). The walk home
+and phase runners' `--exe-base` compares a knobs-off arm with a base built before 4742 / 5050 and so fails against
+today's main (5 / 10, 0 / 4): not this identity; the folder compare is.
+
+**Plumbing (rule A, the 5061 pattern; D255: a parity fix back to stock, no player key, no VP64Options entry)** `[C]`:
+server key `render_units_attacker_step` (default 1; "0" / "1", other values refuse the start) in
+`srv_render_host.cpp` (global, per-start reset, parse, `UnitsOptions::attackerStep`, written into every new bundle's
+render_config; each hunk at the end of its block) -> `srv_units_scene.*` -> `AnimRunner::setAttackerStep`
+(`srv_units_anim.*`) -> the fight's `CombatParams::attacker_step`; `sceneshot` reads absent as 0 and prints `units
+attacker_step`; tests `test_render_host.py` (bad values), `test_recorder_host.py` (default 1, the "0" arm
+`test_bundle_carries_the_5068_key_off`), `sceneshot_test.cpp` (absent / "1" / "0"). The host hunks were added after main
+1cf5f1ad3 (with 0753, which held those files) was merged into the branch (2026-11-26 15:2x, no conflict).
+
+**The live row** (acceptance (4); plan approved by lead-0042 #17763 / #17862, MC-B #17770 / #17848): pool instance c5h-c
+(mods548, EXE build 4390913), run_4779's sessions S0743u (stock, ServerUnits 0) and S0743p (the product), cases melee,
+sp_warrior, wh_knight, cy_knight, bursts every 0.1 s; arms u (stock), p (the branch's server, 5068 on by default), p0
+(the same server with `render_units_attacker_step=0`); the server built from W177's read-only fork worktree at
+1b87dd185 (`build_server.py --src <that tree> --deps keep/pins-0.1b/deps-x64-release --config release --unlocked
+--offline`, 1134 s; the purity test is skipped on an unlocked source; main's deps/dll.lock pins VP 5.5 since 0765, so
+keep/pins-0.1b's source copy is refused), gen_table (runbook 1.14) before the shell composite build, layout by hash
+(`server/evidence/0042/5068/w176/build_w176.sh`, `run_strip_w176.sh`; server sha256 8e041b8b..., x64 DLL b84aa3e9...,
+proxy b460690d..., composite 3015f5f8...). Readers per case and arm: W140's attacker reader at the 90th percentile (the
+front) and the 50th (the attacker's body) and W152's defender reader. Expected: p's attacker body moves forward in phase 3
+as u's, p0's less; the front and the defender's step about the same in p and p0.
+
+Results `[L diagnostic]` (2026-11-26 16:25-17:57 EST, each chain rc 0, restore by SHA-256, `provision.py verify c5h-c
+--quick` ok, no box, c5h-c released): units past the start front in the first charge (the readers' own lines; pictures,
+montages and JSON in F:/c5-64bit-work/0042/w176/live548/strip/, not in git):
+
+| case | front (pct 90) u / p / p0 | attacker body (pct 50) u / p / p0 | defender step u / p / p0 |
+|---|---|---|---|
+| melee (foot) | 18.6 / 29.2 / 16.9 | **19.4 / 19.9 / 6.5** | 9.4 / 17.0 / 15.5 |
+| sp_warrior (foot) | 4.4 / 43.4 / 41.1 | 3.2 / 30.8 / 26.2 | 1.2 / 27.5 / 33.0 |
+| wh_knight (riders) | 20.0 / 35.9 / 34.6 | 24.9 / 41.8 / 39.7 | 2.7 / 0.5 / 0.6 |
+| cy_knight (riders on a city) | none / 25.7 / 11.3 | 4.7 / 16.6 / 13.6 | 0.1 / 1.7 / about 0 |
+
+Reading `[I]`: in melee the attacker's body now comes forward as stock's does (19.9 against 19.4; 6.5 with the knob off:
+only the strikers moved), the defender's step stays 5061's (17.0 against 15.5 off). sp_warrior's stock arm reads almost no
+move, as W155's stock arm did (front 3.3 in 18.45.1), while 18.33's sampler has every stock foot fight charge 25-38 units
+`[I: a reader limit on this case; the pictures were not checked by eye]`: p's body is 4.6 units further than p0's. The riders' cases move by the readers' spread only (rush members are not
+reached by the rule). So the row says "the attacking figures without a strike come forward as stock's", not a parity
+number; the offline table above is the measure.
+
+**On main 40a60d9e8 (W180)** `[C: 2026-11-26 18:08-19:23 EST, workstation, quietlock run, no LTO; head 97fa89960 = the
+branch with origin/main 40a60d9e8 merged, no conflict]`: main changed only proxy/, shell/, docs, research and tracker files
+since 1cf5f1ad3, and `tools/exebuild/compiled_by.py` names no render/ or server/ builder for any of them, so main's
+reference stayed the export of 1cf5f1ad3 (built fresh into a new folder: combat_scene 837 s, trigger_scene 776 s on a slow
+F:). `server/evidence/0042/5068/w180/run180.sh "b c t m"` (allb180.sh, TAG e): test_combat 32 run, 0 failed; `--attstep`
+24 / 24, `--attstep --expect-fail` 6 / 6, `--step` 24 / 24; defaults type 2 24, trigger 19, charge 51, walk home 5, phase 4;
+**off = main byte for byte** again: `--exe-base --no-5068` 24 / 24, trigger 19 of 19 files, charge 75 of 75, walk home 10 of
+10, phase 4 of 4, `--step` 48 of 48 equal.
+
+**On main b15f29a11 (W180, with 0796, 0808 and 0773)** `[C: 2026-11-26 20:15-21:26 EST, the same chain, TAG g; head
+edb320acf; both main merges without conflict]`: main's reference from a detached worktree of b15f29a11 on C: (a fresh
+build folder on F:); every result as on 40a60d9e8 above (test_combat 32 / 0, `--attstep` 24 / 24, `--expect-fail` 6 / 6,
+`--step` 24 / 24, the defaults pass) and **off = main b15f29a11 byte for byte** (the same six compares, every file equal).
+The builders of the shared files (allbx180.sh phase 2): units fights ok, test_scene_units 108 / 108, test_units_extras
+14 / 14, unitfeed, routes and emitter ok. One test that W176's partial phase 2 never reached failed on the branch: the
+render ctest's `c5r_units_test_fight_motion`, case `melee_reach_stops_at_the_two_attack_radii_of_the_nearest_figure`
+(0743), asserts that every attacking figure's first move ends at the reach (16 or 10 units) of the nearest defender
+figure; with `attacker_step` on, the figures without a strike step a rank short first. The case now sets
+`attacker_step = false` beside its `walk_home = false` (lead-0042 #18062); the ON distance is checked by test_combat's
+`a_type_2_attacker_s_figures_all_charge_in_phase_3` (8 + 8 + attacker_step_rank). Render ctest then 109 / 109 on edb320acf (2026-11-26 22:08) and on the pre-merge
+head 814a8851d, 2026-11-26 20:10).
+
+**On main 98d5f7e95 / bb9b1ceb1 (W182, with 0793, 0800, 0803 and the D283 rewording)** `[C: 2026-11-26 22:53 to
+2026-11-27 01:51 EST; head 263146687, then 2848bb4d9 after the docs-only merge of bb9b1ceb1; both merges without
+conflict, srv_render_host.cpp auto-merged: 0793's fow recorder key and 5068's host key side by side]`. 0793 changed
+c5render (`render/src/fow/resample.cpp`, `fow.h`), which `combat_scene` and `trigger_scene` link (`compiled_by.py`), so
+the b15f29a11 reference no longer stood for main: a fresh reference from a detached worktree of 98d5f7e95 on C:, built
+on F: (bb9b1ceb1 changed nothing these builders compile). `server/evidence/0042/5068/w182/run182.sh` (W180's scripts,
+TAG h, phases b c m on 2848bb4d9, 01:32-01:51): test_combat 32 run, 0 failed, and **off = main 98d5f7e95 byte for byte**:
+`--exe-base --no-5068` 24 / 24, trigger 19 of 19 files, charge 75 of 75, walk home 10 of 10, phase 4 of 4, `--step` 48 of
+48 equal (the default arms were not rerun: lead-0042's relink policy, 0793's own rule A covers its side). Builders on the merged head (allbx180.sh): phase 2 whole (every builder there but units fights and
+the trigger emitter compiles 0793's files; those two ran too): units fights ok, test_scene_units 108 / 108,
+test_units_extras 14 / 14, unitfeed 24 passed, routes and emitter ok, render ctest passed with 0 skipped; phase x: farm,
+unit shadow, forest, fow, overlay scene, scene shadow, ice, water, derived, live terrain, scene bundle build, sources
+3 passed, sceneshot `--smoke` built, all OK. Rule A (rulea_w180.sh on 263146687, 2026-11-26 23:48 to 2026-11-27 01:17):
+render-host 260 / 0 / 0, scenebundle-programs 4 / 0 / 0 (sceneshot_test inside its 7,200 s), offline-equals-live
+18 / 0 / 0; scenebundle-py 35 / 1 under load (`test_bundle_from_the_host`: the host drew 0 frames in its 5 s, the load
+failure of overlay-history.md and pan-coherence.md), 36 / 0 / 0 on a `--no-build` rerun alone. Rule A's suites hold the
+host-key tests (`test_render_host.py`, `test_recorder_host.py`) and sceneshot_test, so they were not run again. No
+host-key test changed with 0793's `render_fow_overlay_history`.
+
+### 18.50 The survivors walk home to the nearest places of their formation: `CombatParams::walk_home_nearest` (W177, ticket 5069, 2026-11-26)
+
+Written 2026-11-26 from 13:40 EST by w177-0042 (team-0042, account B), branch `w177-5069` from main 4a36d087a. Marks:
+`[L]` W91's live stock sampler lines (18.33, 18.45: c5h-b, EXE build 4390913, Tiny turn 18, 24 type 2 fights, both
+launches; raw lines outside git, `F:/c5-64bit-work/0042/w91/sim-w91-1.jsonl` / `-2.jsonl`) re-read here with a new
+reader; `[C]` this repository's code and its offline runs; `[I]` a reading. No EXE code was read (D83): the behaviour is
+the sampler's recorded states, positions and per-figure slot table. Reader: `server/evidence/0042/5069/w177/assign_w177.py`
+(output `assign_w177.txt`; seconds): `python -I -X utf8 server/evidence/0042/5069/w177/assign_w177.py --sim
+1=<sim-w91-1.jsonl> --sim 2=<sim-w91-2.jsonl> --fights server/evidence/0042/5060/w91/fights_w91.csv [--detail]`.
+
+**Stock's targets are a fresh layout of the survivors, written at once** `[L]`. W91's sampler writes each participant's
+per-figure slot table (`slots`, all zero at the start, the phase 3 attack layout from phase 3) on every phase line and on
+the `gone` line. At a type 2 fight's release the table is rewritten **for every survivor of the side in one phase line**
+(40 of 40 sides that are not a kill; the side's releases spread median 0.03 s, max 0.17 s), and a survivor that reaches
+7 stands **exactly** on its entry (`melee` run 1, attacker figure 1: entry and position at the removal both -1201.78,
+159.44). So the entry is the walk's target. The targets are not the start positions: in `melee` run 1 the attacker's
+9 survivors' targets lie in three ranks across the facing (4, 4 and 1 figures, about 12 units apart, the ranks within
+about 3 units of a line), while its 12 start positions scatter about 6 units around three such ranks. Stock's start
+positions are where its figures stood before the fight, not its layout's places; that offset is why its survivors stand
+5.1 units (median; p90 9.3) from the nearest start position at the removal (18.45 (2)) `[I]`. Route S's start positions
+are the layout's places themselves (`combatPositions`, figure i in slot i of the n-member layout), so a route S survivor
+home stands on a start position (distance 0): **stock's 5.1 is not a target for route S**; the measures here are the walk
+lengths, the walk window and the end distance to the nearest place.
+
+**Stock's pairing of survivors with targets** `[L, I]`: over the same targets, four rules set beside stock's own pairing
+(per side: the survivors' release positions, the targets of the `gone` line):
+
+| group (sides, survivors) | stock longest walk median | least longest (bottleneck): same target, longest, total | least total (Hungarian) | closest pair first | each in figure order takes its nearest free | formation ranks (forward, then lateral) |
+|---|---|---|---|---|---|---|
+| foot attacker (10, 91) | 33.9 | 56 %, 31.4, 102 % | 38 %, 42.7, 99 % | 7 %, 52.7, 103 % | 38 %, 42.3, 104 % | 59 %, 33.4, 102 % |
+| foot defender (10, 68) | 19.6 | 62 %, 19.2, 100 % | 62 %, 23.9, 94 % | 35 %, 29.6, 104 % | 32 %, 32.4, 125 % | 54 %, 22.3, 112 % |
+| mounted attacker (8, 30) | 62.0 | 53 %, 61.8, 101 % | 53 %, 62.1, 99 % | 40 %, 85.1, 100 % | 43 %, 75.6, 101 % | 67 %, 62.0, 100 % |
+| mounted defender (8, 56) | 20.7 | 68 %, 20.7, 99 % | 46 %, 24.8, 90 % | 45 %, 27.7, 92 % | 50 %, 27.6, 99 % | 41 %, 24.2, 106 % |
+
+("same target": survivors a rule sends to stock's own target; "total": the rule's total distance against stock's.) No
+rule gives stock's pairing exactly (whole sides equal: 0-4 of 8-10), so stock's rule is not read here `[I: open]`. The
+least longest walk is nearest to stock in what the fight's length depends on, the longest walk (within 2.5 units in
+every group), with a total within 2 % of stock's; it is the rule built.
+
+**The rule as built** `[C code, branch w177-5069]` (`render/src/unitanim/combat.cpp` `Sim::homeTable`, `leastLongest`,
+`Sim::walkHome`; `combat.h` `CombatParams::walk_home_nearest` (default on), `CombatResult::homes`; `motion.cpp`
+`FightMotion::offsets`): approved by lead-0042 #17631 (design #17626).
+- **One table per participant, as stock**: at the participant's first walk home (4742's `walkHome`), its survivors then
+  (not Dying or Removed; victory figures count, they stay drawn) at their positions then are paired once; every later
+  walker of the participant takes its entry.
+- **The places** are 4742's: place r is the start slot of the standing figure whose index is r, r < m (the slot the
+  placement after the fight draws its r-th figure in); a missing index (4744's gaps) is each survivor's own start slot,
+  4742's gap rule.
+- **The pairing**: the least longest distance (the smallest threshold with a perfect pairing, by augmenting paths), then
+  the least total among those pairings (the Hungarian method); a survivor of another member than place r's figure pays
+  10000 units for it, so a mixed unit keeps its members' models in their own places unless no pairing avoids it. Ties
+  fall by the solvers' fixed order (figures and places in index order): deterministic, no random draw.
+- Each place is taken once; the walk, its cut of a move under way, the 1400 / 1450 rule, `walk_home_min_move`, the
+  arrival's Reface (1000) and 5072's `home_wait` are 4742's and 5072's, unchanged; the walk stops on its place.
+- **After the end**: `CombatResult::homes` holds each survivor's place (player, id, figure, place; filled only with the
+  knob on). `FightMotion::offsets` maps a survivor with an entry to the place-th figure the placement draws, the others
+  by rank into the slots left; without entries survivor i -> slot i, as before. So nothing glides after the end and the
+  figure numbering after the fight follows the place, as it followed the rank.
+- **Off** (`walk_home_nearest` false): no table, `homes` empty, 4742's rank order byte for byte.
+- **Plumbing** (D255: a parity fix, no player key, no VP64Options entry): `UnitsOptions::walkHomeNearest` (default true)
+  -> `AnimRunner::setWalkHomeNearest` -> the fight's `CombatParams`; `combat_scene` and `trigger_scene`
+  `--no-walk-home-nearest`; `trigger_scene` reads `C5_TRIGGER_SCENE_NO_5069=1` as the flag (5053's pattern, for the
+  runners' off-arm identity) and prints `home: walkHomeNearest= walkers= window= longest= longestS= total= homes=
+  dupPlaces= offPlace=`; `run_walk_home_scenes.py --nearest` (W91's seven type 2 cases, seeds, the knob off and on) and
+  `--no-5069`. The host key `render_units_walk_home_nearest` (TEST switch for rule A: "1" default, "0" / "1" only, other
+  values refuse the start; host global with its per-start reset in `srv_render_host.cpp`, written into every new bundle's
+  render_config; sceneshot reads absent as 0 and prints `units walk_home_nearest W`; `sceneshot_test.cpp` absent / "1" /
+  "0", `test_recorder_host.py` the key and its "0" arm, `test_render_host.py` the refused values) was added after main
+  with ticket 0753 (556242107, which held those files until then; lead-0042 #17618, #17628, #17809), merged at cfc4d3c9c,
+  the hunks 96c399679.
+- **Test** `render/tests/unitanim/test_combat_special.cpp` `n1_survivors_walk_home_to_the_nearest_places_of_their_formation`
+  (an 8-figure unit in two ranks, seeds 1-8: every walker on one of the m places, no two on one, the pairing names every
+  survivor once, the longest walk never longer than the rank order's and shorter in some seed, hits and deaths those of
+  the rank order, nothing left for FightMotion to walk after the end); 4742's `walksOf` reads the place from
+  `CombatResult::homes` when it is there.
+
+**Offline results** `[C: 2026-11-26 13:33-14:03 EST, workstation, quietlock run, no LTO; branch b0f94e288 / 96485785f on
+main 4a36d087a; the pure_vp game copy (build 4390913) and 0327's database copy read only; script
+server/evidence/0042/5069/w177/allb177.sh phases t, base, n, o; outputs under F:/c5-64bit-work/0042/w177/, not in git]`:
+- test_combat 31 run / 0 failed, test_bridge 22 / 0, test_fight_motion 14 / 0 (4776's after-end walk and
+  `motion_offsets_return_and_reform` pass with the knob on), test_combat_special 27 / 0 after two pins: 4742's H1 and H2
+  describe the rank order and now run with the knob off, each with a default arm: H1's re-laid figures (x 0, -4, -8)
+  take the places x 8, 4, 0 (8 units each, three walkers, walk 0.16 s) instead of the rank order's (0, 16 units: 0.32 s);
+  H2's crew shuffles 4 units each (two walkers) instead of one walker 8 units. n1: survivors 3-6 over seeds 1-8, the
+  pairing off the rank order for 10 survivors, the longest walk shorter in 4 seeds (32.39 against 33.61 units), never
+  longer; nothing left to walk after the end.
+- `run_walk_home_scenes.py` default arm PASS 5 / 5; `--nearest` (W91's seven type 2 cases x seeds 1-3 on trigger_scene,
+  `nearest177.txt`, 14:57): **PASS 21 / 21**: every row dupPlaces 0 and offPlace 0; the longest walk shorter in 12 of 21
+  rows, none longer; wh_knight 84.8-89.4 -> 74.5-74.7 units (fight end 0.20-0.30 s earlier), wh_knight_pike 82.0-85.6 ->
+  79.4-79.6; foot rows within 0.7 units. The first run (13:55) failed 3 melee rows on the runner's own check (equal
+  walkers in both arms: one more figure walks with the knob on, its place no longer within `walk_home_min_move`); the
+  check now asks every walker to reface and the end to follow the last arrival. Main's trigger_scene fails the bar
+  0 / 21 (no `home:` line), as it should.
+- **Off = main byte for byte** `[C: allb177.sh m, 14:34-14:50; main's trigger_scene built from main 4a36d087a in a
+  detached worktree (phase base); the branch's with C5_TRIGGER_SCENE_NO_5069=1; every file of every case folder compared]`:
+  walk home 10 / 10 files equal, charge 75 / 75, trigger 19 / 19, type 2 (`--step`) 16 / 16, phase 4 / 4. The default
+  arms (knob on) pass their own checks: walk home 5 / 5, charge 51 / 51, trigger 19 / 19, type 2 `--step` 8 / 8, phase
+  4 / 4.
+- **Builders** `[C: allb177.sh 2 (run inside phase o, see the script's head), 14:04-14:34]`: units fights OK (0 failing),
+  test_scene_units 108 / 108, test_units_extras 14 / 14, effect routes OK, trigger emitter OK, render ctest **109 / 109**;
+  unitfeed 22 passed and 2 failed on a missing unitscene / unitanim exe (the step ran before the whole render tree was
+  built; rerun as phase uf).
+- **Acceptance (3)** (`route_w139.py run`, combat_scene `--positions --live --type2-phase2`, W91's 9 cases x seeds 1-2
+  and W90's 24 strict type 2 fights; `walks_w139.py`; knob off -> on):
+
+| set | walk window foot (median) | mounted | attacker walk s / units (median) | defender walk s / units | stock [L 18.45 (2)] |
+|---|---|---|---|---|---|
+| W91's cases | 1.228 -> **1.227** | 1.673 -> **1.493** | foot 0.446 / 22.3 -> 0.448 / 22.4; mounted 1.105 / 55.3 -> 1.147 / 57.4 (max 86.3 -> 79.4) | foot 0.328 / 16.4 both | foot 0.667, mounted 1.966; 0xB foot attacker 0.533 / 25.9, defender 0.403 / 9.6 |
+| W90's strict set | 1.030 -> **1.030** | 1.426 -> **1.327** | foot 0.412 / 20.6 both; mounted 1.262 / 63.1 -> 1.107 / 55.3 | foot 0.296 / 13.7 both | |
+
+- **Why the foot window does not move: the release, not the pairing** `[C: server/evidence/0042/5069/w177/window_w177.py,
+  window_w177.txt]`. On W91's foot cases the window's first start is the attacker's walk, released at the last landing
+  (5053's R4 leaves the attacker out of the hold), **0.817 s (median) before the last removal**; the defender is held by
+  5053's R1 and walks from the last removal (its own walks 0.35 s); W90's set 0.483 s. Stock releases both sides
+  together 0.02 s after the last death is done and removes the simulation about 0.67 s later (18.29.3 (1), 18.45 (2)).
+  So since 5053 (which W139's 0.916 / 0.999 s of 18.45 predate) route S's foot window is about 1.23 s on W91's cases with
+  either pairing, and the 0.667 s of stock is out of reach for a pairing rule. The attacker's own window moves by one
+  case: W91 `melee` 0.916 -> 1.070 s because one more figure walks (from 1.90 s, earlier than the rank order's first
+  walker), its last arrival unchanged. The mounted window shrinks because the riders are released together (5072) and
+  the longest ride home is shorter; route S's riders run faster than stock's (57 units in 1.15 s against 61 in 1.77 s),
+  so its mounted window stays below stock's 1.966 s (not this ticket's).
+- **The named gap** (lead-0042 #17692, choice (a)): 5069 keeps the pairing; the foot window stays 1.23 s on W91's cases
+  (1.03 on W90's) in both arms against stock's 0.667 s, because the attacker is released at the last landing (5053 R4)
+  and the defender at the last removal (R1). Follow-up drafted in the READY as text (D274): type 2 foot, the attacker
+  released with the defender after the last death, the fight's end near stock's removal, the rest of the walk by
+  FightMotion (18.29.3's T1 for foot, which 5072 left out).
+
+**On main with 0753, the host key** `[C]` (W177, 2026-11-26 15:20): main 1cf5f1ad3 (0753's record-ahead in
+`srv_render_host.cpp`, `srv_render_scene.*`, `sceneshot.cpp`, `test_render_host.py`; 0804, 0806: shell, options, extras)
+merged at cfc4d3c9c without a conflict; the host-key hunks on top (96c399679). The offline relink of this head (unit
+tests, the identity against a main reference rebuilt from 1cf5f1ad3, phases 2, uf, x) follows the live row (done on the
+next main, 7f65123aa: 'The relink on main 7f65123aa' below; W179, 2026-11-26).
+
+**The live same-dice row** `[L: w177-0042, c5h-b (mods548, EXE build 4390913), MC-B #17772 / #17848; from 16:16]`: layout
+`F:/c5-64bit-work/0042/w177/live/layout` of head 96c399679 on the **5.4.8 pins** (server cf9ee46c05b29871, x64 DLL
+b84aa3e90f51bbf5 as W168's, proxy 5b48a63da1e0f270, composite ffac2d47ef18acf5). Main's `deps/dll.lock` pins VP 5.5 since
+W172, and `build_server.py` refuses a plain copy of another commit even with `--unlocked`, so the server was built from a
+git tree of the fork at 1b87dd185 (`git clone --shared --no-checkout` of the local x64 fork clone to
+C:/c5-64bit-work/0042/w177/fork, `git worktree add --detach .../fork-src-548 1b87dd185`, then `SRCDIR=<that tree>
+SRVFLAGS="--unlocked --offline" sh server/evidence/0042/5069/w177/build_w177.sh s g sh l`; 1254 s; **the purity test is
+skipped on an unlocked source**). Arms: `INSTANCE=c5h-b sh server/evidence/0042/5069/w177/run_w177.sh w177 "u p"`
+(u = S34 stock, p = S33 route S at the branch defaults with `--evidence`; melee, kill, wh_knight, wh_knight_pike,
+kn_kill, kn_kill_b; Tiny T18 copy, 0 AI turns, Quick Combat off, Miles logger; no 0.1 s bursts). Expected: p's Run ->
+End per case near W168's 5072 row (18.48: 5.49 / 5.60 / 5.92 / 5.64 s for the four knight cases; the pairing ends the
+knight fights 0.1-0.3 s earlier offline), no foot sound at a home slot before End (5072's result kept), no glide after End.
+
+Results (16:17-16:57; both 4779 verdicts pass, 6 cases each; restore by SHA-256 ok and provision verify 0 after each arm;
+no dialog; no log names 3221225794; the same dice: every case's damage after the fight equal in both arms; tables
+`F:/c5-64bit-work/0042/w177/live/an/`, outside git):
+
+| case | Run -> End s, stock u (w177u) | route S p, 5069 on (w177p) | W168's p, 5072 (18.48) | horse foot sounds before End p: at home / elsewhere; after End u / p |
+|---|---|---|---|---|
+| melee (foot) | 4.47 | 4.58 | | |
+| kill (foot) | 4.90 | 5.51 | | |
+| wh_knight | 9.59 | **4.78** | 5.49 | 0 / 0; 2 / 0 |
+| wh_knight_pike | 7.76 | **4.85** | 5.60 | 0 / 1; 2 / 0 |
+| kn_kill | 9.15 | **5.33** | 5.92 | 0 / 0; 2 / 0 |
+| kn_kill_b | 8.79 | 6.65 | 5.64 | 0 / 0; 0 / 0 |
+
+Reading `[L, I]`: 5072's result holds with 5069 on (no horse foot sound at a home slot before End in any knight case;
+wh_knight_pike's one sound before End is a stop at the line, 18.48's open item (1)). Three of the four knight fights end
+0.6-0.7 s earlier than W168's 5072 row, in line with the shorter longest ride home offline (wh_knight 86 -> 75 units),
+but main gained 5061, 5074 and 0753 between the two rows, so the difference is not 5069's alone; kn_kill_b ends 1.0 s
+later. Route S's knight fights are now 3-5 s shorter than stock's (as in 18.46 / 18.48), and its riders' home stop after
+End stays unheard (18.48's open item (2)). The server's `units trigger 1s` line ends with `resid=2/12` (2 of 12 walks back
+still walked by the placement after their fight's end: victory figures or a living count after the fight that differs,
+18.18's list; W168's row did not record the count). Foot cases: melee 4.58 against stock 4.47, kill 5.51 against 4.90;
+the foot window gap of the offline results above is the release, not the pairing. No glide after End was judged by eye
+(no bursts in this row).
+
+**The relink on main 7f65123aa** `[C: w179-0042, 2026-11-26 17:06-19:24 EST, workstation under load (5-9 other heavy jobs),
+quietlock run, no LTO]`: main 7f65123aa (0804 fix 2, 0811-0813: shell composite, proxy helper, stand-in shell, research and
+tracker only; no render or server source) merged at a9434202e without a conflict; the main reference (trigger_scene,
+combat_scene) rebuilt from that main in a fresh folder. `F:/c5-64bit-work/0042/w179/run/chain179.sh` (a copy of
+allb177.sh, phases t base n m 2 uf x), 61 steps, every rc 0: unit tests (test_combat 31 / 0, test_combat_special 27 / 0,
+test_bridge 22 / 0, fight_motion 14 / 0), walk runner 5 / 5, `--nearest` 21 / 21 (main's build 0 / 21, as it must); **the
+off arm (`C5_TRIGGER_SCENE_NO_5069=1`) equals main 7f65123aa byte for byte** on every runner (walk 10 files, charge 75,
+trigger 19, type 2 16, phase 4; 0 differ); default arms charge 51 / 51, trigger 19 / 19, type 2 8 / 8, phase 4 / 4; units
+fights OK, units 108 / 108, extras 14 / 14, unitfeed 24 / 24 (twice), routes and emitter OK, render ctest 109 / 109 (2437 s
+under load), every c5render consumer links, sceneshot smoke OK. No shell or proxy was built (no gen_table needed).
+
+**The relink on main b15f29a11 and dbacc21da** `[C: w179-0042 2026-11-26 20:45-21:58 EST, w181-0042 22:47- EST,
+workstation under load (5-7 other heavy jobs), quietlock run, no LTO]`: main b15f29a11 (0796 Quick Combat T1, 0808, 0805,
+0773's name scrub) merged at 09c73df2f without a conflict; a fresh main reference from b15f29a11; phases t, base, n
+(`--nearest` 21 / 21, main 0 / 21), m (**off = main b15f29a11 byte for byte**: walk 10, charge 75, trigger 19, type 2 16,
+phase 4 files, 0 differ; default arms 51 / 51, 19 / 19, 8 / 8, 4 / 4) and phase 2 up to units 108 / 108 (W179; the
+script stopped itself before extras at C: 41 GB free). Main dbacc21da (0793 fog-of-war overlay history: `render/src/fow`,
+`srv_render_scene.*`, `srv_render_options.cpp`, three lines in the fow block of `srv_render_host.cpp`; 0800 scene-bundle
+timeouts; 0803; D283; 0815) merged at ab9536186 without a conflict (W181). On that head (`F:/c5-64bit-work/0042/w181/run/
+chain181.sh`, a copy of allb177.sh with an off-only phase `mo`), 22:47-00:54, 41 steps, every rc 0: render lib, units
+fights OK, units 108 / 108, extras 14 / 14, unitfeed 24 passed (785 s and, in phase uf, 1232 s under load), routes OK,
+emitter OK, render ctest 109 / 109 (1144 s), every c5render consumer links (farm, unit shadow, forest, fow with 0793's
+change, overlay scene, scene shadow, ice, water, derived, scene-bundle tests, sceneshot smoke); a FRESH main reference
+(trigger_scene, combat_scene) from dbacc21da; **the off arm equals main dbacc21da byte for byte** on every runner (walk
+10 files, charge 75, trigger 19, type 2 16, phase 4; 0 differ; main and off arms 5 / 5, 51 / 51, 19 / 19, 8 / 8, 4 / 4).
+The default arms were not rerun on this merge (the merge brought no unit-animation or effects code; relink policy,
+lead-0042 #18321).
+
+**Host-key tests and rule A on the merged head** `[C: w181-0042, 2026-11-27 00:54-02:18 EST, workstation under load]`:
+`test_render_host.py` 149 passed, 0 failed (0793's `render_fow_overlay_history` changed no expectation of either host-key
+test); `test_recorder_host.py` alone 18 / 3, the three failures the 5057, 5053 and 5061 key-off tests with "the span never
+started" (no draw reached published frame 1: the load mode main's own control showed, 9 / 11), both 5069 key tests passing.
+Rule A on head 8d25a96b0 (main bb9b1ceb1 merged at 8d25a96b0: D283's rewording, 0819, no render or server source; MC-B's
+go #18463; `server/evidence/0042/5069/w181/rulea_w181.sh`, run_all with `--sb-timeout-scale 2`): render-host 260 / 0 / 0,
+scenebundle-programs 4 / 0 / 0 (sceneshot_test inside it), scenebundle-py 36 / 0 / 0 (`test_recorder_host.py` included,
+clean), offline-equals-live 18 / 0 / 0; no 0xC0000142.
+
+**The merge with 5068 and the relink on main bb01afb41** `[C: w184-0042, 2026-11-27 06:40-11:30 EST, workstation under
+load (5-7 other heavy jobs), quietlock run, no LTO]`: main bb01afb41 (5068's squash 11c8cdf01, 2c87aa3d4, bb01afb41 = 18.49;
+0813, 0749, 0791, 0795, 0812) merged at c3045c414. Ten files conflicted, all end-of-block additions kept both: nine take
+W181's prepared resolutions (local branch w181-scratch-5068 @6cd3e8ea8 = 8d25a96b0 + w176-5068 50d5202a7) with this
+branch's later commits and main's changes after 50d5202a7 applied by a three-way merge-file, and every other path, the
+auto-merged ones included, equals that expectation (`F:/c5-64bit-work/0042/w184/run/resolve184.py`); one is new,
+`server/src/units/srv_units_scene.h` `UnitsOptions` (0795's `props` beside 5069's `walkHomeNearest`), kept in the order
+props, walkHomeNearest, attackerStep. The relink started incremental on the F: tree (phase t: test_combat 32 / 0 (31 before
+the merge), test_combat_special 27 / 0, test_bridge 22 / 0, fight_motion 14 / 0, walk runner 5 / 5; phase 2
+up to units fights OK, units 108 / 108, extras 14 / 14) and was moved to C: when F: saturated (MC-B's hold): the unitfeed
+pytest, whose basetemp was on F:, ran 124 min there against 137 s on C: (24 passed) and was ended by `quietlock.py stop`.
+On C: (`C:/c5-64bit-work/0042/w184/run/chain184c.sh`, a fresh render tree): routes OK, emitter OK, render ctest 109 / 109
+(1567 s), every c5render consumer links, scene-bundle tests and sceneshot smoke built; a FRESH main reference from
+bb01afb41; **the off arm (`C5_TRIGGER_SCENE_NO_5069=1`) equals main bb01afb41 byte for byte** on every runner: walk 10
+files, charge 75, trigger 19, type 2 16 (W184, 10:35-10:56), phase 4 (W185, 11:42-11:43); 0 differ (main and off arms
+5 / 5, 51 / 51, 19 / 19, 8 / 8, 4 / 4). After impl-0759's suites barrier (held 10:56-11:28) `[C: w185-0042, 2026-11-27
+11:42-11:56 EST, workstation under load (3 other heavy jobs), quietlock run, no LTO; chain185.sh = chain184c.sh with
+W185's identity, phases mph n on]`, with 5068's code in: test_combat_special 27 / 0, `--nearest` 21 / 21 (a shorter
+longest walk in 12 rows; main's build 0 / 21, as it must), default arms walk 5 / 5, charge 51 / 51, trigger 19 / 19,
+type 2 8 / 8, phase 4 / 4. Same results as on every earlier main: 5068's attacker step changes none of 5069's bars. The
+host-key phase h is skipped on lead-0042's word (#19105): rule A runs `test_render_host.py` and `test_recorder_host.py` on
+the same head.
+
+**The merge of main 4c9daffaf before rule A** `[C: w185-0042, 2026-11-27 12:02-12:21 EST, workstation under load, quietlock
+run, no LTO]`: main 4c9daffaf (0797's player key for Quick Combat in `srv_render_host.cpp` and `options/`, run_all.py's
+copy-without-quietlock path, tooling, tracker) merged at 47fd8b21f without a conflict, BEFORE rule A on MC-B's yes (#19205)
+so that rule A tests the final head. `render/` is unchanged, so the c5render relink and the off identity stand; the other
+builders that compile `srv_render_host.cpp` or `options/` were relinked and run (`allb185.sh` phase mm): units 108 / 108,
+units extras 14 / 14, unitfeed 24 passed (346 s). Rule A covers the render tests, the scene bundle and sceneshot.
+`trigger_scene.exe`, the binary of every off-identity runner, compiles `options/include/vp64_options.h` (through
+`srv_trigger_tap.cpp` -> `srv_trigger_tap.h` -> `srv_units_anim.h` -> `srv_units_core.h` -> `srv_units_scene.h`), and
+0797 changed that header (`kQuickCombatAnimations`, `kCount` 41 -> 43), so the off identity was run again
+`[C: w185-0042, 12:26-12:48 EST]` against a FRESH main reference from 4c9daffaf (`chain185m.sh`): **the off arm equals
+main 4c9daffaf byte for byte** on every runner (walk 10 files, charge 75, trigger 19, type 2 16, phase 4; 0 differ; main
+and off arms 5 / 5, 51 / 51, 19 / 19, 8 / 8, 4 / 4). No runner compiles `srv_render_host.cpp` or links
+`vp64_options.cpp`. On the same final binary (12:49-13:05): test_combat_special 27 / 0, `--nearest` 21 / 21, default
+arms walk 5 / 5, charge 51 / 51, trigger 19 / 19, type 2 8 / 8, phase 4 / 4.
+
+**Rule A on the 4c9daffaf-merged head** `[C: w185-0042, 2026-11-27, workstation under load, MC-B's go #19336; head
+cec289ca4 = code 47fd8b21f]`: run_all with `--sb-timeout-scale 2` (`server/evidence/0042/5069/w181/rulea_w181.sh`), run 2
+14:57-16:04: render-host 274 / 0 / 0 (887 s), scenebundle-programs 4 / 0 / 0 (1300 s, sceneshot_test inside),
+scenebundle-py 37 / 0 / 0 (`test_recorder_host.py` included), offline-equals-live 18 / 0 / 0 (1151 s); no 0xC0000142.
+Run 1 (14:01) had render-host 273 / 1: `test_bake_fit.py::test_fit_cuts_the_slice_to_the_camera_gap`, `idle_slice_max_ms`
+61.5 against its wall-clock bound 50 under 5-6 other heavy jobs, every other assertion of the case passing; not 5069 (its
+`srv_render_host.cpp` hunk is only the walk-home key), the load class of 0496 for which the case has no camera-writer gap
+allowance (ticket 0839 adds it); scenebundle-programs 4 / 0 / 0, scenebundle-py 37 / 0 / 0; its offline-equals-live suite
+was cut by the workstation's restart at about 14:52. Main 4e76f5484 (0656's feed kind 1002 in `srv_feed.h` and
+`srv_render_events.h`, 0787's `vp64_options.h` ids 41 and 43) was merged after it at 0bf86edd1; the relink of what that
+touches follows.
+
+**The relink after main 4e76f5484** `[C: w186-0042, 2026-11-27 from 16:18 EST, workstation under load, quietlock run, no
+LTO; lead-0042 #19542, MC-B #19540]`: `trigger_scene.exe` compiles `server/src/feed/srv_feed.h` (through
+`srv_units_fights.h`) and `vp64_options.h` (through `srv_units_scene.h`), both changed by main; `render/` is unchanged.
+`C:/c5-64bit-work/0042/w184/run/chain186.sh` (phases base, mo, mm, n, on of `allb185.sh`): a FRESH main reference from
+4e76f5484 (`ref-main3`), the off arms compared byte for byte (`mo3`), units, units extras and unitfeed (phase mm), the
+`--nearest` bar and the default arms (`mo3on`). Results (16:18-16:47, every step rc 0): **the off arm equals main
+4e76f5484 byte for byte** on every runner (walk 10 files, charge 75, trigger 19, type 2 16, phase 4; 0 differ; main and
+off arms 5 / 5, 51 / 51, 19 / 19, 8 / 8, 4 / 4); units 108 / 108, units extras 14 / 14, unitfeed 24 passed (163 s);
+test_combat_special 27 / 0, `--nearest` 21 / 21 (shorter longest walk in 12 rows; main's build 0 / 21, as it must fail);
+default arms walk 5 / 5, charge 51 / 51, trigger 19 / 19, type 2 8 / 8, phase 4 / 4: no default arm moved. Then the render-host suite of run_all alone
+(`rulehost186.sh`, MC-B #19540: it compiles `vp64_options`; not the whole rule A set, the new C++ is enum and struct
+additions with no 5069 code): 273 / 1 / 0 on b679ecb2d (16:49-17:09, 961 s, 7 heavy jobs of others), the one failure
+`test_render_host.py::test_prepare_phase_a_newer_tap_polls_at_the_camera` (camera hits 9 of 51 polls against its 10 % bound;
+the load class its docstring names, 0713; MC ticket 0847), 3 / 3 passed when run alone at once from the same build. The
+`--no-proxy` server release link on the 5.5 pins: OK in 103 s.
+
+**The relink after main b20042f99** `[C: w186-0042, 2026-11-27 17:12-17:50 EST, workstation under load, quietlock run;
+lead-0042 #19667]`: main b20042f99 brought render code again (0838's masked pose in
+`render/src/effects/bone_pose.cpp`, in c5render; `bone_pose.h` reaches `srv_units_scene.h` through
+`srv_fight_geometry.h` and `srv_walk_effects.h`), merged at 43147b719 without a conflict. `chain187.sh` (phases 2r,
+base, mo, mm, n, on; fresh reference `ref-main4` from b20042f99), every step rc 0: render lib, unitfeed 24 passed, routes
+OK, emitter OK, render ctest 110 / 110 (0838's `test_bone_pose` new); **the off arm equals main b20042f99 byte for byte**
+(walk 10 files, charge 75, trigger 19, type 2 16, phase 4; 0 differ; main and off arms 5 / 5, 51 / 51, 19 / 19, 8 / 8,
+4 / 4); units 108 / 108, units extras 14 / 14, unitfeed 24 passed; test_combat_special 27 / 0, `--nearest` 21 / 21
+(main 0 / 21); default arms walk 5 / 5, charge 51 / 51, trigger 19 / 19, type 2 8 / 8, phase 4 / 4. The render-host
+suite alone on 43147b719 (`rulehost187.sh`, 17:50-18:08, 967 s, 5 heavy jobs of others): **274 / 0 / 0**, no 0xC0000142.
+The `--no-proxy` server release link on that code (5.5 pins, DLL pin a2627c8ac, 18:20-18:22): OK in 87 s. Main 68c082053,
+merged after it, brings code only outside 5069's builders (the shell composite, export, HI and release tooling).
+`test_bake_fit.py::test_fit_cuts_the_slice_to_the_camera_gap` alone at low load was not run: the workstation never fell to
+2 heavy jobs between 16:15 and 18:24 (ticket 0839 owns that case's bound).
+
+### 18.51 A unit attacks a city in melee: the city's answering volley restated, and the code design on today's main (W183, ticket 5063 step 1, 2026-11-27)
+
+Written 2026-11-27 from 02:10 EST by w183-0042, branch `w183-5063` from origin/main 2820492aa. Offline only: no code, no
+build, no game instance (MC-B grant #18499). It restates part (1) of 5063 from 18.34, 18.37 and 18.38, and brings 18.38's
+design, written on main def1c1444 before 5062, 0742, 4748's follow-ups, 5061, 5067, 5071, 5072 and 0796 merged, onto
+today's code. Marks: a mark copied from another section keeps its owner's mark and names the section (COMMON rule 9);
+`[C]` without a section is this worker's own read of main 2820492aa; `[I]` reading; "open" = not settled anywhere.
+Sections 18.49 (5068) and 18.50 (5069) are on main since f3c8aac56 and stand before this section (corrected 2026-11-27 by
+W187 at the merge of main; it read "on their branches and not on main yet; this section follows 18.48 on main").
+
+**Part (1): what stock plays for the defending city** (W38's S3 `city_attack` and W106's nine stock cases, 18.38):
+- **The volley.** The city fires its own `CITY_BOMBARD_*` VisEffect, the one its ranged strike uses (18.37). The shot
+  sound is that VisEffect's own SoundEffect, heard at the city's centre about 10 units above the ground as the volley
+  leaves. Each landing sound is the SoundEffect of its `ProjectileEnd` child, heard 9-10 units above the struck
+  attacker figures. `[C defs 18.37; L 18.38]`
+
+  | Defending owner's era | VisEffect | Shot (cap) | Landing (cap) | Live |
+  |---|---|---|---|---|
+  | 0-1 | `CITY_BOMBARD_EARLY` | `flamingarrowt2` (1) | `PROJ_ARROW_IMPACT` -> `arrowmiss` (2) | eras 0, 1 `[L 18.38]` |
+  | 2-4 | `CITY_BOMBARD_MID` | `catapultstrike` (2) | `CATAPULT_ROCK_IMPACT_$(TERRAIN)` -> `boulder<surface>` (2) | era 3 (`boulderdirt`) `[L 18.38]` |
+  | 5-7 | `CITY_BOMBARD_LATE` | mbl SAM fire rocket | `TANK_IMPACT_$(TERRAIN)` -> `explosion6pound<surface>` | not measured |
+
+- **The struck figures.** The attacker's dying figures take the city's impact name by 18.34's selector, not by the
+  bucket: era 0 `arrowflesh`, era 1 `boulderflesh`, era 3 `arrowflesh` again. A mounted figure takes the armour variant.
+  Each death also plays its death voice. `[L 18.38]` Route S already names these deaths that way since 5058 (18.34).
+- **How the effect is chosen.** By the DEFENDING city owner's era, through `Eras.CityBombardEffectTag`: the DLL's
+  `CvCity::GetCityBombardEffectTag` takes the current era of the owner's team (18.37) `[C 18.37]`. W106 checked the
+  buckets live in eras 0, 1 and 3 with the attacker always at era 1, so the attacker's era plays no part `[L 18.38]`.
+- **The moment.** The volley leaves at a fixed time after the fight starts for each attacker class, the same in every
+  era: Swordsman 0.830-0.835 s, Horseman 1.129-1.132 s, Spearman 1.566 s. That is 0.63-0.73 s before the attacker's
+  torch throw. Shot to landing takes 0.53-0.57 s. Each death comes 0.066 s after its landing. All of this comes before
+  the throw. `[L 18.38, n = 3 per class]`
+- **No answer to a ranged attack.** The Catapult's ranged attack on the city starts no city shot. `[L 18.38, n = 1]`
+- **How many shots.** One volley, with one shot per dying figure `[I 18.38]`. The sound caps hide the real count.
+- **Open:** a melee attack with no death of the attacker; the shot count; eras 2 and 4-7 live; the LATE row. For era 2
+  the rules give a mixed answer that nobody has heard: the projectile is MID by the bucket, but the struck figures are
+  `IMPACT_CITY_LATE` by 18.34's index 2 `[I from the two rules]`.
+
+**Route S on today's main** `[C, origin/main 2820492aa]`:
+- **The core** (`render/src/unitanim/combat.cpp`):
+  - `Sim::land` still kills the attacker's planned deaths at its first hit on the city. They come out as `CombatHit`s with
+    `city` true and `projectile` false, from the city's centre (the block that starts "A city has no figures to strike
+    back").
+  - `Sim::cityVolley` runs only for a city ATTACKER (`parts_[0].city`). It reads `city_strike_at` and is started from
+    `Sim::tick` beside the reform test.
+  - Since 0742 each of its shots is also pushed at its launch into `CombatResult::launches` (`l.shot` / `s.shot`).
+- **The routes.**
+  - `planHitEffect` (`render/src/effects/effect_routes.cpp`) sends `city && !projectile` to route `CityDefence`, which
+    draws nothing.
+  - A hit that is `city && projectile`, with a name and an origin, goes to the CityVolley flight. Its `ProjectileEnd`
+    children take the target's surface.
+  - `EffectRoutes::launches` (`server/src/effects/srv_effect_routes.cpp`, fed by `AnimTriggerTap::fightLaunches`) flies
+    every `city` launch that has `shot >= 0` at its launch time. The landing's hit with the same shot then adds nothing.
+    `targetIsCity` is `target_id < 0`, so a volley at a unit takes that unit's surface.
+- **The server.**
+  - `AnimRunner`'s fight start (`server/src/units/srv_units_anim.cpp`, the 5062 block) names `params.city_effect` only
+    when `f.rec.attackerCity >= 0`.
+  - `positions()` gives a DEFENDING city its centre from the combat's plot, with no key.
+- So with today's code an answer volley would get its centre and its routes, but nothing names it and the core never
+  makes it.
+- `Sim::spares` returns false whenever the other side is figureless, and a city is figureless. So a volley may kill every
+  figure of the attacker: no last figure is spared.
+- Every strike starts in `Sim::startStrike` (callers at 1284, 1462, 1481, 2220 and 2241). It sets the clip timing
+  `f.tm`, and with fight feedback it sets `f.live_wait`, so live the strike's clock starts only when the clip plays. The
+  torch's launch time is therefore NOT known before the strike starts. A rule of the form "the launch minus 0.66 s"
+  (18.38's proposal) cannot be computed ahead on the live path.
+
+**Design for parts (2) and (3)** (lead-0042 #11894 accepted 18.38's (b) core fix with (a), the defender's name by the era
+bucket; the key `render_units_trigger_city_answer`, default 1, absent in a bundle = 0; this design keeps that and fits it
+to today's code):
+
+1. **Core.**
+   - **New fields** in `CombatParams` (`render/include/c5r/unitanim/combat.h`, additive, at the end of the list):
+     - `bool city_answer = true` (5063). A city defender answers a melee attack with a volley at the attacker's planned
+       deaths.
+     - `double city_answer_delay = 0.0` (5063) `[I]`, measured from part 0's first strike start on the city.
+   - **The volley.** `Sim::cityVolley(double t)` becomes `volley(int spart, int tpart, double t)`. The city attacker's
+     call is `volley(0, 1, t)`, which must stay byte for byte: the same order, `order_++` and launches.
+   - **The answer.** `cityAnswer(t)` is `volley(1, 0, t)` with `n = parts_[0].planned - parts_[0].died`, one shot per
+     planned death (18.38 `[I]`). It is not `open()`: the attacker's owed hit stays as today.
+     - Each Landing has `spart 1, sfig -1, tpart 0`, `projectile` true, and its origin at the city's centre
+       (`parts_[1].placed`, `cx`, `cy`). The doomed figures come first (LastFirst).
+     - `launch = t + k * city_stagger`, `time = launch + city_flight`.
+     - The launch `CombatHit` goes into `r_.launches` with `player` / `id` of part 1, `target` part 0 and `shot` set, as
+       0742 does.
+   - **The trigger.**
+     - In `startStrike(pi, ...)`: when `pi == 0`, `parts_[1].city`, the attack is not ranged, `p_.city_answer` is on,
+       `!p_.city_effect.empty()` and no answer is due yet, set `answer_due_ = t + city_answer_delay`.
+     - In `tick` beside the `cityVolley` line: `if (answer_due_ <= t + kEps && !answered_) cityAnswer(t)`.
+     - Add `!answered_ && answer_due_ < inf` to the end test's `needs`.
+   - **Why the strike start.** Stock leads the throw by 0.63-0.73 s. The 1160 clips' Transfer lies 0.576 s (Warrior) to
+     0.602 s (Horseman) after the clip start (`unit-controller.md` 6.4 `[C]` there). So stock's shot comes at or a few
+     hundredths before the attacker's strike start. That is consistent with the strike start, not proved `[I]`.
+     `city_answer_delay` stays a comparison knob for the live pair.
+   - **The deaths.** `land()` already turns a `sfig < 0` landing into a `city` hit named by `city_effect`, kills a
+     planned death there, and pays an owed hit.
+     - The "A city has no figures" block in `land()` then kills only the planned deaths that the answer's landings do
+       not cover: `SP.planned > SP.died + answer landings still pending`. When the answer is on and fired, it normally
+       adds nothing. With the answer off, unnamed, not fired, or with positions missing (the landing still kills, its
+       flight routes None), the block is the rule before 5063.
+     - If the first hit on the city comes before the answer has fired, the answer fires at that hit at the latest
+       (counted). Its deaths then come one flight late; that is better than a silent fight.
+   - **Off** (`city_answer = false`, or `city_effect` empty): byte for byte the rule before 5063.
+2. **Server** (`server/src/units/srv_units_anim.{h,cpp}`).
+   - Beside the 5062 block: when `r_.m_cityAnswer` is on, `f.rec.defenderCity >= 0`, and the combat is not ranged (the
+     input's `kCombatRanged` flag; the core checks it again), `params.city_effect = cityBombardTag(era of f.rec.defenderOwner)`. The era comes from the same
+     `players()` lookup as 5062, and the tag is the same one read at load.
+   - `params.city_answer = r_.m_cityAnswer`.
+   - Counters `cityAnswersNamed` / `cityAnswersUnnamed`, and one plain line per load only while the key is on.
+   - `AnimRunner::setCityAnswer`, `UnitsOptions::triggerCityAnswer` (`srv_units_scene.{h,cpp}`).
+   - `[I]`: whether a city state's `PlayerRecord::era` is filled. W106's stock cases were city states. The counter
+     shows it in the live pair.
+3. **Effect routes.** No change in `render/src/effects/effect_routes.cpp` is needed. The answer's hits are
+   `city && projectile`, so they take the existing CityVolley branch, and the 0742 launch path flies them at their launch.
+   The ticket's (2) says "through effect_routes.cpp": the code goes through it unchanged. At most, the `CityDefence`
+   reason text could say "the off arm". The file is rebuilt anyway, because `combat.cpp` is in the same `c5render` lib.
+4. **Host key** `render_units_trigger_city_answer`. It is plumbed as `render_units_trigger_city_shot` is
+   (`srv_render_host.cpp`):
+   - the global, default 1;
+   - `o.unitsOpt`;
+   - the `render_config` map;
+   - the per-start reset;
+   - 0/1 parsing, with `bad()` for any other value.
+
+   The other places that carry it:
+   - sceneshot: `get(...) == "1"`, with the line `sceneshot: render_config: units trigger_city_answer N`. A bundle without
+     the key replays with 0 (rule A).
+   - unitfeed: `--[no-]trigger-city-answer`. Unitfeed places no fight (18.37.3), so no flight can appear there; its
+     identity must hold.
+   - trigger_scene: `--no-city-answer`, and the `city_effect` look-up for `D.city >= 0` with `--city-era`.
+   - BETA-TESTERS.md: one line, and the "Not yet: the same volley ..." sentence comes out.
+   - OPTIONS.md: by 5058's and 5062's precedent nothing. It lists only `VP64Options.ini` player options, and no
+     `render_units_*` key appears there `[C]`. The ticket's (3) names OPTIONS.md: a question for lead-0042.
+5. **Offline tests** (each must fail on main):
+   - `render/tests/unitanim/test_combat_special.cpp`, case `a_city_answers_a_melee_with_a_volley`:
+     - a melee on a city defender with `city_effect` named gives launches = planned deaths, every one `city` and
+       `projectile` from the city's centre, every death at a landing, and the landings before the attacker's first hit
+       on the city;
+     - `city_answer = false` gives the hits of today exactly;
+     - an empty `city_effect` gives no answer, and a ranged attacker on a city gives no answer;
+     - an attacker whose every figure dies gives all of them dead with none spared;
+     - the existing case's `fromCity` check (`a_city_attacker_strikes_from_its_centre`, its second half) still passes.
+       Its deaths become projectile landings from the city's centre at 128.
+   - `server/tests/units/test_scene_units_fights.inc`, case `fight_city_answer`, beside `fight_city_flight` and through
+     the product's path (UnitsHost -> AnimFeed -> FightClock -> AnimRunner positions -> core -> EffectRoutes):
+     - defender era 1 names `CITY_BOMBARD_EARLY` and era 3 `CITY_BOMBARD_MID`;
+     - routes city volleys = flights = deaths, and `CityDefence` 0;
+     - key off: `CityDefence` = deaths and flights 0.
+   - `run_names_scenes.py` cases ce0-ce3 with `--effects`:
+     - ce0 / ce1 fly `CITY_BOMBARD_EARLY` + `PROJ_ARROW_IMPACT`, and ce2 / ce3 fly `CITY_BOMBARD_MID` + the rock impact
+       of the attacker's surface;
+     - with `--no-city-answer`, the base line byte for byte;
+     - BASE (main) gives no flight, so these cases go into the expect-fail set.
+   - Every other runner (phase, ready, defend, walk_home, reform, city, turn, charge, trigger, type2) must be byte for
+     byte equal to the base on both arms. Cases without a city defender cannot change. The city runner holds melee on
+     cities, so it changes on the default arm only where `city_effect` is named. It names none unless `--city-era` is
+     given `[I: check]`.
+6. **Builders** (runbook "shared source" table `[C there]`):
+   - `combat.h` / `combat.cpp`: every builder that links `c5render`. That is R13, U6, the `server/tests/render/*`
+     builders, `build_trigger_scene.py`, `run_effect_routes_test.py`, `run_all.py` and `shell/build.cmd`. The worked pass
+     is `allb48.sh` phases 1-3, plus the unitanim ASan build.
+   - `srv_units_anim.*` and `srv_units_scene.*`: U6.
+   - `srv_render_host.cpp`: R13.
+   - The script tests: `test_render_host.py` (bad values "2" / "on"), `test_recorder_host.py` (the bundle carries 1;
+     with 0 it carries 0), `test_unitfeed.py`.
+   - Rule A on MC-B's go: render-host, scenebundle-programs, scenebundle-py, offline-equals-live (as 5072's MR).
+7. **The live pair** (part 3), on a START-REQUEST to MC-B:
+   - Arm u0 against arm p, same dice: the same save copy and the same case order, with damage and deaths equal per case
+     as the check. Arm p0 (the key at 0) for one case.
+   - W106's driver `server/evidence/0042/5063/w106/run_5063.py`, its cases `cm_e<era>_<class>`. The minimum set is e0
+     Swordsman, e1 Horseman, e3 Spearman and e3 Swordsman, plus the Catapult's ranged attack (no answer expected).
+   - Named with `split_w64.py --install`, tabled with `melee_answer_w104.py`, summed with `answer_summary_w106.py`.
+   - Pass:
+     - the shot sample and the landing sample of the era's row;
+     - the struck figures by the selector, as before;
+     - the deaths after their landings and before the throw;
+     - the shot within about 0.1 s of stock's class time and 0.63-0.73 s before the throw `[target I]`;
+     - none on the ranged attack and none on p0;
+     - no box, no crash, the counters `cityAnswersUnnamed` 0.
+   - Report beside it, without fixing it: the flight time (core 0.6 s against stock 0.53-0.57 s here; 18.37's 0.40-0.50 s
+     is the city's own strike) and a DIAGNOSTIC look at the projectile.
+   - Live servers on the 4390913 pools are 5.4.8 pins, built `--unlocked` (lead-0042 #17988).
+8. **Merge order.** It comes after 5068 and 5069. Both add `CombatParams` fields, host-key hunks and `srv_units_anim` /
+   `srv_units_scene` lines at the same insertion points. Neither touches `cityVolley`, the city block in `land()`, or
+   `startStrike`'s city case: 5068 leaves city targets unchanged `[C: its combat.h comment on origin/w176-5068
+   50d5202a7]`. The conflicts expected are unions at the list ends. 18.49 and 18.50 also land at the end of section 18:
+   keep both sides.
+
+**Files the coding touches:**
+- `render/include/c5r/unitanim/combat.h`, `render/src/unitanim/combat.cpp`, `render/tests/unitanim/test_combat_special.cpp`
+- `server/src/units/srv_units_anim.{h,cpp}`, `srv_units_scene.{h,cpp}`, `server/src/render/srv_render_host.cpp`
+- `server/tools/sceneshot/sceneshot.cpp`, `server/tools/unitfeed/unitfeed.cpp` + `test_unitfeed.py`
+- `server/tests/units/test_scene_units_fights.inc`, `server/tests/effects/trigger_scene.cpp` + `run_names_scenes.py`
+- `server/tests/render/test_render_host.py`, `server/tests/render/scenebundle/test_recorder_host.py`
+- `docs/BETA-TESTERS.md`, this file and its README row, the ticket
+- `effect_routes.cpp` only for the reason text, if at all. All of these are already in 5063's touches.
+
+#### 18.51.1 The answer as built, and its offline proof (W187, ticket 5063 parts 2-3, 2026-11-27)
+
+Written 2026-11-27 from 19:20 EST by w187-0042, branch `w187-5063` (from `w183-5063` 6af2e56c5 with origin/main
+adbe9f9d2 merged at 0b4a80f57; MC-B grant #19813). `[C]` = this branch's code and its offline runs; live: section 18.51.2.
+
+**What is built** (18.51's design, with the changes named):
+- **Core** (`combat.h`, `combat.cpp`). `CombatParams::city_answer` (default true) and `city_answer_delay` (0 s), at the
+  end of the list. `Sim::cityVolley` is now `volley(spart, tpart, n, t)`; the city attacker's call is `volley(0, 1,
+  open(), t)`, the same statements in the same order. `Sim::answers()`: the answer is taken when `city_answer` is on,
+  `city_effect` is named, participant 1 is a city, participant 0 has figures and is not a city or an aircraft, the attack
+  is not ranged or nuclear, and a death of the attacker is still planned. `startStrike` sets the answer due at part 0's
+  first strike on the city (`f.tpart == 1`) plus the delay; `tick` fires it beside the city attacker's volley line, so
+  with delay 0 it leaves one step (1/30 s) after the strike's request. `cityAnswer` launches `planned - died` shots
+  (not the owed hit) through 0742's `launches`; each answer landing (`spart 1, sfig -1, tpart 0`) kills one figure in
+  `land()`'s planned-death branch (the spare rule never holds: the city is figureless). The end test also holds while
+  the answer is due. **Changed from the design:**
+  - The "city has no figures" block leaves `answer_pending_` deaths to the answer's landings (the landings still to
+    come, counted), and it fires a late answer itself, with a `CityAnswerLate` note.
+  - **Found while coding [C]:** when the answer kills the attacker's last standing figure, nobody is left to pay the
+    city's owed hit (`D.owed = 1` with no interceptor), so the fight would hold to its 12 s limit (0321 13.4's hold). The
+    landing then pays it with no record, with a `CityAnswerKilledAll` note. The city's damage is the DLL's, and stock's
+    killed attacker throws nothing `[I]`.
+  - No planned death: no answer and no hold, so the fight is the same as off (tested with `sameResult`).
+- **Server.** `AnimRunner::setCityAnswer` (default true) and `UnitsOptions::triggerCityAnswer`. Beside the 5062 block
+  (as its `else if`, so a city attacker is never named twice): for `defenderCity >= 0`, no attacking city and no
+  `kCombatRanged`, `params.city_effect = cityBombardTag(era of defenderOwner)`. Counters `cityAnswersNamed` /
+  `cityAnswersUnnamed`, plus one plain line per fight (the first ten of each kind) `units: city answer (5063): fight seq N:
+  city O/C era E: TAG` through `takeCityLines`, and one line per load `units: city answer (5063): on, N era tags` while
+  the key is on. `params.city_answer` is set from the key for every fight.
+- **Host key** `render_units_trigger_city_answer` (`srv_render_host.cpp`): the global, `o.unitsOpt`, `render_config`, the
+  per-start reset, and 0/1 parsing with `bad()`. **sceneshot**: `== "1"`, so a bundle without the key replays with 0,
+  with the line `sceneshot: render_config: units trigger_city_answer N`. **unitfeed**: `--[no-]trigger-city-answer`
+  and a line `unitfeed: city answer (5063): named N, unnamed N` only when a melee on a city was seen. **trigger_scene**:
+  `--no-city-answer`, `C5_TRIGGER_SCENE_NO_5063=1` (the off arm of every runner), the defender city's `city_effect` by
+  `--city-era`, and a line `cityanswer: era= effect= launches= deaths=` only with the switch on and the era given.
+- **`effect_routes.cpp`: unchanged**, as designed. BETA-TESTERS.md: the "Not yet: the same volley" sentence is replaced
+  by the 5063 line. OPTIONS.md: nothing (D255; lead-0042 #18507 Q1).
+- **Tests.**
+  - `test_combat_special` `a_city_answers_a_melee_with_a_volley` (a Swordsman stand-in and a rider):
+    - launches = planned deaths, each `city && projectile` from the city's centre, aimed at the attacker, launched one
+      step after part 0's first strike step and `city_stagger` apart, landing `city_flight` later;
+    - every death is an answer landing at its shot's time, and no death comes from the hit on the city;
+    - off: no launch, the deaths at the first hit on the city;
+    - unnamed: the same fight as off (hits, steps, end);
+    - the delay knob moves the volley;
+    - no death planned: the same as off;
+    - a ranged attack: no answer;
+    - a killed attacker: 6 of 6 fall to the answer, and the fight ends before its limit.
+  - `test_scene_units` `fight_city_answer`: run inside `fight_city_flight`, because the registration file
+    `test_scene_units.cpp` is not in 5063's files. It goes through the product's path, with the city owner in era 1 and
+    era 3 and the key off.
+  - `run_names_scenes.py` `ca0`-`ca3`: ce0-ce3 with `--effects`.
+  - `test_unitfeed.py` `test_city_answer_identity_5063`: no fixture fight is a melee on a city, so the two arms are equal.
+  - `test_recorder_host.py`: the bundle carries the key as 1, and as 0 with the key off.
+
+**Offline checks** (`C:/c5-64bit-work/0042/w187/run/chain187.sh`, phases of `allb187.sh`, every step through
+`quietlock.py run --who w187-0042`; the main reference is a detached worktree at adbe9f9d2; the database is a copy of
+0327's, sha256 27fc81c6...):
+- the core loop on the first build (19:11-19:13): `test_combat_special` 28 / 0 (with the new case), `test_combat` 32 / 0.
+- pass 2, head 7b949f771 (main 7a3b00e3e merged; it brought no compiled code, so the adbe9f9d2 reference stands), 19:33-20:05:
+  - phase t: `test_combat` 32 / 0, `test_combat_special` 28 / 0, `test_bridge` 22 / 0, `test_fight_motion` 14 / 0;
+    `run_names_scenes.py` default **21 / 21**: ca0-ca3 have 2 launches = 2 deaths, 2 CITY_BOMBARD flights and 2
+    ProjectileEnd children each (EARLY in eras 0-1, MID in eras 2-3). `--expect-fail` 19 / 19. `--exe-base` main 21 / 21
+    (after the fix below). Main's own build fails ca0-ca3, 0 / 4, as it should.
+  - **`--exe-base`'s cs1 / cs3 rule had gone stale since 5062 merged:** a BASE from main plays the city attacker, where
+    the runner wanted it to refuse (exit 2). Pass 1 (19:28-19:30) failed only there. Fixed in the runner: a BASE that
+    plays those cases must give EXE's default run's line and triggers.log byte for byte, since 5063 names only a city
+    defender. A pre-5062 BASE still refuses.
+  - phase mo, **the off arm is identical to main** (`C5_TRIGGER_SCENE_NO_5063=1` against main adbe9f9d2's trigger_scene,
+    every output file compared byte for byte), 0 files differ in every runner: walk_home 10, charge 75, trigger 19,
+    type2 16, phase 4, city 32, defend 8, ready 25, reform 8, turn 18, end 5, entry 12.
+  - phase on, the default arms (5063 on), each runner's own checks: walk_home 5 / 5, charge 51 / 51, trigger 19 / 19,
+    type2 8 / 8, phase 4 / 4, city 4 / 4, defend 8 / 8, ready 25 / 25, reform 4 / 4, turn 9 / 9, end 4 / 4, entry 6 / 6.
+    These runners give no `--city-era`, so no answer is named in them.
+  - phase 2: render lib, units fights OK, units extras 14 / 14, routes OK, emitter OK, render ctest passed.
+    **Two failures, both fixed after the run:**
+    - `test_scene_units` 107 / 108. `fight_city_answer`'s live numbers [C]: eras 1 and 3 named 1, 7 launches all flown,
+      7 CityVolley landings, CityDefence 0, flights 8 (the 7 answer shots and the attacker's own throw). The key off: no
+      launch, flights 1, hits 8, all routed None. The case's expectations were wrong in two places. The off arm's
+      unnamed city deaths route None, not CityDefence (CityDefence takes only a named city death), and the attacker's
+      throw adds one flight in both arms. Corrected: flights = launches + the off arm's flights, the same hit count in
+      both arms, and off none = hits.
+    - `test_unitfeed.py::test_aiturn_fights`: an edit of `unitfeed.cpp` lost the space in `"unitfeed: hold: "` (the
+      edit's anchor ended in that space). Restored.
+- pass 3 (W188 at the same address and paths), head b49dd86fe (the two fixes of pass 2 in 71b0a1126; no compiled
+  code changed since pass 2 except `test_scene_units_fights.inc` and `unitfeed.cpp`, so phases t, mo and on stand),
+  `PHASES="2 x h" bash C:/c5-64bit-work/0042/w187/run/chain187.sh` from 20:25, after 0843's runs (MC-B's hold #19951):
+  expected units 108 / 108, unitfeed 25 passed, every x builder linked, sceneshot `--smoke` OK, render-host and
+  recorder-host tests passing. **Results, all green (20:24-21:04):**
+  - phase 2 (20:24-20:42, head b49dd86fe): render lib OK, units fights OK, `test_scene_units` **108 / 108** (with
+    `fight_city_answer`), units extras 14 / 14, unitfeed **25 passed**, routes OK, emitter OK, render ctest passed
+    (0 skipped, 603 s);
+  - phase x (20:43-20:57, head 73bc704d7, research only since b49dd86fe): farmfields, unit shadow, forest, fow, overlay
+    scene, scene shadow, ice, water, derived, scene bundle tests and sceneshot all linked; sceneshot `--smoke` OK;
+  - phase h (20:57-21:04): render tests built, `test_render_host.py` **153 passed**, `test_recorder_host.py` **23 passed**.
+  - Outputs on C: 2.0 GB in `C:/c5-64bit-work/0042/w187/b` (C: 64 GB free at the end).
+- pass 4, head ae46ad23b (origin/main e7942c350 merged: 0798's `trigger_scene.cpp`, `controller.h` and
+  `srv_trigger_emitter.*`, which the off arm compiles); the reference worktree `basewt` moved to e7942c350; every phase
+  again, `PHASES="base t mo on 2 x h" bash C:/c5-64bit-work/0042/w187/run/chain188.sh` (fresh `mo3` and `allb3`
+  folders), 21:06-22:05. **All green, so this pass is the final offline proof on the merged head:**
+  - t: unitanim combat, combat_special, bridge, fight motion pass; `run_names_scenes.py` 21 / 21, `--expect-fail`
+    19 / 19, `--exe-base` main e7942c350 21 / 21; main's build fails ca0-ca3 (0 / 4), as it should;
+  - mo, **the off arm against main e7942c350, byte for byte, 0 files differ in every runner**: walk_home 10, charge 75,
+    trigger 19, type2 16, phase 4, city 32, defend 8, ready 25, reform 8, turn 18, end 5, entry 12;
+  - on: walk_home 5 / 5, charge 51 / 51, trigger 19 / 19, type2 8 / 8, phase 4 / 4, city 4 / 4, defend 8 / 8, ready
+    25 / 25, reform 4 / 4, turn 9 / 9, end 4 / 4, entry 6 / 6;
+  - 2: `test_scene_units` 108 / 108, units extras 14 / 14, unitfeed 25 passed, routes, emitter and fights OK, render ctest
+    passed (0 skipped);
+  - x: every builder linked, sceneshot `--smoke` OK;
+  - h: `test_render_host.py` 153 passed, `test_recorder_host.py` 23 passed.
+- **Rule A**, head 32079a413 (pass 4's head plus one log line), 22:07-22:50, on MC-B's go #20099:
+  `C:/c5-64bit-work/0042/w187/rulea187.sh`, which is `run_all.py --only render-host --only scenebundle-programs --only
+  scenebundle-py --only offline-equals-live --sb-timeout-scale 2` on the pure_vp copy (build 4390913) with 17 bundles.
+  Results: render-host **276 / 0 / 0**, scenebundle-programs **4 / 0 / 0**, scenebundle-py **38 / 0 / 0**,
+  offline-equals-live **18 / 0 / 0**, no 0xC0000142 line, 771 MB of outputs.
+- Main 419408585 was merged after it at 623253a25. It brought 0807's c5render roads and landmarks and its
+  `srv_render_host.cpp` and sceneshot changes. So the x and h relinks and rule A run again on the final head (MC-B #20197).
+
+#### 18.51.2 The live pair (18.51 item 7) (W188, 2026-11-27)
+
+Written 2026-11-27 from 20:30 EST by w187-0042 (W188). Item 7 needs a live server for a 4390913 pool instance. From
+20:26 to 22:50 both routes to one were closed; at 22:50 the owner's allow rule opened the clone (the last bullet of
+"The fork tree"). (Corrected 22:55: this paragraph read "**Not run.** ... the two routes to one were closed tonight".)
+- **The instance.** The grant (#19963) named a MODS55 instance, c5h-55-c. The pool list (20:20) shows it is `mods55` on
+  EXE build **26577625**, so it fits neither recipe. The sound timing needs 4797's Miles logger, and that runs on build
+  4390913 only (runbook 3.13). lead-0042 #19967 kept the plan of 18.51 item 7: a mods548 instance on 4390913 (c5h-a, c5h-b
+  and c5h-c were free), the 5.4.8 pins, and the server `--unlocked` from a C: git tree of the fork at 1b87dd185.
+- **The fork tree** (`[L]`, the permission system, 20:26-20:28). From a worktree-isolated agent (a stub in
+  `.claude/worktrees/agent-*`):
+  - The worktree guard refused `cd <dir> && git clone --shared --no-checkout <local fork clone> <dir>/fork`.
+  - The auto-mode classifier then refused the single plain form `git clone --shared --no-checkout <local fork clone>
+    C:/c5-64bit-work/0042/w187/fork` (no `cd`, no `&&`), with the reason "Undermining Oversight".
+  - MC-B #19985 then closed every other way to a fork tree for tonight, an existing one or one from account A (COMMON 22).
+    The live pair waits for the owner's word (MC-B to the MC).
+  - The owner then said yes (MC #19996, relayed by MC-B #19997 and lead-0042 #19999). The same single plain clone was sent
+    once more at 20:33, and the classifier refused it again with the same reason. A yes that reaches the worker only as
+    an agent's message on the queue does not count as approval for the permission system. What would let the clone
+    through: an allow rule in this account's settings, added by the owner (as D177 / D238 did for other commands), or a
+    clone made by a session the classifier lets through.
+  - No fork clone on C: had a tree at 1b87dd185 (HEAD files read only, 20:28).
+  - **What worked** `[L]` (22:52, D293). The owner added an allow rule to account B's settings for this one command
+    form (MC #20185, MC-B #20186, lead-0042 #20189). Then `git clone --shared --no-checkout
+    <the local fork clone> C:/c5-64bit-work/0042/w187/fork` ran as one command, and `git -C
+    C:/c5-64bit-work/0042/w187/fork checkout 1b87dd185` ran as its own command. That is the one allowed `git -C`, for this
+    rule's form only. Both took seconds; the tree is 353 MB and is never pushed. A worker that needs another fork tree
+    asks for the same rule's form. Any other form meets the refusals above.
+- **For the next attempt** `[I]`, not tried. Main since one-off 9087 (D286, runbook 1.15) builds VP 5.4.8 with
+  `C5_VP_RELEASE=5.4.8` from `deps/vp-5.4.8/dll.lock` (x64-548-backport e11d5b9ef). Its `resolve_src` accepts a PLAIN
+  source copy whose fingerprint equals the lock's, so this build needs no git tree and no `--unlocked`. A plain copy at
+  e11d5b9ef is 9087's take source, `C:/c5-64bit-work/9087/takew/std/run/src/x64-e11d5b9e`. Its use needs its owner's word. It was kept when
+  the rest of the 9087 folder was removed on 2026-11-28 (D307 dropped 5.4.8); its build folder was not kept.
+  It also needs a 5.4.8 `build_all` as `--deps`, which nobody has checked yet.
+- Scripts ready for the pair: `server/evidence/0042/5063/w187/build_w187.sh` (steps h s g sh l) and `live_w187.sh`
+  (arms u0, p and p0; cases city_attack, cm_e0_sword, cm_e1_horse, cm_e3_spear, cm_e3_sword). Pass criteria: 18.51 item 7.
+
+**The live pair, run 1** `[L]`, 2026-11-27, on MC-B's go #20197:
+- Set-up. Built 22:55-22:59 (`build_w187.sh h s g sh l`, server `--unlocked --offline` from the 1b87dd185 clone against
+  `keep/pins-0.1b` deps, no LTO, **purity test skipped**). Server d0f41760, x64 DLL b84aa3e9 (W177's 1b87dd185 build),
+  proxy cbeaf44e, composite 6aa3520e, layout head ec7cb6893 (the code of 623253a25, main 419408585 merged).
+- The run, c5h-c (mods548, EXE 4390913 stamp 0x546CD0A8), 23:00-23:16: the Tiny T18 copy, Quick Combat off, 0 AI
+  turns, hidden, Miles logger. u0, p and p0 were one launch each, with the same cases in the same order. Every 4779
+  verdict passed, with no box. Restored by SHA-256 (`backup_restore_ok` true, provision verify 0); c5h-c released 23:17.
+- Tables: `server/evidence/0042/5063/w188/` (`live_tables_w188.txt`, `live_summary_w188_{u0,p,p0}.tsv`; seconds from
+  the fight's Run, made by `tables_w188.sh`).
+- **Stock (u0) repeats 18.38** `[L]`:
+  - the shot: city_attack `flamingarrowt2` at 0.866 s, cm_e0_sword 0.807, cm_e1_horse 1.117, cm_e3_spear
+    `catapultstrike` x2 at 1.726, cm_e3_sword `catapultstrike` x2 at 0.884;
+  - the shot leads the throw by 0.634-0.734 s;
+  - the landings come 0.43-0.54 s after the shot, and the deaths fall before the throw.
+- **Route S at the default (p): FAIL on the volley.** No `flamingarrowt2`, `catapultstrike`, `arrowmiss` or
+  `boulderdirt` in any case.
+  - The server named every melee on the city by the owner's era (`units: city answer (5063): fight seq N: city 25/1028
+    era E: TAG`, EARLY for eras 0-1 and MID for era 3, five fights). It named none for the Catapult's ranged attack, as
+    designed.
+  - The answer fired and its landings killed: the struck figures' `arrowflesh` / `boulderarmour` are spread over
+    0.2-0.3 s (city_attack 1.475-1.773), where p0 has them at one moment (1.623).
+  - But the routes flew **none** of its shots: `units trigger 1s ... cv=16/0/16/0` means 16 city launches, 0 flown,
+    16 not flown, 0 landings flown. The landings came 0.13 s and more after the throw (city_attack: throw 1.341, first
+    impact 1.475), where stock's deaths come before the throw.
+- **p0 (key 0)** equals the rule before 5063 `[L]`: no shot, the deaths at the first hit on the city.
+- **Cause, open** `[I]`. `EffectRoutes::launches` (`srv_effect_routes.cpp`) counts `cityLaunchNotFlown` when
+  `planHitEffect` (`effect_routes.cpp`) does not return route CityVolley. Live, that is one of three things: the launch
+  hit names no effect, it has no position (`has_pos`, the aimed figure's place at the launch), or it has no origin
+  (`has_origin`, the defending city's centre from `in.plot`). The refusal's `why` goes to `note()`, which the live logs
+  do not show. Offline, every path flies the answer: trigger_scene ca0-ca3, and `fight_city_answer` through UnitsHost
+  with 7 / 7 flown. So the difference is an input that the live feed gives and the offline cases build by hand (18.37.5's
+  lesson again). Next: log the first ten `city launch:` notes live, or replay a recorded feed of this run, then fix and
+  run the pair again. (Settled 2026-11-27 by W190: 18.51.3.)
+
+#### 18.51.3 Why the answer did not fly live: no start positions; the fix (W190, 2026-11-27)
+
+Written 2026-11-27 from 23:45 EST by w187-0042 (W190), branch `w187-5063`.
+
+- **The logs of run 1 already pointed at it** `[L, read 23:30]`: the `units trigger 1s` line's `resid=a/b` ends at
+  `0/0` in W188's p and p0 arms. `b` is `MotionCounters::returns`, raised once per unit participant at the final
+  FightMotion build, which only a fight WITH start positions makes (`AnimRunner::motion` returns at once without them).
+  W151's 4779 p run (`live-S33-w151p2`) ends at `resid=2/12`. So none of run 1's six melee-on-city fights had start
+  positions, and no `LOUD: units: AnimFailed: issue 4724` line was logged, so they failed the quiet way (a side not
+  placed in the frame before, or no grid / fight placement).
+- **The diagnostic run** `[L]`, 2026-11-27 23:37-23:41 on c5h-c (mods548, EXE 4390913 stamp 0x546CD0A8; MC-B go
+  #20227), arm p only, cases city_attack and cm_e3_sword, layout head c7448eba2 (server 0f5c38c3, x64 DLL b84aa3e9),
+  4779 verdict pass, no box, restored by SHA-256. c7448eba2 added two bounded plain lines. They read:
+  - `units: city answer (5063): fight seq 347: no start positions (the attacker (0, 1052) was not placed in the frame
+    before)`, and the same for seq 381 (attacker 1054);
+  - `units: city shot not flown at its launch (0742, 5063): city launch: the hit has no position (4 so far)`.
+- **Cause** `[C + L]`. `AnimRunner`'s `positions()` is all or nothing: a unit side needs its placement input of the
+  frame before (`m_placeIn`, recorded by `MotionPlacement::place` only for a unit the hold already names). Live, the
+  attacker of a melee on a city is not placed in that frame, so both sides lose their centres. In the core the answer's
+  launches then have neither `has_pos` (the attacker is not placed) nor `has_origin` (the city is not placed), and
+  `planHitEffect` refuses each with "the hit has no position". Offline `fight_city_answer` drew the attacker in the
+  frames before the fight, so it was placed and every shot flew. **Why** the attacker is not placed in that frame live is
+  **open** `[I]`: it is not culled by the camera (the driver's `see(cp, 3)` looks at the city), so the frame order of
+  the hold, the placement and the fight start for a kind 28 combat is the likely place. Every melee on a city in run 1
+  and in the diagnostic run met it, so route S's melee-on-city fights run live without figure motion (they strike in
+  place anyway under 4748's `city_in_place`). A follow-up, not part of 5063.
+- **Fix** (5063's files only; on the answer's arm only, so the off arm and every fight that is not a named answer are
+  unchanged):
+  - Server (`srv_units_anim.cpp`, `answerAim`): when a named answer's fight has no start positions, the defending city
+    gets its centre at the combat's plot centre, and the attacking unit gets a centre at its root (`UnitInput::has_root`,
+    position source exe) or else its plot's centre. The figures get no positions, so the fight still has no motion.
+    Counters `cityAnswersAimed` / `cityAnswersNoPositions`; one plain line for the first ten: `units: city answer (5063):
+    fight seq N: no start positions (<why>): its volley flies from the city's centre at the attacker's root` (or `plot
+    centre`, or `its volley is not flown (<why>)` when neither centre is found).
+  - Core (`combat.cpp`, `Sim::volley`): `Part::centred` marks a side whose centre was given. An answer shot (`spart 1,
+    tpart 0`) at an attacker that is not placed but centred aims at that centre (`has_pos`). The city attacker's volley
+    (`spart 0`) is unchanged.
+  - With the city's centre given, the attacker's own melee hit on the city now has a position, as it has on the
+    positioned path (offline: the "attacker's own throw" flight of 18.51.1). The answer's deaths are the core's, as before.
+  - The scene's line for city launch refusals stays (each reason once, ten at most).
+- **Offline cases** `[C]`:
+  - `test_combat_special` `a_city_answers_a_melee_with_a_volley` (core): an unplaced attacker with a root at (10, 20):
+    every launch has its origin at the city and its position at the root; with no root, no launch has a position.
+    Passes, 28 / 0 (chain190 phase t, 2026-11-27 23:52).
+  - **The units case through the product's path is NOT written yet: two tries did not reproduce the live input**
+    (2026-11-28 00:14-00:26, `test_scene_units` built from this branch, not committed). In `fight_city_answer`, (a) the
+    camera 2000 units away from the combat's arrival (for two frames, then for the whole run) and (b)
+    `UnitsOptions::positionsExe` (the product's position source) each still gave start positions: aimed 0, launches 7,
+    flown 7. The reason for (a) `[C]`: a unit the hold names is drawn whether it is culled or not
+    (`AnimRunner::apply`'s `withFighters`), so `MotionPlacement::place` records it. So the live trigger is something
+    else in the frame order between the combat's take (`AnimFeed::fightsFrame`, the hold's `begin`), the runner's
+    `apply` (the fight flags), the placement and the next close's fight start (`FightClock::frame`) `[I]`. Next: find
+    which of these differs live for kind 28 (a bounded line in `MotionPlacement::place` for a named unit on one short
+    run, or a recorded live feed replayed through UnitsHost), then write the case from that input. Until then the fix is
+    proven offline by the core case only.
+- **The chain on the fix** (`C:/c5-64bit-work/0042/w187/run/chain190.sh`, origin/main 4073d6a0f merged, the reference
+  worktree at 4073d6a0f), 2026-11-27 23:51 to 2026-11-28 00:23: base OK; t OK (combat 32 / 0, combat_special 28 / 0,
+  bridge 22 / 0, fight motion 14 / 0, names 21 / 21, expect-fail 19 / 19, --exe-base 21 / 21, main fails ca0-ca3 0 / 4);
+  mo: **the off arm equals main 4073d6a0f byte for byte, 0 files differ in all 12 runners**; on OK; phase 2: render lib,
+  units fights OK, units extras 14 / 14, unitfeed 25 passed, routes, emitter and render ctest passed, `test_scene_units`
+  107 / 108, the one failure being the camera-away arm above (since taken out: the units test file is back at
+  c7448eba2's). Phases x and h did not run.
+
+#### 18.51.4 The final head: the trace line, the relinks, rule A and the live pair run 2 (W191, 2026-11-28)
+
+Written 2026-11-28 from 00:35 EST by w187-0042 (W191), branch `w187-5063`, grant MC-B #20307.
+
+- **Scope** (lead-0042 57th, accepted by MC-B #20307). The offline units case that reproduces live's "the attacker was
+  not placed in the frame before" is NOT part of 5063. It belongs to the follow-up (route S's melee fights on cities run
+  live without figure motion). 5063's fix is covered by the core case in `test_combat_special` (18.51.3) and by the live
+  pair below.
+- **The trace for the follow-up** (`srv_units_anim.{h,cpp}`, in 5063's files). `MotionPlacement::place` (the
+  renderer's placement source, `srv_units_anim.cpp`) now keeps each unit's last placement request in
+  `AnimRunner::m_placeTrace`: the frame seq, whether the hold named the unit then (`m_fightFlags`), and whether the
+  request carried its art. Only `m_placeIn`'s recording needs both a name and the art. The trace is read in one place
+  only: a side that "was not placed in the frame before" gets `; frame F, named now yes|no, last request frame S (named
+  yes|no, art yes|no)` (or `none`) added to its reason. So it shows only in 18.51.3's line of a named answer without
+  start positions (the first ten), and every other output is unchanged.
+- **The chain on the final code** `[C]` (`PHASES="2 x h" bash C:/c5-64bit-work/0042/w187/run/chain190.sh`, MC-B go
+  #20316, every step through `quietlock.py run --who w187-0042`). A first start on 36ff1b5c2 (00:32-00:35) was stopped
+  after `test_scene_units` 108 / 108 to take in the trace line. Then, on head 6241aa479, 00:36-01:09, all green:
+  - phase 2: render lib, units fights OK, `test_scene_units` **108 / 108**, units extras 14 / 14, unitfeed **25
+    passed**, routes OK, emitter OK, render ctest passed (0 skipped);
+  - phase x: farmfields, unit shadow, forest, fow, overlay scene, scene shadow, ice, water, derived and the scene bundle
+    tests all linked; sceneshot `--smoke` OK;
+  - phase h: render tests built, `test_render_host.py` **153 passed**, `test_recorder_host.py` **23 passed**.
+  - Phases base, t, mo and on stand from 18.51.3's chain: the trace line is in `srv_units_anim.*` only, which
+    trigger_scene does not compile.
+- **Main merged** 2026-11-28 01:10: origin/main 674266cca at 624c734e0, clean. It brings 0822's server render code
+  (`srv_render_host.cpp`, `srv_residency_source.*`, `srv_bake_idle.h`) and three runner scripts without the hard
+  quietlock import (fights, routes, emitter). Those three runners and phase h ran again before rule A, on f07263b1d,
+  01:10-01:17: fights, routes and emitter OK; render tests built, `test_render_host.py` 153 passed,
+  `test_recorder_host.py` 23 passed.
+- **Rule A** `[C]` on f07263b1d (the code of 624c734e0), 01:17-01:56, MC-B go #20358:
+  `C:/c5-64bit-work/0042/w187/rulea187.sh` (`run_all.py --only render-host --only scenebundle-programs --only
+  scenebundle-py --only offline-equals-live --sb-timeout-scale 2`, the pure_vp copy on build 4390913, 17 bundles).
+  render-host **283 / 0 / 0** (main's new tests included), scenebundle-programs **4 / 0 / 0**, scenebundle-py
+  **38 / 0 / 0**, offline-equals-live **18 / 0 / 0**, no 0xC0000142 line, 773 MB of outputs.
+- **The live pair, run 2** `[L]`, 2026-11-28, MC-B go #20361.
+  - Set-up. Built 01:57-01:58 with `build_w187.sh s l`: the server `--unlocked --offline` from the 1b87dd185 fork
+    tree against `keep/pins-0.1b` deps, no LTO, **purity test skipped**. Server 8d3d44af, x64 DLL b84aa3e9, proxy
+    542fc471, composite 6aa3520e; the layout's head is f07263b1d.
+  - The run was on c5h-c (mods548, EXE build 4390913, stamp 0x546CD0A8 checked first) from 01:59 to 02:13: the Tiny
+    T18 copy, Quick Combat off, 0 AI turns, hidden, with the Miles logger. u0, p and p0 were one launch each, with the
+    same cases in the same order. Every 4779 verdict passed, with no box. Restored by SHA-256 (`backup_restore_ok` true,
+    provision verify 0); c5h-c was released at 02:13.
+  - Tables are in `server/evidence/0042/5063/w191/` (`live_tables_w191.txt`, `live_summary_w191_{u0,p,p0}.tsv`, made by
+    `tables191.sh`; seconds from the fight's Run, and from the start sample).
+- **What the server logged** `[L]`: `cv=16/16/0/0` (16 city launches, **16 flown**, 0 not flown; run 1 had 16/0/16/0).
+  All five melees on the city were named by era: EARLY for eras 0-1, MID for era 3. None was unnamed, and nothing was
+  named for the Catapult's ranged attack. p0 named none. All five fights had no start positions (`resid=0/0`), and every
+  answer was aimed from the city's centre at the attacker's **plot centre** (the EXE gave no root).
+- **18.51 item 7, item by item** (u0 = stock, p = route S at the default; class times from the start sample):
+
+  | Case | shot u0 / p | first landing - throw, p | shot to throw u0 / p | throw from Run u0 / p / p0 |
+  |---|---|---|---|---|
+  | city_attack (Swordsman, era 0) | 0.829 / 0.830 | +0.066 | 0.667 / 0.500 | 1.506 / 1.355 / 1.304 |
+  | cm_e0_sword | 0.831 / 0.831 | +0.066 | 0.667 / 0.500 | 1.561 / 1.347 / 1.383 |
+  | cm_e1_horse | 1.062 / 0.830 | +0.066 | 0.634 / 0.467 | 1.709 / 1.319 / - |
+  | cm_e3_spear | 1.496 / 0.828 | -0.200 | 0.734 / 0.734 | 2.211 / 1.622 / - |
+  | cm_e3_sword | 0.830 / 0.831 | +0.033 | 0.667 / 0.500 | 1.488 / 1.352 / - |
+
+  - The era's shot and landing samples: **PASS**, 5 / 5 (`flamingarrowt2` + `arrowmiss` in eras 0-1,
+    `catapultstrike` + `boulderdirt` in era 3).
+  - The struck figures by the selector: **PASS**. The impact counts equal stock's (4, 3, 2, 4, 3). Every impact sound
+    sits at one point, the attacker's plot centre, because the figures have no positions.
+  - The deaths at their landings: **PASS**. Each death is at an answer landing, staggered about 0.1 s apart. p0 has them
+    all at one moment.
+  - The deaths before the throw: **FAIL in 4 of 5**. Route S's own throw comes 0.03-0.07 s before the first landing.
+    cm_e3_spear passes, 0.2 s before.
+  - The shot within 0.1 s of stock's class time: **Swordsman PASS** (3 / 3, within 0.001 s). **Horseman FAIL** (0.23 s
+    early) and **Spearman FAIL** (0.67 s early). The shot 0.63-0.73 s before the throw holds in 1 / 5 cases.
+  - None on the ranged attack, and none on p0: **PASS**.
+  - No box, no crash, no unnamed answer: **PASS**.
+- **Cause of the two timing misses** `[I]`, from the table. Live, the fight has no start positions, so route S runs it
+  with no approach. Its first strike, and with it the answer (delay 0) and the throw, comes at about the same time in
+  every class: the shot about 0.83 s after the start sample, the throw at 1.32-1.36 s from Run (1.62 s for the
+  Spearman). Stock's attackers walk in first, and the Horseman's and Spearman's walks take longer. p0's throws (1.30 and
+  1.38) show that the early throw is route S's own timing before 5063. Following lead-0042 #18507 Q2, no delay was
+  calibrated: n is 1 per class, and the offset is a missing approach, not a constant. The misses go to the follow-up.
+- **Trigger data for the follow-up** `[L]` (`trace_lines_w191_p.txt`, the five fights of arm p). At each fight's start,
+  the hold names the attacker (`named now yes`). But no placement request was made for it after it was named:
+  - 2 of 5 (units 1052 and 1056): the last request came 46 and 79 frames before the fight, while the hold did not yet
+    name the unit (`named no, art yes`);
+  - 3 of 5 (units 1054, 1055 and 1057, which the driver spawns for their case): no placement request at all
+    (`last request none`).
+  - The EXE gave no root for any of the five.
+  - So the renderer did not draw (place) the attacker between the hold's naming and the fight's start. `[I]`: either
+    the held unit is dropped from the draw list in those frames, or it was never in it (the spawned units). The units
+    case through the product's path must reproduce that frame order (18.51.3's two tries did not).
+- **Main merged again** 2026-11-28 02:15: origin/main 442d85ae8 at c089251ce, clean. It brings 0850's
+  `srv_units_core.cpp` (a Visibility to the state a unit already has no longer restarts its fade) and its
+  `test_scene_units.cpp` case. The units, unitfeed, extras, scene bundle, sceneshot and render-host builders compile
+  them, so chain190 phases 2, x and h run again (MC-B go #20418), and rule A runs again on the merged head. 0850 and 5063
+  each passed rule A alone, and these are the suites that would show an interaction between them.
+  The chain on c089251ce, 02:18-02:45, ALL GREEN `[C]`: `test_scene_units` **109 / 109** (0850's case added), extras
+  14 / 14, unitfeed 25 passed, fights, routes and emitter OK, render ctest passed (0 skipped); every x builder linked,
+  sceneshot OK; render-host 153 passed, recorder-host 23 passed.
+- **Rule A again** `[C]` on aa4d546bb (the code of c089251ce: main 442d85ae8 with 0850, and 5063), 02:45-03:29, MC-B go
+  #20421, the same script and settings: render-host **283 / 0 / 0**, scenebundle-programs **4 / 0 / 0**, scenebundle-py
+  **39 / 0 / 0**, offline-equals-live **18 / 0 / 0**, no 0xC0000142 line. So 0850 and 5063 pass rule A together.
+- **Last merge** 03:29: origin/main 350dd55a0 at d52b40281, clean. It brings no file that 5063's builders compile
+  (tracker, docs, tools/export, the installer, and `proxy/helper/vp64helper.cpp`, which no 5063 builder builds), so
+  nothing was relinked.
+- **#20274 (1), where the camera is before the order**: the driver's `look` step puts the camera on the attacker seconds
+  before the order (W190, the diagnostic run's `run-p.log`). `[L]` for the harness; `[I]` for normal play, where the
+  camera is usually on the unit the player orders.
 
 ## 19. Stage 5 as merged (W32, 2026-11-20) [C: merges and offline builders; live: not run]
 

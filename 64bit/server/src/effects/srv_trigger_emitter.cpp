@@ -477,11 +477,15 @@ void TriggerEmitter::fightStarted(const srvunits::Fight& f)
 	{
 		units_[UnitKey(r.ap, r.au)] = r;
 		tails_.erase(UnitKey(r.ap, r.au));
+		if(!thin_.empty())
+			dropThin(r.ap, r.au);   // 0798: a new fight starts with fresh credits
 	}
 	if(r.du >= 0)
 	{
 		units_[UnitKey(r.dp, r.du)] = r;
 		tails_.erase(UnitKey(r.dp, r.du));
+		if(!thin_.empty())
+			dropThin(r.dp, r.du);
 	}
 }
 
@@ -682,7 +686,15 @@ void TriggerEmitter::sound(const TriggerIn& t, const FightRef& f)
 	}
 	else
 		++c_.loopUnknown;
-	const double late = lateOf(dt_, t.offset);
+	// 0798 (quickSounds): a unit whose clip clock ran at a rate above 1 crossed this trigger `offset` clip seconds into
+	// the frame's steps, which are offset / rate real seconds; its duration is in clip seconds too. At rate 1 the
+	// expressions are those before 0798.
+	const double rate = (p_.quickSounds && std::isfinite(t.rate) && t.rate > 1.0f) ? (double)t.rate : 1.0;
+	const bool rated = rate > 1.0;
+	if(rated)
+		++c_.rated;
+	const double at = rated ? (double)t.offset / rate : (double)t.offset;   // its place in the frame (real s)
+	const double late = rated ? std::max(0.0, dt_ - at) : lateOf(dt_, t.offset);
 	if(looping && tail)
 	{
 		++c_.afterEnd;   // a loop after the fight: nothing would end it
@@ -699,7 +711,7 @@ void TriggerEmitter::sound(const TriggerIn& t, const FightRef& f)
 		// A Sound trigger with a duration keeps its loop alive over that interval (renewed each frame while the clip is
 		// inside it), so its age counts from the interval's end: age = late - duration (unit-combat-server.md 11.3, [I]:
 		// 0557's Sound triggers carry durations up to 1.17 s; 4797's live loops lived 0.19-2.66 s)
-		const double d = t.duration > 0 ? (double)t.duration : 0.0;
+		const double d = t.duration > 0 ? (rated ? (double)t.duration / rate : (double)t.duration) : 0.0;   // 0798: real s
 		const double age = late - d;
 		if(it != loops_.end())
 		{
@@ -738,7 +750,7 @@ void TriggerEmitter::sound(const TriggerIn& t, const FightRef& f)
 		r.trigger = t.trigger;
 		r.clipTime = t.clipTime;
 		r.late = (float)late;
-		push(t.offset, 0, r);
+		push(at, 0, r);
 		Loop l;
 		l.handle = r.handle;
 		l.fseq = f.seq;
@@ -764,6 +776,32 @@ void TriggerEmitter::sound(const TriggerIn& t, const FightRef& f)
 		++c_.noPosition;
 		return;
 	}
+	if(rated || !thin_.empty())
+	{
+		// 0798: the one-shot's density per unit and script held to its density at 1x (EmitterParams::quickSounds)
+		const ThinKey k(t.player, t.unit, ni);
+		const ThinFigKey fk(t.player, t.unit, t.figure, ni);
+		const double when = now_ - dt_ + at;   // the trigger's real time (s)
+		auto it = thin_.find(k);
+		if(rated)
+		{
+			const double credit = it == thin_.end() ? 1.0 : std::min(1.0, it->second + 1.0 / rate);
+			auto last = thinFig_.find(fk);
+			// a figure whose last of this script went out less than quickFigureGap ago passes its turn to the next figure
+			// (the credit stays): a figure's two footfalls or a clip restart, 3x closer, are not heard doubled
+			const bool tooSoon = last != thinFig_.end() && when - last->second < p_.quickFigureGap - 1e-9;
+			if(credit < 1.0 - 1e-9 || tooSoon)
+			{
+				thin_[k] = credit;
+				++c_.thinned;
+				return;
+			}
+			thin_[k] = std::max(0.0, credit - 1.0);
+		}
+		else if(it != thin_.end())
+			it->second = 0.0;   // sent at 1x: the credit is spent as the rule at rate 1 spends it
+		thinFig_[fk] = when;
+	}
 	VPTrigRecord r = base(VPTRIG_SOUND_START, f, t.player, t.unit, t.figure, t.instance);
 	r.handle = ++nextHandle_;
 	r.name = ni;
@@ -773,9 +811,17 @@ void TriggerEmitter::sound(const TriggerIn& t, const FightRef& f)
 	r.trigger = t.trigger;
 	r.clipTime = t.clipTime;
 	r.late = (float)late;
-	push(t.offset, 0, r);
+	push(at, 0, r);
 	if(tail)
 		++c_.victoryTail;
+}
+
+void TriggerEmitter::dropThin(int32_t player, int32_t unit)
+{
+	for(auto it = thin_.begin(); it != thin_.end();)
+		it = (std::get<0>(it->first) == player && std::get<1>(it->first) == unit) ? thin_.erase(it) : std::next(it);
+	for(auto it = thinFig_.begin(); it != thinFig_.end();)
+		it = (std::get<0>(it->first) == player && std::get<1>(it->first) == unit) ? thinFig_.erase(it) : std::next(it);
 }
 
 void TriggerEmitter::effect(const TriggerIn& t, const FightRef& f)
@@ -950,6 +996,8 @@ void TriggerEmitter::endOwner(const srvunits::OwnerEnd& e)
 				tails_[it->first] = now_ + p_.victoryTail;
 			for(auto k = endedInst_.begin(); k != endedInst_.end();)
 				k = (std::get<0>(*k) == it->first.first && std::get<1>(*k) == it->first.second) ? endedInst_.erase(k) : std::next(k);
+			if(!thin_.empty())
+				dropThin(it->first.first, it->first.second);   // 0798
 			it = units_.erase(it);
 		}
 		else
@@ -1084,6 +1132,104 @@ size_t TriggerEmitter::endFrame()
 	inFrame_ = false;
 	++c_.frames;
 	return n;
+}
+
+// ---------------------------------------------------------------------------------------------- 0795: the prop route
+bool TriggerEmitter::takesClip(int32_t player, int32_t unit, int32_t ec) const
+{
+	if(fightOf(player, unit))
+		return !(ownerOfCode(ec) == ClipOwner::Exe && !(p_.movementInFight && classOfCode(ec) == ClipClass::Movement));
+	auto tail = tails_.find(UnitKey(player, unit));
+	return tail != tails_.end() && now_ <= tail->second + 1e-9 && classOfCode(ec) == ClipClass::Victory;
+}
+
+static bool finite3(const float v[3])
+{
+	return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+}
+
+static bool finite4(const float v[4])
+{
+	return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]) && std::isfinite(v[3]);
+}
+
+uint32_t TriggerEmitter::propStart(int32_t player, int32_t unit, int32_t figure, const std::string& name, const float pos[3],
+                                   const float orient[4], float scale, int32_t ec, int32_t trigger, float clipTime)
+{
+	if(!haveFrame_ || inFrame_ || player < 0 || unit < 0 || figure < -1 || name.empty() || name.find("$(") != std::string::npos ||
+	   !finite3(pos) || !finite4(orient) || !(scale > 0) || !std::isfinite(scale) || !std::isfinite(clipTime))
+	{
+		++c_.propRefused;
+		return 0;
+	}
+	const uint32_t ni = nameIndex(VPTRIG_NAME_EFFECT, name);
+	if(!ni)
+	{
+		++c_.propRefused;
+		return 0;
+	}
+	FightRef none;   // R7's second owner form: owner 0, fightSeq 0, the unit named
+	VPTrigRecord r = base(VPTRIG_EFFECT_START, none, player, unit, figure, 0);
+	r.flags = VPTRIG_FLAG_FOLLOWS_OWNER;
+	r.handle = nextHandle_ + 1;
+	r.name = ni;
+	memcpy(r.pos, pos, sizeof(r.pos));
+	memcpy(r.orient, orient, sizeof(r.orient));
+	r.scale = scale;
+	r.ec = ec;
+	r.trigger = trigger;
+	r.clipTime = clipTime;
+	if(!sink_.record(r))
+	{
+		++c_.propRefused;
+		++c_.sinkDropped;
+		return 0;   // the handle is not taken: a later start uses it
+	}
+	++nextHandle_;
+	++c_.kinds[r.kind];
+	return r.handle;
+}
+
+bool TriggerEmitter::propMove(uint32_t handle, int32_t player, int32_t unit, int32_t figure, const float pos[3], const float orient[4])
+{
+	if(!haveFrame_ || inFrame_ || handle == 0 || !finite3(pos) || !finite4(orient))
+	{
+		++c_.propRefused;
+		return false;
+	}
+	FightRef none;
+	VPTrigRecord r = base(VPTRIG_EFFECT_MOVE, none, player, unit, figure, 0);
+	r.handle = handle;
+	memcpy(r.pos, pos, sizeof(r.pos));
+	memcpy(r.orient, orient, sizeof(r.orient));
+	if(!sink_.record(r))
+	{
+		++c_.propRefused;
+		++c_.sinkDropped;
+		return false;
+	}
+	++c_.kinds[r.kind];
+	return true;
+}
+
+bool TriggerEmitter::propStop(uint32_t handle, int32_t player, int32_t unit, int32_t figure)
+{
+	if(!haveFrame_ || inFrame_ || handle == 0)
+	{
+		++c_.propRefused;
+		return false;
+	}
+	FightRef none;
+	VPTrigRecord r = base(VPTRIG_EFFECT_STOP, none, player, unit, figure, 0);
+	r.handle = handle;
+	if(!sink_.record(r))
+	{
+		++c_.propRefused;
+		++c_.sinkDropped;
+		return false;
+	}
+	++c_.kinds[r.kind];
+	return true;
 }
 
 // ---------------------------------------------------------------------------------------------- the API (4792, 4777)

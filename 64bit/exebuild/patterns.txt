@@ -21,3 +21,5 @@ proxy/src/proxy_sound_exec.cpp
 proxy/src/proxy_effect_player.cpp
 # ticket 4783 (route S arms as one): rts_combat_gate, lead-0590 #8642
 proxy/src/proxy_route_s.cpp
+# ticket 0792: the landmark cull box
+shell/composite/landmark_box.cpp

@@ -1,6 +1,7 @@
 // proxy_pack.cpp - the DLL pack and the run-time match (epic 3500, issue 3504). See proxy_pack.h.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "proxy_pack.h"
+#include "proxy_thread_stop.h"  // ticket 0812
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -803,8 +804,7 @@ User32 g_u32;
 
 struct Keeper
 {
-	HANDLE thread;
-	volatile LONG stop, busy;
+	ProxyThreadStop::Worker w;  // ticket 0812: the thread, its stop event, its leaving flag
 	volatile LONG ticks, noWindow, applied, failed;
 	std::wstring prefix;
 	std::string prefixUtf8;
@@ -880,14 +880,14 @@ void KeeperTick()
 
 DWORD WINAPI KeeperThread(LPVOID)
 {
-	// Never returns: StopTitleKeeper ends it while it is outside its tick (busy == 0), as the shell's watcher threads.
-	for (;;)
+	// Ticket 0812: ends by itself when its stop event is set (between ticks), and only through Leave
+	// (proxy_thread_stop.h: never returns, never killed).
+	while (!ProxyThreadStop::StopAsked(g_keeper.w))
 	{
-		InterlockedExchange(&g_keeper.busy, 1);
-		if (g_keeper.stop == 0) KeeperTick();
-		InterlockedExchange(&g_keeper.busy, 0);
-		Sleep(g_keeper.everyMs);
+		KeeperTick();
+		if (ProxyThreadStop::WaitStopOr(g_keeper.w, NULL, g_keeper.everyMs)) break;
 	}
+	ProxyThreadStop::Leave(g_keeper.w);
 }
 }  // namespace
 
@@ -899,38 +899,41 @@ HWND FindGameWindow()
 
 std::string StartTitleKeeper(const std::string& prefixUtf8, unsigned everyMs, TitleLogFn log)
 {
-	if (g_keeper.thread) return "title: the keeper already runs (prefix \"" + g_keeper.prefixUtf8 + "\")";
+	if (g_keeper.w.thread) return "title: the keeper already runs (prefix \"" + g_keeper.prefixUtf8 + "\")";
 	if (prefixUtf8.empty())
 		return "title: [Shell] WindowTitlePrefix is empty: the game window keeps the EXE's own title (no keeper)";
 	const std::wstring w = Widen(prefixUtf8);
 	if (w.empty()) return "title: [Shell] WindowTitlePrefix is not valid UTF-8: no prefix (no keeper)";
 	if (!g_u32.Load()) return "title: a user32 function is missing: no prefix (no keeper)";
-	g_keeper.stop = 0;
-	g_keeper.busy = 0;
 	g_keeper.ticks = g_keeper.noWindow = g_keeper.applied = g_keeper.failed = 0;
 	g_keeper.prefix = w;
 	g_keeper.prefixUtf8 = prefixUtf8;
 	g_keeper.everyMs = everyMs ? everyMs : 1000;
 	g_keeper.log = log;
 	g_keeper.startMs = NowMs();
-	DWORD tid = 0;
-	g_keeper.thread = CreateThread(NULL, 64 * 1024, KeeperThread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, &tid);
-	if (!g_keeper.thread)
+	if (!ProxyThreadStop::Start(g_keeper.w, KeeperThread, NULL))
 		return Fmt("title: the keeper thread could not be created (error %u): no prefix", (unsigned)GetLastError());
 	return Fmt("title: keeper thread %u puts \"%s\" in front of the game window's title (class %s), checked every %u ms "
 	           "(ticket 0680)",
-	           (unsigned)tid, prefixUtf8.c_str(), VP64PACK_GAME_CLASS, g_keeper.everyMs);
+	           (unsigned)g_keeper.w.tid, prefixUtf8.c_str(), VP64PACK_GAME_CLASS, g_keeper.everyMs);
+}
+
+// Ticket 0812: a tick takes microseconds, or the send's 250 ms at most.
+const DWORD kKeeperStopMs = 2000;
+
+std::string StopTitleKeeperOrderly()
+{
+	if (!g_keeper.w.thread) return std::string();
+	DWORD ms = 0;
+	const ProxyThreadStop::Result r =
+	    ProxyThreadStop::Stop(g_keeper.w, false, kKeeperStopMs, "title keeper", g_keeper.log, &ms);
+	return Fmt("title: the keeper thread stopped in order: %s (%lu ms)", ProxyThreadStop::ResultText(r), (unsigned long)ms);
 }
 
 void StopTitleKeeper()
 {
-	if (!g_keeper.thread) return;
-	InterlockedExchange(&g_keeper.stop, 1);
-	for (int i = 0; i < 1500 && g_keeper.busy != 0; ++i) Sleep(1);  // a tick: microseconds, or the send's 250 ms at most
-	TerminateThread(g_keeper.thread, 0);
-	WaitForSingleObject(g_keeper.thread, 1000);  // a terminated thread is signalled at once
-	CloseHandle(g_keeper.thread);
-	g_keeper.thread = NULL;
+	if (!g_keeper.w.thread) return;
+	ProxyThreadStop::Stop(g_keeper.w, true, kKeeperStopMs, "title keeper", g_keeper.log, NULL);
 }
 
 std::string TitleKeeperStatus()
@@ -938,7 +941,7 @@ std::string TitleKeeperStatus()
 	if (g_keeper.prefixUtf8.empty()) return "title: no keeper ran (no prefix)";
 	return Fmt("title: keeper %s, prefix \"%s\": %ld ticks (%ld without a game window), %ld title changes (the first and "
 	           "%ld re-applications), %ld failed sends",
-	           g_keeper.thread ? "running" : "stopped", g_keeper.prefixUtf8.c_str(), g_keeper.ticks, g_keeper.noWindow,
+	           g_keeper.w.thread ? "running" : "stopped", g_keeper.prefixUtf8.c_str(), g_keeper.ticks, g_keeper.noWindow,
 	           g_keeper.applied, g_keeper.applied > 0 ? g_keeper.applied - 1 : 0, g_keeper.failed);
 }
 }  // namespace ProxyPack

@@ -3585,6 +3585,22 @@ c5r::Status CheckBundle(const std::wstring& bundleDir, CheckResult* res)
 			if(sf->second.size() != 1 || sf->second[0] < '0' || sf->second[0] > s.hi)
 				return Refuse(res, Refusal::BadValue, std::string("render_config's ") + s.key + " is '" + sf->second + "', not 0.." + s.hi);
 		}
+		// ticket 0807: the city connections' look, render_roadlayout_connection "RL" (road look 0..6, railroad look 0..6),
+		// only with render_roadlayout "1" or "2" (missing: both 0)
+		{
+			auto cf = m.renderConfig.find("render_roadlayout_connection");
+			if(cf != m.renderConfig.end())
+			{
+				if(res)
+					res->member.clear();
+				if(!on)
+					return Refuse(res, Refusal::BadValue, "render_config's render_roadlayout_connection while render_roadlayout is not 1 or 2");
+				const std::string& v = cf->second;
+				if(v.size() != 2 || v[0] < '0' || v[0] > '6' || v[1] < '0' || v[1] > '6')
+					return Refuse(res, Refusal::BadValue, "render_config's render_roadlayout_connection is '" + v +
+					                                          "', not two digits (road look 0..6, railroad look 0..6)");
+			}
+		}
 		auto rs = m.renderConfig.find("render_roadlayout_state");
 		if(rs != m.renderConfig.end())
 		{

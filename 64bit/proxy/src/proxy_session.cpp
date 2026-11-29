@@ -185,6 +185,8 @@ ExeBuild ReadExeBuild()
 		b.gameExe = IsGameExeName(base);
 		b.id = ExeBuildOfImage(GetModuleHandleW(NULL), &b.stamp, &b.sizeOfImage);
 	}
+	// Ticket 0863: the DX9 or Touch EXE of a known build (vp_exe_build.h VPEXE_OTHER_EXES), not a new build
+	if (b.id == kVpExeBuildUnknown) b.variant = VpExeOtherFromHeader(b.stamp, b.sizeOfImage, &b.variantBuild);
 	b.devReady = DevReadyBuild(b.id);
 	b.supported = ExeBuildSupported(b.id);
 	return b;
@@ -197,6 +199,9 @@ std::string ExeBuildText(const ExeBuild& b)
 	if (info)
 		_snprintf_s(line, sizeof(line), _TRUNCATE, "build %s (stamp 0x%08X, SizeOfImage 0x%08X)", info->steamBuild, b.stamp,
 		            b.sizeOfImage);
+	else if (b.variant != kVpExeVariantNone && b.variantBuild)  // ticket 0863
+		_snprintf_s(line, sizeof(line), _TRUNCATE, "the %s EXE (%s) of build %s (stamp 0x%08X, SizeOfImage 0x%08X)",
+		            VpExeVariantName(b.variant), VpExeVariantFile(b.variant), b.variantBuild, b.stamp, b.sizeOfImage);
 	else
 		_snprintf_s(line, sizeof(line), _TRUNCATE, "an unknown build (stamp 0x%08X, SizeOfImage 0x%08X)", b.stamp,
 		            b.sizeOfImage);
@@ -533,6 +538,8 @@ BootGate DecideBoot(const BootGateIn& in)
 	eb.id = in.build;
 	eb.stamp = in.stamp;
 	eb.sizeOfImage = in.sizeOfImage;
+	eb.variant = in.variant;
+	eb.variantBuild = in.variantBuild;
 	const std::string build = ExeBuildText(eb);
 	if (!in.pathOn)
 	{
@@ -552,6 +559,51 @@ BootGate DecideBoot(const BootGateIn& in)
 		if (in.devReady)
 			g.why += " (DEVELOPER switch VP64_DEV_READY_BUILD names this build, which the product does not support yet: "
 			         "treated as ready; never in a player's install)";
+		return g;
+	}
+	if (!known && in.variant != kVpExeVariantNone)
+	{
+		// Ticket 0863 (fork issue #11): the DX9 or Touch EXE of a known build. Not an update and not a failure of the
+		// patch: its own stage, which vp64helper failed does not switch off (the patch stays on for the next DX11 start).
+		const bool touch = in.variant == kVpExeVariantTablet;
+		g.stage = "exe-not-dx11";
+		g.code = touch ? "touch-exe" : "dx9-exe";
+		char vhead[600];
+		_snprintf_s(vhead, sizeof(vhead), _TRUNCATE,
+		            "This game was started with the %s version of Civilization V (%s). The 64-bit patch runs only with the "
+		            "DirectX 11 version (CivilizationV_DX11.exe). To play with the patch, press Play in Steam and choose the "
+		            "DirectX 11 version when Steam asks which version to start, or start CivilizationV_DX11.exe in the game's "
+		            "folder. The patch stays on: the next start of the DirectX 11 version uses it",
+		            touch ? "Touch" : "DirectX 9", VpExeVariantFile(in.variant));
+		if (in.form != kFormStock)
+		{
+			g.action = kBootNoPlay;
+			g.report = true;
+			g.remember = true;
+			g.exitCode = 3;
+			_snprintf_s(line, sizeof(line), _TRUNCATE,
+			            "exe build: %s: not the DirectX 11 EXE, the only one the 64-bit path runs in; config.ini %s: no play "
+			            "(D125: the 32-bit game would draw no terrain): the report (stage exe-not-dx11), vp64helper failed "
+			            "(it changes nothing: the patch stays on), the end of the game (exit code 3)",
+			            build.c_str(), ConfigFormName(in.form));
+			g.why = line;
+			g.summary = std::string(vhead) +
+			            ". This start was ended before the map appeared: with the patch's settings this version of the game "
+			            "would have drawn no terrain.";
+			return g;
+		}
+		g.action = kBootOff32;
+		g.report = !in.noticeShown;
+		g.remember = !in.noticeShown;
+		g.notice = "the 64-bit patch is off for this start: it runs only in the DirectX 11 version of Civilization V";
+		_snprintf_s(line, sizeof(line), _TRUNCATE,
+		            "exe build: %s: not the DirectX 11 EXE, the only one the 64-bit path runs in; config.ini stock: the "
+		            "server is not started, the 32-bit DLL (a normal 32-bit game); the patch stays on; %s",
+		            build.c_str(),
+		            in.noticeShown ? "the notice for this EXE was shown before: no report, no popup"
+		                           : "the first start of this EXE: the report (stage exe-not-dx11) and vp64helper popup");
+		g.why = line;
+		if (g.report) g.summary = std::string(vhead) + ". This game goes on as the normal 32-bit Vox Populi game.";
 		return g;
 	}
 	g.code = known ? "unsupported-build" : "unknown-build";

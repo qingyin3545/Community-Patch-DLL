@@ -9,6 +9,9 @@
 // --connect all (ticket 4940): every pair of neighbouring route plots joined (no ring rule; empty faces are then expected
 // and not a failure). --junction: the centre of a plot with --junction-min (default 4) or more edges (roads.h Junction).
 // --jitter N: style (c)'s pass-point offset, and in style line lineJitter (ticket 4940 part 1b; not given: 0 for line).
+// Ticket 0807: --conn-road-width S, --conn-rail-width S (1 .. 2), --conn-road-lanes, --conn-rail-lanes: the city
+// connections' look (LayoutOptions::connectionWidth / connectionLanes); --plain-connections: the connection plots drawn
+// in the plain bands (the comparison: no connection look).
 //
 // PLOTS.bin (render/evidence/0454/4933/plotsbin.py): "C5RP", u32 version 1, u32 width, u32 height, u32 wrapX, then
 // width * height bytes of Band, then width * height bytes of the city mark.
@@ -269,7 +272,7 @@ int fail(const std::string& s)
 int main(int argc, char** argv)
 {
     std::string plotsPath, styleName_, dtapIn, dtapOut, linesOut, statsOut;
-    bool keepTap = false;
+    bool keepTap = false, plainConnections = false;
     int repeat = 1, sweep = 0;
     int dump[4] = {0, 0, -1, -1};
     float curveMax = 40.0f;
@@ -310,6 +313,13 @@ int main(int argc, char** argv)
         }
         else if (a == "--junction-min") o.junctionMin = static_cast<uint8_t>(std::atoi(next().c_str()));
         else if (a == "--ring") o.ringRadius = static_cast<float>(std::atof(next().c_str()));
+        // ticket 0807: the city connections' look (LayoutOptions::connectionWidth / connectionLanes), and --plain-connections:
+        // the connection plots drawn in the plain road and railroad bands (the comparison picture: no connection look at all)
+        else if (a == "--conn-road-width") o.connectionWidth[0] = static_cast<float>(std::atof(next().c_str()));
+        else if (a == "--conn-rail-width") o.connectionWidth[1] = static_cast<float>(std::atof(next().c_str()));
+        else if (a == "--conn-road-lanes") o.connectionLanes[0] = true;
+        else if (a == "--conn-rail-lanes") o.connectionLanes[1] = true;
+        else if (a == "--plain-connections") plainConnections = true;
         else if (a == "--change") {
             Change c;
             if (std::sscanf(next().c_str(), "%d,%d,%d", &c.x, &c.y, &c.band) != 3) return std::fprintf(stderr, "usage: --change X,Y,BAND\n"), 2;
@@ -326,6 +336,9 @@ int main(int argc, char** argv)
     MapIn m;
     std::string why;
     if (!loadPlots(plotsPath, m, why)) return fail(why);
+    if (plainConnections)
+        for (PlotIn& p : m.plots)
+            p.band = p.band == kBandRoadTrade ? kBandRoad : p.band == kBandRailTrade ? kBandRail : p.band;
     Network net;
     RoadDecals roads;
     std::vector<double> ms, netMs;

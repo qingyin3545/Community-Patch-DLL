@@ -814,6 +814,90 @@ test_options_page` 2/2 (the test installer built with Inno Setup); `test_safety_
 the other builders of `vp64_options.cpp` and `srv_render_host.cpp` (acceptance file
 `render/evidence/0454/4940/acceptance_part2.txt`). Not done: anything live (re-lay on a route change, E1, E8, the video).
 
+### X3.13 City connections drawn wider or as two lanes (ticket 0807, 2026-11-27)
+
+Design: `docs/extras/roads.md` 4i. Account B, implementer a63bdec8, branch `task-0807-road-width`.
+
+**The connection set reaches the server already [C, the DLL source at the pin a2627c8ac,
+`C:/c5-64bit-work/keep/pins-5.5/src-x64-a2627c8ac`]:** `CvPlot::updateLayout` (CvPlot.cpp 14144-14261) sends route state 6
+(`ROAD_TRADE_ROUTE`) / 7 (`RR_TRADE_ROUTE`) when `IsCityConnection()` holds (CvPlot.cpp 5644-5654: the plot's OWNER's
+`CvCityConnections::IsPlotCityConnection(plot, false)`, never for an unowned plot). The set (CvCityConnections.cpp
+540-625) is the land, non-city plots of the shortest `PT_CITY_CONNECTION_LAND` route (roads; a railroad counts as a road;
+a second search with `bUseRivers` when there is none) between every two of the owner's cities that the mixed search
+(`PT_CITY_CONNECTION_MIXED`, harbours included, CONNECTION_HARBOR 437/525) finds connected to the capital: a harbour makes a
+city count, but only land routes put plots in the set. A change of the set marks the visible plots layout-dirty
+(`CheckPlotRouteStateChanges`, 688-725, called at the end of `UpdateRouteInfo`, 287), so the feed follows it as the EXE does; fogged plots keep their last state.
+`ICvPlot1::IsTradeRoute(player)` (CvDllPlot.cpp 144-147) and Lua's `Plot:IsTradeRoute` / `IsCityConnection(player,
+industrial)` read the same function. **The rail-only gap:** the industrial set (`m_plotsWithIndustrialConnectionToCapital`,
+railroad-only routes between cities connected by railroad, from `ERA_INDUSTRIAL`, 566-620) is never sent: `updateLayout`
+asks the plain set for railroads too; a rail-only rule needs a DLL change (roads.md 4i), not done (MC #19434).
+
+**Counts on the 5.4.8 huge bundle [C, its recorded revealed table, `F:/c5-64bit-work/4940/huge/plots.bin` (from
+`C5H-0301-HUGE_0350_20261119-140930_workstation`), `C:/c5-64bit-work/0807/bands.py`, 2026-11-27]:** of 784 drawn route
+plots, 167 road and 168 railroad plots are connections (bands 3 / 4), 223 plain roads, 173 plain railroads, 53 pillaged.
+
+**What was built [C, unit tests 2026-11-27]:** `LayoutOptions::connectionWidth[2]` / `connectionLanes[2]`, `drawnHalfWidth`,
+two-lane strips (lanes 0.4 x the half width, centred 0.6 x it either side), the footprint at the drawn width; options
+`RoadConnectionLook` (44) and `RailConnectionLook` (45), 0..6 (MC #19459); server.cfg / bundle key
+`render_roadlayout_connection`; sceneshot `--option`. Tests: `c5r_extras_roads` `connection_width_and_lanes` (every
+scale with and without lanes on a straight connection road and railroad: the vertices' largest distance from the centre
+line = the band's half width times the scale within 0.06 iso samples, the lanes' inner edge at 0.2 x it; a plain railroad
+byte for byte unchanged; the centre lines and every `edgeCrossing` (the bridges' input) identical at 1.75x with lanes; the
+cut footprint wider by the drawn width; widths 0.99, 2.01, NaN, -1 refused per kind); `test_options` 1302 checks in each
+tree; `run_extras_test.py` (test_extras 176, test_roads_producer 138); `bundle_format_test`
+`TestRoadConnectionConfig` (3 accepted, 7 refused bundles).
+
+**Offline sheets [L offline, DIAGNOSTIC, 2026-11-27 16:00-16:35]:** `render/evidence/0807/previews.py --record` (c5r_roadgen
+writes each look into a copy of the bundle's decal image, sceneshot draws it; 27 shots, about 75 s each) on the 5.4.8 huge
+bundle at three cameras: stock, no connection look (the connection plots in the plain bands), values 0-6. Visual Checks
+`--issue 0807`: railroad case (104,25) vc-20261127-161145-workstation-4ec6, road case (46,28; it shows mostly railroads, the
+bundle's road connections there are short) -162427-workstation-eb4b, mixed (98,33) -163534-workstation-f441; sheets in
+`F:/c5-64bit-work/0807/previews/`. By eye [L]: the widths step up visibly; two lanes read as a double track on railroads
+and as two thin parallel roads on roads; each lane carries the band's whole texture squeezed.
+
+**Live run [L, 2026-11-27 16:52-17:45 EST, MC-B #19643's window]:** c5h-55-c (mods55, EXE build 26577625, C:), a copy
+`C5H-0807-HUGE_0350` of `VP55-HUGE_0350-B` (87fbdfec..., turn 350), removed after; this branch's server.exe (`7577b554...`)
+and shell_composite.dll (`acbf9c62...`) laid by lay.py with the beta's `[Renderer]` set (ServerRenderer, ServerUnits,
+ServerCities, ServerLandmarks, ServerFarmFields, ServerCombat = 1), restored by SHA-256, `provision.py verify --quick`
+clean, released. Driver `render/evidence/0807/live0807.sh` / `c0807.sh` (0808's), `conn_look.lua`: arm **base**
+(`RoadLayout = 0`) and arms **look0 .. look6** (`EnableVisualAdditions = 1, RoadLayout = 1, RoadConnectionLook =
+RailConnectionLook = v`), about 6 min each; three cameras, 0 failed cases, every stop exit 0. Pictures DIAGNOSTIC (MC #19497),
+Visual Checks `--issue 0807` 16:58-17:42 per arm and camera, contact sheets (`render/evidence/0807/livesheet.py --record`)
+railroads vc-20261127-174609-workstation-b707, roads -174611-workstation-8b20, both -174614-workstation-cbc8; local
+copies `F:/c5-64bit-work/0807/live/shots`, `F:/c5-64bit-work/0807/livesheets`, run folders `.../live/pp-c5h-55-c/<arm>`.
+- **Counts of the save [L, conn_look.lua 0, base arm]:** the active team's revealed land routes (pillaged left out):
+  road connection 65, plain road 227, railroad connection 306, plain railroad 191; of the railroads, 267 are in the
+  industrial set: 40 railroad connection plots are not (the rail-only rule would draw them plain), 1 industrial plot is not
+  a connection; 3 route plots unowned. Cameras: railroads (88,60), roads (91,47), both (87,57).
+- **The producer [L, render.log]:** every look arm lays out 825 route plots into 1036 decals with 439 edges left out
+  (the network the same at every look); the vertices 293,844 with one strip and 444,504 with two lanes (+51 %); production
+  22-46 ms on the worker (an indication, busy machine; PERFORMANCE.md: no claim). The load line names the look
+  ("city connections: roads 1.25x, railroads 1.25x", "... 1.00x two lanes"); look0 adds nothing (value 0).
+- **Bridges [L]:** placed at every look (look0 `bridges seen=45640 moved=24651 dropped=20543 kept=446 fitfail=0`, look6
+  `seen=46625 moved=25025 dropped=21600 kept=0 fitfail=0`; per drawn frame, random per session). By eye at the river
+  crossing of camera 3: the deck lies along our centre line and joins both banks at every look, **but keeps the EXE's
+  width**: at 1x it covers the track, at two lanes the tracks run past both sides of the deck. Fixed after the run (below);
+  the fix wants one more live look.
+- **LOUD:** none from the roads; one `models: the scene pass's store drew 466 instance(s) the drawn tap should have held`
+  (ticket 0789's R3 check) in base and in look1, so not 0807's.
+- **A grey capture:** look4 at the road camera came back flat grey (runbook 4.27's artefact; its Visual Checks entry
+  vc-20261127-173013-workstation-00fd is marked fail); to be retaken.
+
+**The deck follows the look [C, `c5r_extras_roads` `bridge_deck_follows_the_connection_width`, 2026-11-27]:** `placeBridge`
+now scales the moved mesh across our heading, about our crossing, by the larger of the edge's two plots'
+`drawnHalfWidth / bandLook.halfWidth` (`BridgePlacement::deckScale`; 1 for a plain band and for the defaults, the rows bit
+for bit as before): at 1.75x the deck's normal step is 1.75 long, its long step and centre and height unchanged; a plain
+railroad's bridge is not scaled.
+
+**Live recheck [L, 2026-11-27 18:12-19:00 EST, MC-B #19729]:** c5h-55-a (mods55, F:, EXE build 26577625), the same save copy
+(87fbdfec..., removed after), this branch's server.exe `aa6feba6...` (with `deckScale`), the same composite; arms look3,
+look4, look6 (`W807=F:/c5-64bit-work/0807/live2 LOOKS="3 4 6" SUFFIX=-r2 live0807.sh`), 0 failed cases, restore exit 0,
+VP64Options.ini by hash, verify clean, released. The counts and the three camera centres were the same as on c5h-55-c.
+By eye [L] at the river crossing of camera 3: the deck now spans the 1.75x railroad (look3) and both tracks of the 1.75x
+double track (look6); Visual Checks vc-20261127-190147-workstation-e27a (look6 crop, the first run's as its reference).
+look4's road picture retaken (not grey). Each arm took about 12 min on F: (the front end alone up to 10 min in one arm),
+against about 6 min on C:.
+
 ## X9 ExperimentSharperTerrain, step 1: the one-hour offline test (ticket 4937, 2026-11-20)
 
 By W4, `server/evidence/0454/4937/sharp.py`, 2026-11-20 00:45-00:58, workstation RTX 4080, the offline player of 4933

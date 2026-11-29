@@ -267,6 +267,205 @@ could not reproduce it either, and 0736 was parked waiting for a video (MC, 01:0
   reaches the seam, or a reveal that shows), the reporter's frame rate (about 165 fps on the RTX 4080, vsync), and
   whether the flash is on the server's clouds or on the EXE's model draws (the `views` frames above).
 
+### 3.4 Beta 5: the reporter's repro (ruins at the fog's edge, wheel zoom); reproduced: the server's fog particles change for two frames at one zoom step (ticket 0736, impl-0736, 2026-11-27 15:25-17:20 EST) [L; C and I where marked]
+
+**The report** (2026-11-27 15:13, beta 5 = repository 7b58a8214, the C5 cut, DLL pin a2627c8ac, `ServerRenderer = 1`): the
+fog flashes when zooming in and out over ancient ruins half covered by fog; corrected at 15:3x: also over barbarian
+camps, not only at the closest zoom level, never on a pan, fog cover not needed. The reporter's save, copied by the MC to
+`C:/c5-64bit-work/keep/owner-saves/0736/` (SHA-256 `b1ac7a39...`), is turn 2 of a 128 x 80 map: one revealed goody hut at
+plot (15, 44), visible, at the cloud edge; no barbarian camp revealed.
+
+**Builds.** 0790's C5 builds (`F:/c5-64bit-work/0790/ship`, server `131a5e4b...`, proxy `a6bad5cb...`, composite
+`d4df9e9e...`, purity loaded): the same sources as the reporter's installed beta 5 (their files differ by hash: the
+installer's take is another build of 7b58a8214) [C: hashes]. main at 768f49bbc changes no fog, particle or model file
+against 7b58a8214 [C: `git diff --stat`].
+
+**1. Not a model hole** [L, workstation, c5h-55-c (VP 5.5, EXE 26577625, hidden), the save as `C5H-0736-RUINS`, the
+reporter's options from their run's vpproxy.log]. Five launches 15:38-16:33 (run folders `20261127-153944-29688-1` p1,
+`-160139-36528-1` p3, `-161027-34536-1` p4, `-162457-30752-1` p5; scripts `server/evidence/0736/ws0736.sh`, `zoom0736.py`):
+wheel steps of 1 tick in and out at the closest level, 1 tick at 4 out, 2 ticks at 8 out, arrow-key pans as control.
+- The model store's residual-flash counter (`storelines.py`): `missed_inst = 0` in every launch (23,380 frames checked in
+  p1); `absent = 0`, `removed = 0`.
+- The scene recorder over the zoom: bundle p4 (900 frames, 6023-6922, `--phases loop`: about 140 zoom steps at the
+  closest level) and p3 (300 frames of a 30-tick zoom in): `holes.py` 0 holes in 899 pairs; `tapseq0736.py`: the ruins
+  are 12 (p4, `ruins9_diff`) or 16 (p3, `ruins5_diff`) material-4 instances, DROPPED (the server draws them), in EVERY tap
+  of the spans; the skinned draws on this save are the hog resources (`hog_texture_diff`), present only below the closest
+  zoom levels (the composite's `seen_skinned` 0 at the closest levels, 250-600 per second further out). So retained-world
+  hypotheses H1 (the cull box on a zoom) and H2 (a model LOD swap) do not apply to this repro: the model set does not
+  change across a zoom step here [L]. 0792's box therefore is not the cause on this save; whether its margin covers zooms
+  is moot for this fault.
+- The reporter's own run (`run-20261127-151310/render.log`) does show `missed_inst = 204` in 14 frames, `absent = 472`,
+  `removed = 98`, and two LOUD still-camera bridges (15:16:05, 15:19:23): the reporter ended turns 0-6 in that session
+  (feed: turns at +220 s, +366 s, +380 s ...), with fog changes (`gen` 31). Those seconds are not zoom-only seconds
+  (15:16:08 and 15:16:28 at a still camera by the `fog 1s` plane counts); a separate observation, not this flash [I].
+
+**2. Every displayed frame: product against stock** [L, laptop, tb1-55 (VP 5.5), uncapped, quick modes on, the save
+shipped with the job (`capture_job.py --save-file`), `--look-at 15,44 --zoom-in-first 30 --zoom-ticks 1 --zoom-steps 6`,
+three repeats; `server/evidence/0736/lapzoom0736.sh`; fetched under `C:/c5-64bit-work/0736/lap/`]:
+
+| job | arm | flash0790 t1 top | t2 (two-frame rule) top |
+|---|---|---|---|
+| 20261127-163525-7bcb | stock | 2.1-2.6 | 1.2-1.3 |
+| 20261127-164204-d5cb | product C5 | 2.2-2.3 | **36.0 @ f168, 47.1 @ f167, 35.8 @ f167** (r1, r2, r3) |
+| 20261127-170358-5a4c | product C5 with `C5_RENDER_FOW_PARTICLES=0` | 2.0-2.1 | 1.3-1.4 |
+
+- **What flashes** [L, frames read: reduced and full size, `zoom1x6_r2` f165-f170]: the clouds over the half-fogged
+  ruins, for two displayed frames (f167-f168 of r2; f168-f169 of r1; f167-f168 of r3): the cloud layer's coverage
+  changes over the ruins plot and its unexplored neighbours (the ruins' walls in the cloud read clearer, the cloud to
+  their lower left whiter and to their upper right holed), then returns. Terrain, units, the ruins model and the
+  interface stay. Stock shows no such frame at the same inputs.
+- **When**: the same frame in all three repeats: 0-80 ms after the 4th of the six 1-tick zoom-in steps (r2: wheel at
+  QPC 7297.355-7297.423 s, f167 presented at 7297.435 s), while the smooth zoom moves the camera z from about 438 to
+  411 (the composite's lockstep CSV: frames 3787-3790 all `exact`, z 438.35, 424.12, 411.52, 400.34; camera x fixed,
+  y rising). Not at the other 11 steps. So a camera-height band, crossed during a zoom, not one zoom level: this fits
+  the reporter's "not always the deepest zoom level, only ever when zooming" [I].
+- **Not the mask window**: `fog 1s` shows `camwin = 0` in the seconds of the flash (route (c) engages only during the
+  zoom-out steps here, with `ovl_move_fail = 0`) [L].
+- **The layer**: with the server's fog particles off (the test switch `C5_RENDER_FOW_PARTICLES=0`, render.log "particles
+  off") the transient is gone at the same inputs; the cloud planes alone do not flash [L]. **The cause is in the server's
+  FOWLevel 3 particle look-alike** (ticket 0340; `render/src/fow/particles.cpp`, driven by
+  `server/src/render/srv_fow_scene.cpp` `FowScene::drawParticles`).
+
+**3. Where in the particle code** [C: read; I: which one, not yet measured per frame]. Per frame `ParticleRenderer::frame`
+joins the previous frame's step, emits the sprites of the cells of each view's footprint (`ParticleSim::emit`: x
+[c(min), c(max) + 1), y [c(min), c(max) + 2), stock's rule, fog-of-war.md 10.1), culls the sprites no view shows (0692
+cut D, `cullOrder`), sorts them far to near, draws, then launches the next step in view 0's footprint (`ParticleSim::step`:
+the active rectangle = the footprint's cells + 3, positions wrapped periodically inside its inner box). Every one of these
+is a function of the camera's footprint; a zoom changes the footprint's size and (with the zoom's pitch) its near and far
+edges frame by frame. Candidates, in the order to test:
+1. the step's rectangle change: a stepped particle that leaves the inner box is wrapped across it by the box's size
+   (`ParticleSim::step`, the `nx -= px` lines [C]); while a zoom shrinks or grows the box frame by frame, which
+   particles jump and where they land changes, and with a footprint that does not hold everything on screen (the box
+   of the frustum cut at z = 0 and 127.5 against sprites at the fog's height with a half extent of 30-50 units) some
+   may land in view [I, not measured];
+2. the emit rectangle against the step rectangle: emit uses the footprint of this frame's views, the step the
+   footprint of the frame before (launched after the draw); in the frames where they differ by a cell, the drawn set
+   gains or loses a row or column [I];
+3. the 0692 cull or sort: the cull is conservative by construction [C]; the sort key is the clip w as stock's; least
+   likely [I].
+(A sceneshot replay cannot split the layers: it refuses `C5_RENDER_FOW_PARTICLES=0` with a recorded particle state,
+"the fog scene refused the recorded state".) *Candidates 1 and 2 were measured and rejected in 3.4.1.*
+
+**What was not done in this first pass.** No fix; no build; the reporter's frame rate (165 fps): the laptop runs about 30
+displayed frames per second, so one 30-fps frame there may be several at 165 fps [I]. The workstation back-buffer dumps
+(p5, 276 dumps, `server/evidence/0736/shots0736.py`) show the ruins' walls through the cloud edge more or less clearly by
+zoom level, a steady per-level look, not a transient. The recorder bundles p3 / p4 and the dumps were deleted on
+2026-11-27 after this reading (C: space); the laptop jobs' reduced frames and logs are kept under
+`C:/c5-64bit-work/0736/lap/` and the full-size frames f155-f180 of the stock and product jobs under
+`C:/c5-64bit-work/0736/lapraw/`.
+
+#### 3.4.1 Phase 2: the particle state is steady through the flash; a camp in unfogged land (impl-0736, 2026-11-27 17:32-18:10 EST) [L; C and I where marked]
+
+Laptop tb1-55 again, the same case (`lapzoom0736.sh`), outputs under `F:/c5-64bit-work/0736/lap/`; capture_job's new
+`--pdump` (the server's dump `C5_FOW_PARTICLE_DUMP` switched on only while a zoom case's inputs run) and `--setup-lua` with
+`--look-at setup`; the dump read by `server/evidence/0736/pdump0736.py` (per record against the one before, by particle
+id: kept, entered, left, moves above 20 world units).
+
+| job | case | flash0790 t2 / t1 top |
+|---|---|---|
+| 20261127-173249-ba7e (A) | the ruins, product, particles on, dump on | t2 45.0 @ f164, 40.8 @ f166, 5.6 @ f166 (r1, r2, r3) |
+| 20261127-174115-a5cf (B) | a barbarian camp placed by `plop0736.lua` at (12, 42), two plots from the capital, all six neighbours visible; product, particles on | r1: t1 21.5 @ f117, t2 13.0 @ f114; r2, r3: t1 3.3, t2 1.6 |
+| 20261127-174906-686c (C) | the same camp, product, particles off | t1 at most 3.4, t2 at most 2.3 |
+
+- **The particles do not move or jump at the flash** [L, A r2]: through f155-f175 the dumped set (the cells view 0 emits)
+  only shrinks as the zoom shrinks the footprint (1,575 -> 1,444 -> 1,272 -> 1,157 at f165 -> 992 at f169 -> 897), never
+  gains a particle, and no kept particle moves more than 20 world units (the only moves above 20 in the whole dump are at
+  the first record of a repeat, against the record of the repeat before). f165-f168 hold the same 1,157 particles. So the
+  step's wrap (candidate 1) and the emit / step rectangles (candidate 2) are rejected: the flash is made **in the
+  particles' draw** of those frames, not in their simulation [L]. What the draw reads besides the sprite list: each
+  view's viewProj and overlayProj (`FowScene::beforeWorld` fills view v from `cam.view[min(v, camViews - 1)]` and the
+  pair's window `m_winProj[v]`), the mask (sampled with a WRAP sampler, `particles.cpp` 943), and the cloud depth (FOW CULL).
+  Each view emits the cells of its own footprint and then every view draws **all** sprites with its own matrix and
+  window [C].
+- **Leading suspect, not measured** [I]: the second (wrap) view. The save's camera is 600-1,000 world units from the map's
+  wrap seam (plot x 15 of 128; the camp at x 12, the capital at x 10); the composite's `fow_models` count of
+  `views` frames (the EXE's wrap view not moving with view 0 against the mask's pair: `ShiftFor` SH_VIEWS) rises by 6 in
+  each zoom repeat of job A [L]; where the camera block's view 1 and the pair's window for view 1 disagree for a frame (the
+  pair is the EXE's earlier frame), view 1's pass draws its sprites with one view's matrix and the other's window, so their
+  mask lookups land elsewhere in the mask (WRAP) and they appear or vanish where the other place's fog says.
+- **The camp in unfogged land** [L, B and C]: one of three repeats with particles on shows a one-frame change of the
+  whole picture's haze (r1 f117, camera z about 945, zooming in from the farthest step); none with particles off. So no
+  second cause was seen: the same particle layer, over unfogged land when the view is wide [I: the same draw-side fault].
+  The camp was placed by Lua in the test instance's game only (no save written).
+- The per-frame draw inputs: 3.4.2 (the suspect confirmed).
+
+#### 3.4.2 The cause, measured: for two frames the camera has one view and the pair two; the second is drawn with view 0's camera through the wrap window (impl-0736, 2026-11-27 18:19-18:35 EST) [L; C]
+
+**Diagnostic** (TEST ONLY, never shipped, never laid into an instance: a server.exe of the C5 sources 7b58a8214 with one
+text line per particle frame beside the particle dump, `views_<pid>.tsv`: the camera block's views, the pair's, the
+window's, the camera-window flag, and per view of the particle input its matrix's footprint, its window (from overlayProj)
+and the particles its emit takes, then the camera's own views' footprints; the patch is kept only on F:,
+`F:/c5-64bit-work/0736/diag0736-views.patch`, the build `F:/c5-64bit-work/0736/srv-diag`). Laptop job
+`20261127-181909-42dd` (D), the ruins case: the flash again (t2 67.8 @ f165, 45.0 @ f167, 25.2 @ f160 for r1-r3).
+
+**What the line shows** (r2; r1 and r3 the same) [L]:
+
+| displayed frame | server frame | cam | pair | views drawn | sprites | view 0: footprint x / window x | view 1: footprint x / window x |
+|---|---|---|---|---|---|---|---|
+| f160-f165 | 4667-4672 | 2 | 2 | 2 | 1,290-1,597 | -3512..-2695 / -3584..-2688 | 4679..4096 (the wrap copy) / 4607..5503, emits 0 |
+| **f166-f167** | **4673-4674** | **1** | **2** | **2** | **2,356** | -3496..-2713 / -3584..-2688 | **-3496..-2713 (view 0's camera) / 4607..5503**, emits 1,178 |
+| f168-f171 | 4675-4678 | 1 | 1 | 1 | 1,007-1,178 | -3471..-2737 / -3584..-2688 | - |
+
+The flash frames are exactly the two server frames in which the EXE's camera block has already dropped its wrap view
+(the zoom in pulled the view away from the map's wrap seam; the camera is about 600 world units from it) while the overlay
+pair, made from the EXE's earlier frames, still holds two windows. r1: server frames 2858-2859 (flash f165), r3:
+6529-6530 (flash f160).
+
+**Why that draws a flash** [C]: `FowScene::beforeWorld` fills the views of the mask input for the pair's view count and
+gives a view the camera does not have view 0's camera (`Mul(cam.view[std::min(v, camViews - 1)], ...)`), with the pair's
+window for that view (the wrap copy's, a world width away; `chooseWindow` keeps the pair's windows because only the
+camera's views are tested against them). The clouds and the particles take that input as it is (`afterWorld`
+`in.geometry = m_lastIn`, `drawParticles` `in.numViews = m_lastIn.numViews`). The particle renderer emits each view's
+cells (view 1's are view 0's: every particle twice, 2,356 sprites instead of 1,178) and draws all sprites once per view;
+the second pass places them with view 0's matrix but reads the mask through the wrap window, about 8,100 world units
+off, which the WRAP sampler folds onto another part of the mask: the clouds over the ruins get a second layer gated by
+another place's fog for those two frames (whiter in one place, thinner in another). The cloud planes take the same
+input but show nothing visible (job C); the mask itself keeps the pair's views and is right.
+
+**Stock** has no such frame: its particle draw reads the views and windows of one EXE frame.
+
+**The fix (built on `task-0736-fog-zoom-flash`, 2026-11-27)**: the clouds and the particles draw only the views the camera
+block has: `m_drawViews = min(m_winViews, camViews)` in `beforeWorld`, used for `CloudInput.geometry.numViews` and
+`ParticleInput.numViews`; the mask input keeps the pair's views (the EXE's model draws read the published mask through
+the pair's windows). A frame cut so is counted (the fog line's `viewcut=` per second; corrected 2026-11-27 20:1x from "the totals line's `views not drawn`", see 3.4.3) and noted once. The emit and draw of
+the particle renderer are left as stock's (every view draws all sprites: across the seam a particle of view 0's cells is
+seen through view 1); a de-duplication of cells shared by two views' footprints was not built (only a view wider than
+the map makes it, and stock does the same there). Test: `test_fow_scene.cpp` `camera_fewer_views_than_pair`.
+The case where the camera has MORE views than the pair (a zoom out onto the seam) was already handled: a camera view the
+pair lacks makes the frame a camera-window frame (route (c), 3.1) with windows made from the camera's own views [C].
+
+#### 3.4.3 The fix on the laptop, and rule A (impl-0736, 2026-11-27 19:09-) [L]
+
+Product of `task-0736-fog-zoom-flash` (server and proxy of 86831a452, the shell composite of the branch, the C5 purity
+list: the same x64 DLL), `F:/c5-64bit-work/0736/ship-fix`; the same cases as 3.4 / 3.4.1, three repeats each:
+
+| job | case | flash0790 t2 top (r1, r2, r3) | before the fix (C5) | stock |
+|---|---|---|---|---|
+| 20261127-191215-7ea1 (E1) | the ruins | 1.18, 1.28, 1.39 | 36.0 / 47.1 / 35.8 (d5cb); 45.0 / 40.8 / 5.6 (ba7e); 67.8 / 45.0 / 25.2 (42dd) | 1.2-1.3 (7bcb) |
+| 20261127-192157-de66 (E2) | the camp in unfogged land | 1.40, 1.25, 1.40 (t1 at most 3.1) | r1 t1 21.5 / t2 13.0 (a5cf) | - |
+
+render.log of E1 names the cut once ("fog: frame 2252: the camera has 1 view(s), the mask's pair 2: the clouds and
+particles draw the camera's 1"): the frames that flashed are drawn, now with one view. The frames were not read by eye
+beyond the scores (the detector's floor is 6; every repeat stays under 1.4).
+
+**Rule A and the builders** (MC-B #19878; the branch merged with main at 81fec3524, a server build of it in
+`F:/c5-64bit-work/0736/srv-head`, `server/evidence/0736/rulea0736.sh`, logs `C:/c5-64bit-work/0736/rulea/`): builders
+units (+ 7 passed), units extras (+ 14 of 14), unitfeed, farm fields, unit shadow, the live-terrain derived trees,
+sceneshot `--smoke`: all OK (19:13-19:24); fow-scene 3/3 (on the branch before the merge, 18:57); the suites
+(19:27-20:08): offline-equals-live 18 passed (742 s), scenebundle-py 37 passed, overlay-scene 3, shadow-ice-scene 6,
+water-scene 29, forest-scene 3 passed; **render-host 268 passed, 6 failed**, all six in `test_decal_wiring.py` on a
+`KeyError: 'install failure'` of the decal totals: the fix's first form added "views not drawn N" to the fog's totals,
+which the host writes into ONE 2,048-byte line with the decal totals after it (`Scene::totalsLine`, `srv_render_host.cpp`
+`char tot[2048]`), so the decal totals' last fields were cut [C]. Corrected in 198e16a75: the count is the fog line's
+`viewcut=` per second (beside `camwin=`), the totals line unchanged; the rerun is below. A trap for any change to a
+totals line: the host's end line is shared and full.
+
+**The rerun at 1522347e3** (main merged, the correction in; 20:29-21:32, logs `C:/c5-64bit-work/0736/rulea2/`): the server
+build OK; builders units (7 passed), units extras (14 of 14), unitfeed, farm fields, unit shadow, derived trees,
+sceneshot `--smoke`: all OK; suites render-host **274 passed**, fow-scene 3, scenebundle-py 37, offline-equals-live 18,
+overlay-scene 3, shadow-ice-scene 6, water-scene 29, forest-scene 3: `run_all: OK: 8 suite(s) passed` [L]. The laptop
+A/B ran on 86831a452; the correction since changes only the log line [C].
+
 ## 4. 0677: units and flags move with the camera while the terrain stays still [open]
 
 rec2 2:29 (frames 3478-3485 at 23.3 fps): the terrain, water and clouds are identical for about five recorded frames
@@ -1751,7 +1950,12 @@ load-time data; a frame held for the field is covered by the hold re-poll]. The 
 composite of `renderfx.py`, which gains `FrameSection.tap_present`): `test_prepare_phase_cameras_go_straight_to_decide`
 (100 frames with the tap event: prepare passes and camera hits >= 60, hits >= 3x polls, every camera drawn, a `prepare`
 stage in `pass 1s`), `..._off_polls_at_every_camera` (`render_prepare=0`: no counts, no line, no stage),
-`..._a_newer_tap_polls_at_the_camera` (a number without the event: 0 hits, every camera polls),
+`..._a_newer_tap_polls_at_the_camera` (a number without the event: every camera polls, no pass prepares; a camera is a
+hit only after a frame whose pass took its inputs after that frame's tap number, a slow or starved render thread or the 100 ms
+wait's timeout while the writer is starved. Ticket 0847 [L, 2026-11-27]: the bound is `camera hits <= 10 % of the polls + late`,
+`late` the run's own count of frames F the writer saw with camera F not yet drawn at F's tap number (`lastDrawnFrameId`) or a
+pass begun (`heartbeatQpc`) between it and camera F+1's `<base>.Cam`; the bare 10 % failed beside 7 heavy jobs, 9 hits in 51
+polls, W186; a 130 ms writer stall after 5 tap numbers gives exactly 5 hits, all in `late`),
 `..._without_a_tap_number_is_todays_loop` (a composite before 0713), and `render_prepare` 2 / on refused in
 `test_config_refused`. `shell/tests/test_lockstep.py::test_tap_event_after_the_last_tap_of_each_present` (test_host.exe
 with the composite and the lockstep_server stand-in): a waiter on `<base>.Tap` sees `tapPresent` grow by one per Present.
@@ -2343,7 +2547,10 @@ arm-1 runs: 0 finish_failed, 0 dropped, 0 mispredicted.
   command lists). Not measured: step 1 alone (the end list, TEST key `render_test_record_ahead_end_only=1`) against
   both steps on the laptop, which would say whether the terrain list (the stage with the largest recording overhead:
   laptop wide 1.17 -> 2.16 ms) costs more than it hides there [I].
-- Not run, owed (MC-B): 0748's `ws0748.sh series` again and 5043's laptop idle window.
+  *Measured since (0810, 2026-11-27, laptop, grade A):* steps 1+2 beat step 1 alone in the wide hold (ready - publish
+  p50 -0.68 ms [-0.96, -0.40]); city view and drags not separated; steps 1+2 stay the auto default.
+  [record-ahead-laptop.md](record-ahead-laptop.md).
+- Not run, owed (MC-B): 0748's `ws0748.sh series` again and 5043's laptop idle window. *Still not run (2026-11-27): 0810 wrote 0748's VP 5.5 recipe (record-ahead-laptop.md 6); 5043 needs a 5.5 human-seat save.*
 
 #### 5.20.9 The merge request phase: main's VP 5.5 pins and 0788 / 0789 merged, every builder again [L: 2026-11-26 from 11:46 EST, workstation]
 
@@ -2372,6 +2579,544 @@ MC-B, no other form tried.)*
   0 dropped: the same as 5.20.7 on the 5.4.8 tree, so 0788's held draws and 0789's store (drawn inline in the models'
   scene) do not meet the recorded stages [L].
 - **ASan** (`run_all.py --asan --only render-host`, 14:22-14:48): 247 passed, none skipped, no ASan report [L].
+
+### 5.21 0749: the idle bakes paused while the camera moves in the first 60 s after a load (the bake half of 0738's B) [C: the code; L: marked; I: marked]
+
+Written 2026-11-26 21:0x EST by impl-0749 (account B, branch `task-0749-idle-bake-after-load`). The target is 5.18
+Result 2: on the laptop the first drag after a load started 707 ms after the button (stock 427-513 ms), W1 at 20 fps
+with an 82.5-ms gap, while in the 500 ms before it the server's passes held 162 ms of idle bakes.
+
+**What changed** [C]. The change is in `server/src/render/srv_residency_source.{h,cpp}`, in `ResidencySource::idle`, the
+one place where the host's idle budget reaches the bakes. The host's call (`srv_render_host.cpp` Loop ->
+`Scene::idle` -> `ResidencySource::idle`) is unchanged. A field of a new load sequence arms a window; the window opens
+at the first idle() call after that field's first drawn frame (`m_drawnSinceField`). A field of the same load sequence
+again (a live edit applied whole) does not restart it. For the window's length an idle slice gets
+`min(budget, cap)` while the camera moves, and its full budget at rest. The camera counts as moving when a moving frame
+came within the hold (300 ms). The time of the last moving frame is `m_fitMovingMs`, the residency's own record of
+ticket 0703, which every live moving beforeDraw sets whatever the fit's mode. The cap is 0 by default, so no
+background bake starts while the camera moves in the window. The decision (`IdleAfterLoadBudget`) and the window's
+state (`IdleAfterLoadWindow`: onField, cap, the events the source logs) are header-only in
+`server/src/render/srv_bake_idle.h`, free of D3D. Their unit test is `server/tests/render/bake_idle/`
+(`build_bake_idle_tests.py --out DIR [--asan]`, then `C5_BAKE_IDLE_BUILD=DIR/bin python -I -m pytest -q
+server/tests/render/bake_idle`): 164 checks, normal and ASan, pass (2026-11-26 21:5x) [L].
+- A frame's picture does not change. A visible tile without a bake is still baked before the draw (beforeDraw, the
+  predraw bakes). Only the background bakes wait: the bake-ahead and the re-bakes of stale tiles. The residency's token
+  bucket keeps filling while they wait, up to its burst of 16.
+- With a budget of 0 the host's own rule applies: `Residency::idle(ctx, 0)` makes no bake and only checks the ahead
+  hold. The pass's `idleBaked` stays false, so the host waits 2 ms (`busySource`) instead of the no-sleep pass of 0414.
+  So the server thread also gives the cores back while the camera moves.
+- The offline players (settle()) never cap (`m_inSettle`), so rule A's bundles are not touched by this code [C].
+- Settings: `ResidencySourceConfig::idleBakeAfterLoadMs` (-1 = the environment variable
+  `C5_RENDER_IDLE_BAKE_AFTER_LOAD_MS`, a whole number from 0 to 3,600,000, else 60,000; 0 = off: the slices of the
+  build before 0749). The cap: `ResidencySourceConfig::idleBakeAfterLoadCapMs` (-1 = the environment variable
+  `C5_RENDER_IDLE_BAKE_AFTER_LOAD_CAP_MS`, 0 to 100, else 0). TEST ONLY: `C5_RENDER_IDLE_BAKE_AFTER_LOAD_MOVING_MS` (0 to
+  600,000: how long a moving frame keeps the camera moving; named `..._HOLD_MS` until 0822). A value a variable
+  cannot take is named in one LOUD line and the default stays.
+  *Corrected 2026-11-27 by 0822 (5.24): this read "`C5_RENDER_IDLE_BAKE_AFTER_LOAD_HOLD_MS` ... a hold as long as the
+  window pauses the idle bakes for the whole window, at rest too". It does not pause them before the camera first
+  moves (the last moving frame starts at -1e18). 0822 renamed it `..._MOVING_MS` and gave `..._HOLD_MS` to the rest
+  hold, which does pause them at rest.*
+- No options-file key: this is a parity fix (it brings the product's first pan back to stock's), so D255 asks for no
+  key (MC #18140, as for 5068). The server.cfg keys are `render_idle_bake_after_load_ms` (a whole number 0 to
+  3,600,000) and `render_idle_bake_after_load_cap_ms` (0 to 100). `srv_render_host.cpp`'s ParseHostConfig reads them
+  into file-static values (as `g_bakeNear`; HostConfig's header was not 0749's), and the scene options hand them to the
+  config fields. A key that is set wins over its variable. A value a key cannot take refuses the configuration, as for
+  every render_* key. Added 2026-11-26 22:2x (MC #18268), after the first commits had the variables only.
+- Log lines (render.log and server.log):
+  - at init: `residency: idle bakes after a load: on (<source>; ticket 0749): for 60000 ms ...` or `... off (...)`;
+  - per load: `residency: idle bakes after load seq N: window open for 60000 ms`, then
+    `... window closed (its end | a new load) after T ms: C of K idle slices capped while the camera moved`.
+
+**Why 60 s** [I]. In 0738 the first drag came about 30 s after the game was in, so the window must cover at least that.
+The bake-ahead of a huge map after a load runs for tens of seconds at the residency's 400 bakes a second. The MC set
+60,000 ms as the default unless the laptop's series picks another value (MC #18140).
+
+**What the default changes in the existing tests** [L, 2026-11-26 21:1x-22:2x, render_host_test.exe of this branch on
+the workstation, C5R_EXE = the golden 4390913 copy on F:]. Several rig tests pan the camera within the first 60 s after
+their field and wait for the bake-ahead while it moves:
+- `test_bake_fit.py` and `test_bake_yield.py`: 6 cases fail with the window on (4 + 2), and all 15 pass with it at 0.
+  One of them, `test_fit_cuts_the_slice_to_the_camera_gap`, failed once on a borderline timing assertion (7.0 < 7.0)
+  and then passed 3 of 3 alone.
+- `test_decal_wiring.py`: 2 cases fail. Their bake-ahead under moving cameras waits the whole 60 s (`36608 of 36608 idle
+  slices capped`). The longer run then cuts the host's long totals line past `install fail`, and the test fails with a
+  KeyError. With the window at 0, 19 of 19 pass.
+
+These tests measure the bake itself, so they now set `render_idle_bake_after_load_ms=0` in their start helpers (MC
+#18268), and `server/tests/render/bake_idle/test_bake_idle_rig.py` tests the window. The rest of
+`server/tests/render/*.py` (`test_render_host.py` among them) passes with the window on. The suites in the subfolders
+were not built for that run, so it says nothing about them.
+
+On the branch head with the host keys (render_host_test.exe built on F:, 2026-11-26 22:41-22:59, window at its default,
+no variable set), `bake_idle/`, `test_bake_fit`, `test_bake_yield`, `test_residency_source`, `test_prep_ahead`,
+`test_decal_wiring`, `test_render_host`, `test_decal_names_mods` and `test_gameinstall` gave **254 passed** [L].
+`run_all.py --only render-host --only scenebundle-py` (out on F:, 22:54-23:38) gave render-host **258 passed** (its list,
+with `water/test_water_host.py` and `test_run_all.py`). scenebundle-py gave 33 passed and 2 failed in
+`test_recorder_host.py`, and 5 and then 10 of its 20 cases failed in two reruns alone (23:39-23:50). Each failure is a
+3-5 s host run that ended with `draws 0` ("the span never started"). This is 5.20's known load failure, and the
+workstation ran 8 heavy jobs of other owners at the time [L: quietlock check 23:5x]. Those cases draw from the tap
+(`tiles from the EXE's caches`), so no ResidencySource exists in them, and 0749's code there is only the parse of two
+absent keys [C]. So the failures are not 0749's [I]. In the third rerun (2026-11-27 00:50-00:54, still 3 heavy jobs of
+others), 4 of 20 failed. In `test_keys_absent_no_recorder`, the host's state went STARTING -> STOPPED after 8 s, and the
+device and its scenes were READY only 34 s after the start (00:50:52 -> 00:51:26). A 3-4 s run on this workstation
+under load never reaches its first draw. It is a device start-up time, with no bake in the run [L]. A rerun on a quiet
+workstation was not possible in the session (the quiet lock was free but heavy jobs ran throughout).
+
+**Not done in 0749's claim** (MC #17846): the units' renderer opened off the render thread (0738's B, second half; its
+files are 0042's). It follows when 0042's wave lands, or as a follow-up ticket.
+
+**The laptop series** (MC #18392's grant, 2026-11-27 00:07 onwards) [C: the scripts; L: the runs].
+`server/evidence/0749/lap0749.sh` runs 0738's method (5.18) on the VP 5.5 copy tb1-55 with VP55-HUGE_0350-B:
+- capture_job.py `--cases fastdrag`, 6 fast drags a job, uncapped, quick movement and combat on, dupcap recording;
+- the laptop's 60 Hz panel and the instance's own vsync setting;
+- 12 headed jobs, one at a time, interleaved: stock, off, on, off, stock, on, on, stock, off, stock, on, off.
+
+The arms:
+- **stock**: the instance's VP 32-bit DLL;
+- **off**: the product with server.cfg `render_idle_bake_after_load_ms=0` (the slices before 0749);
+- **on**: the product with the window at its default.
+
+Both product arms run `render_pass_long_ms=8` (TEST ONLY). The product is SHIP `F:/c5-64bit-work/0749/ship`: server.exe
+bd14f45f... of this branch (pins-5.5 a2627c8ac), with 0793's ship proxy 8b24ec2d... and composite 2acd20c1... (the same
+pins). Each job's first drag (`fastdrag01r_r1`) is the first drag after the load. Drags 2-6 are the later pans. Tables:
+`server/evidence/0749/an0749.sh`, which runs drag0738.py pairwise (stock-off, stock-on, off-on; first and later drags)
+and writes into the fetch root `F:/c5-64bit-work/0749/laptop`. The workstation is no stand-in for the hitch: 5.19 found
+no first-drag hitch there 30 s after the load.
+
+The series ran 2026-11-27 00:07-01:39 EST: 12 of 12 jobs rc 0, and each job restored tb1-55. Not quiet-locked (the
+laptop ran nothing else). It is grade B: one launch per first drag, n = 4 first drags an arm.
+
+The window worked as built [L]:
+- All 4 on-jobs logged the window opening at the load's first drawn frame and closing after 60,004-60,014 ms. In those
+  windows 361, 364, 358 and 453 idle slices were capped while the camera moved (of 5,499-5,930).
+- No off-job opened a window, so the server.cfg key reached the live residency.
+- The bake-ahead ended (`bake-ahead complete: 5345 tiles`) in on-3 72 s after the field, with 0 failed bakes.
+- This is the live smoke of the product path (For workers 14).
+
+**Result: first drags after the load** (the windows of 5.18; mean, the Welch 95 % interval of the difference, mdd) [L]:
+
+| | stock | off (before) | on (after) | off - stock | on - stock | on - off |
+|---|---|---|---|---|---|---|
+| onset latency, ms | 182 | 280 | 318 | +97 [-143, +338] (324) | +136 [-183, +456] (427) | +39 [-293, +370] (452) |
+| W1 new pictures / s | 13.0 | 22.0 | 19.0 | +9.0 [-12, +30] (29) | +6.0 [-18, +30] (33) | -3.0 [-27, +21] (32) |
+| W1 held refresh slots | 2.25 | 7.75 | 3.75 | **+5.5 [+0.1, +10.9]** (7.4) | +1.5 [-4.6, +7.6] (8.3) | -4.0 [-10.0, +2.0] (8.2) |
+| W1 longest gap, ms | 30.7 (n 3) | 83.8 (median 50, max 201) | 34.2 (n 3) | +53 [-73, +179] (165) | +3.5 [-7.0, +14.0] (13) | -50 [-176, +77] (165) |
+| W1 idle in long passes, ms | - | 27.4 (median 23.7) | 24.0 (median 0.8) | | | |
+| REST idle in long passes, ms | - | 68.4 | 117.0 | | | |
+
+**Later drags** (drags 2-6, n = 15-20 an arm): on - off is W1 fps -5.1 [-11.7, +1.4], held +0.8 [-1.7, +3.3], longest gap
++28 [-19, +76], W3 fps -0.3 [-1.4, +0.8] and latency -125 [-443, +194] ms. On - stock is held +0.6 [-2.2, +3.4] and W3
+fps -0.6 [-1.7, +0.5]. Every interval holds 0, so no change to later pans was detected. The mdd is 3.6 held slots and
+1.5 fps in W3 [L].
+
+**Reading** [I]:
+- With the window on, the first drag's W1 is back within stock's interval: held slots +1.5 [-4.6, +7.6] and the longest
+  gap 34.2 against 30.7 ms. Before (off), held slots were significantly worse than stock (+5.5 [+0.1, +10.9]), with gaps
+  up to 201 ms. That is 0738's W1 hitch, smaller than its 20 fps and 82 ms on 5.4.8.
+  *Corrected 2026-11-27 by 0822 (5.24, set 1, n = 8 an arm): with the window on, the first drag is NOT within stock's
+  interval at the higher n: W1 longest gap +12.3 ms [+9.1, +15.6], held +0.62 [+0.19, +1.06], onset +117 ms [+19,
+  +215]. The n = 4 result above lacked the resolution.*
+- In W1 the window cut the median idle time in long passes from 23.7 to 0.8 ms. One on-drag still had 94.6 ms of idle.
+  Its first moving frame came after a slice had started, and the cap acts only between slices.
+- The direct on - off difference is not significant at n = 4 (held -4.0 [-10.0, +2.0]).
+- **The onset is NOT helped.** The window caps only while the camera moves, and the bakes before the onset are rest
+  bakes (REST idle 68-117 ms in long passes). The onset latency of both product arms is above stock's but within the
+  interval. 0738's 707-ms onset did not come back in this series on 5.5: the off arm's latencies were 140-426 ms.
+- The acceptance's "onset and W1 back to stock's within the interval" holds at this n (both are within the interval),
+  but the onset part holds only because no arm differed significantly. Pausing at rest too would be the next arm, at the cost of the bake-ahead's end. That is ticket 0822's rest hold
+  (5.24). *Corrected 2026-11-27: this said the TEST ONLY moving hold, set as long as the window, would do it. It would
+  not, because it pauses nothing before the first moving frame.*
+- The next lever is more launches: n = 4 detects only a W1 difference of about 8 held slots.
+
+### 5.22 0790: the every-frame flash check on the beta 5 candidate C5 (impl-0790, 2026-11-27 05:52-08:40 EST) [L: the runs; C: the tools; I: marked]
+
+**Build.** C5 = main 7b58a8214; built from 8a220301f (C5 + tracker only; `git diff 0f0212ee2 7b58a8214` touches no product
+code either) on the VP 5.5 pins (`src-x64-a2627c8ac`): server.exe `131a5e4b...`, x64 DLL `2019c9d3...`, proxy `a6bad5cb...`,
+composite `d4df9e9e...`, purity.tsv `de0c99ae...` (server/evidence/0790/c5/ship-SHA256.txt). Built here, not taken from 0759's
+take (same sources) [C]. Save VP55-HUGE_0350-B on the laptop's tb1-55 (VP 5.5), uncapped, quick modes on,
+`lap0790.sh` (one headed job after the other), product arms with the owner's [Renderer] set plus `ModelStore = 1` or `= 0`,
+purity loaded (`purity: loaded` in every product job's vpproxy.log used below).
+
+**Jobs (laptop, the gate set):** stock-rest 20261127-060122-548f, stock-ai -063633-48f5; ModelStore 1: rest -072129-e5c7,
+ai -065138-4adf; ModelStore 0: rest -073410-755e, ai -070550-df66. Diagnostic only: product-rest -061157-8283 and
+product0-rest -062537-252d (purity NOT loaded, the bug below). Gate output: server/evidence/0790/c5/gate-ms1.txt, gate-ms0.txt.
+
+**Result, rest set (keys, drags, fast drags, zoom steps, still, far jump):** no frame of either product arm shows world
+models missing. The formal gate says FAIL (MS1: drag t2 20.5 vs stock 4.5, keys st 33.1 vs 29.0, zoom st 43.5 vs 40.1; MS0:
+fastdrag t2 25.4, keys st 35.8, zoom st 42.1, jump st 103.8), but every product frame scoring 6 or more in the MS1 rest set
+(3 frames, sheets read one by one) and each MS0 FAIL frame read is the **leader tooltip** (a civilization's diplomacy panel
+with the leader portrait) that the drag's start position opens on this save, fading in, out or back for one frame. Stock
+shows the same tooltip one-frame ghosts (stock t1 20.1-21.5 in keys1200, drag0300r, fastdrag04l). flash0790's `ui` detector
+misses this light panel. Read by eye [L]: **pass on the picture for both ModelStore values**; the gate's numbers alone
+cannot pass on this save until the tooltip is kept out (cursor start off the city banners) or masked.
+*Updated 2026-11-27 by 0832 (below, "The tooltip mask"): flash0790.py now masks the tooltips' text panels; on the same
+recordings the MS1 gate passes on its numbers. The st FAILs above were false cuts made by the tooltip vanishing at the
+first input, not settle faults.*
+
+**Verdict (MC-B #18902, 2026-11-27): the rest set PASSES for beta 5; the AI-turn set is a NAMED GAP (ticket 0831); the tooltip ghosts' mask is ticket 0832.** **AI-turn set: VOID in both arms.** In every `ai*` case a modal interface element covered the crop and the camera did not
+move: a technology popup (aifastdrag01r: "Plastics", 247 of 249 frames identical) or the same leader tooltip (aidrag0300r)
+[L, frames read]. AI player 1 was active at the inputs (turns 350-360, capture.json `ai`). capture_job's `--ai-turn` needs
+the turn's popups closed (or the case skipped with a reason) before its inputs; not done in this ticket.
+*Corrected 2026-11-27 by 0831 (5.23): the cause was threefold, not only the popup: a TechAwardPopup stayed open from turn
+351 over every later case, the city banner's leader tooltip under the resting cursor (the laptop's real cursor at the
+screen's centre) covered the first, and every AI case's inputs ran 5-13 s after its recording started, mostly after its
+end (the Lua read before them waited for the AI turn's next update). The AI-turn set on the re-take build is in 5.23.*
+
+**Counters (section 9 rows 2-6), both arms:** truncated, budget_fail, *_full, lost, late_pages, verify_bad, cpu_nogeom,
+geom full / table_full, refused: all 0. `no_shadow` after the first minute 1786 (MS1) / 1802 (MS0), diagnostic (MC ruling
+#16552). MS1 only: 6 `LOUD: models` lines in the AI job (06:56-07:03): the store drew 1-75 instances "the drawn tap should
+have held at a still camera" (R3), i.e. the EXE's tap lost them for a frame and the store hid it.
+- **The server's residual-flash counter** (`storelines.py`, runbook 4.26) [L]: MS1 rest `missed_inst=7` in 2 frames, AI 407
+  in 3 frames (406 in one frame at 07:03:18, during the far jump, `missed_known=0`: instances never seen before, which no
+  store can hold); MS0 rest 221 in 11 frames (83 known), AI 581 in 7 frames. ModelStore = 1 cuts the rest set's missed frames
+  11 to 2. Whether the MS0 frames showed on screen is not verified (the frames were not matched to the crop).
+- **modelgeom `evicted`** (lead-0673 #18431): 0 in MS1 rest, MS0 rest and MS0 AI; **2 in MS1 AI** (-065138-4adf), first at
+  07:03:53.4, 12 s after the harness stop began (07:03:41), so during the game's exit [I: from the times]. Above 0 in a real
+  game is not shown by this run.
+- **The models stage, ModelStore 1 against 0** (`modelsstage.py`, one job each, an indication not a grade-A claim): rest
+  mean p50 0.624 / 0.470 ms, p90 1.341 / 1.188, per-second max p50 4.53 / 3.27; AI 0.671 / 0.534, 1.555 / 1.232, 4.51 / 3.63.
+
+**oldpc (second machine): DIAGNOSTIC** (MC-B #18707). Every oldpc recording has a Windows Defender Firewall alert over the
+game window's centre for the whole job: two stale "Windows Security Alert" windows (rundll32.exe, started 2026-11-26 04:00:42
+and 04:09:02 EST, ticket 0802's commissioning launches; the top one names tb2-55) [L, `fwcheck0790.py`, job
+20261127-071707-72aa]. Nobody launched tb2-55 since 2026-11-26 04:12. No agent answers them (the owner's).
+
+**The owner's T305 copy cannot run on C5** [L]: on the VP 5.5 copy the front end refuses it, "CanLoadSavedGame = 4 (the save
+needs mods that are not installed): CP d1b6328c v151, VP 8411a7a8 v17" (job 20261127-075138-f9d6); the 5.5 copy has CP v152.
+A pass on that save needs a VP 5.4.8 instance and a 5.4.8 product.
+
+**Traps found** [L]: (1) product jobs given `--env VP_PROXY_PURITY=%TESTBED_BIN%/...` (lap0790 before c57cccf91, pic0788.sh)
+ran WITHOUT purity: capture_job expanded the variable after `pp.setup_env()` had copied the environment the launch uses;
+fixed in capture_job (`expand_purity`). (2) A `--mods` list naming one mod twice (alias `eui` and substring `(3a)`) makes the
+prepared front end re-activate the mods every ~100 ms for ever; the harness then refuses to stop (mods database journal
+hot) and the instance needs the MC's override (job 20261127-070351-b606; ticket 0826; the override job's log: server/evidence/0790/c5/stop0790-20261127-074925-e43b.log). (3) F: wrote 100 files of 100 KB in
+145 s on 2026-11-27 from about 07:20 (C: 0.1 s): a fetch's extraction of one job took over 35 min; MC-B moved outputs to C:.
+
+**The tooltip mask (ticket 0832, impl-0832, 2026-11-27 18:15-18:55 EST) [C: the tool and its tests; L: the recorded
+frames, read by eye; I: marked].** What the ghost is [L, frames read]: the leader diplomacy tooltip (a leader's portrait in
+a light circle, left of a dark panel of left-aligned text lines at a 21 px pitch in the 560 px fetched frames, the laptop)
+is open in the first and last frames of most rest cases (the resting cursor over a city banner); at the first input it
+fades out, or back in for one frame, often re-placed (e.g. product MS1 drag0300l_r1: opaque at the right in f13-f14, faded
+at the left in f16; drag1000r_r1: fades in at the left f17-f18, opaque f19, gone f20). Its vanishing at a key pan's or a
+zoom's start also made the whole-frame difference exceed CUT, so the "st" FAILs of keys and zoom above were false cuts.
+The 0790 rule `PANEL_*` (a dark tile) misses it: the faded copies are not dark and the portrait is light.
+**The rule, named `TIP_*` / `tip_mask()` in `server/evidence/0790/flash0790.py` [C]:** lines of text at a regular pitch.
+Per window of 64 x 128 px (at 560 px wide, step 32), the row profile of |horizontal gradient| minus its mean is
+autocorrelated; score = c(p) - c(p // 2) for the best pitch p in 17-26 px (text: rows one line apart alike, half a line
+apart unlike). It is computed in F itself and in F minus A and F minus B (each warped onto F by the case's global motion,
+so a faded copy stands out). At least 3 windows scoring >= 1.5 at one pitch (+-1) seed a panel; it grows over 8-connected
+windows scoring >= 0.6 at that pitch; the mask is the bounding box plus one pitch each way and 10 more pitches to the left
+(the portrait). Masked 16 px tiles are left out of t1, t2 (either picture of the pair) and st, their t1 shows in `ui`, and
+masked pixels are left out of the cut test (`aligned_mad(..., ignore=)`); `scan`/`gate` print `tip` (pictures masked);
+`--no-tip` gives 0790's scores. A 6-line plot tooltip is masked the same way.
+**Calibration [L, read by eye]:** on C5's rest jobs 548f (stock) and e5c7 (MS1) every picture with 3 or more windows
+showed a leader or plot tooltip, opaque or faded; on 0736's beta 4 keys job 20261125-003902-b4db (24 cases) no keys case
+gives a window, its drag cases' windows are all on the plot tooltip. Frames with only 1-2 windows (scores 1.50-1.78, not
+masked): world textures at pitch 25-26 (a town, fields) or a 4-line plot tooltip / a tooltip's first faint lines at 21-22.
+Seeds at 1.2 instead of 1.5 also caught a stock ghost (below) but masked town frames with no text: rejected.
+**Result on the same recordings (2026-11-27, `flash0790.py gate`, no counters) [L]:**
+- MS1 (stock 548f + 48f5, product e5c7 + 4adf): **verdict PASS**, every class (was FAIL: drag t2 20.49, keys st 33.11,
+  zoom st 43.50). Product tops now drag t1 2.66 / t2 1.60, fastdrag 2.67 / 1.54, keys 4.74 / 2.69, zoom 4.34 / 4.15, keys
+  and zoom without a cut; jump st 98.31 against stock 100.57 (a real cut).
+- MS0 (product 755e + df66): every class PASS but **jump: FAIL, st 103.77 against stock 100.57 (jump_r1 f87)**. Not the
+  tooltip: frames 84-89 are the far jump's flight, each one a cut (st about 100 in both arms; no tooltip, no model
+  missing by eye). The 0790 text above counted it among the tooltip frames; it is st's noise on a flight, a gate rule
+  question for the jump class [I], not this ticket's. (Was FAIL also on fastdrag t2 25.37, keys st 35.78, zoom st 42.11:
+  all PASS now.)
+- The missing-model frame stays: 0736's keys1200_r1 f48 (the obelisks, the Great Wall and farm buildings missing for one
+  frame, runbook 4.15 calibration) t1 18.78 with and without the mask, no window found there.
+**Known limit [L]:** a tooltip whose text panel lies mostly outside the 1400 x 900 crop (only a 90 px strip visible, the
+faded portrait inside) is not masked: stock 548f keys1200_r1 f79 keeps t1 20.1 (it only raises stock's keys threshold here;
+the same in a product case would be a false FAIL, read the frame). Pitch range 17-26 px fits the laptop's 560 px frames;
+another machine's UI scale needs its own pitch range (`TIP_LAGS`), not measured.
+**Tests:** `server/evidence/0790/test_flash0832.py` (7 tests): synthetic (always run, about 26 s): a world alone has no
+panel; a drawn panel is masked with its portrait; a one-frame faded tooltip FAILs with `tip=False` and PASSes with the
+mask; a missing model FAILs; a ghost plus a missing model FAILs on the model's frame. Recorded (run when
+`FLASH0832_C5_MS1` = the fetched job folder of 20261127-072129-e5c7 and `FLASH0832_B4_KEYS` = that of
+20261125-003902-b4db are set; skipped otherwise; frames copied from local disks, none in git): C5 drag0300l_r1 f10-24,
+drag1000r_r1 f12-26, fastdrag02l_r1 f26-38 FAIL without the mask and PASS with it; b4 keys1200_r1 f42-54 FAILs (t1 > 15 at
+f48). On the workstation those folders were `F:/c5-64bit-work/0790/lap2/20261127-072129-e5c7` and
+`C:/c5-64bit-work/0673/j0736/b4-keys` (2026-11-27). 0790's `test_flash0790.py` still passes (9 tests).
+
+### 5.23 0831: the AI-turn flash check on the beta 5 re-take build (impl-0831, 2026-11-27 09:00-17:00 EST) [L: the runs; C: the tools; I: marked]
+
+**Build and set-up.** The beta 5 RE-TAKE's std ship (MC #19146: not C5's thin build), C5 = main 7b58a8214, descriptor
+Release-5.5-beta5i3 (shell_config i3), copied read only from 0759's take (`C:/c5-64bit-work/0759/std/run/layout/x64-a2627c8a-p7b58a82-pgo/`
+and its `pack/vp64pack/purity.tsv`): x64 DLL `8ffaa9d1...`, server.exe `096db527...`, proxy `82d014c9...`, composite
+`14c17945...`, purity.tsv `fe969acd...` (all 10 equal to 0759's `ship-std-retake.sha256`) [C]. Laptop tb1-55 (VP 5.5),
+save VP55-HUGE_0350-B, uncapped, quick modes on, `lap0790.sh` with `ISSUE=0831 ARMS="stock-ai product-ai product0-ai"`
+(product arms: the owner's [Renderer] set + `ModelStore = 1` / `= 0`); cases drag 300/1000 r/l, fastdrag x4, zoom 3x4,
+still, jump = 11 AI turns an arm (turns 350-360). `purity: loaded` in every product job's vpproxy.log [L].
+
+**The tool (capture_job.py `--ai-turn`, rewritten; docstring and `tests/test_capture_job.py`, 90 tests) [C]:** per AI case,
+in the player's turn after the LookAt: the HI judge's read-only STATE chunk (`UI.IsPopupUp()`, the open screens of
+`tools/hi/judge_lua.SCREENS`); while a popup or screen is up, the player's key through `tools/hi/actions.key` (ESC; RETURN
+only after 3 ESCs and only over TechAward/Wonder/NewEra/GoldenAge/GreatPersonReward popups, whose InputHandler closes on
+ESC or RETURN [C: CP's TechAwardPopup.lua override], never on a leader screen, deal, menu or choice), read again after
+each key, at most 6 keys; for a drag/fastdrag the deny list's check of its start point here (see below); then the cursor
+to `--ai-park` (default client 0.01,0.5, left of the crop) by a hover; still covered: the case is REFUSED (no recording,
+no turn). Then dupcap READY, the end of the turn (`turns.end_turn`) BEFORE the start file, the recording (AI_LEAD_S 1 s,
+the inputs; LUA_AI_ACTIVE read on a second thread), the screen read after the inputs. A case is VOID when its inputs end
+after the recording, a screen is open after them, or its reduced frames have fewer than 5 different pictures. Every key
+is printed to the job log (`ai_clear_key`) and kept per case (`clear.keys`) (MC-B #18988). Reader:
+`server/evidence/0790/ai0831.py <fetched job>` (one line per AI case).
+
+**Facts found on the way [L, laptop, this save]:**
+- A Lua call in an AI turn answers only at the game-core thread's next update: 0.3-6.8 s (0790's stock AI job lua.jsonl);
+  0790's read before the inputs therefore pushed them 5-13 s into 7.5-10.7 s recordings.
+- `tools/hi/actions.drag`'s deny check (a Lua read) in an AI turn delayed every drag by about 2 s (series 1: 7 of 8
+  product drags/fastdrags ended 0.03-0.28 s after their recordings). Done in the player's turn (series 2) every drag ends
+  1.8-3.3 s into its recording.
+- The popups on turns 350-360: TechAwardPopup (Plastics) at turn 351, closed by 1 ESC; GreatPersonRewardPopup at 359 and
+  360, 2 ESC each; GoldenAgePopup after it at 360, 1 ESC. The same in every arm; no RETURN was ever sent.
+- `UIManager:GetMousePos()` read 15,418 for the park point client 38,1044: the laptop's UI pixels are client / 2.5.
+- **UI.LookAt sent over the Lua channel in an AI turn does not move the camera:** it answered `ok` after about 5 s and every
+  frame to the recording's end (2.8 s later) shows the old view, both arms. The AI jump case tests no cut (named gap A).
+- The harness's diplomacy handler (turns.wait_turn) closed about one AI diplomacy screen per AI turn (its counter `n0`
+  1 -> 9 in stock, 1 -> 8 in the product arms), outside the recordings; no screen was open after any input.
+- The first drag in an AI turn hitches: the longest frame gap at its start is 0.9-1.1 s in stock (84d9, e66f) and
+  0.14-0.58 s in the product arms (every AI drag) [L, frames.csv].
+
+**Runs:** series 1 (12:42-13:25; drag ends partly unrecorded): stock 20261127-124152-e66f, ModelStore 1 -125726-18aa,
+ModelStore 0 -131225-f129. Series 2 with the drag fix (15:23-16:06): stock -152259-84d9, ModelStore 1 -153849-f83c (2 of
+11 cases: the LAPTOP HIBERNATED 15:43:49-15:48:25 on a false 'battery critical' while on mains, MC #19587; the
+composite's one 278.5 s frame and the server's '276692 ms did not run' and 409,191 page faults are that resume, not a
+product fault), ModelStore 0 -155319-ab89. ModelStore 1 re-run (16:18-16:30): -161757-4609. Every job: stop rc 0, restore
+by hash OK; fetches in `C:/c5-64bit-work/0831/lap*/` (reduced grey frames, not in git). Text evidence in
+`server/evidence/0790/ai0831/`: the gate outputs per arm (`gate-s1-*`, `gate-s2-*`, `gate-s3-ms1-rerun.txt`), the
+per-case lines of `ai0831.py` (`cases.jsonl.txt`), the brightness scans (`wash-s1.txt`, `wash-s2.txt`, by `wash0831.py`)
+and the ship's hashes. Commands: `VP=5.5 HOST=laptop ISSUE=0831 DRAGS=4 SHIP=<ship> OUT=<C: dir> ARMS="stock-ai
+product-ai product0-ai" bash server/evidence/0790/lap0790.sh`, then `python -I -X utf8 server/evidence/0790/ai0831.py
+<fetched job>` and `python -X utf8 server/evidence/0790/flash0790.py gate --stock <stock job> --product <product job>
+--composite <job>/out/shell_composite.log --render <job>/out/render.log` (one product job per gate: lap0790's printed
+gate line expects rest and AI jobs together).
+
+**Result: no world model missing in any frame, ModelStore 1 and 0** (every frame scored by flash0790.py; every product
+frame scoring 6 or more read by eye) [L]:
+- Series 1 gate (stock e66f): picture classes PASS for both arms (aidrag, aifastdrag, aizoom, aistill, aijump). Product
+  frames >= 6 (MS1 4, MS0 3) are one-frame tooltip ghosts (a plot tooltip at the crop's edge, the FISH resource tooltip)
+  at a drag's start; stock shows the same (t1/t2 13.5-20.2).
+- Series 2 + re-run gate (stock 84d9): MS0 (ab89) FAILs one frame, aidrag0300l f45 (t1 34.9, st 22.1 against stock 14.5 /
+  13.3): read by eye it is the first frame after a 317 ms hitch at the drag's start, taken mid-move (64 px from the frame
+  before, still the next frame); pyramid, buildings, units and forest all present, the difference spread as edges over
+  the whole frame, not a hole. Every other class PASSes. MS1 re-run (4609): every class PASS; its two frames >= 6
+  (aidrag1000r f46 t1 13.1, aifastdrag03r f61 t1 10.0) are the plot tooltip ('The Ethiopian City of ... Coast') for one
+  frame, models present.
+- The 0844 look (washed-out world, tile-shaped white squares, leader-room models in the world; MC #19491): in NO recorded
+  frame of any arm of either series (per frame mean, contrast and share of pixels >= 235 against the case's median; the
+  outliers are darker open-sea frames after fastdrags, the same in stock). The recordings cover only the centre crop for
+  4-10 s of each AI turn.
+- Counters: rows 2, 5, 6 zero everywhere; row 3 `LOUD: models` 4 lines in series 1 MS1 and 4 in the re-run (the store
+  drew 1-57 instances the tap should have held at a still camera), 0 in both MS0 jobs, row 4 `no_shadow` 317-553 per product job (diagnostic). modelgeom
+  `evicted` (lead-0673 #18431): series 1 MS1 2 (first 13:09:52), MS0 26 (13:24:12); series 2 MS0 25 (16:04:59); re-run
+  MS1 3 (16:29:31); each first eviction falls about 40-60 s before the job's end, after the last (jump) case's recording,
+  during its AI turn [I: from the times; the harness stop starts after the player's turn comes back].
+
+**Gaps (named):** (A) a far jump (cut) in an AI turn is not tested: the Lua LookAt does not move the camera then; a
+player's own jump (a minimap click) would be the way. (B) frames outside the 1400x900 centre crop and outside each case's
+recording were not seen. (C) the series 2 MS1 arm is replaced by the re-run (4609); series 1's MS1 recorded the drags'
+ends only partly.
+
+### 5.24 0822: the rest hold, the idle bakes also paused at rest for N ms after a load (the onset of the first drag) [C: the code; L: marked; I: marked]
+
+Written 2026-11-27 from 17:10 EST by impl-0822 (account B, branch `task-0822-onset-hold-at-rest`). The target is 5.21's
+open point: 0749's window caps the idle bakes only while the camera moves, and the bakes before the first drag after a
+load run at rest, so the drag's onset (the time from the button to the first new picture) was not helped.
+
+**Why 0749's TEST ONLY hold could not be that arm** [C]. 5.21 proposed `C5_RENDER_IDLE_BAKE_AFTER_LOAD_HOLD_MS` as long
+as the window. That variable is the time a moving frame keeps the camera "moving" (`IdleAfterLoadBudget`: capped when
+`now - lastMovingMs < holdMs`). The residency's last moving frame starts at `-1e18` (`m_fitMovingMs`), and on the
+laptop's save the only moving frame before the first drag is the load's first frame. So a long moving hold pauses the
+bakes only from the first moving frame on, and it never stops pausing them until the window's end (later drags too).
+It does not give "paused at rest for N s after a load" when the camera has not moved yet.
+
+**What changed** [C]:
+- `server/src/render/srv_bake_idle.h`:
+  - `IdleAfterLoadBudget` takes a last, defaulted argument `restHoldMs` (0). Inside the window, a slice at rest gets
+    `min(budget, cap)` while `now - start < restHoldMs` (`why` 4). The moving cap (`why` 1) is checked first, and the
+    window's end (`why` 2) ends the hold too.
+  - `IdleAfterLoadWindow` has `restHoldMs` (default 0 = off), the counts `held` / `runHeld` and one event
+    `kRestHoldEnd`. The event comes at the first call at or past the hold's end, once a window, never in the opening
+    call. Its numbers are in `lastHoldAfterMs` / `lastHoldHeld`, and the close keeps `lastClosedHeld`.
+  - With `restHoldMs` 0 the returns, events and counts are 0749's. The unit test checks this call for call over two
+    windows.
+- `server/src/render/srv_residency_source.{h,cpp}`: `ResidencySourceConfig::idleBakeAfterLoadHoldMs` (-1 = the
+  environment variable `C5_RENDER_IDLE_BAKE_AFTER_LOAD_HOLD_MS`, a whole number from 0 to 3,600,000, else 0).
+  - 0749's TEST ONLY moving hold is renamed `C5_RENDER_IDLE_BAKE_AFTER_LOAD_MOVING_MS` (MC-B #19658). No script used
+    it.
+  - Init writes one more line: `residency: idle bakes after a load: rest hold on (<source>; ticket 0822): for N ms from
+    the window's start an idle slice gets at most C ms at rest too`, or `... rest hold off (<source>; ticket 0822)`.
+  - Per load: `... rest hold ended after T ms: H idle slices held at rest (ticket 0822)`. With the hold on, each window
+    close adds `... H idle slices held at rest by the rest hold`. The 0749 lines are unchanged.
+- `server/src/render/srv_render_host.cpp`: server.cfg `render_idle_bake_after_load_hold_ms` (a whole number from 0 to
+  3,600,000; a value it cannot take refuses the configuration, as every render_* key). The key wins over the variable.
+  - A parity setting under D255 (as 0749's keys): no options-file key, no OPTIONS.md entry.
+  - The default stays 0 until this series is read (below).
+- The picture does not change, as with 0749: a visible tile without a bake is still baked before the draw. Only the
+  background bakes wait (the bake-ahead and the re-bakes of stale tiles).
+
+**Tests** [L, 2026-11-27]:
+- `bake_idle_test.exe`: 667 checks (0749: 164), normal and ASan, pass. New cases: the pure decision with a hold, the
+  hold's life, a hold longer than the window, a new load in the middle of a hold, the window off, settle, and 0 = 0749.
+- Rig (`test_bake_idle_rig.py`): a 4000-ms hold with a still camera adds no bake-ahead bake before its end line, then
+  the bake-ahead completes. Also: off by default, the key's 0 wins over the variable, the key sets the hold, a bad
+  variable value gives one LOUD line and the hold stays off, and two out-of-range key values are refused. With render_host_test.exe of this branch, `bake_idle/` (the unit
+  test and 11 rig cases), `test_bake_fit`, `test_bake_yield` and `test_residency_source` gave 77 passed, 0 skipped
+  (277 s, 2026-11-27 17:1x).
+- Rule A (`run_all.py --only offline-equals-live`, the C: library copy, 17 bundles): PASS, 18 passed, 0 failed,
+  0 skipped (865 s, 2026-11-27 17:2x-17:4x). settle() is never held, and the default is 0 [C].
+
+**The laptop series** (method of 5.21, `server/evidence/0822/lap0822.sh`) [C: the script]:
+- VP 5.5 copy tb1-55, VP55-HUGE_0350-B, `capture_job.py --cases fastdrag`, `DRAGS=3` (the first drag after the load,
+  then two later drags), uncapped, quick modes on, dupcap.
+- 24 headed `--quiet` jobs in 8 interleaved blocks of the three arms (each order at least twice):
+  - **stock**: the instance's VP 32-bit DLL;
+  - **w**: the product with 0749's window at its default (60,000 ms) and `render_idle_bake_after_load_hold_ms=0`;
+  - **hold**: the same server.exe with `render_idle_bake_after_load_hold_ms=30000`.
+- **When the first drag starts** [L: capture.json mark `t0` against the server's QPC, `server/evidence/0822/when0822.py`,
+  2026-11-27 20:5x]. The first fastdrag's input starts **30.2-31.2 s after the window's open** (the load's first drawn
+  frame) in all 16 product jobs of set 1 and in 4 of 0749's on-jobs (30.6-31.0 s). Drag 2 starts about 18.6-19.6 s
+  later (about 50 s), drag 3 about 37.6-38.4 s later (about 69 s, after the window's end). Each drag lasts 1.5-2.1 s.
+  - *Corrected 2026-11-27 20:5x: this section first said the drag came 24.3-25.0 s after the first drawn frame.*
+    That number is where `near 1s` `cam_moving_frames` first jumps. It is the harness's set-up camera move (the
+    capital LookAt) about 6 s before the input, not the drag. A series that sets a hold against the drag reads the
+    input stamp with `when0822.py`, never the camera counter.
+- **Cost of a hold**: the bake-ahead's end (`bake-ahead complete: ... N ms after the field`). 0749's on-jobs:
+  71,085-77,876 ms.
+- Build: server.exe `769d01ff...` of f0e9d74eb on pins-5.5 (`src-x64-a2627c8ac`, deps-x64-release), proxy `449c5ef3...`,
+  composite `d56c2d74...` (`server/evidence/0822/ship-SHA256.txt`). Both product arms use `render_pass_long_ms=8`, as
+  0749.
+- Tables: `server/evidence/0822/an0822.sh` (drag0738.py pairwise, first and later drags), `cost0822.py` and
+  `when0822.py`.
+
+**Set 1** (2026-11-27 17:17-20:46 EST, laptop, 24 of 24 jobs rc 0, every job 4.6-4.7 min with no gap, so no
+hibernation; `--quiet`, alone; paused three times at a round's end for 0736's jobs, so each round of three arms is
+whole). Arms: stock, w, and hold = 30,000 ms. Jobs and tables: `server/evidence/0822/set1/`.
+
+- **The hold arm of set 1 is INVALID for the onset** [L]. With the input at 30.2-31.2 s, the 30,000-ms hold ended
+  0.35-1.21 s BEFORE every hold-arm drag (`set1/when.txt`). The bakes came back at rest just before the onset.
+  - In the 500 ms before the input (REST), the hold arm's long passes held 95 ms of idle (median 88). The w arm's held
+    88 ms (median 82).
+  - The residency's counters agree [L]: `bakes` stays flat from the window's open to the hold's end in every hold job
+    (hold-11: 1,230 to 1,230), and the idle passes (4-10 ms each) start again at +30.6 s.
+  - Set 1's hold arm therefore measures "bakes back 0.4-1.2 s before the drag", not "held through the drag". Its
+    numbers stay in `set1/` as such. Set 2 (below) repeats the series with 40,000 ms.
+- **Valid from set 1: stock against w, the first drag after the load** (n = 8 an arm; mean, Welch 95 % interval of the
+  difference, mdd) [L]:
+
+| first drag after the load | stock | w (0749) | w - stock |
+|---|---|---|---|
+| onset latency, ms | 398 (sd 64) | 514 (sd 109) | **+117 [+19, +215]** (mdd 137) |
+| W1 longest gap, ms | 35.9 | 48.3 | **+12.3 [+9.1, +15.6]** (mdd 4.6) |
+| W1 held refresh slots | 7.00 | 7.62 | **+0.62 [+0.19, +1.06]** (mdd 0.60) |
+| W1 new pictures / s | 32.0 | 30.5 | -1.5 [-3.2, +0.2] (mdd 2.4) |
+| W1 mean gap, ms | 33.35 | 35.72 | **+2.37 [+0.63, +4.10]** (mdd 2.40) |
+
+  - At n = 8, the product with 0749's window is significantly behind stock on the first drag after the load: its onset
+    is about 117 ms later, and W1 has a longest gap of 48 against 36 ms. 0749's n = 4 had both within the interval
+    (5.21: onset +136 [-183, +456], longest gap +3.5 [-7.0, +14.0]). That was a lack of resolution, not parity.
+    *Correction to 5.21's reading, 2026-11-27.*
+  - Stock's onset in this set (318-479 ms) is not 0749's (182 ms mean at n = 4, bimodal 129-527). Compare only inside one
+    set.
+  - Later drags (drag 2 and 3, n = 16 an arm): W1 longest gap w - stock +8.0 [+2.8, +13.2] (mdd 7.2). Latency is not
+    resolved (mdd 608 ms: the latencies of drags 2 and 3 are bimodal, 271-1534 ms in both arms).
+- **The cost of a 30-s hold** (valid; it does not depend on the drag) [L]. The whole-map bake (`bake-ahead complete:
+  5345 tiles`) ends at **103.4 s after the field with the hold (100.8-106.0, n 8) against 78.1 s with w (77.4-79.1, n 8):
+  +25.2 s [+23.7, +26.7]**. Every bake still completes (0 failed). The window's capped slices are the same (338-404 of
+  8,210-8,455 against 347-394 of 5,559-5,787). The hold held 5,559-5,678 idle slices at rest, and the hold-end lines
+  came 30,000-30,022 ms after the window's open. A hold of N s delays the whole-map bake by about N - 5 s [I: one N
+  measured].
+- **Set 1's hold arm, for the record**: onset hold - w -26 [-120, +67] (mdd 130); W1 longest gap -10.8 [-15.9, -5.8]
+  (37.5 against 48.3, back to stock's 35.9: hold - stock +1.5 [-3.1, +6.2]); W1 held -0.50 [-0.98, -0.02]. A hold that
+  ends about 1 s before the drag removed W1's longest-gap excess but not the onset's. Why the gap went away when the
+  bakes resumed before the drag is not explained [I: the residency's burst of 16 had refilled, and the first slices
+  after the hold may have run before the input].
+
+**Set 2** (2026-11-27 22:09 - 2026-11-28 00:37 EST, laptop, 24 of 24 jobs rc 0, each job 4.8-5.0 min with no gap, so no
+hibernation; `--quiet`, alone, no pause; the same build; MC-B #20035, #20103). Arms: stock, w, and hold = 40,000 ms.
+Jobs and tables: `server/evidence/0822/set2/`.
+- The hold covers the drag in every hold job [L]: the input starts at 30.6-31.1 s, and the hold ends at 40.0 s, 8.9-9.4 s
+  after the input (`set2/when.txt`).
+- In the 500 ms before the input, the hold arm's long passes hold **0.21 ms of idle (max 0.32) against w's 81.7 ms**
+  (median 76.3). So the rest hold removes the bakes before the first drag [L].
+- **The onset as time to steady motion** (`steady0822.py`: from the button to the first moved picture that begins 5 moved
+  pictures with intervals of at most 50 ms). drag0738's `latency` (the first moved picture) is bimodal in set 2. In 5 of
+  the 24 first drags (the first 4 jobs of the set, all three arms), one moved picture came 138-157 ms after the button
+  and then the picture stalled: W1 had 4-12 new pictures a second, and W2 gaps reached 233-398 ms. In the others
+  nothing moved for 373-648 ms. Both are the same start hitch, placed differently. Set 1 had no such drag, and there
+  `steady` equals `latency` in 23 of 24 drags.
+
+| first drag after the load, set 2 (n = 8 an arm) | stock | w (0749) | hold 40 s | w - stock | hold - stock | hold - w |
+|---|---|---|---|---|---|---|
+| steady onset, ms | 438 (sd 39) | 526 (sd 84) | 464 (sd 57) | **+88 [+15, +160]** (mdd 91) | +26 [-27, +79] (mdd 68) | -61 [-139, +17] (mdd 100) |
+| latency (first moved picture), ms | 396 | 435 | 379 | +39 [-134, +212] (mdd 242) | -17 [-160, +125] (mdd 200) | -56 [-243, +131] (mdd 262) |
+| W1 longest gap, ms | 34.5 (n 7) | 41.8 (n 7) | 69.9 (median 44.7) | +7.3 [-3.8, +18.5] (mdd 15) | +35 [-10, +81] (mdd 63) | +28 [-18, +74] (mdd 64) |
+| W1 held refresh slots | 6.1 | 5.9 | 7.5 | -0.25 [-3.0, +2.5] | +1.4 [-0.7, +3.5] | +1.6 [-0.6, +3.9] |
+| REST idle in long passes, ms | - | 81.7 | 0.21 | | | |
+
+- **Later drags** (drags 2 and 3, n = 16 an arm; drag 2 at about 50 s, 10 s after the hold's end, and drag 3 at about
+  69 s, after the window): W1 longest gap hold - w +1.5 [-2.7, +5.7] (mdd 5.8), hold - stock +1.8 [-2.3, +5.9]; W3
+  new pictures a second hold - w -0.7 [-2.1, +0.6]. No change to later pans was detected. The backlog of held bakes
+  that runs after 40 s does not show at drag 2.
+- **The cost of a 40-s hold** [L]: the whole-map bake ends **112.7 s after the field (111.1-116.5, n 8) against 76.0 s
+  (74.0-78.8): +36.7 s [+34.7, +38.7]**, with 0 failed bakes. A 30-s hold cost +25.2 s (set 1). So a hold of N s
+  delays the whole-map bake by about 0.9 N [I: two values of N]. Meanwhile every visible tile is still baked before
+  its frame (predraw), so the picture is the same. What a player who pans far between 76 and 113 s would meet is more
+  predraw bakes in those frames. That case is not measured.
+
+**Reading** [I]:
+- On the first drag after the load, the product with 0749's window starts steady motion 88 ms after stock in set 2
+  (+15 to +160) and 127 ms after stock in set 1 (+27 to +228; set 1's `steady` table: `set1/steady_first.txt`). The
+  onset excess is real and repeatable at n = 8.
+- With the 40-s rest hold, the onset is within stock's interval: +26 [-27, +79], mdd 68 ms, so an excess of about 70 ms
+  or more is ruled out at this n. The direct hold - w difference (-61 ms) is not resolved: its interval [-139, +17]
+  holds 0, and its mdd of 100 ms is above it. n = 16 an arm would resolve about 70 ms.
+- The rest bakes are the residency's: in the hold arm they are gone (REST idle 0.2 ms) and the onset moves toward
+  stock's. What is left (+26 ms, not significant) is within the noise.
+- The W1 longest gap of the hold arm in set 2 (69.9 ms mean) comes from 2 of 8 drags with the early-stall pattern
+  (149 and 166 ms), and both came in the first 4 jobs of the set, where stock and w had the same pattern (stock 1 of 8,
+  w 2 of 8). With n = 8 and that spread, W1 is not resolved in set 2 (mdd 63 ms). In set 1 (no early stalls) W1 was
+  resolved: w was 12 ms behind stock.
+
+**Recommendation for the MC (acceptance part 3)** [I]:
+1. **Do not change the default yet.** `render_idle_bake_after_load_hold_ms` stays 0, so 0749's slices remain. These
+   are the reasons:
+   - The hold's gain over 0749 alone is not significant at n = 8 (hold - w -61 [-139, +17]).
+   - Its cost is certain: the whole-map bake comes about 0.9 N s later, +36.7 s for N = 40 s.
+   - A fixed N helps only a first drag that comes within N s of the load. This series' 31 s is the harness's timing,
+     not a player's.
+2. **If the MC wants the parity now**, set `render_idle_bake_after_load_hold_ms=40000` (server.cfg default, a parity
+   setting under D255 as 0749's keys). The steady onset is then within stock's interval, later drags were not
+   changed, and the cost is the +37 s whole-map bake.
+3. **A follow-up before a default**: a hold that ends at the first moving frame after the load, bounded by the window
+   (60 s), in place of a fixed N. It holds the rest bakes exactly until the first drag, whenever that comes, and costs
+   only the time before the player's first move. Measure it against w with n = 16 an arm (one set, interleaved,
+   `steady0822.py` as the onset). A ticket draft is in the hand-back.
+
+### 5.25 0794: the flash check as a release gate (the intermediate tier's `flash` stage; impl-0794, 2026-11-27) [C: the code and tests; L: the proofs below]
+
+D269 step H. flash0736/flash0790's check now runs for every release candidate in the intermediate tier (D221), on the
+laptop, stock and product, and FAILS the tier on a flash: a run of 2-3 displayed pictures each unlike the picture before
+and after the run, scoring above max(stock's top on the same case, 6.0). The stage, its port of flash0790's scoring
+(`tools/release/tiers/stages/flashscore.py`, numbers equal to flash0790's: tested), the cases (0736's zoom at a fog edge
+near the wrap seam that `flash_seam.lua` finds on the TEST save, and 5.22's rest set), the rule's details and the
+settings: [validation-tiers-m2.md](../06-tooling-and-workflows/validation-tiers-m2.md) section 9; commands: runbook 1.12.
+What it keeps from this file: t2 is the gate's two-frame score; t1 (one frame) and st (the settle after a cut) are shown,
+NOT gated (a real two-frame flash scores t1 near 0: 3.4's d5cb r2 f167 t1 -0.29, t2 47.11 [C]); the 0832 tooltip mask is
+on. New: t3 (three-frame runs), a frame gap over 2 s voids a case (0846's hibernation), and the zoom case is VOID unless
+the product job shows the EXE camera's wrap-view drop (the server's 0736 note or `viewcut=`, or the compositor's
+`cam_views` 1 and 2 in the job); a run touching a cut is left out only when the pictures before and after it differ too
+(a camera cut, a jump's flight: both arms score 20-70 there), so a whole-frame flash (the scene replaced for two pictures
+and back, as 0844's leader room) is still judged (corrected 2026-11-28 on lead-0673's review; the first form left every
+run touching a cut out); the far-jump case is shown, not gated. Re-judged offline under the corrected rule: C5 still
+FAILS (f83-f84, 11.90), main's zoom and rest set still PASS (validation-tiers-m2.md 9.4).
+**The zoom case on a test save** [L, 2026-11-28, laptop tb1-55, VP55-HUGE_0350-B]: that late-game save is explored near
+the wrap seam in its middle rows; a seam plot at d = 15 there reached two camera views but C5 showed no flash (t2 2.31,
+no fog in view), and the only fog near the seam lay at the poles, where the camera kept one view (VOID at d = 17 and 20).
+So the stage's setup Lua un-reveals one mid-row block (seam distances 5-14) on the test instance and looks at its edge,
+as the owner's half-fogged ruins: then **C5 FAILS** ("zoom1x6_r1 frames f83-f84: a 2-frame flash, score 11.90 > 6.00",
+stock's top 2.44; jobs 20261128-025736-f479 / -030712-673c) and **main PASSES** (t2 2.99 against stock 2.57, the
+server's 0736 cut fired; jobs -031744-d800 / -032637-8462). C5's score on the made fog edge (11.9, one of three repeats)
+is well below the ruins' 36-67 [I: a plain block has less cloud edge]. All runs and times: validation-tiers-m2.md 9.4.
 
 ## 6. The reporter's own session logs of 2026-11-22 (ticket 0687, P0 of epic 0686) [L: the logs; C: the code read]
 

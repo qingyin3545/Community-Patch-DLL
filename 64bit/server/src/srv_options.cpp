@@ -32,8 +32,9 @@ void LogValues()
 	}
 }
 
-// Ticket 4931: every extra's effective state and why (docs/extras/flags-and-messages-design.md 1.4). First both switches,
-// then one line per [Extras] row with a key that is no switch (reserved rows skipped).
+// Ticket 4931: every extra's effective state and why (docs/extras/flags-and-messages-design.md 1.4). First the three
+// switches, then one line per [Extras] row with a key that is no switch (reserved rows skipped; gameplay changes included
+// since ticket 0842).
 void LogExtras()
 {
 	char line[512];
@@ -43,12 +44,14 @@ void LogExtras()
 	for (int i = 0; i < Vp64Opt::kCount; ++i)
 	{
 		const Vp64Opt::Def& d = Vp64Opt::Definition((Vp64Opt::Id)i);
-		if (!d.key[0] || (d.category != Vp64Opt::kCatBugfix && d.category != Vp64Opt::kCatVisual)) continue;
+		if (!d.key[0] || (d.category != Vp64Opt::kCatBugfix && d.category != Vp64Opt::kCatVisual &&
+		                  d.category != Vp64Opt::kCatGameplay))
+			continue;
 		Vp64Opt::DescribeExtra(s_options, (Vp64Opt::Id)i, line, sizeof(line));
 		SrvLog("options: extras: %s", line);
 		++n;
 	}
-	if (!n) SrvLog("options: extras: this build has no extra yet (only the two switches)");
+	if (!n) SrvLog("options: extras: this build has no extra yet (only the three switches)");
 }
 
 void LogAll()

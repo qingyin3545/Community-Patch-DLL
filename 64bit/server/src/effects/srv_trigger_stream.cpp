@@ -16,6 +16,11 @@
 
 #include "c5r/effects/projectile_model.h"   // 4728: loadInstallEffects
 #include "c5r/units/placement.h"
+#include "vp_walk_effects.h"   // 0795: the prop route's count for its line
+
+#include <cmath>
+#include <set>
+#include <tuple>
 
 namespace srveffects {
 
@@ -412,7 +417,122 @@ bool TriggerStream::open(const TriggerStreamConfig& cfg, c5m::TableSource& db, s
 			tap_->setRoutes(routes_.get());
 		}
 	}
+	// 0795: the prop route (its bones need the install's files; its trigger files are the controller's)
+	propsWhy_.clear();
+	if(cfg.props)
+	{
+		if(!cfg.provider)
+			propsWhy_ = "no install files given to the trigger stream (no bones)";
+		else
+		{
+			propPoser_.reset(new c5r::effects::BonePoser(*cfg.provider, cfg.strings));
+			propBones_.reset(new PoserBones(*propPoser_));
+			props_.reset(new WalkEffects(*em_, cfg.propParams));
+			props_->setBones(propBones_.get());
+			props_->setTriggerFiles([this](const std::string& file) -> const c5m::TriggerSystem* {
+				const c5m::TriggerSystem* ts = nullptr;
+				return ctl_ && ctl_->logic() && ctl_->logic()->triggers(file, ts).ok() ? ts : nullptr;
+			});
+			if(sec_ && sec_->section())
+				VPTrigSetProps(sec_->section(), true);   // the shell drops the EXE's copy only while this is the generation's
+		}
+	}
 	return true;
+}
+
+void TriggerStream::propsFrame(const c5r::units::FramePlan* plans, const bool* planOk, size_t copies,
+                               const c5r::unitanim::Controller& c, const std::map<int64_t, srvunits::UnitXform>& xforms,
+                               double nowMs, std::vector<std::string>& lines)
+{
+	if(!props_)
+		return;
+	ctl_ = const_cast<c5r::unitanim::Controller*>(&c);   // the trigger files' cache (LogicCache::triggers caches; one thread)
+	const double dt = propsLastMs_ >= 0 && nowMs > propsLastMs_ ? (nowMs - propsLastMs_) / 1000.0 : 0.0;
+	propsLastMs_ = nowMs;
+	// R9: the records only while route S is TAKEN (a dropped start is retried, but posing every frame for nothing is not)
+	const bool taken = !sec_ || !sec_->requireRouteS() || sec_->routeSTaken() == VPTRIG_TAKEN_YES;
+	if(!taken)
+	{
+		if(propsTaken_ && props_->live())
+			props_->stopAll();
+		propsTaken_ = false;
+		return;
+	}
+	if(!propsTaken_)
+		lines.push_back("units: props (0795): the server draws the units' model-effect props (" + std::to_string(VP_WALK_EFFECT_COUNT) +
+		                " names, render_units_props=1)");
+	propsTaken_ = true;
+	std::map<std::tuple<int32_t, int32_t, uint32_t>, const c5r::unitanim::FigureProgram*> progs;
+	for(const c5r::unitanim::FigureProgram& p : c.programs())
+		progs[std::make_tuple(p.player, p.id, p.figure)] = &p;
+	propFigs_.clear();
+	std::set<int64_t> done;
+	const size_t order[3] = {1, 0, 2};   // copy 0 first: a unit's placement is the same in every copy (the pass moves it)
+	for(size_t oi = 0; oi < 3; ++oi)
+	{
+		const size_t ci = order[oi];
+		if(ci >= copies || (planOk && !planOk[ci]))
+			continue;
+		for(const c5r::units::UnitPlan& up : plans[ci].units)
+		{
+			if(!up.status.ok() || !up.art || up.placement.placed.empty())
+				continue;
+			const int64_t key = srvunits::UnitKeyOf(up.player, up.id);
+			if(!done.insert(key).second)
+				continue;
+			// the unit extras' turn, scale and lift (ApplyUnitXforms' pivot: the root, z the mean of the figures' z)
+			const srvunits::UnitXform* x = nullptr;
+			auto xi = xforms.find(key);
+			if(xi != xforms.end())
+				x = &xi->second;
+			float pivot[3] = {up.placement.rootX, up.placement.rootY, 0};
+			if(x)
+			{
+				double zs = 0;
+				for(const c5r::units::FigurePlacement& f : up.placement.placed)
+					zs += f.z;
+				pivot[2] = (float)(zs / (double)up.placement.placed.size());
+			}
+			for(const c5r::units::FigurePlacement& fp : up.placement.placed)
+			{
+				auto pi = progs.find(std::make_tuple(up.player, up.id, (uint32_t)fp.figure));
+				if(pi == progs.end() || pi->second->member >= up.art->members.size())
+					continue;
+				const c5r::units::MemberArt& m = up.art->members[pi->second->member];
+				PropFigure f;
+				f.player = up.player;
+				f.unit = up.id;
+				f.figure = fp.figure;
+				f.member = &m;
+				f.program = &pi->second->program;
+				f.frame.x = fp.x;
+				f.frame.y = fp.y;
+				f.frame.z = fp.z;
+				f.frame.yaw = fp.yaw;
+				f.frame.scale = std::isfinite(m.scale) && m.scale > 0 ? m.scale : 1.0f;
+				if(x)
+					foldXform(f.frame, pivot, x->heading ? x->yaw - up.placement.yaw : 0.0f, x->scale, x->lift);
+				propFigs_.push_back(f);
+			}
+		}
+	}
+	props_->frame(propFigs_, dt);
+	for(std::string& l : props_->takeLines())
+		lines.push_back(l);
+	if(props_->live() && (propsLineMs_ < 0 || nowMs - propsLineMs_ >= 30000.0))
+	{
+		propsLineMs_ = nowMs;
+		const PropCounters& k = props_->counters();
+		char b[400];
+		snprintf(b, sizeof(b),
+		         "units props (0795): live %zu (max %zu), starts %llu, moves %llu, keep-alive %llu, stops %llu (gone %llu), "
+		         "refused start %llu move %llu stop %llu, no bone %llu, full %llu, deferred %llu, fight clips %llu",
+		         k.live, k.liveMax, (unsigned long long)k.starts, (unsigned long long)k.moves, (unsigned long long)k.keepAlives,
+		         (unsigned long long)k.stops, (unsigned long long)k.stopsGone, (unsigned long long)k.startRefused,
+		         (unsigned long long)k.moveRefused, (unsigned long long)k.stopRefused, (unsigned long long)k.noBone,
+		         (unsigned long long)k.full, (unsigned long long)k.deferred, (unsigned long long)k.fightTaken);
+		lines.push_back(b);
+	}
 }
 
 void TriggerStream::pollRouteS(std::vector<std::string>& lines)

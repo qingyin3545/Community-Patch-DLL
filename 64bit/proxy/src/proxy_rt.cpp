@@ -26,6 +26,7 @@
 #include "proxy_crash_filter.h"  // ticket 0419: the chained exception filter (exe-crash.txt)
 #include "proxy_queue_guard.h"   // ticket 0492: the UI queue guard's counters in the end lines and the report
 #include "proxy_luaexec.h"       // ticket 0805: the Lua values of this image made inert at the orderly shutdown
+#include "proxy_thread_stop.h"   // ticket 0820: the vpipc monitor's stop under the loader lock
 #include "vp64_options.h"   // the options file's path for the report
 #include <tlhelp32.h>
 #include <stdio.h>
@@ -474,6 +475,9 @@ vpipc::Channel g_pendingChannel(NULL);  // returned by Chan() to a thread whose 
 HANDLE g_server = NULL;
 DWORD g_serverPid = 0;
 DWORD g_monitorTid = 0;         // the vpipc monitor thread (proxy code; must not outlive the proxy image)
+// Ticket 0820: the monitor's started and leaving flags (EndpointConfig::monitorStarted/monitorLeaving: vpipc's monitor
+// stores them) and, at an unload without SetDLLIFace(NULL), its handle for ProxyThreadStop::Stop under the loader lock.
+ProxyThreadStop::Worker g_monitorStop;
 volatile LONG g_dead = 0;       // on_server_death=continue after a fatal failure: every call fails at once
 volatile LONG g_shutdown = 0;   // kRt_Shutdown sent (or being sent): failures are expected, never fatal
 volatile LONG g_shutdownDone = 0;  // Shutdown() finished: the server ended and the endpoint is closed
@@ -2122,6 +2126,9 @@ ICvGameContext1* Boot()
 	Log("boot: wait replySpinUs %u idleSpinUs %u", ec.wait.replySpinUs, ec.wait.idleSpinUs);
 	ec.onLog = OnIpcLog;
 	ec.onPeerEvent = OnPeerEvent;
+	ProxyThreadStop::Init(g_monitorStop);  // ticket 0820: the monitor stores its started and leaving flags here
+	ec.monitorStarted = &g_monitorStop.started;
+	ec.monitorLeaving = &g_monitorStop.leaving;
 	vpipc::Endpoint* ep = NULL;
 	const vpipc::Status cs = vpipc::Endpoint::create_client(ec, &ep);
 	if (cs != vpipc::Status::Ok || !ep)
@@ -2450,6 +2457,15 @@ void Shutdown()
 	}
 	g_ep->close();  // joins the monitor thread; the endpoint object stays allocated until DllMain's detach
 	Log("shutdown: endpoint closed (%.1f ms)", (Now() - t0) * 1000.0);
+	{
+		// Ticket 0812 (proxy_thread_stop.h, proxy-design 39): the worker threads that serve a running game end here,
+		// before the loader lock, joined on their handles; DllMain's detach then has nothing of theirs left to stop.
+		const std::string title = ProxyPack::StopTitleKeeperOrderly();
+		if (!title.empty()) Log("shutdown: %s", title.c_str());
+		char line[600];
+		ProxyShell::OnShutdown(line, sizeof(line));
+		Log("shutdown: worker threads: %s", line);
+	}
 	// Ticket 0805 (proxy-design 38): the engine's Lua VM outlives this image (a mod change unloads it and loads it
 	// again): this image's Lua values are made inert and its persistent engine Lua thread freed, here on the thread of
 	// SetDLLIFace(NULL) while the image is mapped and nothing serves a Lua call any more.
@@ -3250,6 +3266,8 @@ extern "C" ICvGameContext1* DllGetGameContext()
 		gi.devReady = eb.devReady;
 		gi.stamp = eb.stamp;
 		gi.sizeOfImage = eb.sizeOfImage;
+		gi.variant = eb.variant;  // ticket 0863: the DX9 or Touch EXE of a known build
+		gi.variantBuild = eb.variantBuild;
 		std::string gateSessionWhy;
 		std::wstring noticeFile;
 		if (eb.gameExe && !(eb.id != kVpExeBuildUnknown && eb.supported))
@@ -3269,7 +3287,7 @@ extern "C" ICvGameContext1* DllGetGameContext()
 		std::string fallbackWhy, notice;
 		if (gate.action != ProxySession::kBootGo)
 		{
-			SetFail("exe-build", gate.code.c_str(), gate.why);
+			SetFail(gate.stage.c_str(), gate.code.c_str(), gate.why);  // ticket 0863: exe-not-dx11 for the DX9 or Touch EXE
 			g_failSummary = gate.summary;
 			if (eb.test) g_failDetails.push_back("VPPROXY_TEST_EXE_BUILD is set (a test switch): the build values are its");
 			if (gate.action == ProxySession::kBootNoPlay)
@@ -3290,8 +3308,11 @@ extern "C" ICvGameContext1* DllGetGameContext()
 					ProxySession::RememberNotice(noticeFile, eb.stamp, eb.sizeOfImage, &rl);
 					Log("boot: %s", rl.c_str());
 				}
-				Fatal(gate.exitCode, "the EXE build is not supported and config.ini is in the A'' form (no play, D125, "
-				                     "ticket 0588)");
+				Fatal(gate.exitCode, gate.stage == "exe-not-dx11"
+				                         ? "not the DirectX 11 EXE and config.ini is in the A'' form (no play, D125, ticket "
+				                           "0863; the patch stays on)"
+				                         : "the EXE build is not supported and config.ini is in the A'' form (no play, D125, "
+				                           "ticket 0588)");
 			}
 			ctx = BootOff(gate.why.c_str(), gate.notice.c_str());
 			Log("boot: %s", gateSessionWhy.c_str());
@@ -3405,9 +3426,16 @@ extern "C" ICvGameContext1* DllGetGameContext()
 // every unload leaves none behind). Runs under the loader lock: nothing waits here and nothing crosses.
 //   - after an orderly shutdown (SetDLLIFace(NULL) -> Shutdown(): the server ended, the endpoint closed and its monitor
 //     thread joined): the endpoint is released;
-//   - without one: the server is terminated and the vpipc monitor thread (proxy code, which would run on in an unmapped
-//     image) is terminated, neither waited for; logged loudly;
+//   - without one: the server is terminated (not waited for) and the vpipc monitor thread (proxy code, which would run
+//     on in an unmapped image) is asked to stop and checked with a bound until it has left by ExitThread (ticket 0820,
+//     proxy_thread_stop.h under the loader lock; never killed); logged loudly;
 //   - mode=off: the original 32-bit DLL is freed with the proxy, so a later load starts it fresh as the EXE would.
+static void MonitorStopLine(const char* line)  // ticket 0820: proxy_thread_stop.h's line for the vpipc monitor
+{
+	LogErr("detach: %s", line);
+	LogFlush();
+}
+
 void DetachOnUnload()
 {
 	if (g_offMode)
@@ -3418,9 +3446,11 @@ void DetachOnUnload()
 		ProxyQueueGuard::StatusLine(qg, sizeof(qg));
 		Log("detach: mode=off: %s", qg);
 	}
-	ProxyPack::StopTitleKeeper();  // ticket 0680: the keeper's thread must not outlive the image (logs nothing)
+	// Tickets 0680, 3305, 0812: the workers must not outlive the image. After an orderly shutdown only the farm guard's
+	// watcher is left; each leaves by ExitThread and is never killed (a LOUD line only if one does not stop in order).
+	ProxyPack::StopTitleKeeper();
 	if (!g_offMode) Log("detach: %s", ProxyPack::TitleKeeperStatus().c_str());
-	ProxyShell::OnUnload();  // issue 3305: the view-mask watcher thread must not outlive the image (logs nothing)
+	ProxyShell::OnUnload();
 	{
 		char line[700];  // ticket 4662 (D165 option 3): the engine utility's vptr back to the EXE's vftable
 		if (ProxyPacing::OnUnload(line, sizeof(line))) Log("detach: %s", line);
@@ -3450,7 +3480,8 @@ void DetachOnUnload()
 			g_fallbackGet = NULL;
 		}
 	}
-	else if (g_ep)
+	bool monitorToStop = false;  // ticket 0820: an unload without SetDLLIFace(NULL): the monitor asked to stop
+	if (!g_offMode && g_ep)
 	{
 		if (g_shutdownDone)
 		{
@@ -3462,20 +3493,18 @@ void DetachOnUnload()
 		else
 		{
 			LogErr("detach: the proxy is unloaded without SetDLLIFace(NULL) (no orderly shutdown): terminating the server "
-			       "pid %u and the vpipc monitor thread %u without waiting (loader lock)",
+			       "pid %u without waiting and stopping the vpipc monitor thread %u in order (loader lock; ticket 0820)",
 			       (unsigned)g_serverPid, (unsigned)g_monitorTid);
 			WriteStats();
 			LogFlush();
-			// No logging below: the monitor thread may be stopped holding the log lock.
-			if (g_monitorTid)
-			{
-				HANDLE h = OpenThread(THREAD_TERMINATE, FALSE, g_monitorTid);
-				if (h)
-				{
-					TerminateThread(h, 0);
-					CloseHandle(h);
-				}
-			}
+			// Ticket 0820: the no-wait stop sets the monitor's stop event (a wait on the thread never ends here,
+			// proxy-design.md 39.1); the bounded check runs after the server is terminated, below. The endpoint stays
+			// allocated (the monitor may still read it until it leaves).
+			uint32_t tid = 0;
+			g_monitorStop.thread = (HANDLE)g_ep->stop_monitor_nowait(&tid);
+			g_monitorStop.tid = (DWORD)tid;
+			g_monitorStop.stop = NULL;  // set by stop_monitor_nowait; it is the endpoint's own event
+			monitorToStop = true;
 		}
 	}
 	if (g_server)
@@ -3483,6 +3512,22 @@ void DetachOnUnload()
 		TerminateProcess(g_server, 3);  // never left behind; an exited process ignores it
 		CloseHandle(g_server);
 		g_server = NULL;
+	}
+	if (monitorToStop)
+	{
+		// Ticket 0820 (0812's fifth site): the monitor leaves after its current tick by its leaving flag and ExitThread
+		// (vpipc's monitor_main); proxy_thread_stop.h waits (2 s bound) until it is out of the image's code. Not in
+		// time: one LOUD line (written by Stop before the suspension) and the thread stays suspended, never killed; it
+		// may then hold the log lock, so nothing more is logged on that path.
+		DWORD ms = 0;
+		const ProxyThreadStop::Result r =
+		    ProxyThreadStop::Stop(g_monitorStop, true, 2000, "vpipc monitor", MonitorStopLine, &ms);
+		if (r != ProxyThreadStop::kParked)
+		{
+			Log("detach: the vpipc monitor thread %u: %s (%lu ms; ticket 0820)", (unsigned)g_monitorTid,
+			    ProxyThreadStop::ResultText(r), (unsigned long)ms);
+			LogFlush();
+		}
 	}
 	if (g_snapEvent)
 	{

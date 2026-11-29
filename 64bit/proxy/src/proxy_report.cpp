@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // user32, advapi32 and ntdll functions are looked up by name: the proxy's import list does not change.
 #include "proxy_report.h"
+#include "proxy_hags.h"
+#include "../../shell/common/vp_overlays.h"  // ticket 0877: RTSS and the known overlays (header only, by path)
 #include "proxy_pack.h"
 #include "proxy_session.h"
 #include <stdio.h>
@@ -395,6 +397,11 @@ std::string SystemText()
 	}
 	else
 		s += "display: user32 not available\n";
+	// ticket 0869: Hardware-accelerated GPU scheduling as set (read only; the frame hand-over's GPU fence depends on it)
+	s += ProxyHags::Line(regOpen, regQuery, regClose);
+	// ticket 0877 (fork issue #14): the known hook modules in the EXE's process and the overlay programs running
+	s += VpOverlays::ModulesLine("the EXE");
+	s += VpOverlays::ProgramsLine();
 	return s;
 }
 
@@ -699,6 +706,13 @@ bool Write(const Input& in, const std::wstring& root, std::wstring* dir, std::ve
 	else if (in.stage == "off-switch")   // ticket 0635 (MC #9080): the patch switched off with config.ini in its form
 		r += "\nThe patch is switched off, but config.ini was still in the form the patch uses, so the game was ended before "
 		     "it drew a broken map; config.ini is put back to your own settings and the next start is the normal game.\n";
+	else if (in.stage == "exe-not-dx11")   // ticket 0863: the DX9 or Touch EXE of a supported build; not a failure
+		r += Fmt("\nThe game was started in its DirectX 9 or Touch version, and the 64-bit patch runs only in the DirectX 11\n"
+		         "version. This is not a failure of the patch, and nothing was changed: the patch stays on, and the next\n"
+		         "start of the DirectX 11 version uses it. %s There is nothing to send in.\n",
+		         in.d33 ? "This start was ended before the map appeared, because with the patch's settings this version of\n"
+		                  "the game would have drawn no terrain."
+		                : "This game went on as the normal 32-bit game.");
 	else if (in.bootEnded && in.stage == "fallback-dll")   // ticket 0721: the 32-bit DLL could not be loaded
 		r += "\nThe game's own 32-bit DLL, which the patch loads in place of its 64-bit part, could not be loaded (see\n"
 		     "[failure]), so there was no game to start and the game was ended at once. The installation is partial or\n"

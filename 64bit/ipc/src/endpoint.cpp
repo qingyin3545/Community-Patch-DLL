@@ -219,6 +219,8 @@ void copy_config(const EndpointConfig& in, Side side, EpCfg& c) {
     c.onPeerEvent = in.onPeerEvent;
     c.hookCtx = in.hookCtx;
     c.test = in.test;
+    c.monitorStarted = in.monitorStarted;
+    c.monitorLeaving = in.monitorLeaving;
     c.channelCount = 0;
     if (!has_nul(in.sectionName, kSectionNameBytes)) {
         fmt(c.badConfig, sizeof(c.badConfig), "sectionName is not NUL-terminated within %u chars", kSectionNameBytes);
@@ -316,6 +318,8 @@ EndpointImpl* EndpointImpl::create_detached_for_test(Side side, HANDLE peerProce
     cfg.onLog = nullptr;
     cfg.onPeerEvent = nullptr;
     cfg.hookCtx = nullptr;
+    cfg.monitorStarted = nullptr;
+    cfg.monitorLeaving = nullptr;
     EndpointImpl* ep = alloc_impl(cfg, side);
     if (!ep) return nullptr;
     ep->detached_ = true;
@@ -352,6 +356,19 @@ void EndpointImpl::stop_monitor() {
     WaitForSingleObject(monitorThread_, INFINITE);
     CloseHandle(monitorThread_);
     monitorThread_ = nullptr;
+}
+
+// Ticket 0820: no wait (the caller may hold the loader lock: a wait on the thread there never ends, proxy-design.md
+// 39.1). The handle goes to the caller; the thread leaves through monitor_main's ExitThread.
+HANDLE EndpointImpl::stop_monitor_nowait(DWORD* tid) {
+    if (tid) *tid = 0;
+    if (!monitorThread_) return nullptr;
+    SetEvent(stopEvent_);
+    if (GetCurrentThreadId() == monitorTid_) return nullptr;  // a peer-event hook: the loop ends after it
+    HANDLE h = monitorThread_;
+    monitorThread_ = nullptr;
+    if (tid) *tid = monitorTid_;
+    return h;
 }
 
 void EndpointImpl::release_resources() {
@@ -1033,9 +1050,18 @@ bool EndpointImpl::any_active() const {
 // ---------------------------------------------------------------------------------------------------------
 // monitor
 // ---------------------------------------------------------------------------------------------------------
+// Ticket 0820: the thread stores monitorStarted first and leaves only by monitorLeaving and ExitThread, never by a
+// return: after the flag its only code is the call of ExitThread, so an owner under the loader lock that sees the flag
+// and the thread's instruction pointer outside the image knows it runs nothing of the image again (proxy-design.md
+// 39.2, 39.5). No object with a destructor lives in this frame.
 DWORD WINAPI EndpointImpl::monitor_main(void* p) {
-    ((EndpointImpl*)p)->monitor_loop();
-    return 0;
+    EndpointImpl* ep = (EndpointImpl*)p;
+    if (ep->cfg_.monitorStarted) InterlockedExchange(ep->cfg_.monitorStarted, 1);
+    ep->monitor_loop();
+    volatile long* leaving = ep->cfg_.monitorLeaving;
+    if (leaving) InterlockedExchange(leaving, 1);
+    ExitThread(0);
+    return 0;  // not reached
 }
 
 void EndpointImpl::monitor_loop() {
@@ -1405,6 +1431,12 @@ Endpoint::~Endpoint() { EndpointImpl::destroy(impl_); }
 Status Endpoint::wait_for_server(uint32_t timeoutMs) { return impl_->wait_for_server(timeoutMs); }
 void Endpoint::set_resync_hook(ResyncHook hook, void* ctx) { impl_->set_resync_hook(hook, ctx); }
 Status Endpoint::close() { return impl_->close(); }
+void* Endpoint::stop_monitor_nowait(uint32_t* tid) {
+    DWORD t = 0;
+    HANDLE h = impl_->stop_monitor_nowait(&t);
+    if (tid) *tid = (uint32_t)t;
+    return h;
+}
 uint32_t Endpoint::channel_count() const { return impl_->channel_count(); }
 Channel& Endpoint::channel(uint32_t index) { return impl_->channel(index); }
 void Endpoint::bind_current_thread(uint32_t index) { impl_->bind_current_thread(index); }

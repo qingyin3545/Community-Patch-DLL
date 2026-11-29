@@ -115,6 +115,7 @@ struct Fig {
     bool p2stance = false;        // 5067 S1: a defender figure in the type 2 phase 2 (Turn with 1450) until phase2_end_
     bool home_wait = false;       // 5072: home from its walk, it waits there without a request until the fight's end
     double turn_stop_until = 0;   // 5074: after its turn it stands (1000: the run stop, then idle) and looks from here
+    int aim = -1;                 // 5068: the defender figure its last step aimed at (a claim while it holds no target)
 };
 
 struct Part {
@@ -132,6 +133,12 @@ struct Part {
     bool air = false, sea = false;   // 4777: +0x2D41 an air figure, +0x2D42 a sea figure [C 13.3]
     bool placed = false;          // 4776: the figures' positions are known (a city: its centre)
     float cx = 0, cy = 0;         // 4776: the unit's root or the city's centre
+    bool centred = false;         // 5063 (W190): cx, cy were given (a unit side may have them without figure positions)
+    // 5069 (walk_home_nearest): the survivors' pairing with their places, made once at the first walk home; per figure
+    // of `figs` its place (-1: none) and the place's position
+    bool homes_set = false;
+    std::vector<int> home_place;
+    std::vector<float> home_x, home_y;
     int need() const { return static_cast<int>(planned - died) + static_cast<int>(owed - paid); }
     int open() const { return need() - reserved; }
 };
@@ -176,6 +183,114 @@ CombatStatus fail(CombatCode c, const std::string& t) {
 
 bool has(const CombatMemberArt& m, const char* w) { return m.enable.count(w) != 0; }
 
+// 5069 (walk_home_nearest): the least total cost pairing of a square cost matrix (the Hungarian method, rows and columns
+// in index order, so ties fall the same way every time); the column of each row
+std::vector<int> leastTotal(const std::vector<std::vector<double>>& c) {
+    const size_t n = c.size();
+    const double inf = 1e300;
+    std::vector<double> u(n + 1, 0), v(n + 1, 0);
+    std::vector<size_t> p(n + 1, 0), way(n + 1, 0);
+    for (size_t i = 1; i <= n; ++i) {
+        p[0] = i;
+        size_t j0 = 0;
+        std::vector<double> minv(n + 1, inf);
+        std::vector<bool> used(n + 1, false);
+        do {
+            used[j0] = true;
+            const size_t i0 = p[j0];
+            double delta = inf;
+            size_t j1 = 0;
+            for (size_t j = 1; j <= n; ++j) {
+                if (used[j]) continue;
+                const double cur = c[i0 - 1][j - 1] - u[i0] - v[j];
+                if (cur < minv[j]) {
+                    minv[j] = cur;
+                    way[j] = j0;
+                }
+                if (minv[j] < delta) {
+                    delta = minv[j];
+                    j1 = j;
+                }
+            }
+            for (size_t j = 0; j <= n; ++j) {
+                if (used[j]) {
+                    u[p[j]] += delta;
+                    v[j] -= delta;
+                } else {
+                    minv[j] -= delta;
+                }
+            }
+            j0 = j1;
+        } while (p[j0] != 0);
+        do {
+            const size_t j1 = way[j0];
+            p[j0] = p[j1];
+            j0 = j1;
+        } while (j0 != 0);
+    }
+    std::vector<int> col(n, -1);
+    for (size_t j = 1; j <= n; ++j)
+        if (p[j]) col[p[j] - 1] = static_cast<int>(j - 1);
+    return col;
+}
+
+// 5069: is there a pairing of every row using only entries <= thr (augmenting paths)
+bool pairsWithin(const std::vector<std::vector<double>>& c, double thr) {
+    const size_t n = c.size();
+    std::vector<int> rowOf(n, -1);
+    for (size_t i = 0; i < n; ++i) {
+        std::vector<bool> seen(n, false);
+        std::vector<std::pair<size_t, size_t>> stack;   // (row, next column to try)
+        std::vector<size_t> path;                       // the columns taken along the path
+        stack.push_back(std::make_pair(i, 0));
+        bool found = false;
+        while (!stack.empty() && !found) {
+            std::pair<size_t, size_t>& top = stack.back();
+            const size_t r = top.first;
+            size_t j = top.second;
+            while (j < n && (seen[j] || c[r][j] > thr)) ++j;
+            if (j >= n) {
+                stack.pop_back();
+                if (!path.empty()) path.pop_back();
+                continue;
+            }
+            top.second = j + 1;
+            seen[j] = true;
+            path.push_back(j);
+            if (rowOf[j] < 0) {
+                found = true;
+                break;
+            }
+            stack.push_back(std::make_pair(static_cast<size_t>(rowOf[j]), 0));
+        }
+        if (!found) return false;
+        // flip the path: row stack[k].first takes column path[k]
+        for (size_t k = 0; k < path.size(); ++k) rowOf[path[k]] = static_cast<int>(stack[k].first);
+    }
+    return true;
+}
+
+// 5069: the pairing with the least longest entry, then the least total among those (CombatParams::walk_home_nearest)
+std::vector<int> leastLongest(const std::vector<std::vector<double>>& c) {
+    if (c.empty()) return std::vector<int>();
+    std::vector<double> vals;
+    for (const auto& row : c) vals.insert(vals.end(), row.begin(), row.end());
+    std::sort(vals.begin(), vals.end());
+    vals.erase(std::unique(vals.begin(), vals.end()), vals.end());
+    size_t lo = 0, hi = vals.size() - 1;   // vals[hi] always pairs (every entry allowed)
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        if (pairsWithin(c, vals[mid])) hi = mid;
+        else lo = mid + 1;
+    }
+    const double thr = vals[hi];
+    std::vector<std::vector<double>> d = c;
+    for (auto& row : d)
+        for (double& x : row)
+            if (x > thr) x = 1e12;   // not allowed
+    return leastTotal(d);
+}
+
 class Sim {
 public:
     Sim(const CombatInput& in, CombatClips& clips, const CombatParams& p, CombatResult& r)
@@ -216,7 +331,8 @@ private:
     bool victoryEligible(int pi, const Fig& f) const;
     bool closeOut();
     void note(double t, const std::string& s) { r_.notes.push_back(CombatNote{t, s}); }
-    bool moveTo(int pi, int fi, double t, int32_t code, double& dur, bool no_shuffle = false);   // 4776
+    // 4776; 5068: extra widens the melee reach (attacker_step_rank; 0: the reach as before)
+    bool moveTo(int pi, int fi, double t, int32_t code, double& dur, bool no_shuffle = false, double extra = 0);
     // 0743 (CombatParams::melee_reach): an attacking land figure of a member without RushAttackFormation, not air
     bool reaches(int pi, const Fig& f) const {
         const CombatMemberArt& m = mem(pi, f);
@@ -234,6 +350,15 @@ private:
         return !m.rush && m.domain != "Sea" && m.domain != "Air";
     }
     bool stepIn(int pi, int fi, double t);                               // 5061
+    // 5068 (CombatParams::attacker_step): a type 2 attacker's figure under melee_reach (a land member without
+    // RushAttackFormation in a melee attack, not a flyer) on a defender with figures, both sides placed (18.49)
+    bool asteps(int pi, const Fig& f) const {
+        if (!p_.attacker_step || !type2_ || parts_.size() < 2) return false;
+        const Part& P = parts_[pi];
+        if (P.role != Role::Attacker || !P.placed || !parts_[1].placed || parts_[1].figureless) return false;
+        return reaches(pi, f);
+    }
+    bool attackerStep(int pi, int fi, double t);                         // 5068
     bool rides(int pi, const Fig& f) const;                              // 5057 (A)
     void rideLand(int pi, int fi, double t);                             // 5057 (A)
     bool inLine(int pi, const Fig& f) const;                             // 5057 (A)
@@ -248,6 +373,10 @@ private:
     void type2Phase2(double t);                                          // 5067 S1
     void flyHome(int pi, int fi, double t);                              // 4777
     void cityVolley(double t);                                           // 4777
+    // 5063: n shots from participant spart's centre (a city) at tpart's figures, the doomed first (cityVolley: 0 -> 1)
+    void volley(int spart, int tpart, int n, double t);
+    void cityAnswer(double t);                                           // 5063: the defending city's volley (1 -> 0)
+    bool answers() const;                                                // 5063: the fight takes city_answer
     bool defenderAnswers() const;                                        // 4777
     double flightOf(int pi, const Fig& f, const CombatWeapon* w) const;  // 4777
     void position(int pi, int fi, double t, float& x, float& y) const;   // 4777
@@ -261,6 +390,10 @@ private:
     double limit_ = 12.0;
     bool def_answers_ = false;    // 4777: the defender's figures answer (the retaliate flag, or 13.4's air opening)
     bool city_fired_ = false;     // 4777: the city attacker's volley has left
+    bool answer_set_ = false;     // 5063: part 0's first strike on the city has started: the answer is due
+    bool answered_ = false;       // 5063: the defending city's answer has left
+    double answer_due_ = 0;       // 5063: when it leaves (answer_set_ only)
+    uint32_t answer_pending_ = 0; // 5063: its landings still to come (the deaths the attacker's hit on the city leaves)
     bool area_done_ = false;      // 4777: the area shares are scheduled
     double hold_until_ = 0;       // 4777: an effect the fight waits for (WaitForEffectCompletion)
     bool hold_limit_ = false;     // 4777: ... one that never reports its end: the fight holds to its limit
@@ -277,12 +410,14 @@ private:
     double reform_end_ = 0;       // 4745: every reforming figure has arrived and stopped; nobody looks before it
     bool type2_ = false;          // 5057 (B): stock's fight type 2 (18.15): neither side has a ranged member
     bool att_landed_ = false;     // 5057 (B): the attacker's first landing has come (phase 3 is over)
+    double att_landed_at_ = 0;    // 5068: its time (attacker_step_close_wait counts from it)
     bool phase2_decided_ = false; // 5067 S1: the type 2 phase 2 is laid out (the first step at or after phase 1's end)
     double phase2_end_ = 0;       // 5067 S1: nobody looks before it (0: no phase 2)
     bool riders_held_ = false;    // 5072: the last end test held the riders (type2_end_after_dying): they stand
     // 5072: a rider held by type2_end_after_dying (a rush member of the attacker, not an aircraft, in a type 2 fight)
     bool heldRider(size_t pi, const Fig& f) const;
     void homeWaitsReface(double t);   // 5072: the riders that wait at home take their reface (1000) at the end
+    void homeTable(int pi, double t);   // 5069: the participant's survivors paired with their places (walk_home_nearest)
 };
 
 const ActionTiming& Sim::timing(int pi, const Fig& f, int32_t code) {
@@ -381,6 +516,7 @@ CombatStatus Sim::setup(const CombatUnitFigures& a, const CombatUnitFigures& d,
                 return fail(CombatCode::BadInput, who + ": centre is not finite");
             P.cx = fu->centre_x;
             P.cy = fu->centre_y;
+            P.centred = true;
         }
         if (P.city || P.plot || (specs[pi].optional && !fu)) {
             P.figureless = true;
@@ -689,6 +825,11 @@ void Sim::release(int pi, Fig& f) {
 void Sim::startStrike(int pi, int fi, double t) {
     Fig& f = parts_[pi].figs[fi];
     f.entry_wait = false;   // 4735
+    // 5063 (CombatParams::city_answer): part 0's first strike on the city starts the defending city's answer
+    if (pi == 0 && f.tpart == 1 && !answer_set_ && answers()) {
+        answer_set_ = true;
+        answer_due_ = t + std::max(0.0, p_.city_answer_delay);
+    }
     const int32_t code = strikeCode(pi, f);
     f.code = code;
     f.play = code;
@@ -743,7 +884,7 @@ void Sim::startStrike(int pi, int fi, double t) {
 // the move runs at MoveRate; both x 64 world units per second. False when the figure is already within reach. The move
 // is recorded in r_.moves and the figure's position becomes its arrival point. 4777: an aircraft flies at its altitude
 // and never shuffles.
-bool Sim::moveTo(int pi, int fi, double t, int32_t code, double& dur, bool no_shuffle) {
+bool Sim::moveTo(int pi, int fi, double t, int32_t code, double& dur, bool no_shuffle, double extra) {
     Fig& f = parts_[pi].figs[fi];
     const CombatMotion& mo = mem(pi, f).motion;
     if (f.tpart < 0) return false;
@@ -755,6 +896,7 @@ bool Sim::moveTo(int pi, int fi, double t, int32_t code, double& dur, bool no_sh
         reach = mo.move_radius;
         // 0743 (CombatParams::melee_reach): stock's melee reach, the two AttackRadius values (0x5C7100 [C])
         if (reaches(pi, f)) reach = std::max(reach, mo.attack_radius + mem(f.tpart, T.figs[f.tfig]).motion.attack_radius);
+        if (extra > 0 && reaches(pi, f)) reach += static_cast<float>(extra);   // 5068: a stepping figure's rank
     }
     const double dx = tx - f.x, dy = ty - f.y, d = std::sqrt(dx * dx + dy * dy);
     if (!(d > reach)) return false;
@@ -770,7 +912,8 @@ bool Sim::moveTo(int pi, int fi, double t, int32_t code, double& dur, bool no_sh
         for (size_t i = 0; i < T.figs.size(); ++i) {
             const Fig& g = T.figs[i];
             if (g.st == FigState::Dying || g.st == FigState::Removed || g.returning) continue;
-            const double r = static_cast<double>(mo.attack_radius) + mem(f.tpart, g).motion.attack_radius;
+            double r = static_cast<double>(mo.attack_radius) + mem(f.tpart, g).motion.attack_radius;
+            if (extra > 0) r += extra;   // 5068
             const double wx = f.x - g.x, wy = f.y - g.y, b = ux * wx + uy * wy, c = wx * wx + wy * wy - r * r;
             if (c <= 0) return false;   // already within reach of a standing opponent figure: no move
             const double disc = b * b - c;
@@ -868,8 +1011,36 @@ void Sim::flyHome(int pi, int fi, double t) {
 // shots city_stagger apart, each landing city_flight after it leaves [I for every time]
 void Sim::cityVolley(double t) {
     city_fired_ = true;
-    Part& T = parts_[1];
-    const int n = std::max(0, T.open());
+    volley(0, 1, std::max(0, parts_[1].open()), t);
+}
+
+// 5063: whether this fight takes the defending city's answer (CombatParams::city_answer): a figured attacker's melee
+// attack (not ranged, air or nuclear) on a city defender, with the city's effect named and a death of the attacker
+// still planned
+bool Sim::answers() const {
+    if (!p_.city_answer || p_.city_effect.empty() || parts_.size() < 2) return false;
+    const Part& A = parts_[0];
+    const Part& C = parts_[1];
+    if (!C.city || A.figureless || A.city || A.air || (in_.flags & kCombatRanged) || in_.nuclear_level > 0) return false;
+    return A.planned > A.died;
+}
+
+// 5063 (CombatParams::city_answer): the defending city's volley at the attacker's figures, one shot per planned death
+// still open (not its owed hit: no city strike pays it), from the city's centre; each landing kills one (land())
+void Sim::cityAnswer(double t) {
+    answered_ = true;
+    const Part& A = parts_[0];
+    const int n = static_cast<int>(A.planned) - static_cast<int>(A.died);
+    if (n <= 0) return;
+    answer_pending_ += static_cast<uint32_t>(n);
+    volley(1, 0, n, t);
+}
+
+// 4777, 5063: n shots of participant spart (a city: its centre) at participant tpart, city_stagger apart, each landing
+// city_flight after it leaves; aimed at the doomed figures first (LastFirst: last by index), then any standing one
+void Sim::volley(int spart, int tpart, int n, double t) {
+    const Part& S = parts_[spart];
+    Part& T = parts_[tpart];
     std::vector<int> order;   // the doomed figures first (LastFirst: last by index), then any standing one
     for (int i = static_cast<int>(T.figs.size()); i-- > 0;)
         if (T.figs[i].doomed && !T.figs[i].protect) order.push_back(i);
@@ -879,15 +1050,15 @@ void Sim::cityVolley(double t) {
         Landing l;
         l.launch = t + k * p_.city_stagger;
         l.time = l.launch + p_.city_flight;
-        l.spart = 0;
+        l.spart = spart;
         l.sfig = -1;
-        l.tpart = 1;
+        l.tpart = tpart;
         l.tfig = order.empty() ? -1 : order[static_cast<size_t>(k) % order.size()];
         l.projectile = true;
         l.first = true;
-        l.has_origin = parts_[0].placed;
-        l.ox = parts_[0].cx;
-        l.oy = parts_[0].cy;
+        l.has_origin = S.placed;
+        l.ox = S.cx;
+        l.oy = S.cy;
         l.order = order_++;
         // 0742 (additive): the shot at its LAUNCH, for the trigger stream: the landing's CombatHit comes only when it
         // lands, too late to fly the projectile (unit-combat-server.md 18.43). Aimed at the target figure where it
@@ -895,8 +1066,8 @@ void Sim::cityVolley(double t) {
         CombatHit s;
         s.time = l.time;
         s.launch = l.launch;
-        s.player = parts_[0].player;
-        s.id = parts_[0].id;
+        s.player = S.player;
+        s.id = S.id;
         s.target_player = T.player;
         s.target_id = T.id;
         s.projectile = true;
@@ -913,6 +1084,14 @@ void Sim::cityVolley(double t) {
             s.pos[0] = fig ? T.figs[l.tfig].x : T.cx;
             s.pos[1] = fig ? T.figs[l.tfig].y : T.cy;
             if (fig) s.target_figure = T.figs[l.tfig].index;
+        } else if (spart == 1 && tpart == 0 && T.centred) {
+            // 5063 (W190, unit-combat-server.md 18.51.3): the city's answer at an attacker without figure positions (live:
+            // not placed in the frame before) aims at the unit's root, so its flight has a target; the city attacker's
+            // volley (spart 0) is unchanged
+            s.has_pos = true;
+            s.pos[0] = T.cx;
+            s.pos[1] = T.cy;
+            if (l.tfig >= 0 && !T.figureless) s.target_figure = T.figs[l.tfig].index;
         }
         s.result = l.tfig >= 0 && T.figs[l.tfig].doomed ? HitResult::Death : HitResult::OwedHit;
         l.shot = static_cast<int32_t>(r_.launches.size());
@@ -1485,6 +1664,7 @@ void Sim::look(int pi, int fi, double t) {
         return;
     }
     if (f.can_attack && stepIn(pi, fi, t)) return;   // 5061 (b): no strike to hold, it steps in to the attackers
+    if (f.can_attack && attackerStep(pi, fi, t)) return;   // 5068: an attacking figure without a strike charges too
     if (heldStrike(pi, fi, t)) return;   // 5071: a rider after its ride strikes while the defender has a need open
     if (f.st != FigState::Wait) ready(pi, fi, t, FigState::Wait);
 }
@@ -1528,6 +1708,68 @@ bool Sim::stepIn(int pi, int fi, double t) {
     const bool moved = moveTo(pi, fi, t, code, dur);
     f.tpart = f.tfig = -1;
     if (!moved) return false;
+    f.ran = true;
+    f.until = t + dur;
+    if (code == 1120) step(pi, fi, FigState::Charge, 1120, 2);
+    else step(pi, fi, FigState::Approach, code, 1);
+    return true;
+}
+
+// 5068 (CombatParams::attacker_step, unit-combat-server.md 18.49): a type 2 attacking figure with no strike to hold
+// charges as stock's 12 all do in phase 3 [L]: toward the nearest standing defender figure that no striker and no other
+// stepping figure aims at (else the nearest standing one; stock's chooser, 18.44), stopping at the two AttackRadius
+// values plus attacker_step_rank of the first standing defender figure it meets until the attacker's first landing
+// (stock's figures without a strike stand about one rank behind the strikers then), at the reach itself after it. The
+// move is moveTo's, the clip the approach's (as 5061 (b)). False when the nearest standing defender figure is within
+// that reach plus attacker_step_slack, when nothing is due any more, or when the rule does not apply.
+bool Sim::attackerStep(int pi, int fi, double t) {
+    Fig& f = parts_[pi].figs[fi];
+    if (!asteps(pi, f) || f.tpart >= 0) return false;
+    // from the first landing on, the close-in to the reach waits attacker_step_close_wait (the defender steps first)
+    if (att_landed_ && t + kEps < att_landed_at_ + std::max(0.0f, p_.attacker_step_close_wait)) return false;
+    bool due = !landings_.empty();   // as stepIn: a step begun with nothing due would be cut by the walk home at once
+    for (const Part& P : parts_) due = due || P.need() > 0;
+    if (!due) return false;
+    const Part& T = parts_[1];
+    const Part& A = parts_[pi];
+    const CombatMemberArt& m = mem(pi, f);
+    int closest = -1, aim = -1;   // the nearest standing figure; the nearest unclaimed one (not "near": a Windows macro)
+    double cd = 0, ad = 0;
+    for (size_t i = 0; i < T.figs.size(); ++i) {
+        const Fig& g = T.figs[i];
+        if (g.st == FigState::Dying || g.st == FigState::Removed || g.returning) continue;
+        const double dx = static_cast<double>(g.x) - f.x, dy = static_cast<double>(g.y) - f.y;
+        const double d = dx * dx + dy * dy;
+        if (closest < 0 || d < cd) {
+            closest = static_cast<int>(i);
+            cd = d;
+        }
+        bool claimed = g.strikers > 0;
+        for (size_t k = 0; k < A.figs.size() && !claimed; ++k) {
+            const Fig& o = A.figs[k];
+            claimed = static_cast<int>(k) != fi && o.aim == static_cast<int>(i) && o.tpart < 0 && !o.returning &&
+                      o.st != FigState::Dying && o.st != FigState::Removed;
+        }
+        if (!claimed && (aim < 0 || d < ad)) {
+            aim = static_cast<int>(i);
+            ad = d;
+        }
+    }
+    if (closest < 0) return false;
+    if (aim < 0) aim = closest;
+    const double extra = att_landed_ ? 0.0 : std::max(0.0f, p_.attacker_step_rank);
+    const double r = static_cast<double>(m.motion.attack_radius) + mem(1, T.figs[closest]).motion.attack_radius + extra;
+    if (!(std::sqrt(cd) > r + std::max(0.0f, p_.attacker_step_slack))) return false;
+    const bool charge_art = timing(pi, f, 1120).found && (!has(m, "AttackCharge") || timing(pi, f, 1140).found);
+    const bool charges = has(m, "RunCharge") && (m.rush || (p_.charge_any && charge_art));
+    const int32_t code = charges ? 1120 : (has(m, "Run") ? 1400 : 0);
+    double dur = 0;
+    f.tpart = 1;   // moveTo's destination: that figure, then no target (no strike, no reservation)
+    f.tfig = aim;
+    const bool moved = moveTo(pi, fi, t, code, dur, false, extra);
+    f.tpart = f.tfig = -1;
+    if (!moved) return false;
+    f.aim = aim;
     f.ran = true;
     f.until = t + dur;
     if (code == 1120) step(pi, fi, FigState::Charge, 1120, 2);
@@ -1699,6 +1941,7 @@ void Sim::progress(int pi, int fi, double t) {
 
 void Sim::land(const Landing& l) {
     Part& T = parts_[l.tpart];
+    if (l.spart == 0 && l.sfig >= 0 && !att_landed_) att_landed_at_ = l.time;   // 5068: when phase 3 ended
     if (l.spart == 0 && l.sfig >= 0) att_landed_ = true;   // 5057 (B): the end of phase 3
     CombatHit h;
     h.time = l.time;
@@ -1731,6 +1974,9 @@ void Sim::land(const Landing& l) {
     if (l.first) {
         T.reserved--;
     }
+    // 5063: one of the defending city's answer shots (cityAnswer: the city, participant 1, at the attacker)
+    const bool answer = l.spart == 1 && l.sfig < 0 && l.tpart == 0;
+    if (answer && answer_pending_ > 0) answer_pending_--;
     int victim = -1;
     if (T.planned > T.died && !T.figureless) {
         // a planned death [C 13.4]: the hit figure, or (LastFirst) the doomed figure it was aimed at, else the last
@@ -1798,6 +2044,19 @@ void Sim::land(const Landing& l) {
             r_.hits.push_back(e);
             die(l.tpart, k, now_);
         }
+        // 5063: the answer has struck down the attacker's last standing figure: no figure is left to pay the city's
+        // owed hit, so it is paid here without a record (the city's damage is the DLL's; stock's killed attacker throws
+        // nothing) [I], else the fight would hold to its limit (0321 13.4's hold)
+        if (answer) {
+            bool standing = false;
+            for (const Fig& g : T.figs)
+                if (g.st != FigState::Dying && g.st != FigState::Removed) standing = true;
+            Part& C = parts_[1];
+            if (!standing && C.owed > C.paid) {
+                note(now_, "CityAnswerKilledAll: the city's owed hit is paid without a strike");
+                C.paid = C.owed;
+            }
+        }
         if (!l.area) area(l);
         return;
     }
@@ -1813,8 +2072,15 @@ void Sim::land(const Landing& l) {
         // A city has no figures to strike back: the striking side's planned deaths fall at its first hit on the city
         // [I; the literal hold of 0321 13.4 would run to the 12 s limit, but 0557's recorded melee attacks on a city
         // with a planned death (c1, c2) ended in 2.97 s and 3.50 s on stock]. 4777: the city's shot leaves its centre.
+        // 5063 (city_answer): the deaths the defending city's answer will strike are left to its landings; a hit that
+        // comes before the answer has left fires it first (its deaths then come a flight later), counted in a note
+        if (l.spart == 0 && answer_set_ && !answered_) {
+            note(now_, "CityAnswerLate: the attacker's hit on the city came before the city's answer");
+            cityAnswer(now_);
+        }
+        const uint32_t cover = l.spart == 0 ? answer_pending_ : 0;
         Part& SP = parts_[l.spart];
-        for (int i = static_cast<int>(SP.figs.size()); SP.planned > SP.died && i-- > 0;) {
+        for (int i = static_cast<int>(SP.figs.size()); SP.planned > SP.died + cover && i-- > 0;) {
             Fig& g = SP.figs[i];
             if (g.st == FigState::Dying || g.st == FigState::Removed || g.protect) continue;
             if (p_.deaths == DeathPick::LastFirst && !g.doomed) continue;
@@ -2042,17 +2308,25 @@ bool Sim::walkHome(int pi, int fi, double t) {
     Part& P = parts_[pi];
     Fig& f = P.figs[fi];
     if (P.figureless || !P.placed || f.flyer) return false;
-    int rank = 0;
-    for (int i = 0; i < fi; ++i) {
-        const FigState s = P.figs[i].st;
-        if (s != FigState::Dying && s != FigState::Removed) ++rank;
-    }
     float hx = f.hx, hy = f.hy;   // its own start slot when no standing figure has the rank's index (4744's gaps)
-    for (const Fig& g : P.figs)
-        if (g.index == rank) {
-            hx = g.hx;
-            hy = g.hy;
+    if (p_.walk_home_nearest) {   // 5069: its place in the participant's pairing, made at the first walk home
+        if (!P.homes_set) homeTable(pi, t);
+        if (static_cast<size_t>(fi) < P.home_place.size() && P.home_place[fi] >= 0) {
+            hx = P.home_x[fi];
+            hy = P.home_y[fi];
         }
+    } else {
+        int rank = 0;
+        for (int i = 0; i < fi; ++i) {
+            const FigState s = P.figs[i].st;
+            if (s != FigState::Dying && s != FigState::Removed) ++rank;
+        }
+        for (const Fig& g : P.figs)
+            if (g.index == rank) {
+                hx = g.hx;
+                hy = g.hy;
+            }
+    }
     float x = f.x, y = f.y;
     position(pi, fi, t, x, y);
     if (f.move != kNoMove && f.move < r_.moves.size() && t < r_.moves[f.move].t1) {
@@ -2091,6 +2365,60 @@ bool Sim::walkHome(int pi, int fi, double t) {
     release(pi, f);   // no target on its way home
     step(pi, fi, FigState::Done, has(m, "Run") ? 1400 : 0, 1);
     return true;
+}
+
+// 5069 (CombatParams::walk_home_nearest, the comment there; unit-combat-server.md 18.50): stock writes the target of every
+// survivor of a side at its release, at once [L W91's sampler]. The participant's survivors now (not Dying / Removed, the
+// victory figures among them: they stay drawn) at their positions now are paired with the m places 4742 counts (place
+// r: the start slot of the standing figure whose index is r; a missing index costs each survivor its distance to its own
+// start slot, 4742's gap rule) by the least longest distance, then the least total; a figure of another member than
+// place r's figure pays 10000 units for it, so only a pairing that cannot avoid it mixes members. Into CombatResult::homes.
+void Sim::homeTable(int pi, double t) {
+    Part& P = parts_[pi];
+    P.homes_set = true;
+    P.home_place.assign(P.figs.size(), -1);
+    P.home_x.assign(P.figs.size(), 0.f);
+    P.home_y.assign(P.figs.size(), 0.f);
+    std::vector<int> surv;
+    for (size_t i = 0; i < P.figs.size(); ++i)
+        if (P.figs[i].st != FigState::Dying && P.figs[i].st != FigState::Removed) surv.push_back(static_cast<int>(i));
+    const size_t m = surv.size();
+    if (!m) return;
+    std::vector<int> owner(m, -1);   // place r: the index in figs of the standing figure whose index is r (-1: none)
+    for (size_t r = 0; r < m; ++r)
+        for (size_t i = 0; i < P.figs.size(); ++i)
+            if (P.figs[i].index == r) owner[r] = static_cast<int>(i);
+    std::vector<float> sx(m), sy(m);
+    for (size_t a = 0; a < m; ++a) {
+        sx[a] = P.figs[surv[a]].x;
+        sy[a] = P.figs[surv[a]].y;
+        position(pi, surv[a], t, sx[a], sy[a]);
+    }
+    std::vector<std::vector<double>> c(m, std::vector<double>(m, 0));
+    for (size_t a = 0; a < m; ++a) {
+        const Fig& f = P.figs[surv[a]];
+        for (size_t r = 0; r < m; ++r) {
+            const bool own = owner[r] < 0;
+            const float px = own ? f.hx : P.figs[owner[r]].hx, py = own ? f.hy : P.figs[owner[r]].hy;
+            const double dx = static_cast<double>(px) - sx[a], dy = static_cast<double>(py) - sy[a];
+            c[a][r] = std::sqrt(dx * dx + dy * dy) + (!own && P.figs[owner[r]].member != f.member ? 10000.0 : 0.0);
+        }
+    }
+    const std::vector<int> col = leastLongest(c);
+    for (size_t a = 0; a < m; ++a) {
+        const int r = col[a];
+        if (r < 0) continue;
+        Fig& f = P.figs[surv[a]];
+        P.home_place[surv[a]] = r;
+        P.home_x[surv[a]] = owner[r] < 0 ? f.hx : P.figs[owner[r]].hx;
+        P.home_y[surv[a]] = owner[r] < 0 ? f.hy : P.figs[owner[r]].hy;
+        HomePlace h;
+        h.player = P.player;
+        h.id = P.id;
+        h.figure = f.index;
+        h.place = r;
+        r_.homes.push_back(h);
+    }
 }
 
 bool Sim::tick() {
@@ -2141,6 +2469,8 @@ bool Sim::tick() {
         }
         // 4777: a city attacker's volley (4745: not before the reform has ended)
         if (parts_[0].city && !city_fired_ && t + kEps >= p_.city_strike_at && t + kEps >= reform_end_) cityVolley(t);
+        // 5063: the defending city's answer, city_answer_delay after part 0's first strike on it started
+        if (answer_set_ && !answered_ && t + kEps >= answer_due_) cityAnswer(t);
         // landings due, in time order
         std::stable_sort(landings_.begin(), landings_.end(), [](const Landing& a, const Landing& b) {
             return a.time < b.time || (a.time == b.time && a.order < b.order);
@@ -2315,7 +2645,8 @@ bool Sim::tick() {
             }
         // the end test [C 13.4]: every figure is held while a side has planned deaths not played or a hit owed
         bool needs = !landings_.empty() || (parts_[0].city && !city_fired_) || t + kEps < reform_end_ ||   // 4745
-                     t + kEps < phase2_end_;                                                               // 5067 S1
+                     t + kEps < phase2_end_ ||                                                             // 5067 S1
+                     (answer_set_ && !answered_);                                                          // 5063
         for (auto& P : parts_) needs = needs || P.need() > 0;
         // 5053 R1 (end_after_dying): while a figure of the fight is dying, the standing figures of every side but the
         // attacker keep their state and request (stock's 0x10); they end in the step the last dying figure is removed

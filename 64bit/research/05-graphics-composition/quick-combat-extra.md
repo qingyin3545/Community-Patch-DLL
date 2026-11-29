@@ -50,6 +50,10 @@ research gives it (not re-checked here; the section is cited), `[L]` seen in thi
 - **The key** (section 6): `[Extras] QuickCombatAnimations`, values `0` off (the default, D255), `1` = V1, `2` = V2,
   `3` = V3 (final values after the owner's pick from the videos); offered on the installer's options page; in effect
   only with `ServerCombat = 1` and the game's Quick Combat off (with Quick Combat on there is no fight to shorten).
+- **Live** (section 14, ticket 0799, 2026-11-27, laptop VP 5.5): with `QuickCombatAnimations = 1` on the product path
+  the eight live cases take 0.41-0.62 of stock's time (the city attack 0.91), the AI turn watched 8.0 s against 13.9 s;
+  every hold dropped by the server's OwnerEnd, EndCombatSim and the damage after it, no fight at the limit, flags back,
+  the turn ends; the owner's MP4 in the deliverables folder.
 - **Cost** (section 7): four implementation tickets, about 17-24 h in all; the core change is small, most of the cost
   is the sound behaviour under a faster clock and the live acceptance.
 
@@ -194,7 +198,9 @@ answers rule A as 4737, 4735 and 4745 did (`offline-scene-harness.md` 35-37).
   needs `EnableVisualAdditions = 1` like the others (`docs/OPTIONS.md`, "Extras"). Open for the MC: the installer may
   offer it on its own line, since a player who wants brief fights may not want the other additions.
 - **Needs** `ServerCombat = 1` (route S); with `0` the line does nothing and the logs say so in one line
-  (`options: extras: QuickCombatAnimations: off: ServerCombat = 0`).
+  (as built by 0797, 2026-11-27, section 12: `render host: quick combat off: QuickCombatAnimations: off: ServerCombat = 0
+  (from the file): the game times the fights` in server.log; this file said `options: extras: QuickCombatAnimations:
+  off: ServerCombat = 0` before: the start log's extras line names only the extra's own state).
 - **The game's Quick Combat** (the game option `GAMEOPTION_QUICK_COMBAT`, set per game in the setup screen and in the
   in-game options; the EXE's user options `SinglePlayerQuickCombatEnabled` / `MultiplayerQuickCombatEnabled`) stays
   as it is: on = no fight at all (the DLL makes no combat call); off = the fight, shortened by this Extra when it is on.
@@ -334,6 +340,7 @@ ASan run and no rule A run (the library holds no fight, `offline-scene-harness.m
 - Every projected length in 3.3 (`[I]`); section 8 measures the stock cut points on footage (by eye, one fight each).
 - No live route S fight was played faster: the prototype has no host key; the EXE side (hold, `EndCombatSim`, flags,
   damage numbers) under a faster server fight is reasoned (section 4), not seen. T4's live pairs are the check.
+  *(Answered 2026-11-27 by 0799, section 14: seen live at V2, every check of section 4 held.)*
 - The mock-ups retime stock's picture; route S's own picture of the same fights was not recorded for this ticket.
 - The sound behaviour at 2x and 3x (T3); the videos carry no sound.
 - Whether the trigger stream and `ClipEnded` follow the scaled clock exactly (T1's offline check). Answered
@@ -473,7 +480,7 @@ a high run-up rate changes the choreography's waits `[I]`; at P 2 and in the 3x 
 
 ### 11.5 What T2-T4 need from T1
 
-- **T2 (0797, the option):** `UnitsOptions::quickCombat = 1` from `[Extras] QuickCombatAnimations = 1` (server.cfg);
+- **T2 (0797, the option; as built: section 12, no server.cfg line, the server reads the options file):** `UnitsOptions::quickCombat = 1` from `[Extras] QuickCombatAnimations = 1` (server.cfg);
   `QuickCombatV2()` holds the values; the test key `render_test_units_quick_combat` is T1's (11.2), so T2 maps the
   player key onto `UnitsOptions::quickCombat` (or onto that key) and rule A keeps answering through it.
 - **T3 (0798, sounds):** the trigger stream sends every Sound trigger the scaled clips cross (one record set per real
@@ -489,9 +496,403 @@ a high run-up rate changes the choreography's waits `[I]`; at P 2 and in the 3x 
 ### 11.6 Not verified (T1)
 
 - No live run (T4). No server.exe fight at a rate (the test key exists, but no game was run with it; the server's path
-  is the same rule as trigger_scene's player, built and tested by the units builders).
+  is the same rule as trigger_scene's player, built and tested by the units builders). *(Answered 2026-11-27 by 0799,
+  section 14: server.exe fights at V2 live, through the player's key.)*
 - Fights with several volleys, air fights, nukes, ship fights at a rate: not among the ten cases.
 - The sound at 3x (T3).
 
 Sources: `unit-combat-server.md` (0, 3, 4, 6, 10, 18.15-18.23), `combat-choreography.md` (1, 3, 4, 5, 7, 8),
 `offline-scene-harness.md` 35-37, `tools/capture/README.md`, the code files named.
+
+## 12. T2 as built (ticket 0797, D270)
+
+Written 2026-11-27 from 06:55 EST by impl-0797 (account B), branch `task-0797-quick-combat-option` from main 61481e4ad.
+`[C]` read or written in this repository's code by this ticket, `[T]` its unit tests. No live run (T4, 0799).
+
+### 12.1 The key `[C]`
+
+- `[Extras] QuickCombatAnimations`, option id **42** (MC-B #18619; id **41** is a reserved empty row for ticket 0787's
+  `DeferAIDiplomacy`, filed with the same "next free id after 39/40"; 0787 fills it). A visual addition (`kCatVisual`,
+  governed by `EnableVisualAdditions`), range 0-1, default 0 (D169, D255), title "Quick combat animations", no `needsKey`,
+  not a test value. `options/include/vp64_options.h`, `options/src/vp64_options.cpp`.
+- **Why no `needsKey`:** it works under three options that are no extras (`ServerRenderer`, `ServerUnits`, `ServerCombat`,
+  all `kCatNone`). `needsKey` may name only an `[Extras]` bugfix or visual row: `Extra()` gives a non-extra
+  `kExtraNotAnExtra` (so the extra would always be off), the table test refuses it (`ExtrasRuleViolations`) and the
+  installer's schema refuses it (`options_schema.py`: "the extra X needs Y, which is not an extra"). So the check is one
+  function in the options module, `Vp64Opt::QuickCombatAnimationsState(o, buf, cap)`: `Extra()` first (the switch, then
+  the own line), then `ServerRenderer`, `ServerUnits`, `ServerCombat`, each `0` giving value 0 and its own line; returns
+  the value in force (0 off, 1 V2) and writes the one line.
+- **The game's Quick Combat** is no option of this file (the game setup's `GAMEOPTION_QUICK_COMBAT`, the user options):
+  with it on the DLL makes no combat call and the server has no fight to shorten, so the key needs no check of it; the
+  help text and `docs/OPTIONS.md` say so. No per-fight log line (the units files are epic 0042's).
+- **Help text** (written into new options files, read by the installer): "Needs ServerUnits = 1 and ServerCombat = 1"
+  names no switch and no `[Extras]` checkbox, so the installer's page puts the box under `EnableVisualAdditions`, among
+  the visual additions after `PerimeterGarrisons` and before the road options (`DefaultFileText`'s order) `[T]`.
+
+### 12.2 Where it reaches the server `[C]`
+
+- **No server.cfg line.** The proxy writes `options_file=<path>` into server.cfg (one-off 9042); the server loads the
+  same file with the same code at start (`server/src/srv_options.cpp`, `SrvOptions()`). The proxy needs no change: its
+  start log's extras loop (`proxy/src/proxy_options.cpp`) and the server's (`srv_options.cpp` `LogExtras`) list every
+  `[Extras]` row by themselves (`options: extras: QuickCombatAnimations: ...`, the extra's own state only).
+- **The consumer:** `server/src/render/srv_render_host.cpp` `ParseHostConfig`: `g_unitsQuickCombat` starts from
+  `QuickCombatAnimationsState(SrvOptions(), ...)`; the 0796 test key `render_test_units_quick_combat` (0 | 1), when
+  server.cfg names it, wins (bad values refused as before: the server does not start, D125's route). `HostStart` writes
+  one line into render.log and server.log: `render host: quick combat V2: QuickCombatAnimations: in effect
+  (QuickCombatAnimations = 1 from the file; EnableVisualAdditions = 1 from the file)` or `render host: quick combat off:
+  <reason>` (the switch, the own line, `ServerRenderer = 0`, `ServerUnits = 0`, `ServerCombat = 0`, or the test key).
+  `g_unitsQuickCombat` goes to `UnitsOptions::quickCombat` (0796: `AnimRunner::setQuickCombat(QuickCombatV2())` and its
+  log line `units: quick combat (0796): V2`).
+- **Rule A:** the recorder's render_config already carries `render_test_units_quick_combat` from `g_unitsQuickCombat`
+  (0796), now the value in force from the player's key; sceneshot reads it (absent = 0). With the key at its default 0
+  nothing the server draws changes (the value is 0 as before 0797).
+- **Bad values** (`2`, `-1`, `yes`, `on`, `1x`, empty, `1.0`, overflow): one warning line each in vpproxy.log and
+  server.log (`line N: QuickCombatAnimations = 2: not a whole number from 0 to 1; the default 0 is used`), the default
+  0 `[T]`. A value outside its section is honoured with a warning, as every key.
+
+### 12.3 Tests `[T]`
+
+`options/tests/test_options.cpp` `TestQuickCombatAnimations` (the row, the key's spellings, ten state cases with their
+lines, a short buffer, bad values, the default file's place and round trip), the pins of `kCount` (43) and of id 41's
+reserved row; `TestDocs`'s buffer raised from 64 KB to 128 KB (`docs/OPTIONS.md` passed 62 KB with this entry).
+`tools/installer/tests/test_options_schema.py` `test_quick_combat_animations_row` (the checkbox under the visual
+switch, its place, the schema row, the Pascal line, the release's option set inside 0-1 only). Results: section 12.4.
+
+### 12.4 Results `[C]`
+
+2026-11-27 06:30-09:20 EST, workstation (loaded by other teams' builds; times are not timing claims), the builders of the two
+shared sources (`tools/exebuild/compiled_by.py`) through `server/evidence/0797/allb0797.sh`; log of steps
+`server/evidence/0797/results.txt`. Sources as on branch at ab76df0bf (main 7608a977e merged).
+
+- `test_options` x86 and x64: 1220 passed, 0 failed each (1170 on main before; +50: `TestQuickCombatAnimations`, the pins);
+  options ASan (`options/test_asan.py`): OK.
+- installer `test_options_schema.py`: 28 passed (`test_quick_combat_animations_row` new); harness `test_installer.py`: 61
+  passed; `test_safety_static.py`: 55 passed; the queue tests (`tools/queue/tests`, through the lock): 123 OK.
+- server release build on the VP 5.5 pins (runbook 1.2, with the proxy; no LTO link): OK (141 s on C:).
+- srv_render_host.cpp's builders: units tests 108/108, unit extras 14/14, unitfeed, farm fields, forest, fow, overlay scene,
+  scene shadow, scene bundle tests, sceneshot `--smoke`, render tests: every one links (and its tests pass where run);
+  `test_render_host.py` 149 passed (the 0796 key's refusal rows and the render_config default unchanged);
+  `test_recorder_host.py` 21 passed.
+- vp64_options.cpp's other builders: `test_options_boot.py` 13/13, `test_proxy_rt.py` 240/240 (against the server build
+  above), `run_extras_test.py` OK, `run_hidden_embark_test.py` PASS, `shell/build.cmd` BUILD OK (it needs
+  `C5_SHELL_BUILD`, an output folder of the checkout's own; refused without it).
+- Rule A: no offline-equals-live run (MC-B #18663: with the default 0 nothing drawn changes; the 0808 ruling).
+
+### 12.5 Not verified (T2)
+
+- No live run: the line in a real server.log, the fights at V2 on the product path (T4, 0799). *(Answered 2026-11-27 by
+  0799, 14.3: both lines in a real server.log, V2 and off.)*
+- A run where the proxy refuses route S at start for another reason (ServerCombat = 1 but a part cannot work: the game
+  plays every fight itself and the patch shows one error report): the server's `g_unitsQuickCombat` follows the
+  options file, not the proxy's answer; whether the server's figures then play a fight the EXE times at V2 is T4's to see
+  `[I]`.
+
+## 13. T3 as built (ticket 0798, D270): the sounds at the quick rate
+
+Written 2026-11-27 from 18:05 EST by impl-0798 (account B), branch `task-0798-quick-combat-sounds` from main 0e4c59496.
+`[C]` read or written in this repository's code by this ticket, `[T]` its unit tests, `[O]` its offline runs
+(trigger_scene, the trigger stream as the server writes it, no game). No live run (13.6).
+
+### 13.1 What went wrong at 3x before 0798 `[C]`
+
+The trigger stream sends every Sound trigger the fighters' clips cross (section 11.5). At a rate r the controller steps a
+fighting unit `dt x r` per frame (0796), so:
+- **Lateness and order in clip seconds.** The controller stamps each crossed trigger with `offset`, the seconds into
+  that frame's steps (`render/src/unitanim/controller.cpp`, the trigger walk: `k * h + into`), and at a rate those are
+  the unit's clip seconds (0 .. `dt x r`). The emitter took `late = dt - offset` (clamped at 0): at 3x two thirds of a
+  frame's crossings counted 0 late, and the frame's records were ordered by clip seconds against other units' real ones.
+- **A loop outlived its clip.** A Sound trigger of a looping script keeps its loop alive over its `duration`
+  (`srv_trigger_emitter.cpp`: age = late - duration, then the 0.1 s combat heartbeat in real seconds). The duration is
+  clip seconds: at 3x the clip leaves the interval in a third of the real time, but the loop was kept the whole duration
+  in real seconds, up to 2/3 of it too long. (It still ended at the fight's OwnerEnd, R7.)
+- **One-shots three times as dense.** Every one-shot the clips cross is sent: a figure's impacts, its run vox, a
+  volley's fire sounds came r times as often in real time; each plays at its own length in the EXE, so they pile up
+  (the "machine gun"). Loops do not: a renewal of a live loop starts nothing (exe-audio.md 4.2), so a bed at 3x is
+  renewed more often and is still one sound.
+
+### 13.2 The rule `[C]`
+
+`server/src/effects/srv_trigger_emitter.{h,cpp}`, `EmitterParams::quickSounds` (default on), acting only on a Sound
+trigger whose unit's clip clock ran faster than real time in that frame (`TriggerIn::rate > 1`; the rate is
+`Controller::rateOf` of the controller's last apply, filled by `srv_trigger_controller.h`'s `triggersOf(controller, ...)`,
+which `srv_trigger_tap.cpp` and `trigger_scene` call):
+1. **Real seconds.** The trigger's place in the frame is `offset / rate`, its lateness `dt - offset / rate`, a loop's
+   keep-alive `duration / rate`. So the late drop (1.5 item 1, 0.1 s), the order of the frame's records and the
+   heartbeat are real time, as at 1x.
+2. **Thinning of one-shots per unit and script.** Key (player, unit, script name after `$(...)`; the unit's figures
+   together): each one-shot trigger adds `1 / rate` to the key's credit (a new key starts at 1, the credit is capped at
+   1); it is sent only when the credit reaches 1, which it then spends. So per unit and script: the first is always sent,
+   then one in r (at 3x frames 1, 4, 7 of a trigger every frame; figures 0, 3, 6, 9 of twelve crossing it in one frame),
+   and the real-time density is the one at 1x. A sound at rate 1 is always sent (and spends the credit as the rule at 1x
+   does), so **the first strike, played at 1x (0796), keeps every sound**. The run-up at 2x keeps one in two of its run
+   vox and foot one-shots; the 3x part one in three of its impacts, cries and falls. **A figure's turn:** when the credit
+   would send a one-shot from a figure that sent the same script less than `quickFigureGap` (0.1 s real) before, that
+   figure passes its turn and the credit stays at 1 for the next figure's crossing (a figure's two footfalls of one
+   combat-ready clip, 0.29 clip s apart, are 0.1 s apart at 3x; a run-charge clip restarting). Credits and turns are
+   dropped at the unit's fight start and end. *(First built per (unit, figure, script), 18:08: that kept every figure's first cry, so twelve
+   figures' run vox, compressed 2x in the run-up, still came in a burst above 1x's (13.4: melee burst 10.7 / 11.3 against
+   off's 8.0 / 8.3); replaced 18:14 by the per-unit key, which is the design's "of one unit" (section 4). The per-unit
+   key alone let one figure's two crossings both be sent when other figures' crossings filled the credit between them
+   (melee case 1, the defending warriors' `FOOT_ALWAYS_DIRT` in 1600, two frames apart: doubled 1.33 against off's 0);
+   the figure's turn was added 18:25.)*
+3. **Loops are not thinned.** A loop (the weapon-against-weapon beds `BAT_AMB_*`, the vox beds `BATTLE_AMB_VOX_*`, the
+   runs) is started once and renewed (unchanged); with 1. its heartbeat follows the clip in real time; it is owned by
+   the fight (`loopsByFight`) and the shell stops it at the fight's OwnerEnd (R7). **The battle bed ends with the fight**
+   by the rules before 0798; 0798 only keeps a bed from outliving its clip inside the fight.
+4. **What is not thinned or changed:** the figure-less sounds of the effect routes (a city's strike sound through
+   `startSound`: one per hit, the core's hits; route S plays none for a city's own shot, `unit-combat-server.md` 18.37);
+   Effect triggers (their lateness and durations stay in clip seconds at a rate: effects are not this ticket's; a
+   follow-up named in 13.6); the tier gate (4737) runs first, unchanged.
+
+At rate 1 nothing in 13.2 acts (the expressions are those before 0798): the key off, the fights at 1x and every unit
+not in a quick fight are byte-equal to main (13.4). `--quick-sounds-off` in trigger_scene turns the rule off for a V2 run
+(V2raw: the emitter before 0798 under the rate).
+
+**Why one-shots are never cut.** The shell lets a one-shot ring out at its owner's end (`unit-combat-server.md` 10.2:
+no stop is sent for a one-shot; the 30 s guard only for a looping script sent as a one-shot), so a shorter fight cuts no
+cry mid-word; what could cut one is a SoundStop naming a one-shot's handle, which the emitter never writes (13.4 counts
+them). Thinning drops a whole sound, never part of one.
+
+### 13.3 Unit tests `[T]`
+
+`server/tests/effects/test_trigger_emitter.cpp` `testQuickSounds0798`: a trigger every frame at 3x sent at frames 1, 4,
+7 of 9 (rated 9, thinned 6); twelve figures' death impacts in one 3x frame: figures 0, 3, 6, 9 sent, the same a frame
+later (8 of 24, thinned 16), another script its own credit, the other unit its own; a figure's turn (its own crossings
+0.01-0.04 s after its sent one thinned with the credit held, the next figure's sent); rates 1, 0.5, 0, -2 and NaN and
+`quickSounds = false` thin nothing; a sound at
+1x between rated ones spends the credit (3x sent, thinned, 1x sent, 3x thinned, thinned, sent); credits fresh in the
+unit's next fight; lateness in real seconds (0.06 clip s into a 3x frame = 0.02 real s; the late drop at 0.1 real s);
+a loop's 0.45 clip-s duration at 3x ends it at frame 8 (frame 17 read in clip seconds), loops never thinned; a rated bed
+renewed every frame is one start, ended by the fight's OwnerEnd with no SoundStop. Run 2026-11-27 18:25-18:31 (the final
+rule, d051f21ff's sources): `run_trigger_emitter_test.py --asan` (`server/evidence/0798/allb0798.sh t`): 4721 passed, 0 failed, the injected
+failure caught; under MSVC ASan the canary caught and the tests exit 0 (0 reports); `run_units_fights_test.py` OK.
+
+### 13.4 Offline results `[O]`
+
+**The sound pairs** (`server/evidence/0798/sounds_0798.py` through `allb0798.sh q`, in `chain0798.sh 589d501e08e8 m2`;
+trigger_scene of this branch after main 589d501e0's merge (with 5069's walk home to the nearest places), the pure_vp
+install copy, 0327's database copy, `--effects --geometry`, seeds 1-3, the ten pairs of 0796's driver (case 0 the
+video's pair), arms off (route S at 1x), V2 (with 0798's rule) and V2raw (V2 with `--quick-sounds-off`: the emitter
+before 0798 under the rate); run 2026-11-27 19:23-19:27 (workstation loaded by other teams' builds: lengths in frames of
+1/30 s, no timing claim); log `F:/c5-64bit-work/0798/m2/allb-q/logs/sounds.log`: **sounds_0798: 90 runs, PASS**).
+One-shots in the fight, their density, the burst (the most one-shots of one unit and script in 0.30 s), doubled (one
+figure's same one-shot again within 0.10 s), means over seeds:
+
+| Kind, case | real length off / V2 | one-shots off / V2 / V2raw | per s off / V2 / V2raw | burst off / V2 / V2raw | doubled off / V2 / V2raw |
+|---|---|---|---|---|---|
+| melee c0 (Swordsman on Swordsman) | 3.27 / 1.60 | 66.3 / 38.7 / 67.7 | 20.3 / 24.2 / 42.3 | 8.0 / 8.0 / 13.33 | 0 / 0 / 2.0 |
+| melee c1 (Warrior on Warrior) | 3.83 / 2.03 | 94.7 / 58.0 / 96.7 | 24.7 / 28.5 / 47.5 | 8.33 / 8.67 / 12.0 | 0 / 0 / 4.0 |
+| mounted c0 (Horseman on Spearman, a charge) | 4.80 / 2.03 | 147.7 / 82.0 / 148.7 | 30.8 / 40.3 / 73.1 | 7.0 / 6.67 / 10.0 | 1.33 / 0.67 / 2.67 |
+| mounted c1 (Knight on Pikeman, a charge) | 5.50 / 2.29 | 136.7 / 72.7 / 135.3 | 24.9 / 31.8 / 59.2 | 7.67 / 6.67 / 10.0 | 2.0 / 1.0 / 3.0 |
+| ranged c0 (Archer on Warrior) | 3.30 / 2.30 | 12.7 / 9.0 / 13.0 | 3.8 / 3.9 / 5.7 | 4.0 / 3.0 / 4.0 | 0 / 0 / 0 |
+| ranged c1 (Cannon on Musketman) | 3.13 / 1.57 | 38.3 / 24.3 / 38.0 | 12.2 / 15.5 / 24.3 | 6.0 / 3.0 / 6.0 | 0 / 0 / 0 |
+| city c0 (Swordsman on a city) | 2.42 / 1.97 | 6.0 / 5.3 / 5.3 | 2.5 / 2.7 / 2.7 | 2 / 2 / 2 | 0 / 0 / 0 |
+| city c1 (GWI on a city) | 2.70 / 1.69 | 11.0 / 9.0 / 11.0 | 4.1 / 5.3 / 6.5 | 3 / 3 / 3 | 0 / 0 / 0 |
+| reforming melee c0 (GWI on MG) | 4.43 / 2.51 | 56.3 / 34.3 / 56.7 | 12.7 / 13.7 / 22.6 | 8.0 / 3.67 / 9.67 | 0 / 0 / 0.67 |
+| reforming melee c1 (Infantry on MG) | 4.43 / 2.49 | 56.0 / 33.3 / 55.3 | 12.6 / 13.4 / 22.2 | 7.0 / 4.0 / 9.0 | 0 / 0 / 0.33 |
+
+*(The same run on main 0e4c59496's code before 5069, 18:31-18:42, `F:/c5-64bit-work/0798/allbq3` and `allbq4`, gave the
+same picture with lengths 0-0.25 s longer in melee c0, mounted and reforming; replaced here by the run on the merged main.)*
+
+In every one of the 90 runs: trigger_scene OK (R1-R8), **cut 0** (no SoundStop names a one-shot), **afterEnd 0** (no
+record of a fight after its OwnerEnd), every loop owned by its fight (loopsUnowned 0), **no bed past the OwnerEnd**.
+Reading `[O for the numbers, I for the reading]`:
+- **V2raw is the machine gun:** the one-shots of the whole fight sent in half its length or less (melee 42-48 per second
+  against 20-25 at 1x, mounted 59-73 against 25-31), bursts of 9-13 of one unit's run vox in 0.3 s against 7-8, and a
+  figure's same sound twice within 0.1 s 2-4 times a fight.
+- **V2 holds the 1x density where the fight is at 3x or 2x:** bursts at or below off's in nine of ten cases; melee c1
+  8.67 against 8.33 is one run-charge cry in one seed's window (seeds 9 / 9 / 8 against 8 / 8 / 9: the worst seed is
+  equal), doubled at or below off's in all ten. The per-second density stays above 1x's by 5-30 %: the first strike's
+  sounds are kept at 1x (D270) in a fight that is half as long, and the city and ranged fights are mostly their 1x part.
+- **The battle bed:** at 1x route S's beds end 0.4-2.4 s before the OwnerEnd (the clip that renews them ends, then the
+  heartbeat); at V2 0.0-0.77 s before it; V2raw kept them to the OwnerEnd in every melee run (bedLast 0.0: the clip-second
+  keep-alive, 13.1). In no arm does a bed pass the OwnerEnd, where the shell stops it (R7).
+- The city cases change least (c0: V2 = V2raw): most of their sounds fall in the 1x part (11.1: the run-up's end to the
+  first landing plus 0.35 s), and a city target has no figures to sound back.
+
+**Key-off identity** (`allb0798.sh m`, 2026-11-27 19:22-19:34, after 5069 landed, lead-0042 #19758): a fresh reference
+of main 589d501e0 (its server and test sources, archived as the runbook says, over this branch's render library, whose
+only change is `controller.h`'s unused inline getter) against this branch merged with that main, each runner's every
+output file compared byte for byte: `run_charge_scenes` 51/51 both, 75 files 0 differ; `run_walk_home_scenes` 5/5, 10
+files 0 differ; `run_type2_scenes` 8/8, 16 files 0 differ; `run_phase_scenes` 4/4, 4 files 0 differ;
+`run_trigger_scenes --effects --geometry` 19/19, 19 files 0 differ. So with no rate (the key off, and every fight at
+1x) the trigger stream is main's. (The same five against main 0e4c59496, 18:48-19:06, before 5069: the same counts, 0
+differ.)
+
+**The rule off under the rate** (`server/evidence/0798/v2raw_vs_main.sh`, in the chain 19:27-19:28; before 5069 the same,
+19:05-19:08): main's trigger_scene at `--quick-v2` (0796) on the ten pairs x three seeds against this branch's V2raw
+(`--quick-v2 --quick-sounds-off`): 30 triggers.log compared, 0 differ. So V2raw is exactly the stream main writes at V2, and every difference between V2 and V2raw in the
+table above is 0798's rule.
+
+**Builders** (`tools/exebuild/compiled_by.py` for the changed files; `allb0798.sh 2 / x / s` in the chain, 19:28-20:04, on
+the merged main, every step rc 0): units tests 108/108, unit extras 14/14, unitfeed 24 passed, effect routes, walk
+effects, extras, render ctest 110/110 (0 skipped); links of farm fields, unit shadow, forest, fow, overlay scene, scene
+shadow, ice, water, derived, scene bundle tests, sceneshot `--smoke`, render tests; the server release build on the VP
+5.5 pins (runbook 1.2, no LTO link) OK in 146 s. The emitter tests under MSVC ASan: 0 reports (13.3). trigger_scene
+itself was not built under ASan (runbook TRAP: C4456 on main needs `CL=-wd4456`); its emitter code is the unit test's.
+
+### 13.5 Live pairs against stock
+
+Not run for 0798 (MC-B #19790, 2026-11-27 18:1x: beta 5's re-take held the workstation's game places; folded into 0799,
+T4, which plays the same fights live). What 0799 should measure for the sounds: per fight, route S at V2 against stock
+(and against route S off) on an instance with the effects slider raised (`unit-combat-server.md` 10.7-10.8: the test
+instances' slider 0 refuses every one-shot), the Miles import-slot log (`../02-exe-internals/exe-audio.md` 5) and the
+sound executor's counters (`proxy_sound_exec`: played, refused, droppedStale, the one-shots' natural ends after the fight's
+OwnerEnd); checks: no one-shot stopped by the executor before its natural end, the bed loops stopped at the OwnerEnd,
+the one-shots per second of one unit and script at V2 not above route S off, no stale drops at 3x. Kinds: melee, ranged,
+a city, a charge (the ticket's four).
+
+### 13.6 Not verified (T3)
+
+- **No live run** (13.5): the EXE's audio was not heard or logged at V2; the shell's executor was not run on a rated
+  stream (its rules read records, not rates, so nothing in it changes `[I]`). *(2026-11-27, 0799, 14.3: the executor ran
+  on a live rated stream: stale 0, after end 0, watchdog 0, starts 394 against 652 at 1x; still not heard: the test
+  instance's slider 0 refused the one-shots.)*
+- No server.exe fight at V2 with the rule: the server's path (`AnimTriggerTap::frame` -> `triggersOf(controller, ...)`)
+  is the same code trigger_scene runs; the server build links (13.4).
+- Effect triggers keep clip seconds at a rate (their lateness is understated and a lasting effect's duration lasts its
+  clip-second length in real time, up to 3x too long against its clip): not sounds, not changed here; a follow-up for
+  epic 0042 / 0799 to see live (a lasting Effect trigger in a 3x phase; none counted offline, `startedLate` and
+  `effectsEnded` are not split by rate).
+- Unit projectiles released in the 3x phase (11.5): still none measured; their sounds are hit sounds of the core, not
+  clip triggers.
+- Several volleys, air fights, ship fights at V2: not among the ten pairs.
+- The burst measure (one unit and script in 0.30 s) is a proxy for "machine-gunned" by ear; the EXE's own play rules
+  (`../02-exe-internals/exe-audio.md` 12: rule 9's count of 10 per script, the voices) may refuse some of route S's
+  starts live at either rate.
+
+## 14. T4 as run (ticket 0799, D270): the key live against stock
+
+Written 2026-11-27 from 22:15 EST by impl-0799 (account B), branch `task-0799-quick-combat-acceptance` from main
+d519d423a. `[L]` seen in this ticket's own live runs (laptop), `[C]` read in this repository's code or logs by this
+ticket, `[I]` inferred. No EXE address, nothing from the EXE or the game's files.
+
+### 14.1 How it was run `[L]`
+
+- **Builds** (main d519d423a = 0796 + 0797 + 0798 merged): server.exe and the proxy by runbook 1.2 on the VP 5.5 pins
+  (`keep/pins-5.5`, x64 DLL a2627c8ac), the composite by 1.5; SHA-256 server c18ac39d..., x64 DLL 2019c9d3..., proxy
+  5e071479..., shell_composite.dll f1e22966... (`C:/c5-64bit-work/0799/ship/SHA256.txt`).
+- **Where:** the laptop's VP 5.5 copy `tb1-55` (its Steam EXE: build 4390913 with CEG by the proxy's own line), headed
+  testbed jobs (D63: nothing hidden there), a copy `TBCAP-REL55-TINY_0008` of the 5.5 save `REL55-TINY_0008` (Tiny,
+  turn 8), Quick Combat sent off and read back, Quick Movement off, minor civs met in memory, `--uncapped`. Every
+  displayed frame by dupcap (30 fps, the laptop's cap), the Lua listener's `os.clock()` stamps (RunCombatSim,
+  EndCombatSim, SetDamage, CitySetDamage, Destroyed(InCombat), the turn events). The same save, cases and order in
+  every arm, so the DLL rolls the same dice: every unit's damage after every case is the same in all three arms.
+- **Arms** (one job each, 2026-11-27): **stock** = the instance as it is (no proxy, no server; job
+  `20261127-214605-5dca`); **q1** = the product path (capture_job's product arm: proxy, server, composite) with
+  VP64Options.ini `[Renderer]` the reporter's set (ServerRenderer, ServerUnits, ServerCities, ServerLandmarks,
+  ServerFarmFields, ServerCombat = 1; ServerArc, ServerPath = 0) and `[Extras] EnableVisualAdditions = 1,
+  QuickCombatAnimations = 1` (job `20261127-213443-2d60`); **q0** = the same with `QuickCombatAnimations = 0`, route S at
+  1x (job `20261127-215712-80b7`). Each job stopped by the harness and restored by SHA-256, provision verify rc 0.
+- **Cases** (`server/evidence/0799/fights_0799.py`, on 0785's fight capture): melee (Swordsman on a barbarian
+  Swordsman), ranged (Archer on a barbarian Warrior, two plots), mounted (a Horseman's charge on a barbarian Spearman),
+  city (Swordsman on Enns, a city state at war, kept from capture), kill (Swordsman on a barbarian Swordsman at 90
+  damage), twice (two Swordsmen ordered one right after the other on ONE barbarian Swordsman: the second fight waits
+  for the first), gunmelee (Great War Infantry on a barbarian Machine Gun, the reforming melee), ai (an AI turn the
+  human watches: two barbarian Swordsmen beside two damaged human units, the turn ended through the harness after
+  dupcap's READY, 16 s recorded, then the player's next turn).
+- **Read by** `server/evidence/0799/an0799.py table` (per fight Run -> End, the damage and death events against their
+  fight's End, the logs, and `hold_clock`: each hold's take and drop in vpproxy.log against RunCombatSim /
+  EndCombatSim on one clock); its JSON `F:/c5-64bit-work/0799/lap/table-0799.json`.
+
+### 14.2 Fight lengths `[L]`
+
+Seconds. Run -> End = RunCombatSim to EndCombatSim in Lua (the fight as the EXE sees it); order -> End = the attack
+order's Lua call to the case's last EndCombatSim; q1 / stock of order -> End.
+
+| Case | Run -> End stock / q0 (route S 1x) / q1 (V2) | order -> End stock / q0 / q1 | q1 / stock |
+|---|---|---|---|
+| melee | 4.04 / 3.81 / 1.87 | 4.10 / 3.87 / 2.53 | 0.62 |
+| ranged | 4.67 / 4.63 / 2.80 | 4.76 / 4.72 / 2.86 | 0.60 |
+| mounted (charge) | 6.10 / 5.65 / 2.51 | 6.17 / 5.71 / 2.60 | 0.42 |
+| city | 2.73 / 3.10 / 2.45 | 2.79 / 3.18 / 2.53 | 0.91 |
+| kill | 4.82 / 3.81 / 1.97 | 4.90 / 3.87 / 2.00 | 0.41 |
+| twice (two fights) | 4.66 + 4.90 / 3.62 + 4.03 / 1.97 + 2.13 | 9.66 / 7.74 / 4.21 | 0.44 |
+| gunmelee (reforming) | 6.40 / 5.20 / 3.05 | 6.48 / 5.26 / 3.10 | 0.48 |
+| ai: the fight in the AI turn | 7.11 / 2.77 / 1.77 | the AI turn (TurnEnd -> TurnStart) 13.89 / 9.19 / 8.03 | 0.58 (turn) |
+
+The first q1 run (job `20261127-204717-c73e`, 14.5) gave the same seven fights within 0.3 s (melee 1.77, ranged 2.83,
+mounted 2.23, city 2.40, kill 2.03, twice 1.96 + 2.11, gunmelee 3.14) and the same damage. The live V2 fights are 0.41-0.62
+of stock's but the city attack (0.91: most of a city fight is its 1x part, 11.4). Against the offline lengths of 11.4
+(melee 1.60, mounted 2.08, city 1.97, ranged 2.30, reforming 2.53) live is 0.3-0.5 s longer `[I]`: live, the server
+starts a fight 0.2-0.5 s after the take (vpproxy.log `the server started it N ms after the take`). Against the owner's
+video panels (section 8, V2: melee 2.07, ranged 1.82, mounted 2.90, city 2.08, reforming 2.24): live melee -10 %, mounted
+-13 %, ranged +54 %, city +18 %, reforming +36 % (11.4's reasons hold: stock's long line-up in ranged and reforming
+fights is not route S's).
+
+### 14.3 The T4 checks `[L]`
+
+| Check | Result (q1; q0 the same where not said) |
+|---|---|
+| the key in effect | server.log / render.log: `render host: quick combat V2: QuickCombatAnimations: in effect (QuickCombatAnimations = 1 from the file; EnableVisualAdditions = 1 from the file)` and `units: quick combat (0796): V2`; q0: `render host: quick combat off: QuickCombatAnimations: off: QuickCombatAnimations = 0 (from the file)` |
+| EndCombatSim after the server's end | every hold dropped by **OwnerEnd** (q1 9 of 9, q0 9 of 9, the watchdog 0). On one clock (an0799 `hold_clock`: vpproxy.log's stamps = Lua `os.clock()` - 62.086 s; the take and RunCombatSim in one frame for every fight but the second of `twice`) each EndCombatSim comes -0.002 to +0.004 s from its drop, i.e. in the drop's frame, which follows the server's OwnerEnd |
+| damage events after the end | every SetDamage / CitySetDamage / Destroyed of a fight's units after its EndCombatSim (+0.035 s, the next frame) in all eight cases and three arms (q1: 0 before, 18 after; the kill's Destroyed included) |
+| no hold to the watchdog | 0 watchdog drops; the sound executor's watchdog 0 |
+| no fight at the limit | no `ran to its limit`, no `refused by the choreography` in server.log or render.log; the longest V2 fight 3.05 s |
+| flags back | hidden from the fight's start and shown again with the damage number in the frames after EndCombatSim (melee: hidden 1.0-2.5 s, back at 2.75 s, End 2.53 s; twice: back by 4.5 s, the second End 4.21 s), as in stock `[L, by eye on contact sheets]` |
+| two fights in a row on one unit | the second hold is taken at the second order (Run - take +2.0 s in q1, +3.6 s in q0): the EXE's queue holds the second RunCombatSim behind the first fight's End (Run2 2.077 s, End1 2.042 s) and the server plays it after the first (drop 4.13 s after its take); the first fight's damage number shows while the second plays |
+| the turn ends | `ai`: the end of the turn forced, ActivePlayerTurnEnd 0.63 s, the fight in the AI turn 1.77 s, ActivePlayerTurnStart 8.66 s, `wait_turn` code 0 (stock's AI turn 13.89 s, q0's 9.19 s) |
+| sounds (counters only) | the shell's sound executor over the whole run: sound starts 394 (q0 652: the same fights at 1x), stale 0, after end 0, watchdog 0, stopped by owner end 26 and by stop record 17; refused 351 of 394 (q0 608 of 652): the test instance's effects slider is 0 and refuses one-shots (`unit-combat-server.md` 10.7-10.8); trigger stream `units trigger 1s` ss 394 / 652, es 176 / 176. Not heard and not logged through Miles (13.5's full check needs the slider raised) |
+
+LOUD lines: one in each product arm, `render: LOUD: models: the scene pass's store drew 26 (q0 27) instance(s) the drawn
+tap should have held at a still camera` (the model tap's R3 check at load, 74 s; not combat).
+
+### 14.4 Seen on the way `[L]`
+
+- **Every unit vanishes for about 0.3 s at two back-to-back orders (route S: q0 and q1, not stock).** In `twice`, right
+  after the two orders (UI.SelectUnit of the first attacker, its mission, UI.SelectUnit of the second, its mission, in
+  one Lua call) every unit in the crop is gone at about 0.2 s and fades back in by 0.5 s (contact sheets every 0.1 s;
+  Visual Checks vc-20261127-221519-laptop-a468 (q0) and vc-20261127-221520-laptop-65b1 (q1), with the same case of the
+  stock job as reference, where every unit stays). The same at 1x, so it is route S's (epic 0042), not the quick rate's;
+  no single-order case shows it. Cause not known `[I]`: the second selection while the first fight is held. Reported to
+  lead-0042 on thread 0042; a bug for the MC to number.
+- **The first q1 fight starts 0.6 s after the order** (melee, both q1 runs: RunCombatSim 0.66 and 0.67 s after the
+  order, against 0.06 s in stock and q0; every later fight 0.03-0.09 s). The take is in RunCombatSim's frame (+0.066 s),
+  so the delay is before the DLL's combat call, not in the hold or the server `[C: hold_clock]`; nothing of the quick
+  rate acts before a fight's record (11.1) `[C]`. Not explained; one case per arm `[I]`.
+- **The AI turn's fight is off the crop:** the game's camera moves to the fight with the human's unit during the AI
+  turn (all arms), so the `ai` recording shows the camera move and the result (-44, +4 XP), not the fight.
+- After each fight the game's unit cycle selects the next unit and the camera pans to it (all arms, stock too).
+
+### 14.5 Incidents `[L]`
+
+- **A first-contact leader screen silenced the Lua channel** (job `20261127-204717-c73e`, the first q1 run, 2026-11-27
+  21:0x): the seven fight cases recorded, then the `ai` case's set-up revealed plots (radius 3 around its pairs) where
+  the Netherlands' units were; the meeting opened William's greeting, the InGame channel went silent, the harness's end
+  of turn refused (`not_in_game`) and its stop refused after 300 s (rc 6: the game left running, nothing restored).
+  0785's pattern (section 8). With MC-B's word (#20063): a read-only grab job (`unstick_0799.py --mode grab`, job
+  `20261127-212441-de6a`: the greeting on screen, no box, the game using CPU), then `--mode unstick` (job
+  `20261127-213004-28f4`): one Escape, the channel answered, the harness stop, the stuck product prep undone by
+  `product_path.restore` over the stuck job's own `work/cap` (vpproxy.ini back to its recorded hash, set-proxy
+  --original, front end, std-backup by hash with every entry equal, the save copy removed, provision verify rc 0).
+  capture_job's own `--repair` is the stock arm's and would have left the proxy layout in place.
+  **Fix** in `fights_0799.py`: reveal radius 1 only, and after each set-up, before the end of turn and after each
+  recording a silent channel gets Escape (at most 3, logged in the case's `unsilence`); no key was needed in the reruns.
+  Rule for fight drivers (adds to section 8's): reveal only what the camera needs; a set-up that reveals plots can meet
+  a major civ.
+- **A stray submit:** the series script (`lap0799.sh arms`, three arms chained) submitted the stock job 1 s after the
+  failed q1 job ended, before the script was stopped; that job only backed up the standard files, refused at `TBCAP-...
+  exists already` and changed nothing (its stop refused on the silent channel). After it each job was submitted by hand
+  once the previous one had ended and been checked (MC-B #20068).
+
+### 14.6 The owner's MP4 `[L]`
+
+`Desktop/c5-64bit-patch-deliverables/quick-combat-0799/0799-quick-combat-live.mp4` (never in git, COMMON 27): three
+panels side by side, STOCK / PATCH QuickCombatAnimations = 1 / PATCH QuickCombatAnimations = 0, the eight cases one after
+another (each from 0.6 s before the order to 1.5 s after the longest arm's last EndCombatSim; the AI case from the end
+of the turn), the recorded frames at 30 fps, each panel saying "fight over: EndCombatSim t" once its fight has ended;
+1920 x 712, H.264, 2065 frames (68.8 s), 342 MB, SHA-256 581b97ce...; `video_0799.json` beside it. Captioned DIAGNOSTIC
+(D112): a laptop test instance (VP 5.5, no Vibrant Textures, D94), the reporter's option set, not the installer-laid
+release; no sound. Made by `python -X utf8 server/evidence/0799/an0799.py video --arm "STOCK (no patch)"=<stock job>
+--arm "PATCH, QuickCombatAnimations = 1"=<q1 job> --arm "PATCH, QuickCombatAnimations = 0"=<q0 job> --out <mp4>` (plain
+python: OpenCV).
+
+### 14.7 Not verified (T4)
+
+- **The owner's eye check** of the MP4 (the ticket's last step).
+- ACCEPTANCE pictures per D112 (the full shipped system, installer-laid, the release's options file): none; every
+  picture here is DIAGNOSTIC.
+- The sound by ear or through the Miles logger (13.5): the slider was 0, so only the executor's counters are read.
+- One run per arm (q1 twice): no spread of lengths; the laptop's 30 fps cap is not a player's frame rate.
+- VP 5.4.8, EXE build 26577625, the workstation; air, naval, nuke and several volleys at V2.
+- 12.5's case (route S refused at start for another reason with the key on).

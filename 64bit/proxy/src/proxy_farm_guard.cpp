@@ -8,6 +8,8 @@
 // Toolchain: clang-cl -m32, VC9 headers, C++11 at most; Win32 primitives only.
 #include "proxy_farm_guard.h"
 #include "farm_guard.h"
+#include "proxy_effect_player.h"   // ticket 0795: PropsOn (the tread filter's mode 2)
+#include "proxy_thread_stop.h"  // ticket 0812
 #include "../../exebuild/include/vp_exe_build.h"  // ticket 4963: the build registry (relative: no generated header needed)
 #include <windows.h>
 #include <stdio.h>
@@ -51,8 +53,9 @@ int g_keysLogged = -1;
 uint32_t g_exeBase;
 int32_t g_exeValidated;
 
-HANDLE g_hThread, g_hTimer;
-volatile LONG g_stop, g_busy, g_ticks;
+ProxyThreadStop::Worker g_watch;  // ticket 0812: the watcher thread, its stop event, its leaving flag
+HANDLE g_hTimer;
+volatile LONG g_ticks;
 
 // A key as the composite reads it (shell_composite.cpp Config): VPSHELL_<KEY> first, then [composite] of the ini; an empty
 // value counts as absent. *from: "env", "ini" or "default".
@@ -146,6 +149,8 @@ void Tick()
 	e.areaProbe = g_farmAreaProbe != 0 ? 1 : 0;      // ticket 0655 (P1)
 	e.farmEdgeOff = g_farmEdge == 0 ? 1 : 0;          // ticket 0657
 	e.treadFilter = (g_treadFilter != 0 && g_composite != 0) ? 1 : 0;   // ticket 0784: only while the server draws (the composite)
+	if (e.treadFilter && ProxyEffectPlayer::PropsOn())   // ticket 0795: mode 2 while the server's prop route runs (route S armed)
+		e.treadFilter = 2;
 	FarmGuard_OnTick(e);
 	InterlockedIncrement(&g_ticks);
 }
@@ -160,39 +165,36 @@ HANDLE CreatePeriodTimer()
 	return create(NULL, NULL, kHighResolution, kTimerAllAccess);
 }
 
-void WaitPeriod()
+// True when the watcher's stop was asked during the wait (ticket 0812).
+bool WaitPeriod()
 {
 	if (g_hTimer)
 	{
 		LARGE_INTEGER due;
 		due.QuadPart = -(LONGLONG)kTickMs * 10000;
-		if (SetWaitableTimer(g_hTimer, &due, 0, NULL, NULL, FALSE) && WaitForSingleObject(g_hTimer, 1000) == WAIT_OBJECT_0) return;
+		if (SetWaitableTimer(g_hTimer, &due, 0, NULL, NULL, FALSE)) return ProxyThreadStop::WaitStopOr(g_watch, g_hTimer, 1000);
 	}
-	Sleep(kTickMs);
+	return ProxyThreadStop::WaitStopOr(g_watch, NULL, kTickMs);
 }
 
 DWORD WINAPI WatchThread(LPVOID)
 {
-	// Never returns: OnUnload terminates it while it is outside its work (g_busy == 0): the EXE's registration lock is
-	// never held then, and no CRT lock of a log line.
-	for (;;)
+	// Ticket 0812: ends by itself when its stop event is set (between ticks: the EXE's registration lock is never held
+	// then, nor a log line's lock), and only through Leave (proxy_thread_stop.h: never returns, never killed).
+	while (!ProxyThreadStop::StopAsked(g_watch))
 	{
-		InterlockedExchange(&g_busy, 1);
-		if (g_stop == 0) Tick();
-		InterlockedExchange(&g_busy, 0);
-		WaitPeriod();
+		Tick();
+		if (WaitPeriod()) break;
 	}
+	ProxyThreadStop::Leave(g_watch);
 }
 
 void StartWatcher()
 {
-	g_stop = 0;
 	g_hTimer = CreatePeriodTimer();
-	DWORD tid = 0;
-	g_hThread = CreateThread(NULL, 64 * 1024, WatchThread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, &tid);
-	if (g_hThread)
+	if (ProxyThreadStop::Start(g_watch, WatchThread, NULL))
 		ProxyRtInt::Log("farm_guard: proxy watcher thread %lu every %lu ms (%s): the swap of the builder's listener node, the burst lines",
-		                tid, kTickMs, g_hTimer ? "high-resolution timer" : "Sleep, up to ~16 ms");
+		                g_watch.tid, kTickMs, g_hTimer ? "high-resolution timer" : "Sleep, up to ~16 ms");
 	else
 	{
 		ProxyRtInt::Log("farm_guard: LOUD: the proxy's watcher thread could not be created (error %lu): the farm builder is not "
@@ -202,16 +204,18 @@ void StartWatcher()
 	}
 }
 
-// Under the loader lock (or from a test): no logging.
-void StopWatcher()
+void LogLine(const char* line)
 {
-	if (!g_hThread) return;
-	InterlockedExchange(&g_stop, 1);
-	for (int i = 0; i < 500 && g_busy != 0; ++i) Sleep(1);   // a tick takes microseconds; a log line, a few ms
-	TerminateThread(g_hThread, 0);
-	WaitForSingleObject(g_hThread, 1000);   // a terminated thread is signalled at once
-	CloseHandle(g_hThread);
-	g_hThread = NULL;
+	ProxyRtInt::Log("%s", line);
+}
+
+// Ticket 0812 (proxy_thread_stop.h): a tick takes microseconds (a log line, a few ms). loaderLock: from the unload
+// (DLL_PROCESS_DETACH, also in mode=off, which has no earlier point); else a test. Logs only a LOUD line when the thread
+// does not stop in order.
+void StopWatcher(bool loaderLock)
+{
+	const ProxyThreadStop::Result r = ProxyThreadStop::Stop(g_watch, loaderLock, 2000, "farm guard watcher", LogLine, NULL);
+	if (r == ProxyThreadStop::kPinned) return;  // it runs on in the pinned image and still waits on the timer
 	if (g_hTimer) CloseHandle(g_hTimer);
 	g_hTimer = NULL;
 }
@@ -256,11 +260,19 @@ void SetComposite(bool loaded)
 	if (g_installed) ReadKeys(true);
 }
 
-void OnUnload()
+namespace
 {
-	StopWatcher();
+void UnloadAs(bool loaderLock)
+{
+	StopWatcher(loaderLock);
 	FarmGuard_OwnerDetach();
 	g_installed = false;
+}
+}  // namespace
+
+void OnUnload()
+{
+	UnloadAs(true);  // ticket 0812: under the loader lock
 }
 
 namespace Test
@@ -284,7 +296,7 @@ int FarmEndPost() { return (int)g_farmEndPost; }
 int FarmEdge() { return (int)g_farmEdge; }
 int TreadFilter() { return (int)(g_treadFilter != 0 && g_composite != 0); }
 unsigned long Ticks() { return (unsigned long)g_ticks; }
-void Unload() { OnUnload(); }
+void Unload() { UnloadAs(false); }  // ticket 0812: a test is not under the loader lock
 int ValidateImage(const void* image) { return (int)ValidateExe((uint32_t)(uintptr_t)image); }
 }  // namespace Test
 }  // namespace ProxyFarmGuard

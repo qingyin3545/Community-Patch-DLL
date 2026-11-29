@@ -18,6 +18,7 @@ import pytest
 HERE = Path(__file__).resolve().parent
 X64 = HERE.parent
 REPO = X64.parents[1]
+IN_EXPORT = not (REPO / 'tracker').is_dir()   # ticket 0857: the exported 64bit/ folder (no tracker/)
 
 
 def _load(name, path):
@@ -78,6 +79,8 @@ def test_upstream_layout(tmp_path):
 
 def test_this_repository_has_its_value(ds):
     """Here the setting file gives the long-lived fork clone, the path build.py hard-coded before ticket 4701."""
+    if IN_EXPORT and not ds.SETTING_FILE.is_file():
+        pytest.skip('an export: deps/dll-source.ini, the maintainers own setting, is not exported')
     value, where = ds.setting({}, ds.SETTING_FILE)
     assert where == 'deps/dll-source.ini'
     assert Path(value).is_absolute()

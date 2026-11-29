@@ -210,15 +210,29 @@ def test_event_pacing_with_publish_block(rig):
 # ---------------------------------------------------------------------------------------------------------------
 # ticket 0713: the prepare phase (the composite's <base>.Tap after the last tap of its Present hook)
 
-def _frames_with_taps(rig, first, last, cam, tap=None, tap_number=True, hz=50):
+def _frames_with_taps(rig, first, last, cam, tap=None, tap_number=True, hz=50, late=None):
     """As the composite with 0713: per frame F the camera block (frameStamp F, presentCount F - 1) and the publish block,
     <base>.Cam, then (the EXE's frame runs on; the insertion, the 3D lists) the Present hook's taps: tapPresent = F, then
-    <base>.Tap (tap=None: the number written without the event, as when the event is lost)."""
+    <base>.Tap (tap=None: the number written without the event, as when the event is lost).
+    late (a list; ticket 0847): the frames F < last after whose tap number the render thread may have taken its inputs before
+    <base>.Cam of camera F + 1 was set, read from the server block: camera F not yet drawn when its tap number was written
+    (lastDrawnFrameId < F: its pass may still be before its drain and polls), or a pass begun between that moment and the
+    set (heartbeatQpc moved: every loop iteration stamps it at its start, before its inputs; e.g. the 100 ms wait's timeout
+    while this writer is starved). Only after such a frame can camera F + 1 find tapPresent equal to the number its pass
+    before read, i.e. be a camera hit without a prepare."""
+    hb_tap = None   # the heartbeat read before the tap number of the frame before, and that frame
     for f in range(first, last + 1):
         rig.sec.write_camera(fx.synth_camera(frame=f, present=f - 1, pan=float(f % 7)))
         rig.frame.publish(f)
+        if late is not None and hb_tap is not None:
+            hb0, f0, drawn0 = hb_tap
+            if drawn0 < f0 or rig.frame.server()["heartbeatQpc"] != hb0:
+                late.append(f0)
         cam.set()
         time.sleep(0.5 / hz)
+        if late is not None:
+            s = rig.frame.server()
+            hb_tap = (s["heartbeatQpc"], f, s["lastDrawnFrameId"])
         if tap_number:
             rig.frame.tap_present(f)
         if tap is not None:
@@ -369,7 +383,7 @@ def test_prepare_phase_a_newer_tap_polls_at_the_camera(rig):
     """A tap number written with no <base>.Tap (the event lost, or the camera came first): the camera sees a number it did not
     prepare and drains and polls first, as before 0713; no pass prepares. A camera may still go straight to decide when the
     pass of the camera before ran after this frame's tap number was written (its polls saw it): rare, and only on a slow host
-    (one of 60 under ASan, 2026-11-24)."""
+    (one of 60 under ASan, 2026-11-24; 9 of 51 polls beside 7 heavy jobs, 2026-11-27, ticket 0847)."""
     cam = fx.Event(rig.section + ".Cam")
     rig.events.append(cam)
     rig.sec.write_camera(fx.synth_camera(frame=1))
@@ -378,13 +392,20 @@ def test_prepare_phase_a_newer_tap_polls_at_the_camera(rig):
     rig.wait_log(r"tap load seq 1 read")
     rig.wait_log(r"prepare: the feed's drain and the taps' polls run on <base>.Tap")
     d0 = rig.frame.server()["drawsTotal"]
-    _frames_with_taps(rig, 2, 61, cam, None)
+    late = []
+    _frames_with_taps(rig, 2, 61, cam, None, late=late)
     time.sleep(0.15)
     drawn = rig.frame.server()["drawsTotal"] - d0
     assert rig.finish(p) == 0, rig.stdout()[-2000:]
     s, line = fx.summary(rig.stdout())
+    print("0847: camera hits %d polls %d; frames whose inputs may have followed their tap number: %d %s"
+          % (s["camera hits"], s["camera polls"], len(late), late))
     assert 45 <= drawn <= 62, (drawn, line)
-    assert s["prepare passes"] == 0 and s["camera polls"] >= 45 and s["camera hits"] <= 0.1 * s["camera polls"], line
+    assert s["prepare passes"] == 0 and s["camera polls"] >= 45, line
+    # ticket 0847 (as 0496's camera-writer gap in test_bake_yield.py): a hit is legitimate only after a frame whose pass took
+    # its inputs after the frame's tap number (the slow or starved render thread of a loaded host); the 10 % stays for a quiet
+    # host and the run's own count of such frames is added to it
+    assert s["camera hits"] <= 0.1 * s["camera polls"] + len(late), (line, late)
 
 
 def test_prepare_phase_without_a_tap_number_is_todays_loop(rig):
@@ -1069,6 +1090,8 @@ def test_bad_options_file_is_no_renderer_failure(rig, tmp_path):
                                        ("render_units_melee_reach", "on"),
                                        ("render_units_defender_step", "2"),   # ticket 5061 (rule A)
                                        ("render_units_defender_step", "on"),
+                                       ("render_units_walk_home_nearest", "2"),   # ticket 5069 (rule A)
+                                       ("render_units_walk_home_nearest", "on"),
                                        ("render_units_orders_after_walk", "2"),   # ticket 5065 (rule A)
                                        ("render_units_orders_after_walk", "on"),
                                        ("render_test_units_trigger_striker_weapon", "2"),   # ticket 5052 (rule A)
@@ -1085,6 +1108,10 @@ def test_bad_options_file_is_no_renderer_failure(rig, tmp_path):
                                        ("render_units_fight_after_walk", "on"),
                                        ("render_units_trigger_city_shot", "2"),   # ticket 5062 (rule A)
                                        ("render_units_trigger_city_shot", "on"),
+                                       ("render_units_attacker_step", "2"),   # ticket 5068 (rule A)
+                                       ("render_units_attacker_step", "on"),
+                                       ("render_units_trigger_city_answer", "2"),   # ticket 5063 (rule A)
+                                       ("render_units_trigger_city_answer", "on"),
                                        ("render_prepare", "2"),    # ticket 0713
                                        ("render_prepare", "on")])
 def test_config_refused(rig, key, value):

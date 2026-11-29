@@ -1455,6 +1455,17 @@ With 4552's `c5r/forest/shadows.h` (12.2), all in `srv_forest_scene.cpp`:
   run). `previousGeneration` = generation - 1. A change `shadowChange` refuses is sent with `all` (every decal tile
   re-baked), LOUD. `residency_generation` shows the trap and its answer on the real `ResidencySource`: the change with
   the tap's generation is skipped, the band's is applied (40 tiles raised).
+  *Reading the log (ticket 0846 item 3, 2026-11-27) [C code, L log]: a line `decals: generation 4026531872 (after
+  4026531871)` is the forest's 32nd change of the process (0xF0000000 + 32), not a sentinel, an overflow or a reset.
+  `previousGeneration` is the band's own previous number, so the forest's lines count up in their own band. The tap's
+  lines (`generation 19 (after 18)`) are interleaved with them, and so are the farm band's (0xE0000000 + n, e.g.
+  3758096386) and the roads' (0xD0000000 + n). Changes 1 and 2 of a load are usually missing from the log: when there is
+  no tap set or field yet, `Scene::forestDecalPoll` drops them by design. On 0831's laptop run 20261127-153849-f83c the
+  band ran 0xF0000003..0xF0000021 from 15:42:08 to 15:48:26 with no gap, across the laptop's hibernation of
+  15:43:49-15:48:24. After the resume the next forest change (0xF0000020, 15:48:23.340, 4 tiles raised) was re-baked in
+  101 ms, and the tap's generation 20 (after 19) followed at 15:48:28. No LOUD line, overflow or skip on the decal path.
+  The counters are plain increments with no clock in them, so a pause or a resume of the machine cannot move them. At one
+  change per forest decal batch, the band's 2^28 numbers cannot run out in a session.*
 - Counters: `forest 1s: ... | shadows= marks= changes= merges= tap_shadow_refused= merge_err= shadow_err=` and the totals'
   `tree shadows: decals marks (plots) changes merges tap sets refused merge errors shadow errors`.
 

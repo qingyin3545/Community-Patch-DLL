@@ -59,8 +59,25 @@ Community-Patch-DLL\
 ```
 
 The 32-bit proxy needs no second, 32-bit DLL source: it compiles against the same DLL source's headers with the
-VC9 toolchain. `deps/dll.lock` names the DLL commit this folder was tested with; a DLL source at another commit is
-built with `--unlocked`.
+VC9 toolchain.
+
+Whether `deps/dll.lock` is present decides how the DLL source is taken:
+
+- **Without `deps/dll.lock`** (the layout above: this folder built with the DLL source it sits in) the source is
+  taken as it is, with no pin; `--unlocked` is not needed and changes nothing. The DLL's version string and the build
+  id name the DLL repository's `git describe` and HEAD (`unknown` without git). The proxy's interface model in
+  `proxy/model` must match the DLL that is built, so the build first regenerates it from that source's headers (a few
+  minutes; a later build of the same inputs reuses the result). When it differs from the committed model, its five
+  generated files (`interfaces.json`, `slot-proof.json`, `lua.json`, `model.json`, `policy-table.tsv`) are written
+  into `proxy/model` with a loud line in the log: a change to commit together with the DLL change that caused it. The
+  audited purity lists (`pure-methods.tsv`, `lua-pure-bindings.tsv`) are never rewritten. When the purity derivation
+  at this source drops rows of those lists, each dropped row is listed by name and accepted (that call then goes to
+  the server instead of being answered by the proxy), and the proxy's full purity test is skipped and recorded as
+  `skipped (upstream source drops N audited rows: re-audit at this source)` in `build-proxy.json`, `cleanbuild.json`
+  and `cleanbuild.log`. A row the derivation adds that the lists do not name stops the build. With no row dropped
+  the full test runs.
+- **With `deps/dll.lock`**, it names the DLL commit this folder was tested with, and the committed model of that
+  commit is used; a DLL source at another commit is built with `--unlocked` (which skips the full purity test).
 
 ## 3. The command
 
@@ -70,10 +87,11 @@ From `64bit\`, with an output folder outside the repository:
 python -I tools/export/cleanbuild.py --out C:\vp64-build --exe "<path>\CivilizationV_DX11.exe" --exe "<path of the other build>\CivilizationV_DX11.exe" --db "<path>\Civ5DebugDatabase.db" --hand-review 26577625=<path>\hand-review.tsv --third-party <folder of the three archives> --offline
 ```
 
-A DLL source at another commit than `deps/dll.lock`'s adds `--unlocked`; a copy without git adds `--repo-commit <sha>`
-so the build id names it.
+Without `deps/dll.lock` (section 2) the command is used as it stands. With the lock, a DLL source at another commit
+than the lock's adds `--unlocked`. A copy without git adds `--repo-commit <sha>` so the build id names it.
 
-It checks the prerequisites (and names every missing one), generates the EXE address tables, builds the DLL and its
+It checks the prerequisites (and names every missing one), generates the EXE address tables, regenerates the proxy
+model when there is no `deps/dll.lock` (section 2), builds the DLL and its
 libraries, the server, the proxy and the helper (`server/build_server.py --config release`), then the compositor
 (`shell/build.cmd`), and lays the release set out in `<out>\release\`. The last line is
 `cleanbuild: OK <out>\release` or `cleanbuild: FAILED: <reason>`; each step's log is `<out>\<step>.log`. Exit codes:
@@ -81,7 +99,9 @@ libraries, the server, the proxy and the helper (`server/build_server.py --confi
 compositor out. `python -I tools/export/cleanbuild.py --help` lists every option.
 
 The build took 23 minutes on the project's test workstation; most of it is the DLL's whole-program link (8 minutes,
-one thread). Everything it writes is under `--out`, except Python's `__pycache__` folders beside the build scripts.
+one thread); without `deps/dll.lock` the model's regeneration adds about 2 to 3 minutes. Everything it writes is
+under `--out`, except Python's `__pycache__` folders beside the build scripts and, without `deps/dll.lock`, a
+regenerated model that differs from the committed one (section 2).
 
 The binaries are reproducible but for two inputs: `__DATE__`/`__TIME__` come from `SOURCE_DATE_EPOCH` (default: the
 commit time of the checkout's git HEAD, or 0 without git), and the build id names the repository's commit

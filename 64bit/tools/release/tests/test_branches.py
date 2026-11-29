@@ -16,6 +16,8 @@ HERE = Path(__file__).resolve().parent
 TOOL = HERE.parent / "branches.py"
 sys.path.insert(0, str(HERE.parent))
 import branches  # noqa: E402
+sys.path.insert(0, str(HERE))
+import export_fixture as xf  # noqa: E402  (ticket 0857: skips in an export)
 
 STOP_PREFIX = "take_release: STOP branches (CL step 3): "
 
@@ -356,6 +358,7 @@ class BranchesTest(unittest.TestCase):
         self.assertEqual(rec["rows"][1]["warnings"], ["subject in the commit: 'Fix a'"])
 
     def test_the_committed_series_parses(self):
+        xf.skip_without(HERE.parent / "series" / "carry.tsv", "the maintainers' carry series")   # ticket 0857
         rows = branches.parse_series(HERE.parent / "series" / "carry.tsv")
         # ticket 0574: the counts of the series as pin batches 3-5 (0463, 0517, 0551) left it; it was 45/6/28 before.
         # Ticket 0639: + the 0.1b pins (13 danger-package rows on x64, hidden embarks on i0, one merge row); was 57/7.

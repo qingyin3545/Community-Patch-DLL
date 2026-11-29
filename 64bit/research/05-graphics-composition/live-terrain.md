@@ -6147,6 +6147,15 @@ plots are read first). Tests: `TestStatePath` in `test_remote_feed.cpp` (229 che
   `PlotData_DIRTY_BIT` is not read here [I]). The test mod's changes (`liveterrain.lua` 449-451, `SetPlotType(t, true,
   true, true)` and `SetTerrainType(t, true, true)`) set the flag through `setPlotType`; its terrain-only cases (`gd`,
   `fh_hills_back`'s first step) do not.
+- **The cause-true fix as built (ticket 0656, 2026-11-27) [C, L DIAGNOSTIC].** The DLL built with `VP64_RENDER_EVENTS`
+  now sends render-event kind 1002 (`VP64_RENDER_EVENT_PLOT_CHANGED`, kinds version 2) from `setTerrainType`'s changed
+  branch and from `setPlotType` without `bRebuildGraphics`, both only once the graphics are initialised; server.exe's
+  export marks the plot dirty (`SrvRemoteFeed::OnPlotChangedMessage`), and the per-update line names a third path,
+  `by the plot message N (x,y: ...)`. Live on c5h-55-a (VP 5.5, a test DLL): a terrain-only change (grass to desert),
+  fh_hills_back's first step (a mountain's terrain to grass), a mountain's terrain set, and a flat-to-hills change without
+  `bRebuildGraphics` were each found by the message at the next LeaveUpdate; the rolling refresh found 0 of 2,689 passes.
+  The product carries it from the next x64 pin batch (fork branch `x64-render-events-vp55`); until then the two paths
+  above stand. Details: `research/03-dll-engine-boundary/render-events.md` section 7.
 
 **Live check on c5h-c (W11, 2026-11-21 from 19:30 EST; build 4390913, product route, layout t11 = w11-feed d627180cc on
 the 0.1b pins, server.exe 4440dba9...; Tiny copy AWT00 of c5h-9028-tiny-t0008, b2ceb663...; DIAGNOSTIC: workstation busy)

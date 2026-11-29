@@ -20,6 +20,10 @@
 //     calls it with [Renderer] ServerArc = 1);
 //   - ticket 0300 part 2: ProxyUiBridgeRt::RequestPath, the path option's install (proxy_shell.cpp's PathLines calls it
 //     with [Renderer] ServerPath = 1), and its tests hook PathTests (the EXE's DLL calls, path-models.md 7.1);
+//   - ticket 0865: the fog install (UiBridge::ConfigureFog), always on (D255: stock's behaviour, no option): the EXE-side
+//     whole-map Events.HexFOWStateChanged (FOW_SetAll: InGame Editor+'s Reveal map / Cover map, the '~' debug panel's
+//     Reveal All) goes to the server's fog as kind 9 (research/05-graphics-composition/fog-of-war.md 13.5); with no server
+//     attached there is no ui channel thread, so nothing is armed;
 //   - ticket 0487: the growth of the EXE's UI draw buffers (proxy_uidraw.h), always on since one-off 9081 (the owner,
 //     2026-11-22; it was VP64Options.ini [Renderer] UiDrawListGrowth, default 1): its frame hook is the bridge's drain (installed alone when ui_bridge=0), and its
 //     failure is reported here as the D119 report with the non-fatal stage "uidraw" and the helper's popup, once per
@@ -260,6 +264,9 @@ void Init()
 	UiBridge::Hooks h = { PostRecord, LogLine };
 	UiBridge::SetHooks(h);
 	UiBridge::Configure(s.uiBridge, s.uiBridge && s.uiBridgeTest);
+	// Ticket 0865 (fork issue #9): the EXE-side whole-map fog for the server's fog; always (D255), one listener call per
+	// HexFOWStateChanged, a record only for a whole-map one.
+	UiBridge::ConfigureFog(true);
 	// Ticket 0487: the UI draw buffers' growth, the bridge's frame hook.
 	ProxyUiDraw::Hooks uh = { LogLine, UiDrawReportHook, NULL };
 	ProxyUiDraw::SetHooks(uh);
@@ -413,7 +420,7 @@ void PathTests(const UiBridge::PathQuery& q, UiBridge::PathAnswer& a)
 void Arm()
 {
 	const LONG tid = g_uiThread;
-	if (!tid || (!UiBridge::Active() && !UiBridge::PositionsOn() && !UiBridge::ArrowsOn() && !UiBridge::PathOn())) return;   // Active: ui_bridge=1 or 0487's hook
+	if (!tid || (!UiBridge::Active() && !UiBridge::PositionsOn() && !UiBridge::ArrowsOn() && !UiBridge::PathOn() && !UiBridge::FogOn())) return;   // Active: ui_bridge=1 or 0487's hook
 	UiBridge::SetMainThread((uint32_t)tid);
 	InterlockedExchange(&ProxyUiBridgeRt::g_on, 1);   // from here every Lua call of a DLL function on the main thread may install
 }
@@ -429,7 +436,7 @@ void OnStateRegistered(lua_State* L)
 	uint32_t chan = 0;
 	if (ProxyRtInt::ThreadChannel(chan) && chan == vpipc::kChannelUi)
 		InterlockedExchange(&g_uiThread, (LONG)GetCurrentThreadId());
-	if (!UiBridge::Active() && !UiBridge::PositionsOn() && !UiBridge::ArrowsOn() && !UiBridge::PathOn()) return;
+	if (!UiBridge::Active() && !UiBridge::PositionsOn() && !UiBridge::ArrowsOn() && !UiBridge::PathOn() && !UiBridge::FogOn()) return;
 	Arm();
 	UiBridge::OnStateRegistered(L);   // the test table only (ui_bridge=1 ui_bridge_test=1)
 }
@@ -469,7 +476,7 @@ void OnLuaEntrySlow(lua_State* L)
 
 void OnUpdate()
 {
-	if (!g_init || (!UiBridge::Active() && !UiBridge::PositionsOn() && !UiBridge::ArrowsOn() && !UiBridge::PathOn())) return;
+	if (!g_init || (!UiBridge::Active() && !UiBridge::PositionsOn() && !UiBridge::ArrowsOn() && !UiBridge::PathOn() && !UiBridge::FogOn())) return;
 	UiBridge::OnUpdate();
 	if (g_uidrawReport == 1 && InterlockedCompareExchange(&g_uidrawReport, 2, 1) == 1) WriteUiDrawReport();
 	if ((++g_updates % 3600) == 0)

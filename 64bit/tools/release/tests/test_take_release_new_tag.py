@@ -17,6 +17,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import take_release as tr  # noqa: E402
 import descriptor  # noqa: E402
+import export_fixture as xf  # noqa: E402  (ticket 0857: skips in an export)
 from test_take_release_stages import PY, STAGES, StageFixture, git  # noqa: E402
 
 NEW = 'Release-10.0.0'
@@ -207,6 +208,7 @@ class NewTag(StageFixture):
         self.assertEqual(self.called('run_proxy_game'), [])
 
     def test_release_env(self):
+        xf.skip_without_releases()   # ticket 0857: reads the committed descriptors
         rel = descriptor.load('Release-5.4.8')
         self.assertEqual(tr.release_env(rel), 'Release-5.4.8')   # the repository's file: by its tag
         self.assertIsNone(tr.release_env(self.desc))              # parsed from data, no repository file

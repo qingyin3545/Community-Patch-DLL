@@ -207,3 +207,120 @@ says the reach cache changed no AI decision in those 100 turns on 5.5's path fin
   only their compile, smoke and the identity game checked them.
 - The fork's commit subjects still carry internal ids ("Bug 0103", "tracker 0421", "(epic 1000, issue 1002)", and `-x`
   lines): fine on these branches, not for anything sent upstream (D95; 0762's commit is the upstream form).
+  *Added 2026-11-27 (ticket 0852): the source comments of four i0 fix commits carry ids too (241e148fa, 5b2131eff,
+  be9fa53c4, 60dd9bc62; five files), so x64-vp55's tree a27f71893e5b has them. The upstream pull request's branch
+  removes them inside those commits with every line count kept (tree 1e874a36c9ba); the preprocessed text of the
+  touched units is identical on x86 and x64, so section 6's identity game holds for it
+  (`../06-tooling-and-workflows/upstream-export-package.md` section 8.2). These branches are unchanged.*
+
+## 9. The combined pin x64-vp55-defer-render-events 8459e414d (ticket 0854, 2026-11-28)
+
+Ticket 0854, account B, impl-0854, repository branch `task-0854-pin-batch` (from main ae744736a), 2026-11-28
+00:30-01:3x EST, workstation (shared). One fork branch with both features waiting for the next pin batch, then one PGO
+retrain (MC #20272) instead of two. Fork copy: one `git clone --shared --no-checkout` of the local fork clone
+(`C:/c5-64bit-work/0854/fork`, the D293 form), `origin` set to the `fork_url` setting and the six vp55 branches fetched
+(the local clone had none of them). Marks as above.
+
+### 9.1 The branch `[C]`
+
+| Commit | What |
+|---|---|
+| a98c277ed | the base: `x64-vp55-defer-ai-diplomacy` (0786's three feature commits merged into x64-vp55 a2627c8ac; the pin of 0835) |
+| c3a370141 | `git merge --no-ff x64-render-events-vp55` (0d17c53b8 = a2627c8ac + 0656's two cherry-picks: bbd106aea, render messages 1000/1001; 0d17c53b8, kind 1002): automatic, no conflict (5 files, 138 lines added: CvGameCoreDLL.cpp, CvPlot.cpp, CvUnit.cpp, VP64RenderEvents.h/.inl; the deferred diplomacy touches none of them) |
+| 8459e414d | "Deferred AI diplomacy: rewrite the test report when a host sets the switch": `WriteReport()` after the set in `VP64DeferAIDiplomacyControl` (one line, `VP64DeferAIDiplomacy.inl`; 0835's finding, deferred-ai-deals-spec.md 9.2) |
+
+Head **8459e414dd4d3c166ec89d16a27f299a910958c0**, describe `Release-5.5-38-g8459e414dd`, fingerprint v1
+`f1865e931e8dcb7ffdc92b01f38770f693e25288330928e426bae38a43765f47` 492 files (490 + the two render-event files).
+Which arm ships what: the x64 DLL carries 0786's deferred AI diplomacy (behind `VP64_DEFER_AI_DIPLOMACY`, the export,
+off unless `[Extras] DeferAIDiplomacy`), 0656's render messages 1000-1002 (`VP64_RENDER_EVENTS`, version 2) and the
+report fix; `tools/x64-dll/build.py` sets all five defines for this source (the three marker headers + the render-events
+header). The 32-bit DLL (`deps/i0.lock` i0-vp55 dc6b8ad48, not moved) carries neither. The commit messages carry no
+path, id or decision number (checked by grep before the push; D95).
+
+**32-bit preprocessed text, defines off** `[L, 00:36]`: `bash server/evidence/0854/pp32_0854.sh <fork copy> <head>`
+(4719's `pp32.py`, the 32-bit release flags of `build_vp_clang.py`, `/EP`, a2627c8ac against 8459e414d in one tree, then
+4932's `pp32cmp.py`): all 8 units the diff touches (CvDiplomacyAI, CvDiplomacyRequests, CvGame, CvGameCoreDLL, CvPlayer,
+CvPlot, CvUnit, Lua/CvLuaPlayer) have the same non-blank line count and differ only in integer literals that are
+`__LINE__` shifts (CvGameCoreDLL.cpp none; CvUnit 1,189 literals, CvPlayer 847, ...); 0 lines differ otherwise; no new
+symbol in the preprocessed text. Summary `server/evidence/0854/pp32.txt`. Traps: `pp32.py` needs a `commit_id.inc` in
+the tree (git-ignored; a one-line stub) and leaves the tree detached at the base when a preprocess fails.
+
+### 9.2 Builds at the pin `[L]`
+
+| Build | When | Result |
+|---|---|---|
+| `build_all.py --config release --offline` (C5_RELEASE=Release-5.5; plain source copy, fingerprint = the lock's, no `--unlocked`) | 00:38-00:44 | OK in 355 s (dll 304 s, link 250 s, peak private 9.6 GB); DLL **`0976a1b756dfa4df3cce70f4f89ebdeef78e475b86a9f9cf4010dc149ba77fc3`**, 16,679,936 B; four marker defines + `render_events: on`; narrowing 799 / 808, 0 new, 9 gone; 0 unresolved; repeatability OK (186 inputs); smoke "Supporting 22 major civilizations", version "Release-5.5-38-g8459e414dd Copy" |
+| `server/build_server.py --deps` of it, release, offline | 00:52-00:56 | OK in 230 s; server.exe `86316e3980b8a017...`; proxy `df2ecebd21b49e7b...` 1,702,400 B, purity test 98/98 |
+| pgo-instr, release-pgo, the retrain | 00:45-01:09 | [speedup-p1-pgo.md](../08-performance/speedup-p1-pgo.md) section 13: profile `vp64-8459e414d.profdata` a5f42535..., release-pgo DLL `d4c00c84...` 19,133,952 B, `pgo_retrain.needed: false`, the take's two PGO gates pass, G/L/S identity pin = pgo = instr |
+| `proxy/gen/regen_model.py --src <fork copy> --lock deps/dll.lock --write` | 01:11-01:13 | EQUAL in 101 s: only `source.commit`, `generated_at` and `fork_path` change (no Lua method line moved: the render events touch no Lua file) |
+
+### 9.3 Identity and tests `[L]`
+
+| Check | Result |
+|---|---|
+| Q1 `bash server/evidence/0854/ids.sh Q1 ...`: Tiny fixed-seed 0-100 (`tools/drift/run_pair.py`, 0764's Release-5.5 descriptor), x86 = i0-vp55 (0764's take `i0ship-cc0158fd`), x64 = 0976a1b7 in this ticket's server bin | first differing turn none; `compare_stats.py`: **IDENTICAL**, 32,901 = 32,901 rows (= 0786's and 0835's count) |
+| Q2: x64 only, the same DLL, `VP64_DEFER_AI_DIPLOMACY=1` and `VP64_DEFER_AI_DIPLOMACY_DIR` in the environment | IDENTICAL to Q1's x86; the server: "told the DLL off", summary "off (source: the server)"; **the DLL's report now says `enabled=0 source=1`** (at a98c277ed the same run gave `enabled=1 source=2`, 9.2 of the spec) |
+| Q3: x64 only, the release-pgo DLL d4c00c84 | IDENTICAL to Q1's x86, 32,901 rows |
+| render messages in these headless runs | each run: `render-events: the DLL sends render messages, version 2`; `27651 calls: activity 27643 (at setup 0), carrier 0, plot changed 8` (direct mode does set the graphics flag; render-events.md 7.1 corrected) |
+| `server/evidence/0854/export_report.sh` (0841's `export_check.py` + the report check) | export_check OK on 0976a1b7 (on) and the a2627c8ac pin DLL 2019c9d3 (off: no export); report check: 8459e414d's DLL `enabled=0 source=1` after read, set 1, set 0 with the environment on (PASS); a98c277ed's DLL ca9f42e6, the control, `enabled=1 source=2` (the stale report, PASS as the negative). Output `server/evidence/0854/export_report.txt` |
+| unit tests | see 9.4 |
+
+### 9.4 Unit tests at the pin `[L, 2026-11-28 01:1x]`
+
+Each through `quietlock.py run`, against the plain source copy at 8459e414d (01:13-01:25):
+
+| Test | Result |
+|---|---|
+| `server/tests/feed/run_render_events_test.py --dll-src <copy> --asan --bench` (0656, the fork's real header and `.inl` at version 2) | 47 passed, and 46 under MSVC ASan, no report |
+| `server/tests/feed/run_remote_feed_test.py --asan --src <copy>` (0656's plot-message path) | 300 checks, plain and ASan, no report |
+| `server/tests/defer_ai_diplomacy/run_defer_ai_diplomacy_test.py --asan` (0787's host test of the switch) | 32 passed, clang-cl x64 and MSVC ASan x64 |
+| `server/tests/hidden_embark/run_hidden_embark_test.py` | 27 passed |
+| pytest: `server/tests/feed/test_render_events_define.py` 12; `tools/x64-dll/tests` 194; `tools/harness/tests/test_hi_coverage.py` 33 (+13 skipped, no `lupa`, as before); `tools/compare/test_model_checks.py` 15; `tools/harness/tests/test_safety_static.py` 55; `tools/release/tests/test_take_release_pgo.py` 9, `test_take_release_stages.py` 49, `test_tier_build.py` 47, `test_descriptor.py` 34 | all passed |
+| 0786's DLL-side checks: the export (above) and the identity runs Q1-Q3 | as 9.3 |
+
+### 9.4a The MC's merge conditions: rule A and one live product smoke (MC #20391, 2026-11-28)
+
+The product DLL starts sending 0656's render messages by default, so the MC asked for scene-bundle rule A and one live
+smoke before the merge (the merge checks "rule A" and "live smoke for a product-path hook").
+
+**Rule A** `[L, 11:27-12:24 EST]`: main 9b84f961a merged into the branch (clean, head f017d9402);
+`server/tests/render/run_all.py --only render-host --only scenebundle-programs --only scenebundle-py --only
+offline-equals-live --sb-timeout-scale 2` (W187's `rulea187.sh` form; pure_vp copy, build 4390913; 17 bundles of the
+checked C: library; script `C:/c5-64bit-work/0854/scripts/rulea.sh`): **render-host PASS 283/0/0 (1,033 s),
+scenebundle-programs PASS 4/0/0 (806 s), scenebundle-py PASS 39/0/0 (239 s), offline-equals-live PASS 18/0/0 (929 s)**,
+`run_all: OK`, no 0xC0000142. (Offline paths read recorded bundles; no DLL runs in them.)
+
+**Live product smoke** `[L, DIAGNOSTIC (D112), 12:32-13:01 EST]`: c5h-55-c (mods55, C:, EXE 26577625; MC-B's grant
+#20393/#20619), `bash server/evidence/0854/drv_0854.sh c5h-55-c claim|prep|opts|put|launch|watch|pick|apply|turn|lines|
+shot|stop|collect|restore|verify|release` (0858b's and 0656's drivers joined). Layout: this branch's server.exe and
+proxy built against `keep/pins-5.5-8459e414d` (the bin's DLL = the pin's release DLL 0976a1b7), this branch's composite,
+laid by `lay.py prep` + helper on; `VP64Options.ini` = the beta 5 installer's [Performance] and [Renderer] set (backup
+by hash); a copy R0854-TINY_0008 of `keep/vp55-saves/REL55-TINY_0008` (6d1f3a10..., Tiny, turn 8) put by hash. Hidden
+(the guard self-test ok, start-up watch ok), a box watch at each step.
+- Boot: `render-events: the DLL sends render messages, version 2 (with plot changes, kind 1002 ...)`; `defer-ai-diplomacy:
+  ... told the DLL off`; `render: live terrain: on ...; land/water step on for this load`.
+- Two changes by Lua at turn 8 (0656's `apply.lua`): `gd` (48,10) grass -> desert (`SetTerrainType`, terrain only) and
+  `nr` (46,9) flat -> hills without bRebuildGraphics (`SetPlotType`). Each was **found by the plot message**: `feed:
+  plots found changed at turn 8: ... by the plot message 1 (x,y: 48,10)` and `(x,y: 46,9)`, and live terrain re-made each
+  region (`live terrain: change 2: exefield: Written: 1 rect(s), 65536 samples, 14135 heights and 6698 materials changed
+  ...`, `change 3: ... 13959 heights and 923 materials`; render thread 11.8 / 6.4 ms).
+- Three turns played (`turns.py end`/`wait`, 8 -> 11). At the end: `render-events: 186 calls: activity 184 (at setup 13),
+  carrier 0, plot changed 2`; `feed plot paths: rolling refresh 8912 passes, 2281472 read, 1 found; plot-state path found
+  0; plot messages 2 taken, 2 found` (the rolling refresh's one find, (3,8) in turn 10, was a change no message names;
+  what changed there was not read). Deferred diplomacy: off, nothing queued.
+- No stop, no box, no LOUD or FATAL line, the EXE alive at every watch; three diagnostic pictures (before, after the
+  changes, after the turns; under `C:/c5-64bit-work/0854/live/`, not in git): the map drawn, no gray tiles seen.
+- Stop by the harness's safe stop after the turn's autosave; `saves_snap restore` (the copy and the run's autosaves moved
+  out, changed ones put back), `VP64Options.ini` back by hash, `lay.py restore` ok, `provision.py verify --quick` ok,
+  released 13:01.
+
+### 9.5 Not verified
+
+- A live product-route game with a human and the deferred diplomacy on (0787's live acceptance); the beta 6 take
+  (savetest, whole games, D162 journeys) runs on this pin. *The render messages in remote mode: one live smoke, 9.4a.*
+- No 32-bit build of the branch (the 32-bit DLL is not pinned to it; 9.1's `/EP` check covers the define-off text).
+- 43-civ variants; a `VP64_SPEED_DANGER_VERIFY` build.
+- *Done 2026-11-28 11:3x (MC #20391):* the shared read-only pin folder `C:/c5-64bit-work/keep/pins-5.5-8459e414d`
+  (`src-x64-8459e414d`, fingerprint checked = the lock's; `deps-x64-release` = 9.2's build_all release, DLL 0976a1b7...;
+  README.txt there). After this lock reaches main, runbook 1.2's shared build refuses `keep/pins-5.5-a98c277ed`
+  (fingerprint); that folder and `keep/pins-5.5` stay until the MC says.

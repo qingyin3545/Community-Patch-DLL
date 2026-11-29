@@ -4,7 +4,7 @@
 // (srv_render_events.cpp is linked into it), so a stand-in DLL built from the fork's real VP64RenderEvents.h/.inl finds
 // the export through GetModuleHandle(NULL) exactly as the game DLL does in server.exe.
 //
-//   test_render_events [<standin-on.dll> <standin-none.dll> <standin-v2.dll>] [--bench]
+//   test_render_events [<standin-on.dll> <standin-none.dll> <standin-v3.dll>] [--bench]
 //
 // Exit 0 when every check passed, 1 otherwise. -DRE_TEST_INJECT_FAIL adds one failing check (the runner's negative).
 #ifndef WIN32_LEAN_AND_MEAN
@@ -22,6 +22,15 @@
 #include <atomic>
 #include "../../src/feed/srv_feed.h"
 #include "../../src/feed/srv_render_events.h"
+#include "../../src/remote/srv_remote_feed.h"
+
+// Ticket 0656: the export hands a kind 1002 to SrvRemoteFeed::OnPlotChangedMessage (srv_remote_feed.cpp, tested by
+// test_remote_feed.cpp); here a stand-in records the plots it was given, so the hand-over itself is checked.
+static std::vector<int> g_plotMessages;
+namespace SrvRemoteFeed
+{
+void OnPlotChangedMessage(int iPlot) { g_plotMessages.push_back(iPlot); }
+}  // namespace SrvRemoteFeed
 
 static int g_pass = 0, g_fail = 0;
 static const char* g_test = "";
@@ -44,6 +53,7 @@ static void Fresh(bool feedOn)
 	SrvFeed::SetEnabled(feedOn);
 	SrvRenderEvents::ResetCounters();
 	SrvRenderEvents::SetTurn(-1);
+	g_plotMessages.clear();
 }
 
 static std::vector<SrvFeed::Event> Drained()
@@ -62,8 +72,9 @@ static void TestKinds()
 	g_test = "kinds";
 	CHECK(SrvFeed::kExtrasFirst == 1000 && SrvFeed::kExtrasLast == 1999);
 	CHECK(SrvFeed::kUnitActivityChanged == 1000 && SrvFeed::kUnitCarrierChanged == 1001);
+	CHECK(SrvFeed::kPlotChanged == 1002);   // ticket 0656
 	CHECK(SrvFeed::kExtrasFirst > SrvFeed::kUiMirror);   // after every stock kind
-	CHECK(SrvRenderEvents::kVersionExpected == 1);
+	CHECK(SrvRenderEvents::kVersionExpected == 2 && SrvRenderEvents::kVersionOldest == 1);
 	printf("source has VP64RenderEvents.h: %d\n", SrvRenderEvents::SourceHasHeader() ? 1 : 0);
 }
 
@@ -72,12 +83,15 @@ static void TestDecide()
 	g_test = "decide";
 	SrvRenderEvents::Decision d = SrvRenderEvents::Decide(false, 0);
 	CHECK(!d.sends && Has(d.line, "has no DllGetRenderEventsVersion export") && Has(d.line, "VP64_RENDER_EVENTS"));
-	d = SrvRenderEvents::Decide(true, 1);
-	CHECK(d.sends && Has(d.line, "sends render messages, version 1") && !Has(d.line, "LOUD"));
+	// ticket 0656: version 2 (with kind 1002) and the older version 1 (a DLL of x64-render-events before 1002) both send
 	d = SrvRenderEvents::Decide(true, 2);
-	CHECK(!d.sends && Has(d.line, "LOUD") && Has(d.line, "version 2, this server knows version 1"));
+	CHECK(d.sends && Has(d.line, "sends render messages, version 2 (with plot changes, kind 1002") && !Has(d.line, "LOUD"));
+	d = SrvRenderEvents::Decide(true, 1);
+	CHECK(d.sends && Has(d.line, "sends render messages, version 1 (without kind 1002") && !Has(d.line, "LOUD"));
+	d = SrvRenderEvents::Decide(true, 3);
+	CHECK(!d.sends && Has(d.line, "LOUD") && Has(d.line, "version 3, this server knows versions 1 to 2"));
 	d = SrvRenderEvents::Decide(true, 0);
-	CHECK(!d.sends && Has(d.line, "version 0"));
+	CHECK(!d.sends && Has(d.line, "LOUD") && Has(d.line, "version 0"));
 	// Apply on no module: as a DLL without the export
 	const std::string line = SrvRenderEvents::Apply(NULL);
 	CHECK(Has(line, "has no DllGetRenderEventsVersion export") && !SrvRenderEvents::DllSends());
@@ -89,8 +103,10 @@ static void TestFeedOff()
 	Fresh(false);
 	VP64RenderEvent(1000, 5, 0, 7, 5, 0);
 	VP64RenderEvent(1001, 5, 0, 8, 3, 0);
+	VP64RenderEvent(1002, 6, 1, 3, 0, 2);   // ticket 0656: counted; handed on (the entry itself returns while the feed is off)
 	const SrvRenderEvents::Counters c = SrvRenderEvents::GetCounters();
-	CHECK(c.received == 2 && c.activity == 1 && c.carrier == 1 && c.badKind == 0 && c.setup == 0);
+	CHECK(c.received == 3 && c.activity == 1 && c.carrier == 1 && c.plotChanged == 1 && c.badKind == 0 && c.setup == 0);
+	CHECK(g_plotMessages.size() == 1 && g_plotMessages[0] == 6);
 	SrvFeed::SetEnabled(true);
 	CHECK(Drained().empty());   // nothing was queued while the feed was off
 }
@@ -110,23 +126,32 @@ static void TestFeedOn()
 	VP64RenderEvent(65536 + 1000, 1, 0, 0, 0, 0); // would be 1000 as a uint16_t: refused before the cast
 	VP64RenderEvent(0, 1, 0, 0, 0, 0);
 	VP64RenderEvent(SrvFeed::kUnitCreated, 1, 0, 0, 0, 0);   // a stock kind is never accepted from the DLL
+	VP64RenderEvent(1002, 2016, 0, 6, 1, 0);      // ticket 0656: plot 2016 hills (1) -> ocean (0), terrain 0 -> 6
+	VP64RenderEvent(1002, -1, 0, 0, 0, 0);        // a plot index below 0 is handed on too (the entry drops it)
 	const SrvRenderEvents::Counters c = SrvRenderEvents::GetCounters();
-	CHECK(c.received == 10);
-	CHECK(c.activity == 2 && c.setup == 1 && c.carrier == 1 && c.unknownKind == 1 && c.badKind == 6);
+	CHECK(c.received == 12);
+	CHECK(c.activity == 2 && c.setup == 1 && c.carrier == 1 && c.plotChanged == 2 && c.unknownKind == 1 && c.badKind == 6);
+	CHECK(g_plotMessages.size() == 2 && g_plotMessages[0] == 2016 && g_plotMessages[1] == -1);
 	const std::vector<SrvFeed::Event> v = Drained();
-	CHECK(v.size() == 4);
-	if (v.size() == 4)
+	CHECK(v.size() == 6);
+	if (v.size() == 6)
 	{
 		CHECK(v[0].kind == 1000 && v[0].plot == 77 && v[0].turn == 42 && v[0].flags == 0 && v[0].a[0] == 3 &&
 		      v[0].a[1] == 12 && v[0].a[2] == 5 && v[0].a[3] == 0);
 		CHECK(v[1].kind == 1000 && v[1].plot == 78 && v[1].a[2] == 2 && v[1].a[3] == 2);
 		CHECK(v[2].kind == 1001 && v[2].plot == -1 && v[2].a[1] == 14 && v[2].a[2] == 99 && v[2].a[3] == 3);
 		CHECK(v[3].kind == 1500 && v[3].a[3] == 5);
-		CHECK(v[0].seq < v[1].seq && v[1].seq < v[2].seq && v[2].seq < v[3].seq);
+		CHECK(v[4].kind == 1002 && v[4].plot == 2016 && v[4].turn == 42 && v[4].a[0] == 0 && v[4].a[1] == 6 &&
+		      v[4].a[2] == 1 && v[4].a[3] == 0);
+		CHECK(v[5].kind == 1002 && v[5].plot == -1);
+		CHECK(v[0].seq < v[1].seq && v[1].seq < v[2].seq && v[2].seq < v[3].seq && v[3].seq < v[4].seq);
 	}
 	const std::string s = SrvRenderEvents::Summary();
-	CHECK(Has(s, "LOUD") && Has(s, "10 calls") && Has(s, "activity 2 (at setup 1)") && Has(s, "carrier 1") &&
-	      Has(s, "unknown kinds 1") && Has(s, "outside 1000-1999 6"));
+	CHECK(Has(s, "LOUD") && Has(s, "12 calls") && Has(s, "activity 2 (at setup 1)") && Has(s, "carrier 1") &&
+	      Has(s, "plot changed 2") && Has(s, "unknown kinds 1") && Has(s, "outside 1000-1999 6"));
+	// a refused kind is never handed on as a plot message (1002 + 65536 is 1002 as a uint16_t)
+	VP64RenderEvent(65536 + 1002, 3, 0, 0, 0, 0);
+	CHECK(g_plotMessages.size() == 2 && SrvRenderEvents::GetCounters().plotChanged == 2);
 	// ordered with the stock events by seq
 	SrvFeed::Event st = {};
 	st.kind = SrvFeed::kFeatureChanged;
@@ -211,7 +236,7 @@ typedef int (*ActiveFn)();
 typedef void (*SendFn)(int, int, int, int, int, int);
 typedef unsigned (*VersionFn)();
 
-static void TestStandins(const char* on, const char* none, const char* v2, bool bench)
+static void TestStandins(const char* on, const char* none, const char* v3, bool bench)
 {
 	g_test = "standin on";
 	Fresh(true);
@@ -226,16 +251,18 @@ static void TestStandins(const char* on, const char* none, const char* v2, bool 
 	if (!active || !send || !ver)
 		return;
 	CHECK(active() == 1);   // the real .inl found this EXE's export at the DLL's load
-	CHECK(ver() == 1);
+	CHECK(ver() == 2);   // ticket 0656: the fork's header at version 2
 	const std::string line = SrvRenderEvents::Apply(h);
-	CHECK(SrvRenderEvents::DllSends() && Has(line, "sends render messages, version 1"));
+	CHECK(SrvRenderEvents::DllSends() && Has(line, "sends render messages, version 2"));
 	send(1001, 321, 2, 55, 17, 2);
 	send(1000, 321, 2, 55, 5, 0);
+	send(1002, 654, 2, 1, 1, 3);   // ticket 0656: VP64_RENDER_EVENT_PLOT_CHANGED through the real macro
 	const std::vector<SrvFeed::Event> v = Drained();
-	CHECK(v.size() == 2 && v[0].kind == 1001 && v[0].plot == 321 && v[0].a[1] == 55 && v[0].a[2] == 17 && v[1].kind == 1000 &&
-	      v[1].a[2] == 5);
+	CHECK(v.size() == 3 && v[0].kind == 1001 && v[0].plot == 321 && v[0].a[1] == 55 && v[0].a[2] == 17 && v[1].kind == 1000 &&
+	      v[1].a[2] == 5 && v[2].kind == 1002 && v[2].plot == 654 && v[2].a[0] == 2 && v[2].a[3] == 3);
 	const SrvRenderEvents::Counters c = SrvRenderEvents::GetCounters();
-	CHECK(c.received == 2 && c.carrier == 1 && c.activity == 1);
+	CHECK(c.received == 3 && c.carrier == 1 && c.activity == 1 && c.plotChanged == 1);
+	CHECK(g_plotMessages.size() == 1 && g_plotMessages[0] == 654);
 
 	if (bench)
 	{
@@ -284,13 +311,13 @@ static void TestStandins(const char* on, const char* none, const char* v2, bool 
 		const std::string ln = SrvRenderEvents::Apply(hn);
 		CHECK(!SrvRenderEvents::DllSends() && Has(ln, "has no DllGetRenderEventsVersion export"));
 	}
-	g_test = "standin v2";
-	HMODULE h2 = LoadLibraryA(v2);
+	g_test = "standin v3";   // ticket 0656: a version this server does not know (was v2 before version 2 existed)
+	HMODULE h2 = LoadLibraryA(v3);
 	CHECK(h2 != NULL);
 	if (h2)
 	{
 		const std::string l2 = SrvRenderEvents::Apply(h2);
-		CHECK(!SrvRenderEvents::DllSends() && Has(l2, "LOUD") && Has(l2, "version 2"));
+		CHECK(!SrvRenderEvents::DllSends() && Has(l2, "LOUD") && Has(l2, "version 3"));
 	}
 }
 

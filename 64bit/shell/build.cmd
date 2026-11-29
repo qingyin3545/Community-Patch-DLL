@@ -146,7 +146,7 @@ rem issue 3304: the ring source of issue 3302 (shell\frame\ring_source.cpp, used
 rem ticket 0778: /PDBALTPATH:%%_PDB%% (as REPRO_LINK in tools\x64-dll\build.py) so the shipped DLL's debug directory names
 rem only shell_composite.pdb, not the build folder's absolute path; %% doubled because this is a batch file
 cl /nologo /O2 %CRT% %SAN% /W3 /EHsc /Zi %EXEINC% /DUNICODE /D_UNICODE /I "%GEN%" /I "%ROOT%common" /I "%ROOT%frame" %MHDEF% /LD ^
-   "%ROOT%composite\shell_composite.cpp" "%ROOT%composite\bake_tap.cpp" "%ROOT%composite\water_tap.cpp" "%ROOT%composite\overlay_tap.cpp" "%ROOT%composite\decal_tap.cpp" "%ROOT%composite\shadow_tap.cpp" "%ROOT%composite\ice_tap.cpp" "%ROOT%composite\forest_tap.cpp" "%ROOT%composite\cut_tap.cpp" "%ROOT%composite\fow_models.cpp" "%ROOT%composite\unit_filter.cpp" "%ROOT%composite\farm_guard.cpp" "%ROOT%composite\vtable_index.c" "%ROOT%frame\ring_source.cpp" ^
+   "%ROOT%composite\shell_composite.cpp" "%ROOT%composite\bake_tap.cpp" "%ROOT%composite\water_tap.cpp" "%ROOT%composite\overlay_tap.cpp" "%ROOT%composite\decal_tap.cpp" "%ROOT%composite\shadow_tap.cpp" "%ROOT%composite\ice_tap.cpp" "%ROOT%composite\forest_tap.cpp" "%ROOT%composite\cut_tap.cpp" "%ROOT%composite\fow_models.cpp" "%ROOT%composite\unit_filter.cpp" "%ROOT%composite\farm_guard.cpp" "%ROOT%composite\landmark_box.cpp" "%ROOT%composite\vtable_index.c" "%ROOT%frame\ring_source.cpp" ^
    /Fo"%OBJ86%\\" /Fd"%OBJ86%\\" /Fe"%BIN%\shell_composite.dll" /link /DEBUG /OPT:REF /PDBALTPATH:%%_PDB%% %SAFESEH% %MHLIB% || exit /b 1
 cl /nologo /O2 %CRT% %SAN% /W3 /EHsc /Zi %EXEINC% /DUNICODE /D_UNICODE /I "%GEN%" /I "%ROOT%common" "%ROOT%standin\test_host.cpp" ^
    /Fo"%OBJ86%\\" /Fd"%OBJ86%\\" /Fe"%BIN%\test_host.exe" /link /DEBUG /OPT:REF /SUBSYSTEM:WINDOWS user32.lib shell32.lib || exit /b 1
@@ -174,6 +174,9 @@ rem composite beside the proxy's guard in one process; loaded by farm_guard_test
 if not exist "%OBJ86%\peer" mkdir "%OBJ86%\peer"
 cl /nologo /O2 %CRT% %SAN% /W3 /EHsc /Zi %EXEINC% /DUNICODE /D_UNICODE /DFARM_GUARD_PEER_DLL /LD /I "%ROOT%common" /I "%ROOT%composite" "%ROOT%tests\farm_guard_test.cpp" ^
    "%ROOT%composite\farm_guard.cpp" /Fo"%OBJ86%\peer\\" /Fd"%OBJ86%\peer\farm_guard_peer.pdb" /Fe"%BIN%\farm_guard_peer.dll" /link /DEBUG || exit /b 1
+rem ticket 0792: landmark_box_test.exe, the unit test of composite\landmark_box.cpp (shell\tests\test_landmark_box.py; test program only)
+cl /nologo /O2 %CRT% %SAN% /W3 /EHsc /Zi %EXEINC% /DUNICODE /D_UNICODE /I "%ROOT%common" /I "%ROOT%composite" "%ROOT%tests\landmark_box_test.cpp" ^
+   "%ROOT%composite\landmark_box.cpp" /Fo"%OBJ86%\\" /Fd"%OBJ86%\landmark_box_test.pdb" /Fe"%BIN%\landmark_box_test.exe" /link /DEBUG || exit /b 1
 endlocal & exit /b 0
 
 :asanrt

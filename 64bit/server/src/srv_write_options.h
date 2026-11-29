@@ -7,7 +7,8 @@
 // order, UTF-8 with LF line ends and no header:
 //   id <TAB> section <TAB> key <TAB> default <TAB> min <TAB> max <TAB> category <TAB> needsKey or '-' <TAB> title <TAB>
 //   help
-// category: 0 none, 1 switch, 2 bugfix, 3 visual (Vp64Opt::Category). title is the row's short title (Def::title, the
+// category: 0 none, 1 switch, 2 bugfix, 3 visual, 4 gameplay (Vp64Opt::Category; kCatGameplay = 4 since ticket 0787,
+// governed by EnableGameplayChanges). title is the row's short title (Def::title, the
 // label of the installer's options page). title and help are the table's text with a backslash written as \\, a line
 // break as \n, a carriage return as \r and a tab as \t (the help has none of the last three today).
 // tools/installer/build_installer.py runs the staged payload's server.exe with both verbs at installer build time, so

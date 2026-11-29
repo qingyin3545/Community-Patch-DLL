@@ -158,7 +158,10 @@ def start(rig, fatal=True, **keys):
     # the ice module cannot start without an install (an install failure, fatal), and the shadow tap's reader would be
     # Absent past its 20 s bound in this rig (no shadow section)
     cfg = dict(render_tiles="bake", render_baker="standin", render_decals=1, render_test_decal_trace=1000, render_fow=0,
-               render_overlay=0, render_ice=0, render_shadow=0)
+               render_overlay=0, render_ice=0, render_shadow=0,
+               # ticket 0749: these cases measure the bake-ahead and the re-bakes under moving cameras, so the window
+               # after a load (no idle bake while the camera moves in the first 60 s) is off; bake_idle/ tests the window
+               render_idle_bake_after_load_ms=0)
     cfg.update(keys)
     rig.sec.write_camera(fx.synth_camera(frame=1))
     rig.tap(load_seq=1)

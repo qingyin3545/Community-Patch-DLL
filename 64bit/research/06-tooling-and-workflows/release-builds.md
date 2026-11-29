@@ -836,3 +836,280 @@ Build 4390913 (c5h-d) was run at 10:53-11:05, after the account's weekly limit h
 desk instead of to the take's owner (D155 part 4, ticket 0388). Work-around used: `pool.py transfer c5h-new-a --by
 impl-0626-release --ticket 0626 --address dispatcher-B` (23:13). The hi_journey stage already passes
 `C5_RELEASE_HI_TICKET`/`C5_RELEASE_HI_ADDRESS`.
+
+## 8. A build for another Vox Populi release: the setting C5_VP_RELEASE (one-off 9087, D286, 2026-11-27)
+
+Since ticket 0765 main's pins are VP 5.5's. D286 (the owner, 2026-11-27) asks for a VP 5.4.8 installer of the current
+patch, so main builds both releases. Rule from the brief: a build setting on main, not a fork of main.
+
+### 8.1 What the setting selects [C: code, `tools/x64-dll/tests/test_vp_release.py` 18 passed, 2026-11-27]
+
+`C5_VP_RELEASE` (environment only, never a machine setting in `deps/local-settings.ini`: a forgotten setting would
+silently build the wrong release). The one reader is `tools/x64-dll/vp_release.py`; every other reader loads it.
+
+| Value | DLL locks | proxy model (generated files + audited purity lists) |
+|---|---|---|
+| unset, empty, `5.5` | `deps/dll.lock`, `deps/i0.lock` | `proxy/model` (exactly the paths of before 9087) |
+| `5.4.8` | `deps/vp-5.4.8/dll.lock`, `deps/vp-5.4.8/i0.lock` | `proxy/model-vp-5.4.8` |
+| anything else | refused (`vp_release.py` exit 2; `build.py` stops at import, naming the setting) | |
+
+Shared by both releases, kept in `proxy/model`: the hand-written policy `consumers.tsv` and the model chain's fixed data
+`inputs/` (benchmark, smoke slots). Readers that follow the setting: `tools/x64-dll/build.py` (`DLL_LOCK`, so
+`resolve_src` of every builder: build_all, its steps, build_server, build_proxy, the model chain, src_fingerprint),
+`proxy/gen/toolchain.py` (`DLL_LOCK`, `MODEL_DIR`, `SHARED_MODEL_DIR`) and through it classify, extract_model,
+extract_lua, gen_proxy, gen_runtime, regen_model, verify_slots; `proxy/gen/build_info.py` (the pin in the build id);
+`proxy/build_proxy.py` (model step, purity inputs); `proxy/tools/derive_purity.py`, `gen_pure_list.py` (through it),
+`test_purity.py`, `test_policy_table.py`; the release driver's `stages/_common.py` (`deps_dir`, `model_dir`: the pins of
+`--carry pins`, the lock stage's comparison) and the purity baseline of `stages/build.py` and `stages/purity.py`.
+Not followed (not builders): `tools/instances/provision.py` `I0_LOCK` (the instance pin DLL), `perf/`, `tools/d10/`,
+`tools/drift/` defaults; name their arms explicitly on a 5.4.8 run (COMMON 18 asks that anyway).
+
+Not exported: `deps/vp-5.4.8/` and `proxy/model-vp-5.4.8/` are outside `tools/export/allowlist.txt` (an export has
+no 5.4.8 build); `vp_release.py` is under `tools/x64-dll/` and goes with it, so the export builds as before.
+
+### 8.2 The 5.4.8 proxy model [L, 2026-11-27 10:54-11:10 EST, workstation]
+
+`proxy/model-vp-5.4.8/` = main's `proxy/model` at beta 4's cut dc259f0b1 (the five generated files and the three
+purity files, audited at 1b87dd185). Checked against today's model chain: `C5_VP_RELEASE=5.4.8 python -I
+proxy/gen/regen_model.py --src C:/c5-64bit-work/keep/pins-0.1b/src-x64-1b87dd185 --out <dir>` **EQUAL** (every file and
+the generated runtime; 956 s on the loaded machine), `gen_pure_list.py --check` holds (140 method keys, 29 Lua names),
+`derive_purity.py` at 1b87dd185 keeps 169 of 169 rows. So no generator change since the cut changes a 5.4.8 model.
+
+### 8.3 The proxy's C++ carries both releases' code (MC's decision on 9087, 2026-11-27 10:4x)
+
+0765's 5.5-only proxy code is NOT behind a define: any edit of a proxy source changes the 5.5 proxy's bytes even when
+its code does not change (lld-link `/Brepro` makes the PDB GUID a hash of the PDB, which holds each source's checksum
+and line table; the GUID and the PE timestamp are in the DLL), and beta 5's binaries must stay hash-identical. The
+build side of a gated form IS on main (corrected 2026-11-27 16:5x; this line said "kept on the 9087 branch only"):
+`proxy/build_proxy.py` `DLL_FEATURES` / `dll_source_defines` passes `/DVP64_DLL_NO_EXE_TABLE` when the DLL source has
+no `Lua/CvLuaExe.cpp` (5.5: no define, so no byte changes, section 8.4; the 5.4.8 take's build log says
+`DLL source defines: VP64_DLL_NO_EXE_TABLE`), but NO proxy source reads that define: the C++ is the same for both
+releases. Why the 5.5 code is inert on a 5.4.8 DLL [C: proxy/src at main]:
+- `proxy_lua.cpp` `ReplaceExeTable` is called once per registration state from
+  `ProxyHook_ICvScriptSystemUtility1_RegisterScriptLibraries`; it reads the global `Exe` and returns at once when it is
+  not a table. VP 5.4.8's DLL registers no `Exe` table (`Lua/CvLuaExe.cpp` is not in 1b87dd185), and the registration
+  state holds only the DLL's globals at that point, so nothing is replaced and no `exe table:` line is logged. The only
+  other effect is `g_exeUiThread` set to the ui channel's thread: read only by the `Exe*` C functions.
+- `proxy_uidraw.cpp` `LuaCanGrow`, `LuaTryGrow`, `LuaUsage` (0765's whole change there) are called only by those
+  `Exe*` C functions (grep of proxy/src, server/src, shell), which only `ReplaceExeTable` installs: never reached on
+  5.4.8. The UI draw-list growth itself (ticket 0487, the frame hook) predates 0765 and runs on both releases.
+- The proxy compiles against both DLL trees: it includes `<lua.h>`/`<lauxlib.h>` itself since 3518, and the take's
+  build of the 5.4.8 proxy is the live proof (section 8.5).
+A later VP release build: read this section first; the proxy carries every supported release's code, and code for one
+release must be a no-op on the others at run time.
+
+### 8.4 VP 5.5 builds unchanged by the setting [L, 2026-11-27 11:48-11:58 EST, workstation]
+
+`C:/c5-64bit-work/9087/scripts/ident.sh`: two `git archive`s (main 7d9551ce6 before, the 9087 branch e25ad3dfd after,
+which carries every code change of the setting), each extracted in turn into the SAME folder and built into the SAME
+out folder with `server/build_server.py --src C:/c5-64bit-work/keep/pins-5.5/src-x64-a2627c8ac --deps
+C:/c5-64bit-work/keep/pins-5.5/deps-x64-release --config release --repo-commit 7d9551ce6`, `SOURCE_DATE_EPOCH=1795700000`,
+`C5_VP_RELEASE` unset (222 s and 266 s). SHA-256 equal for all three products: server.exe 0690E734...CD01, proxy
+`CvGameCore_Expansion2.dll` A2090795...7139, vp64helper.exe 83BF2724...F191. The later 9087 commits change only 5.4.8
+data (locks, the 5.4.8 model's baseline, `AUDITED_AT_BY_RELEASE['5.4.8']`), research and the runbook.
+TRAP [L, first run 11:30-11:45]: built from two DIFFERENT folders, server.exe and vp64helper.exe differ although
+`.text` is equal: the PE timestamp and the PDB GUID (lld `/Brepro`: hashes of the PDB, which holds the folder's paths)
+and, in server.exe, the anonymous-namespace names (`?A0x3B7DFF58@unitanim@c5r@@` vs `?A0xE2C0863D`), which the compiler
+derives from the source file's path. A byte-identity check of two commits builds them from one folder in turn.
+
+### 8.5 The 5.4.8 take from main: live proof [L, 2026-11-27 14:57-16:52 EST, workstation, EXE build 26577625]
+
+The hotfix tier of Release-5.4.8 (one-off 9087) from a clean checkout of main b72048d6e with `C5_VP_RELEASE=5.4.8`, over
+a base take of the same pins (`C:/c5-64bit-work/9087/takew/std/run`), work `C:/c5-64bit-work/9087/takew/std/tier2`:
+GATE PASS 16:52:52, 115.8 min. DLLs adopted by SHA-256 (x64 e11d5b9ef = x64-548-backport, i0 221353405 =
+i0-548-backport); server, proxy and compositor built from main. Products: proxy `CvGameCore_Expansion2.dll`
+6ff5a2168a97..., x64 DLL 1a079f2f375e..., server.exe aa7b7c45bf6d.... Savetest matched the descriptor's
+`reference_counts` of beta 4 (tiny 30569, standard 359261, huge 685488) with the seven backports in: no change needed.
+HI journeys (D162) passed on the installer-installed layout of c5h-new-b, product and stock alike; release-large loads
+the VP 5.4.8 turn-200 save `HI-4506-LARGE-SCENE` (sha256 c01bb2bf...) and release-basic saves and reloads, which is
+the D239 proof that 5.4.8 saves load on the backport build.
+The inert 5.5 code (section 8.3) seen live: `Logs/VP64/run/<run>/vpproxy.log` of both product runs (935 and 562
+lines) has no `exe table` line; its `uidraw` lines are 0487's own growth only ("uidraw: on (always since one-off
+9081)", "EXE checks passed (Steam build 26577625 ...)", "grown: ... 4194304 B, 16384 commands, after 2 frames"), and
+`boot: pack ... ok: release Release-5.4.8`. The proxy compiled against the 5.4.8 DLL headers with no source change.
+TRAP [L, 14:38]: `take_tier.py --require-adoption` STOPs at `build` when the base take's checkout and the tier's are
+different commits, even when only notes differ between them ("repository commit changed: base 0756c4553, this take
+b72048d6e"); the flag is written into the tier work folder's state, so dropping it on a `--from build` resume does
+nothing: start a fresh work folder. Take the base from the same main commit the tier will use when no rebuild is wanted.
+Time of a tier on this machine (busy with beta 5's work): testdata 2.2, tierraise 0.8, build 4.2, offline 2.8,
+suites 12.7, savetest 15, wholegames 30, hi_journey 47 min.
+
+### 8.6 The 5.4.8 re-take with 0844's fix: a fix-only branch over the tier [L, 2026-11-27 18:22-19:40 EST, workstation, EXE build 26577625]
+
+**Status (2026-11-28):** D307 dropped VP 5.4.8. The installer below is retired unreleased, and its work folder
+`C:/c5-64bit-work/9087` was removed on 2026-11-28, all but one plain source copy at e11d5b9ef (vp548-backports.md, Status).
+The paths below are historical. The recipe stays valid for any fix-only re-take.
+
+After the D288 hold (ticket 0844, the leader room drawn into the world) the MC chose a FIX-ONLY branch, beta 5's rule:
+local branch `x64-548-shell-fix` a19254566 = main b72048d6e + 0844's f3678220f cherry-picked (shell_composite.cpp,
+test_leader_scene.py, test_msaa.py; f3678220f's parent holds those three files as b72048d6e does, so the pick is clean
+and the composite equals main b2bd83262's byte for byte). Not pushed. A first re-take from main b2bd83262 was stopped
+by the work folder's STOP file at the build stage's step boundary (main had also taken product code of 0787, 0838, 0840
+and 0656 since b72048d6e: about 2 h, not the shell-only hour) and cleared.
+Hotfix tier over the accepted tier (`--base-take .../takew/std/tier2`, accepted through its tierreport, no
+`--require-adoption`), work `C:/c5-64bit-work/9087/takew/std/tier3`: GATE PASS 19:17:58, 55.5 min first start to last
+end over 3 driver runs (build 6.2, offline 4.1, suites 2.2, savetest 11.5, hi_journey 24.1; narrowing, census, model,
+purity carried from the base take, wholegames carried from tier2: x64 DLL, other x64 binaries and i0 DLL equal; HI
+stock route carried). The server was rebuilt with a new hash (607386af411d, was aa7b7c45bf6d), so savetest ran fresh:
+D10 PASS, tiny and standard (the hotfix tier's reduced set, D221). HI journeys passed fresh on the installer-installed
+layout of c5h-new-b. Payload: proxy 7515bf49f2db..., compositor a75bc8755508..., x64 DLL 1a079f2f375e... (unchanged),
+server 607386af411d....
+TRAP [L, 18:32 and 18:34]: on a base without ticket 0840's test fix, `test_proxy_rt` d28 failed twice in a row (239/240,
+then 238/240: the planted-copies checks read another run folder; 0840's cause, the loader picks the newest run folder by
+name and two boots in one second order by pid as a string) and passed 240/240 on the third offline run. A test-harness
+fault, not the product: a resume of the same work folder reruns only the offline stage (about 2 min).
+Leader-screen check [L, 19:24-19:33, the real installer laid by `run_installer.py` on c5h-new-b with the player's VP
+5.4.8 DLL set first, the HI kit's 5.4.8 save HI-KIT-AI-DEMAND (sha256 9101bec0..., Tiny, turn 9) loaded under our own
+name, EUI on]: two AI leader screens opened on the owner's turn as the diplomacy list does (0844's
+`server/evidence/0844/leader_0844.py`), Dido then Alexander: each shows its own leader room as the stock game does, no
+world drawn into it and no white squares; the map after them is normal; the run's vpproxy.log (529 lines) has no
+`exe table` line. Pictures (DIAGNOSTIC, not committed): `C:/c5-64bit-work/9087/leader/inst-c5h-new-b/`. Removal: the
+Documents tree identical to before the install outside Logs/cache/Saves; the instance DLL put back by SHA-256.
+TRAP [L, 19:20]: under EUI on VP 5.4.8 the leader screen's Goodbye button is at about (0.945, 0.953) of the client
+area, not 0.501, 0.980 as on VP 5.5's UI; leader_0844.py's posted click there leaves the screen up ("still up 60 s after
+Goodbye"), and the Lua channel stays silent until it is closed.
+TRAP [L, 19:20]: the installer refuses an instance whose Community Patch DLL is not a VP release's ("Your Vox Populi DLL
+is not one of a Vox Populi release", exit 7): a provisioned test instance carries a test DLL. Set the player's DLL first
+(`provision.py set-dll <inst> --dll <tier work>/inputs/player-x86/CvGameCore_Expansion2.dll`, the tier's hi_journey
+`player_state` step) after keeping a copy of the instance's DLL by SHA-256, and set that copy back after the removal.
+The public source commit was remade from the fix branch (vp548-backports.md section 10): `x64-548-source` acbc47bc6.
+
+## 9. A thin take must not pass as a release (ticket 0837, 2026-11-27)
+
+### 9.1 What happened [L: the MC's filing of 0837 and one-off 9087's comparison, 2026-11-27; C: the descriptors read by impl-0837]
+
+Beta 5's first take (ticket 0759, cut C5) used descriptors copied (`research/03-dll-engine-boundary/evidence/0765/
+mkdesc.py`) from `tools/release/releases/Release-5.5.json`, which then had no `shell_config` and no `options`.
+`descriptor.py` reads an absent `shell_config` as `thin`, so the build stage built no compositor (its proxy/bin held only
+the proxy and vp64helper), the pack was thin, and both standard product HI journeys PASSED on it: the journeys could not
+tell the shipped product from a thin client. One-off 9087 found it by comparing with beta 4's descriptor
+(`cand6/Release-5.4.8-beta4.json`: `shell_config` i3 and the first-beta set, added by hand). The re-take used
+`0759/Release-5.5-beta5i3.json` (`shell_config` i3 + the same set) and that is what beta 5 ships. Nothing in the
+repository's descriptors carried the shipped configuration before 0837: every candidate since 0.1b got it by hand.
+
+### 9.2 The guards [C: code; L: hermetic tests, 2026-11-27, branch task-0837-release-descriptor-guard]
+
+- **The take** (`tools/release/take_release.py`, `player_descriptor_missing()`, `check_player_descriptor()`): every take
+  must start from a descriptor with `shell_config` "i3" and a non-empty `options` set, unless it says `--test-only`.
+  Refused: exit 2, before the lock, the state or any stage, one line naming each missing field (`shell_config: absent
+  in <file> (absent = thin ...)`, `options: absent|empty in <file>`), and "a take for the owner (--for-owner)" or "a
+  take not marked --test-only". `--test-only` with `--for-owner` is exit 2; `--test-only` is recorded in the state
+  (`config.test_only`, `--not-test-only` takes it back), and `--owner-check` answers NO for such a state ("marked
+  --test-only"), so `build_installer.py`'s D162 art-check refuses an installer for players from it. The check sits in
+  `Driver._take_driver_lock`, which every start passes: `take_release.py`, `take_tier.py` serial (`TierDriver.run`) and
+  with `--places` (`ParallelMixin.run` does not call `Driver.run`). Stage workers (`run_one`) are not checked again; a
+  stand-in descriptor that is not a `descriptor.Descriptor` (the stage tests' `object()`, `hi_journey finish`'s None) is
+  not checked. Why "every take" and not only `--for-owner`: a take without `--for-owner` can still pass `--owner-check`
+  (it only adds a note), so its pack could reach a player installer.
+- **The installer** (`tools/installer/build_installer.py`): without `--test-build` a pack whose manifest has no
+  `shell_config` or "thin" is refused, exit 4, before the art-check and before anything is staged ("not the shipped
+  product ... ticket 0837"). A `--test-build` of the same pack is still made (the hi_journey stage's own installer is a
+  test build); i2 and i3 packs pass.
+- **The HI journeys** (`tools/release/stages/hi_journey.py`; the MC widened the ticket's touches for it, #19454):
+  `owner_check()` (D162's answer, wrapped by the tier stage's) refuses a build whose outputs carry no
+  `composite_sha256` (`THIN_WHY`: "the build has no compositor ... a thin build is not the shipped product and cannot
+  pass a product journey"), whatever the journeys said and on every path (stage-laid, installed, tier with a carried
+  stock route); `installed_layout()` also requires `shell_composite.dll` beside the installed proxy with the build's
+  `composite_sha256` (lower-cased: the build stage records it upper case), and fails the stage with nothing played when
+  it is missing, other bytes, or the build has none; the restore's re-check compares `composite_sha256` too. Before
+  0837 nothing in the stage looked at the compositor, which is how the thin take passed. The stage-laid layout never
+  lays the compositor (diagnostic only, ticket 0671), so its product route alone was never the shipped product.
+- **The repository descriptors**: `Release-5.5.json` and `Release-5.4.8.json` carry `shell_config` "i3" and the set of
+  9.3, equal key for key to `0759/Release-5.5-beta5i3.json` and `cand6/Release-5.4.8-beta4.json` [C: compared by script
+  2026-11-27]. A copy made from them (as 0765's `mkdesc.py` did) now keeps both fields. The tests that derive their
+  descriptor from `Release-5.4.8.json` (`test_take_release.py` `write_desc`) therefore see i3.
+- **Test fixtures** [L, 2026-11-27]: the shared `StageFixture.make_desc` (`test_take_release_stages.py`, used by 12 test
+  files) drops `shell_config` and `options` unless a test names them, so its takes stay thin TEST takes, and its
+  `driver()` records `test_only` for a non-product descriptor; `test_tier_build.py`'s own `TierBuild.cfg()` says
+  `test_only` too. A new test file that builds a Driver on a thin real descriptor must do the same, or the guard
+  refuses it (that was 45 + 39 failures on the way). Issue 2602's guards ("the repository descriptors have no
+  shell_config", "unchanged byte for byte") now assert i3 and one option set shared by both descriptors.
+- **Results**: release, installer, `test_installer.py` and `test_safety_static.py` together 1205 passed, 0 failed (55
+  min through quietlock, 2026-11-27 21:00-21:55). Negative controls: with each of the three guards removed in turn, 11
+  of the new tests fail. TRAP: a whole release suite takes 45 min to 3 h 50 min on the shared workstation; grep which
+  tests read `releases/Release-5.4.8.json` or build a Driver before changing either.
+
+### 9.3 The shipped option set and the decision behind each key [C: decision-log.md, docs/OPTIONS.md, release-builds.md 1 and 3, new-exe-build-26577625.md C.7, 2026-11-27]
+
+The set is the release's override of the table defaults (`options/src/vp64_options.cpp`; the "Default line" of each
+key in `docs/OPTIONS.md`); the installer writes it into the player's `VP64Options.ini` before `vp64helper on`
+(section 1). Beta 5's re-take is the truth for 5.5; beta 4 shipped the same set on 5.4.8.
+
+| Key | Value | Table default | Decision |
+|---|---|---|---|
+| `[Renderer] ServerUnits` | 1 | 0 | D195 (0.1b is increment 3: the server draws the units) as the MC set the 0.1b configuration under D197 (section 3, MC #6523) |
+| `[Renderer] ServerCombat` | 1 | 1 | D210 (combat by route S); the key and its default 1 are MC #8627 (unit-combat-server.md, "The product switch"); written explicitly since beta 4 (beta 4's notes: "ServerCombat 1 (P2)") |
+| `[Renderer] ServerCities` | 1 | 0 | D197's configuration with 0561 merged by the freeze (section 3); the rc1 set the MC fixed for the first beta (MC #8392 Q3, new-exe-build-26577625.md C.7.1); D216 (first-beta needs) |
+| `[Renderer] ServerLandmarks` | 1 | 0 | as ServerCities |
+| `[Renderer] ServerFarmFields` | 1 | 0 | D223 (a known crash fix goes in before players: K1, the farm-field crash), D230 and D231 ("The first beta's option set carries ServerFarmFields = 1") |
+| `[Renderer] ServerArc` | 0 | 0 | not a release choice (MC #6561, section 1): diagnostic pictures only, no D118 failure route |
+| `[Renderer] ServerPath` | 0 | 0 | as ServerArc |
+| `[Performance] AiUpdateTickMs` | 0 | 0 | D191 (0 once 0563 confirmed; ticket 0566), D197 |
+| `[Performance] AiSkipVisualDrain` | 1 | 0 | D197 (value 1); D246: in effect only while Quick Combat and Quick Movement are both on (ticket 0718; a behaviour, not a value change) |
+| `[Performance] AiDrainUnordered` | 1 | 0 | D197 (the owner may change it; nothing asked unless the owner raises it); D246 as above |
+| `[Performance] HiddenEmbarks` | 1 | 0 | D193 (product behind a switch, the owner's lean: on; the default to be confirmed with the owner when 0573 was done [I: no later decision found that records that confirmation]); in the rc1 set the MC fixed (C.7.1) and in every beta since |
+| `[Performance] GameEventsOneCrossing` | 0 | 0 | MC #8392 Q4 (stays 0; written explicitly since beta 4) |
+
+Later decisions that set a default but are NOT in the set (they ship at the table default, which the installer's
+options page shows): D235 FixAirBases 1 (on its live smoke) and UiDrawListGrowth removed (always on); D243 the
+garrison look off; D249 RoadLayout a visual addition; D250 ShipsMoored 0; D255 (the standing rule: every feature
+that costs resources or changes stock has a key and the installer's page offers it); D256 FixSmoothWheel 1; D268 the
+tread key on; D270 QuickCombatAnimations 0; 0787's EnableGameplayChanges and DeferAIDiplomacy 0. `[Renderer]
+ServerRenderer` is never in the set (`vp64helper on` writes it; `descriptor.parse_options` refuses it).
+
+**5.4.8.** Every key of the set applies to 5.4.8 [I: none depends on the VP version: the renderer keys are the server's
+and the proxy's, the pacing keys the proxy's; HiddenEmbarks needs the DLL's `VP64_HIDDEN_EMBARK` marker, which beta 4's
+5.4.8 pins carry (section 7.2) and one-off 9087's 5.4.8 backport branches build on]. One-off 9087's own descriptor
+(`9087/Release-5.4.8-vp548.json`, D286) carries the same set, copied from beta 4's.
+
+## 10. A hotfix of a released beta from a cut plus code parts: 0.1b5h1 (ticket 0853, 2026-11-28) [L]
+
+Beta 5's first hotfix (D290, D302): the beta 5 build's commit plus five fixes' code parts and nothing else, taken as beta
+4's hotfix (0751, validation-tiers.md 24) in the form of 0759's 0844 re-take (validation-tiers.md 27, "The 0844
+re-take"). Scripts and evidence: `tools/release/evidence/0853/` (`acceptance.txt` holds every number; `mkcut.sh`,
+`tier.sh`, `stages.sh`, `hij43.sh`, `installer.sh`, `export.sh`, `clean.sh`, `live.sh`, `lap.sh`, `step0.sh`).
+
+**The cut [C].** Branch `task-0853-hotfix-0-1b5h1` @7ddf644d0 starts AT bc762875b (C5 7b58a8214 + 0844, the 0.1b5
+build's own commit), then one commit per code part, each `git diff <from> <to> -- <code paths>` applied with
+`git apply --index` (a merge's part from its first parent, `da9f9a10e^1`), 0850 by `cherry-pick -x`. Each commit message
+names its source diff. Check (`cmpblobs.sh`): every file of the cut equals that file in its fix commit, unless main
+changed the file between C5 and the fix (0736's fog files: expected). **Trap [C]:** a merge's test list can name a case
+of ANOTHER ticket that is not in the cut: da9f9a10e's `test_fow_scene.py` also lists 0813's `no_insertion_text`, whose
+program case came after C5; the cut's commit drops that one line (named in the message). **Trap [L]:** a code part
+without its test (9081's `patch64.iss` without `test_installer.py`) makes `unittest -k test_finished_page` run 0 tests
+and say OK: run main's test from a main-based worktree whose source file is byte-equal (checked by SHA-256), and record
+the 0-test run as void.
+
+**The take.** Descriptor = 0759's `Release-5.5-beta5i3.json` with only `notes` changed (it equals the repository's
+`Release-5.5.json` at main but `game_dir`, kept on C:); hotfix tiers over 0759's `std/tier5` and `m43/tier5` with
+`--base-unaccepted` and no `--require-adoption` (across commits only the DLLs are adopted), the same `--ia-patch`,
+`SOURCE_DATE_EPOCH=1795771363` (C5's time: the relinked PGO DLLs came out byte-equal to 0.1b5's, std 8ffaa9d1...,
+m43 4a39feaa...), 0759's results store. The light stages ran one by one with `--only` (so the build ran before the
+instance was granted), the std hi_journey on the granted instance beside the m43 build, then the remaining std stages.
+**Trap [L]:** a take_tier `--only` on a work folder whose other take_tier runs (the hi_journey) exits 2 at once ("another
+take_release ... runs in <work>; driver.pid"): one driver per work folder at a time. The m43 take's hi_journey runs from a
+second checkout (the cut + 0834's tools part), as 0759. Results: std GATE PASS; both D162 sets PASS on the
+installer-laid layout (product fresh, stock carried by key from 0759's tier3 takes, D221); wall clock checkout to
+installer 11:45-13:20.
+
+**The export for `--source-commit` (D261) [L].** The MC's call (#20643): a FRESH export of the hotfix cut, not the
+candidate's: `package.py --rev <cut> --dll-branch export-e5-dll-one --fetch` from the cut (58 s; commit 1 is the DLL
+branch's tree again with a new date, so a new hash), push disabled, kept for the MC's push at the owner's release OK
+(D281). Its clean build: the cut's `cleanbuild.py` (C5's) has no `--link-place` (0824/0848 came after C5), so
+`clean_run.py` holds the LTO link place for the whole build (626 s), as 0759; the package's fork clone is 4.8 GB (the
+DLL repository's history) and the clean build's own clone 5.1 GB: clear the latter at once when C: is low.
+
+**Upgrade and the finished page [L].** 0.1b5 then 0.1b5h1 over it through `run_installer.py` on the instance: the update
+path ("removing 0.1b5 (std) ... by its record first", VP64Options.ini kept). Passing `--extra /P64FINISHTEST=<file>` to
+that install writes the REAL installer's finished-page layout (page, label, memo geometry and every line): a check of the
+shipped page's text without a window (installer-notes.md 16.13).
+
+**Live checks on the workstation instance [L], traps.** (a) The harness's in-game poll can return exit 8 (a box) some
+seconds BEFORE the dialog watcher writes its marker, so a loop that reads the marker at once sees "no box" and stops;
+wait about 8 s and read the marker again. (b) A stock arm on the VP release DLL (not the -ia test DLL) has no Lua
+channel: the in-game poll stays "Lua channel silent"; click the load screen's Continue (0.4995, 0.7495) and the leader
+screen's REFUSE (0.459, 0.978) by `cli.py click`, and `cli.py stop` then stops it by its no-Lua path (method terminate,
+ok). (c) A `pool.py list` took one to two minutes on the busy workstation (one phase of `live.sh` waited over 2 min on it): a driver that calls it per phase should take
+the instance root once (`ROOT_OVERRIDE` in `live.sh`). (d) One harness shot came back a flat grey frame while the game
+drew at 30 presents/s (composite `world=1`); the shot's own retake gave the picture: look at every ACCEPTANCE picture
+before it counts, and amend a bad entry as NOT VALID.

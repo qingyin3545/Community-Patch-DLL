@@ -16,10 +16,23 @@ BUILDING.md (the repository root) lists the prerequisites. Steps, each logged to
                   exebuild/include/vp_exe_build.h knows, the anchor build 4390913 among them (tools/exebuild/
                   gen_table.py --identity, then one carry per other build), into <out>/exe-tables. Nothing of the EXE
                   is in this source; the tables stay in <out>.
+2b. model         only without deps/dll.lock (ticket 0777: the upstream layout builds the DLL source beside it, unpinned,
+                  plan 4.5): proxy/build_proxy.py --model-only --src <src> --out <out>/model regenerates the proxy model
+                  from that source's headers (proxy/gen/regen_model.py, a few minutes) and, when it differs from the
+                  committed proxy/model, writes the five generated files there (the one write into this folder; LOUD
+                  in model.log): the server's generated runtime, the proxy and its purity test then use the model of
+                  the DLL source that is built. With deps/dll.lock the committed model of the pinned source is used and
+                  nothing runs.
 3. server         server/build_server.py --config release --src <src> --out <out>/build: the x64 DLL and its three
                   libraries (tools/x64-dll/build_all.py), server.exe, civ5save.exe, the x86 proxy DLL and
                   vp64helper.exe (proxy/build_proxy.py; the proxy compiles against the same DLL source's headers with
                   the VC9 toolchain, so no second, 32-bit DLL source is needed).
+                  The one whole-program (LTO) link place (perf/quietlock/linkplace.py, D121; tickets 0824, 0848):
+                  tools/x64-dll/build.py takes it around the DLL's link alone, never this script. With perf/quietlock/
+                  in this folder build.py finds it there. Without it (the export carries no perf/), --link-place <a
+                  checkout's perf/quietlock> is handed to build.py as C5_LINKPLACE_DIR (and --link-place-wait as
+                  C5_LTO_LINK_WAIT_MIN), so the libraries, the compile, the smoke run, the proxy, server.exe, render
+                  and the shell build all run with the place free; never wrap the whole clean build in a held place.
 4. composite      shell/build.cmd with C5_SHELL_BUILD=<out>/shell: shell_composite.dll (--no-composite leaves it out).
 5. layout         <out>/release: bin/ (server.exe, civ5save.exe, the x64 DLL, lua51_x64.dll, CvGameDatabase_x64.dll,
                   CvLocalization_x64.dll, their PDBs, build.json), proxy/bin/ (the proxy DLL, vp64helper.exe, PDBs,
@@ -29,9 +42,10 @@ BUILDING.md (the repository root) lists the prerequisites. Steps, each logged to
 
 The third-party archives of deps/third-party.lock (Lua 5.1.4, SQLite 3.7.17, zlib 1.2.3) are read from
 --third-party (default <out>/third-party), checked by SHA-256, and downloaded from the lock's URL into it only
-without --offline. Every child gets C5_EXE_TABLES, CV64_DEPS_CACHE, C5_PURITY_TEST_CACHE and VP_PROXY_GEN_WORK under
-<out>, and C5_SETTINGS_FILE naming an absent file, so no machine setting and no shared cache folder is read or written.
-Outputs only under --out, which must lie outside this folder and the DLL source. Exit 0 with a last line
+without --offline. Every child gets C5_EXE_TABLES, CV64_DEPS_CACHE, C5_PURITY_TEST_CACHE, C5_MODEL_REGEN_CACHE and
+VP_PROXY_GEN_WORK under <out>, and C5_SETTINGS_FILE naming an absent file, so no machine setting and no shared cache
+folder is read or written. Outputs only under --out, which must lie outside this folder and the DLL source (and step
+2b's model files, above). Exit 0 with a last line
 `cleanbuild: OK <out>/release`, 1 with `cleanbuild: FAILED: <reason>`, 2 for a usage error.
 """
 from __future__ import annotations
@@ -59,6 +73,10 @@ COMPOSITE_SHA = 'shell_composite.sha256'
 COMPOSITE_INI = 'shell_composite.ini'
 MINHOOK_NOTICE = 'MinHook-LICENSE.txt'
 LLVM_VERSION = '19.1.7'
+# under --out: the DLL's tools/x64-dll/build.py record (its link_place: taken, waited_s, held_s; ticket 0848)
+DLL_SUMMARY = Path('build') / 'deps' / 'dll' / 'build-summary.json'
+LINKPLACE_DIR_ENV = 'C5_LINKPLACE_DIR'   # tools/x64-dll/build.py's name for the folder of linkplace.py (ticket 0848)
+LINK_WAIT_ENV = 'C5_LTO_LINK_WAIT_MIN'   # perf/quietlock/linkplace.py's limit of the wait for the place
 
 
 class Failed(Exception):
@@ -173,12 +191,14 @@ def child_env(out: Path, third_party: Path, base=None) -> dict:
         'C5_EXE_TABLES': str(out / 'exe-tables'),
         'CV64_DEPS_CACHE': str(third_party),
         'C5_PURITY_TEST_CACHE': str(out / 'cache' / 'purity-test'),
+        'C5_MODEL_REGEN_CACHE': str(out / 'cache' / 'model-regen'),   # ticket 0777
         'VP_PROXY_GEN_WORK': str(out / 'cache' / 'proxy-gen'),
         'C5_SETTINGS_FILE': str(out / 'no-local-settings.ini'),   # absent on purpose: no machine setting is read
         'VSCMD_SKIP_SENDTELEMETRY': '1',
         'PYTHONUTF8': '1',
     })
-    for k in ('VP_DLL_SRC', 'VP_DLL_FORK', 'VP_PROXY_GEN_SRC', 'VP_PROXY_GEN_COMMIT', 'C5_SHELL_BUILD'):
+    for k in ('VP_DLL_SRC', 'VP_DLL_FORK', 'VP_PROXY_GEN_SRC', 'VP_PROXY_GEN_COMMIT', 'C5_SHELL_BUILD',
+              LINKPLACE_DIR_ENV):   # ticket 0848: only --link-place sets it (link_place_plan)
         env.pop(k, None)
     return env
 
@@ -244,6 +264,86 @@ def layout(build: Path, shell, dst: Path, say=print) -> list:
     return rels
 
 
+def purity_record(build_proxy_json: Path) -> str:
+    """Ticket 0777: the proxy's step 7 result from its build-proxy.json (pass, cached pass, or skipped with why: an
+    upstream source that drops audited rows), for cleanbuild.json and the log."""
+    try:
+        rec = json.loads(Path(build_proxy_json).read_text(encoding='utf-8')).get('purity_test') or {}
+    except (OSError, ValueError):
+        return 'unknown (no build-proxy.json)'
+    res = str(rec.get('result', 'unknown'))
+    if rec.get('dropped_upstream'):
+        res += ': ' + ', '.join(rec['dropped_upstream'])
+    return res
+
+
+def model_step(src: Path, out: Path, env: dict, run, say, root: Path = ROOT) -> dict:
+    """Step 2b (ticket 0777): without <root>/deps/dll.lock, proxy/build_proxy.py --model-only on the DLL source (the
+    proxy model of that source, written into proxy/model when it differs); with the lock nothing runs. run(step, cmd,
+    env) -> exit code, as main's. Returns {lock, seconds, result}; raises Failed."""
+    if (root / 'deps' / 'dll.lock').is_file():
+        say('model: deps/dll.lock present: the committed proxy/model of the pinned source')
+        return {'lock': True, 'seconds': 0, 'result': 'committed (pinned source)'}
+    s = time.time()
+    cmd = [sys.executable, '-I', '-X', 'utf8', root / 'proxy' / 'build_proxy.py', '--model-only', '--src', src,
+           '--out', out / 'model']
+    if run('model', cmd, env):
+        raise Failed(f'proxy/build_proxy.py --model-only (see {out / "model.log"})')
+    secs = round(time.time() - s)
+    rec = {'lock': False, 'seconds': secs, 'result': 'see model/build-proxy.json'}
+    try:
+        rec['result'] = json.loads((out / 'model' / 'build-proxy.json').read_text(encoding='utf-8'))['model']['result']
+    except (OSError, ValueError, KeyError):
+        pass
+    say(f'model: no deps/dll.lock: the proxy model of {src}: {rec["result"]} ({secs} s)')
+    return rec
+
+
+def run_step(step, cmd, env, out: Path, say, cwd=ROOT) -> int:
+    """One child, its output in <out>/<step>.log. Returns the exit code."""
+    say(f'{step}: ' + ' '.join(str(c) for c in cmd))
+    s = time.time()
+    with open(out / f'{step}.log', 'w', encoding='utf-8', errors='replace') as f:
+        rc = subprocess.run([str(c) for c in cmd], cwd=str(cwd), env=env, stdout=f, stderr=subprocess.STDOUT).returncode
+    tail = (out / f'{step}.log').read_text(encoding='utf-8', errors='replace').strip().splitlines()[-1:] or ['']
+    say(f'{step}: exit {rc} in {time.time() - s:.0f} s; last line: {tail[0][:300]}')
+    return rc
+
+
+def link_place_plan(arg, root: Path = ROOT, wait_min=None):
+    """Tickets 0824, 0848: how tools/x64-dll/build.py finds the LTO link place helper for the DLL link. Returns (the
+    environment additions for the server step, one log line). build.py takes the place around the DLL's link alone,
+    never this script (a place held here would make that link wait for it: one place). With
+    <root>/perf/quietlock/linkplace.py build.py finds it in its own tree: nothing to add. Without it (the export),
+    --link-place DIR names the folder of linkplace.py (and gate.py), handed to build.py as C5_LINKPLACE_DIR. wait_min
+    (--link-place-wait) goes as C5_LTO_LINK_WAIT_MIN. Failed for a --link-place without linkplace.py."""
+    env = {LINK_WAIT_ENV: f'{wait_min:g}'} if wait_min is not None else {}
+    own = root / 'perf' / 'quietlock' / 'linkplace.py'
+    if own.is_file():
+        return env, (f'link place: tools/x64-dll/build.py takes it around the DLL link alone ({own})'
+                     + ('; --link-place not used' if arg else ''))
+    if arg is None:
+        return env, ('WARNING: no LTO link place: this folder has no perf/quietlock/ and no --link-place was given; the '
+                     'DLL links without one (on the workstation give --link-place <checkout>/perf/quietlock, D121)')
+    d = Path(arg).resolve()
+    if not (d / 'linkplace.py').is_file():
+        raise Failed(f'--link-place {arg}: no linkplace.py there (give the perf/quietlock folder of a checkout)')
+    env[LINKPLACE_DIR_ENV] = str(d)
+    return env, (f'link place: tools/x64-dll/build.py takes it around the DLL link alone, from '
+                 f'{LINKPLACE_DIR_ENV}={d}')
+
+
+def link_place_record(out: Path) -> dict:
+    """Ticket 0848: cleanbuild.json's link_place, from the DLL's build-summary.json (build.py's taken, waited_s,
+    held_s and memory_waited), or {'held_by': ..., 'link_place': None} without one (no place, or no record)."""
+    rec = {'held_by': 'tools/x64-dll/build.py, around the DLL link alone'}
+    try:
+        rec['link_place'] = json.loads((out / DLL_SUMMARY).read_text(encoding='utf-8')).get('link_place')
+    except (OSError, ValueError, AttributeError):
+        rec['link_place'] = None
+    return rec
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', type=Path, required=True, help='output folder, outside this folder and the DLL source')
@@ -264,7 +364,15 @@ def main(argv=None) -> int:
     ap.add_argument('--no-composite', action='store_true', help='leave shell_composite.dll out')
     ap.add_argument('--check-only', action='store_true', help='steps 1 and 2 only')
     ap.add_argument('--repo-commit', help="this folder's commit when it has no .git (server/build_server.py)")
-    ap.add_argument('--unlocked', action='store_true', help='a DLL source at another commit than deps/dll.lock')
+    ap.add_argument('--unlocked', action='store_true', help='a DLL source at another commit than deps/dll.lock '
+                                                           '(not needed without deps/dll.lock: ticket 0777)')
+    ap.add_argument('--link-place', type=Path, metavar='DIR',
+                    help="tickets 0824, 0848: a checkout's perf/quietlock folder (linkplace.py), for a folder without "
+                         'one (the export): handed to tools/x64-dll/build.py as C5_LINKPLACE_DIR, which then holds '
+                         'the LTO link place around the DLL link alone; unused where perf/quietlock is here (build.py '
+                         'finds it itself)')
+    ap.add_argument('--link-place-wait', type=float, metavar='MIN',
+                    help="the longest wait for that place (C5_LTO_LINK_WAIT_MIN; default linkplace.py's, 60 min)")
     a = ap.parse_args(argv)
     out = a.out.resolve()
     src = a.src.resolve()
@@ -289,13 +397,7 @@ def main(argv=None) -> int:
         log.flush()
 
     def run(step, cmd, env, cwd=ROOT):
-        say(f'{step}: ' + ' '.join(str(c) for c in cmd))
-        s = time.time()
-        with open(out / f'{step}.log', 'w', encoding='utf-8', errors='replace') as f:
-            rc = subprocess.run([str(c) for c in cmd], cwd=str(cwd), env=env, stdout=f, stderr=subprocess.STDOUT).returncode
-        tail = (out / f'{step}.log').read_text(encoding='utf-8', errors='replace').strip().splitlines()[-1:] or ['']
-        say(f'{step}: exit {rc} in {time.time() - s:.0f} s; last line: {tail[0][:300]}')
-        return rc
+        return run_step(step, cmd, env, out, say, cwd)
 
     try:
         say(f'source {src}; this folder {ROOT}; out {out}; third-party {tp}{" (offline)" if a.offline else ""}')
@@ -304,6 +406,8 @@ def main(argv=None) -> int:
             raise Failed('prerequisites missing (BUILDING.md): ' + '; '.join(probs))
         say(f'prerequisites: {len(toolchain_paths())} toolchain files found, LLVM {LLVM_VERSION}, Python '
             f'{sys.version.split()[0]}')
+        lp_env, lp_line = link_place_plan(a.link_place, wait_min=a.link_place_wait)   # tickets 0824, 0848
+        say(lp_line)
         exes = identify_exes(a.exe)
         if not a.db.is_file():
             raise Failed(f'--db {a.db}: no such file')
@@ -343,11 +447,17 @@ def main(argv=None) -> int:
         if a.check_only:
             say(f'OK (check only) in {time.time() - t0:.0f} s')
             return 0
+        model = model_step(src, out, env, run, say)   # ticket 0777
         cmd = [sys.executable, '-I', '-X', 'utf8', ROOT / 'server' / 'build_server.py', '--config', 'release',
                '--src', src, '--out', out / 'build'] + (['--offline'] if a.offline else []) + \
               (['--repo-commit', a.repo_commit] if a.repo_commit else []) + (['--unlocked'] if a.unlocked else [])
-        if run('server', cmd, env):
+        rc = run('server', cmd, dict(env, **lp_env))   # build.py holds the link place for the link alone (0848)
+        link_place = link_place_record(out)
+        say(f'link place of the DLL link (build-summary.json): {link_place["link_place"]}')
+        if rc:
             raise Failed(f'server/build_server.py (see {out / "server.log"})')
+        purity = purity_record(out / 'build' / 'proxy' / 'build-proxy.json')   # ticket 0777
+        say(f'purity: {purity}')
         shell = None
         if not a.no_composite:
             senv = dict(env, C5_SHELL_BUILD=str(out / 'shell'))
@@ -357,7 +467,8 @@ def main(argv=None) -> int:
         rels = layout(out / 'build', shell, out / 'release', say)
         (out / 'cleanbuild.json').write_text(json.dumps({
             'src': str(src), 'root': str(ROOT), 'exe_builds': sorted(exes), 'tables_incomplete': incomplete,
-            'files': rels, 'seconds': round(time.time() - t0)}, indent=1), encoding='utf-8')
+            'model': model, 'purity': purity, 'link_place': link_place, 'files': rels, 'seconds': round(time.time() - t0)}, indent=1),
+            encoding='utf-8')
         say(f'OK {out / "release"} in {time.time() - t0:.0f} s')
         return 0
     except Failed as e:

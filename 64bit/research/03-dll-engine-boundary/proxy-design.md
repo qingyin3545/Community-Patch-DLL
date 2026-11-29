@@ -1306,7 +1306,12 @@ limit stated above holds for the engine -> DLL getters asked inside `Update`, no
   the new source (same lines first, else any position) and every called name's definitions hash the same as at the
   audit; it reads the DLL source only (D83). This is issue 0111's citation and callee checks made mechanical, with
   the callee check stricter (whole bodies of every definition of the name, not the names in diff hunk headers) and
-  without git at release time. [L 2026-11-13 22:0x] **At the pin 04b1211b8: 143 of 143 kept** (no cited text and no
+  without git at release time. *Corrected 2026-11-27 (ticket 0828, MC-B #18887): a called name whose definitions are a
+  hash-identical subset of the audit's, at least one left (definitions only removed, none added or changed), also
+  keeps the row, and the report names it; was "every called name's definitions hash the same as at the audit". At a
+  pin the lists are equal and nothing changes; at the upstream source export-e5-dll-one this keeps 18 rows that lost
+  x64-vp55's `CvInlineVector` and `CvReplayTurnData` definitions of `size`/`begin`/`end`/`empty`/`find`
+  (`research/06-tooling-and-workflows/upstream-export-clean-build.md` section 13).* [L 2026-11-13 22:0x] **At the pin 04b1211b8: 143 of 143 kept** (no cited text and no
   callee changed between 76992d235 and 04b1211b8), 9 s; the file is bound to the pin DLL 74588135...4570.
 - **Seeded changes on a scratch copy of the pin's sources** (`proxy/tools/test_purity.py`) [L 2026-11-13 22:19 EST]:
   a statement added inside the cited `isAlive` lines of CvPlayer.h drops `ICvPlayer1::IsAlive() const` and every row
@@ -5553,7 +5558,9 @@ restore at the unload found the engine utility object already freed by the EXE (
 this copy (nothing written)`), as the EXE's order (0x47B1D0: the old utility object is freed before the DLL is
 unloaded) predicts.
 
-**38.6 The worker threads ended by TerminateThread (the Architect's suspect, 2026-11-26) [C code, I risk].** A thread
+**38.6 The worker threads ended by TerminateThread (the Architect's suspect, 2026-11-26) [C code, I risk].** (Corrected
+2026-11-26 by ticket 0812: this describes the code before section 39; four of the five kills are gone, the vpipc
+monitor's is open, 39.5.) A thread
 killed while it holds a lock (the process heap's, the log's) leaves that lock held, and the next user of it (the next
 DLL load, any allocation) waits for ever: the report's words. The proxy ends five threads this way, each in proxy code
 outside this ticket's files: the title keeper (`proxy_pack.cpp` `StopTitleKeeper`, under the loader lock), the view-mask
@@ -5590,6 +5597,8 @@ Only on the main thread (the engine's thread table may change only there, `OnGam
 nothing is done and one LOUD line is logged. One `shutdown: Lua: ...` line with the counts. Not changed: the queue
 guard's pin (38.4) and the worker threads (38.6).
 
+Precondition (2026-11-27, ticket 0833, `known-crash-causes.md` K35): step 1 calls into the engine's Lua VM, so the VM must still be open when `SetDLLIFace(NULL)` runs. The EXE keeps it open (38.3). A host that closes Lua first (the c5h test host before 0833's fix) crashes in lua51 at this step; the fix belongs in the host, the proxy is unchanged.
+
 **38.8 Checks of the fix (2026-11-26, workstation, the fix at 421237f87 on the VP 5.5 pins a2627c8ac).**
 - Offline [L]: `proxy/tests/reload_after_game/test_inert.py --also-luaexec`: 9/9 (`inert_test` 19/19 under the proxy's
   clang-cl -m32 and under MSVC x86 ASan with the canary caught; the control without the step finalizes all 16 stubs
@@ -5621,3 +5630,209 @@ guard's pin (38.4) and the worker threads (38.6).
   persistent thread VP_LUAEXEC = ... freed` (22.6, 28.4 and 14.1 ms). The EXE also calls `SetDLLIFace(NULL)` at its own exit
   (the third shutdown came from Exit to Windows) and the step there is safe: exit code 0, no box, no crash record.
   The F: disk was saturated (an activation 2-4 min, `LoadUnitLibraries` up to 90 s): not a timing measurement.
+
+## 39. The proxy's worker threads stop in order: no TerminateThread, no kill under the loader lock (ticket 0812, 2026-11-26, account B)
+
+**Correction (2026-11-26, 0812):** 38.6 describes the code before this change. Four of its five kill sites are gone; the
+fifth, the vpipc monitor thread on an unload without `SetDLLIFace(NULL)`, is left for a follow-up (39.5).
+**Correction (2026-11-27, 0820):** the fifth is gone too (39.5): no `TerminateThread` is left in `proxy/` or `ipc/`.
+
+### 39.1 What the loader does with a DLL's worker thread [L, Windows 11 26100 (the workstation), x86 under WOW64, 2026-11-26 20:55 EST; `proxy/tests/thread_stop/exp_loaderlock.cpp`, `build_exp.bat`, 3 loads per mode]
+
+| In `DLL_PROCESS_DETACH` under `FreeLibrary` | Result |
+|---|---|
+| the worker returns after its stop event; the detach waits on its handle (1.5 s) | `WAIT_TIMEOUT` (258) every time, after the full 1.5 s: the exiting thread waits in ntdll for the loader lock the detach holds |
+| the worker sets a flag and calls `ExitThread`; the detach waits for the flag, then on the handle (0.3 s) | flag seen in 0-16 ms; the handle still times out; `SuspendThread` + `GetThreadContext` show its EIP in ntdll (0x77A9826C); the image unmaps, the thread finishes its exit afterwards, the host lives on |
+| the detach pins its own image (`GetModuleHandleExW(PIN \| FROM_ADDRESS)`) | **fails, error 31** (`ERROR_GEN_FAILURE`); the image is unmapped anyway |
+
+So under the loader lock a thread can never be joined and the image can never be pinned. A pin works only before the
+loader lock (39.3 `pinned`: `FreeLibrary` then leaves the image mapped and the next `LoadLibrary` returns it with no
+`DLL_PROCESS_ATTACH`: 38.4's no-new-run-folder symptom, the price of the pin).
+
+Also found [L, 39.3 `race`]: a thread created just before an unload may not have reached its procedure when the detach
+runs: it waits in ntdll for the loader lock (its `DLL_THREAD_ATTACH`) and would start its procedure in the unmapped image
+once the lock is free (200 of 300 cycles that unloaded at once after the `CreateThread`).
+
+### 39.2 The design [C, `proxy/src/proxy_thread_stop.h`]
+
+One header (`ProxyThreadStop`), compiled into each user. A worker is created by `Start` (a stop event, a trampoline that
+sets `started` first, 64 KB stack as before); the thread waits on its stop event between ticks (`StopAsked`,
+`WaitStopOr`, also beside the waitable timer) and ends only through `Leave` (sets `leaving`, calls `ExitThread`: it never
+returns into the image).
+- **Before the loader lock** (`Stop(w, false)`, from `Shutdown` on `SetDLLIFace(NULL)`): signal, wait on the handle (2 s).
+  Ended: `kJoined`. Not ended: the image is pinned, one LOUD line, the thread runs on (`kPinned`).
+- **Under the loader lock** (`Stop(w, true)`, from `DetachOnUnload`; mode=off and an unload without `SetDLLIFace(NULL)` have
+  no earlier point): not started yet: suspended at once (`kNotStarted`, one plain line). Else wait (2 s, 1 ms polls) until
+  the handle is signalled (`kJoined`) or `leaving` is set AND the thread's EIP is outside this image (`kLeft`): after the
+  flag its only code is the call of `ExitThread`, so an EIP outside the image is inside `ExitThread`. Not in time: one
+  LOUD line, then the thread is left suspended, never resumed and never killed (`kParked`; the MC's answer #18179: the
+  last resort, provided the normal path is Shutdown's orderly stop; the line says plainly that a suspended thread may still
+  hold a process lock and then hangs the next load). The line is written before the suspension (the thread may be inside
+  a log line of its own).
+- No `TerminateThread` is left in the four files.
+
+| Thread (file) | At Shutdown (before the loader lock) | At the DllMain detach | Notes |
+|---|---|---|---|
+| title keeper (`proxy_pack.cpp`) | `StopTitleKeeperOrderly` (`shutdown: title: the keeper thread stopped in order: ...`) | `StopTitleKeeper` | waits `everyMs` on the stop event (was `Sleep`) |
+| view-mask watcher (`proxy_shell.cpp` Mask) | `ProxyShell::OnShutdown` | `ProxyShell::OnUnload` | timer and stop event; the timer stays open if pinned |
+| keyboard-hook helper (`proxy_kbhook.cpp`) | `ProxyKbHook::OnShutdown` (both import slots back first) | `OnUnload` | the stop goes as `WM_KB_SYNC` (the helper sits in `GetMessage`); a stop asked before its queue existed is seen at the loop's head; it removes its hook, sets `g_hStopped`, leaves; a parked helper's hook is removed by the stopping thread |
+| farm guard watcher (`proxy_farm_guard.cpp`) | not stopped: it guards the EXE's farm builder up to the unload | `ProxyFarmGuard::OnUnload` (also mode=off) | between ticks it holds neither the EXE's registration lock nor a log lock |
+| vpipc monitor (`ipc/src/endpoint.cpp`) | joined by `g_ep->close()` (unchanged) | only on an unload without `SetDLLIFace(NULL)`: `stop_monitor_nowait`, then `Stop(w, true)` after `TerminateProcess(server)` (ticket 0820; was `TerminateThread`) | 39.5 |
+
+`Shutdown` (`proxy_rt.cpp`) logs, after `endpoint closed`: `shutdown: title: ...` (with a keeper) and `shutdown: worker
+threads: the view-mask watcher: <result> (<ms> ms); the keyboard-hook helper: <result> (<ms> ms; the import slots back)`.
+
+### 39.3 Offline checks [L, workstation, 2026-11-26]
+
+`python -I proxy/tests/thread_stop/test_thread_stop.py --scratch <dir>` (proxy toolchain, /MD; seconds): 7/7 (21:42 EST).
+Cases: `orderly` (joined in 0 ms, the detach finds nothing), `detach` (`kLeft` in 0 ms, unmapped, no LOUD line), `race`
+(300 load/unload cycles of a worker with no wait between ticks: 100 `kLeft`, 200 `kNotStarted`, longest stop 16 ms, no
+crash), `parked` (a thread held in its work: `kParked` after the bound, one LOUD line, the host lives on), `pinned` (the same
+before the loader lock: `kPinned`, the image stays mapped, a second `LoadLibrary` returns it without an attach), `returns`
+(negative control: the old form, a thread that returns, is never called out of the image: `kParked`).
+
+### 39.4 Product checks and the live leg
+
+Offline [L, workstation, 2026-11-26, the branch at 26380d3b8, pins-5.5 a2627c8ac; release build
+`F:/c5-64bit-work/0812/server-build`, proxy sha256 e8279a96771e2ffc...]:
+- `server/build_server.py` release OK (372 s), `build_proxy.py` OK, `shell/build.cmd` BUILD OK.
+- `proxy/tools/test_proxy_rt.py --build <it>`: 239/240 (530 s, 21:47-21:56). The one failure, `shell-on: boot, server,
+  orderly unload pass`, is the server ending at its boot (`render: LOUD: terrain: renderer init with
+  '<scratch>\loader\CivilizationV_DX11.exe' failed: Io: cannot open file`, exit 5) before any thread stop; `--only-shell`
+  rerun: 136/136 (176 s). Every loader case's run log has the new lines, e.g. d28: `shutdown: title: the keeper thread
+  stopped in order: ended (0 ms)`, `shutdown: worker threads: the view-mask watcher: no thread (0 ms); no keyboard-hook
+  helper`; the abrupt-unload case (no `SetDLLIFace(NULL)`) passed.
+- `proxy/tests/test_farm_guard_proxy.py`: 11/11 (with ASan). `tools/harness/tests/test_safety_static.py`: 55 passed.
+
+Live [L, `proxy/evidence/0812/live-session1.txt`]: c5h-55-a (Goldberg, F:, mods55, VP 5.5, EXE build 26577625), one EXE
+(pid 51160), 2026-11-26 22:17-23:59 EST, every step by clicks: boot 1, a new Tiny game with 2 turns and a Quick Save,
+Exit to Main Menu, then **9 re-activations** in the same EXE (re-activation 1 after the game and the save; 4 with
+(4a) Squads for VP added, 5 with it removed again; the rest ModsMenu BACK / browser NEXT): **10 boots, 10 new run
+folders, 10 orderly shutdowns** each logging `the keeper thread stopped in order: ended (0 ms)` and `the view-mask
+watcher: ended (0 ms); the keyboard-hook helper: ended (0 or 16 ms; the import slots back)`, each unload `detach: after
+the orderly shutdown`. **The last resort ran 0 times** (no `LOUD: thread stop`, no `never reached its procedure`
+line; the farm guard's watcher, stopped under the loader lock, logged nothing, so it left by `ExitThread` or ended).
+`Reload GameCore DLL` (the proxy's load and boot inside an activation) 1.9-84 s; activations 59-150 s; F: was
+loaded (builds and tests ran beside it): not a timing measurement.
+
+Observed, not this change's [L]: the final deactivation (the proxy already unloaded in order at 23:41, the base 32-bit
+DLL loading) stayed 8 min in `LoadUnitLibraries via Database` (487 s, the others 6-42 s) at 0.2 CPU-seconds per 5 s,
+then finished (`SetActiveDLCandMods, 924 s`, the dump's own suspension included); a full dump taken at 23:49
+(`F:/c5-64bit-work/0812/dumps/end-stuck`, not analysed). The F: disk under load is the likely cause [I]. Session
+lesson: `TaskStop` of a background `bash steps.sh` left the script running (its later clicks doubled the next run's and
+opened the EXE's exit dialog once, answered No); one driver at a time, and wait on stopwatch markers
+(`steps.sh a:N`) rather than fixed sleeps.
+
+### 39.5 The vpipc monitor thread stops in order too (ticket 0820, 2026-11-27, account B)
+
+*(Replaces "39.5 Open: the vpipc monitor thread (follow-up)" of 0812: `DetachOnUnload` ended the monitor with
+`TerminateThread` on an unload without `SetDLLIFace(NULL)`.)*
+
+**The change [C, `ipc/include/vpipc/vpipc.h`, `ipc/src/endpoint.cpp`, `endpoint_impl.h`, `proxy/src/proxy_rt.cpp`].**
+- vpipc: `EndpointConfig` has two optional pointers, `monitorStarted` and `monitorLeaving` (`volatile long*`, nullptr by
+  default; the server passes none). The monitor's procedure (`monitor_main`) stores 1 into `*monitorStarted` first,
+  runs `monitor_loop` as before, then stores 1 into `*monitorLeaving` and calls `ExitThread(0)`: it never returns into
+  the library's code, on both sides (x86 proxy, x64 server; for a `CreateThread` thread `ExitThread` is what a return
+  does anyway). `Endpoint::stop_monitor_nowait(uint32_t* tid)` sets the monitor's stop event and returns at once with the
+  thread's handle (now the caller's) and id; the endpoint forgets the thread, so a later `close()` or delete does not
+  wait on it. `close()` and the destructor still join it with `stop_monitor` (`INFINITE`) as before.
+- proxy (`proxy_rt.cpp`): a `ProxyThreadStop::Worker g_monitorStop` (proxy_thread_stop.h, unchanged) whose `started`
+  and `leaving` fields are the two pointers handed to `create_client` (`Init` before each boot). On an unload without
+  `SetDLLIFace(NULL)`, `DetachOnUnload` logs, writes the stats and flushes as before, calls `stop_monitor_nowait`, then
+  `TerminateProcess(server)` (unchanged, never waited for), then `ProxyThreadStop::Stop(g_monitorStop, true, 2000,
+  "vpipc monitor", ...)`: 39.2's under-the-lock check (`kLeft` once `leaving` is set and the EIP is outside the image;
+  `kNotStarted` / `kParked` as there). One line `detach: the vpipc monitor thread <tid>: <result> (<ms> ms; ticket
+  0820)` follows, except after `kParked`, where Stop's own LOUD line (written before the suspension) is the last line:
+  a suspended monitor may hold the log lock. The endpoint stays allocated on that path, as before (the monitor may read
+  it until it leaves; heap memory, the image may go).
+- `grep -rn TerminateThread proxy ipc`: nothing left (2026-11-27).
+
+**Checks [L, workstation, 2026-11-27, branch task-0820-vpipc-monitor-stop on main a0239f7d0, VP 5.5 pins a2627c8ac,
+release `build_server.py` to `F:/c5-64bit-work/0820/server-build` (1,351 s under load), proxy sha256 315ddde82bdb3a25...].**
+The machine ran 4-7 other heavy jobs (two x64 DLL builds with a PGO link, two server builds, suites) the whole time:
+timings below are not measurements.
+- `ipc/build.py --arch both --config Release --test`: 7/7 ctest in each tree (x86, x64).
+- `proxy/tools/test_proxy_rt.py --build <it>`, three full runs: **d28 abrupt unload 3/3** ("the server is gone, the
+  process lives on"; "abrupt unload is logged loudly"; the monitor thread found at the boot), each run log with
+  `detach: the vpipc monitor thread <tid>: left by ExitThread (under the loader lock) (0 ms; ticket 0820)`, no `LOUD:
+  thread stop` line. Totals: run 1 238/240 (1,224 s; `shell-fatal-flushhang`: the loader saw no server child after the
+  boot, and `late-ok`: the window guard test's child timed out), run 2 239/240 (3,129 s; `d28: reload`: the second
+  boot's orderly `SetDLLIFace(NULL)` was still waiting for the server's `kRt_Shutdown` answer when the case's 120-s
+  budget ended, its run log 7-10 s between lines on F:), run 3 **240/240** (2,615 s). The three failures are each in one
+  run only and none runs the changed path (the abrupt detach) [I: load].
+- `shell/tests/test_farm_guard.py` with `C5_SHELL_BUILD=F:\c5-64bit-work\0820\shell-build` (shell/build.cmd BUILD OK):
+  11 passed. `tools/harness/tests/test_safety_static.py`: 55 passed.
+- `ipc/tools/run_robustness.py` (not in the acceptance): the first full run (06:45-06:55, beside the server build) failed
+  21 of 22 on timing and process-exit bounds (e.g. `PeerDied after 14822.5 ms, want < 1000`; s0's attach race took 119 s);
+  a rerun of s6, s3 and functional at 09:03 passed 5 of 6 (x64 s3 `crashed server: server still running after 2000
+  ms`); a full rerun 09:04-09:10 failed 12 of 22. **A/B under the same load** (09:12-09:34, alternating, functional + s1-s9
+  on both servers, 20 runs each; main a0239f7d0 built in a scratch worktree on C:): main 12 and 17 FAIL, the branch 13
+  and 18 FAIL, the same kinds (PeerDied and exit bounds of 1-3 s exceeded, `old server did not exit`): the suite's
+  bounds do not hold on this machine under that load, with or without the change [L]. The only change on the paths the
+  suite runs is `ExitThread(0)` in place of `return 0` at the end of the monitor's procedure, which for a `CreateThread`
+  thread is the same exit [C]. A quiet-machine robustness run is still to be done (`F:/c5-64bit-work/0820/ab-*.log`).
+
+**Live leg [L, c5h-55-a (Goldberg, F:, profile mods55, VP 5.5, EXE build 26577625), one EXE pid 49792, 2026-11-27
+13:08-13:39 EST, workstation].** The same release build (proxy sha256 315ddde82bdb3a25..., server 68f2064c98a9f50b...,
+composite 94879123b7306cf1... from shell/build.cmd of the branch), laid by `research/02-exe-internals/evidence/4967/lay.py
+prep` with the helper on (D33), driven by clicks with copies of `proxy/evidence/0812/drv_0812.sh` and `steps.sh` (work folder
+on C:). Flow: the stock-acting menu, MODS, NEXT (boot 1), then BACK (deactivation: the EXE's `SetDLLIFace(NULL)` and
+unload) / NEXT (boot) four times, a final BACK, Back, EXIT and the game's own Yes. **5 boots, 5 run folders, 5 orderly
+shutdowns**: each `shutdown: endpoint closed` (the monitor joined through `close()`, 164-335 ms for the whole close),
+`the keeper thread stopped in order: ended (0 ms)`, `the view-mask watcher: ended (0 or 16 ms); the keyboard-hook helper:
+ended (0 ms; ...)`, `detach: after the orderly shutdown; endpoint released`; no `LOUD: thread stop` and no `never reached
+its procedure` line; activations 37-44 s, deactivations 28-32 s; the EXE ended by its own exit with no process left. As
+expected the live menu flow never takes the changed abrupt path (the EXE always calls `SetDLLIFace(NULL)` first): the leg
+shows the monitor's new exit (flag + `ExitThread`) joins normally at `Shutdown`; the abrupt path is covered by d28 (3/3
+above). Restore: `lay.py restore` first ended with exit 7 (verify: the front end still prepared by `frontend.py prepare`);
+`frontend.py -i c5h-55-a restore`, then `lay.py restore` again: `restore ok`, `provision.py verify --quick` rc 0 (the same
+trap as runbook 4.20's "restore exit 7": an exit through the game's own menu leaves the front end prepared, `cli.py stop`
+would have restored it). Session note: a wait step that seemed lost in the 13:15 network outage was still
+running and took one extra shot while the next driver ran (shots only, no clicks); 0812's lesson again: one driver at a time.
+
+## 40. test_proxy_rt d28: the loader planted into another boot's run folder (ticket 0840, 2026-11-27, account B)
+
+The symptom (MC's checks at 0787's merge, 2026-11-27 15:0x, main cdfc54d04 + 0787): `test_proxy_rt.py` 239/240 twice,
+`d28: a clean exit deletes the database copies in db\ and keeps the foreign file (ticket 0747)` failing with the db\
+the test read EMPTY (not even `keep-me.txt`, which the proxy never deletes), while the loader printed `planted 3 files
+in ...\VP64\run\20261127-150015-5004-1\db`. A test harness fault, not a product fault.
+
+**40.1 Cause [C: code; L: negative control below].** A run folder is named `<yyyymmdd>-<hhmmss>-<pid>-<n>`
+(`ProxyLogic::RunFolderName`; `proxy_rt.cpp` MakeRunFolder, the pid is the EXE's process, here loader.exe's, `<n>` from
+1 within one process and second). The two sides chose "this boot's folder" differently:
+- `loader.cpp` `PlantDatabases` (LOADER_PLANT_DB, ticket 0747) took the newest folder of the run root **by name**
+  (string compare). Two boots of different loader processes in the same wall-clock second then order by their pids
+  as strings: `...-150015-5004-1` sorts after `...-150015-12345-1` (`'5' > '1'`), so a later boot with a pid that
+  sorts lower planted into the earlier boot's folder.
+- `test_proxy_rt.py` `newest_log` took the newest folder **by creation time** (`st_ctime_ns`), which is the boot's own.
+So the copies went into the first d28 boot's folder and the test read the planting boot's folder, which had nothing in
+db\. The loader's boots are about 1 s apart (run 1 below: the reload's two boots in one second, `-152428-24212-1` and
+`-2`, the abrupt boot at `152429`), so the two boots of d28 land in one second often enough to fail sometimes; pids of
+4 and 5 digits make the string order wrong in about half of those cases [I].
+- **0820 ruled out [C: `git diff 32b1cb33d cdfc54d04 -- proxy/src/proxy_rt.cpp`]:** 0820 changed only the vpipc
+  monitor's stop on an unload without `SetDLLIFace(NULL)` (`ProxyThreadStop`, `stop_monitor_nowait`); nothing in
+  MakeRunFolder, the pruning or `DeleteRunDatabaseCopies`, and the failing check runs the orderly path.
+
+**40.2 Fix (branch task-0840-d28-planted-db-folder; test code only, no product change).** `PlantDatabases` takes the
+newest folder **named for its own process** (`-<GetCurrentProcessId()>-` at offset 15, as `proxy_ui_bridge_rt.cpp`
+`FindRunFolder` does), newest by the time part and then by `<n>` as a number; without one it prints `loader:
+LOADER_PLANT_DB: no run folder of this process (-<pid>-) under <root>` and plants nothing. `test_proxy_rt.py` d28 puts
+a decoy run folder `29991231-235959-1-1\db` (sorts last by name, made before the boot) in the run root for the
+planting boot and removes it after; the check `d28: a boot with planted database copies passes, planted into this
+boot's run folder (ticket 0840)` and the abrupt-unload check compare the planted db\ (`plant_folder`, from the
+loader's line) with the folder the test reads, and both failure texts print `loader planted into <a>; the test reads
+<b>`. The count stays 240. The other builders of `loader.cpp` (`test_proxy_pack.py`, `test_proxy_session.py`) use
+`test_proxy_rt.build` with the same flags and do not set LOADER_PLANT_DB; `proxy/tests/reload_after_game/d28_alone.py`
+sets it and needs no change.
+
+**40.3 Runs [L, workstation, 2026-11-27 15:23-15:38 EST, branch on main 89691518d, release `server/build_server.py`
+(runbook 1.2, pins-5.5 a2627c8ac) to `C:/c5-64bit-work/0840/server-build` in 241 s, under quietlock].**
+- Run 1: 239/240 (202 s); the one failure `unit: ... FAIL bench: the added per-call work stays under 50 ns: 51.96 ns
+  per call` (a timing bound in `unit.cpp`, not touched here, under load). All 21 d28 checks ok.
+- Runs 2, 3, 4: **240/240** (136 s, 131 s, 135 s), three in a row.
+- Negative control (main's `loader.cpp`, the new test): 238/240 (107 s), exactly the two d28 planted-copy checks:
+  `loader planted into ...\run\29991231-235959-1-1\db; the test reads ...\run\20261127-153345-2064-1\db: []`, the
+  MC's symptom (an empty db\) reproduced on purpose.
+- Product note [I, not changed]: `ProxyLogic::RunFoldersToPrune` also orders by name, so among folders of one second
+  it prunes by pid string order. Harmless for players: one EXE boots the proxy tens of seconds apart (activations of
+  37-44 s in 39's live leg), and only which of two same-second folders is the "oldest" can differ.

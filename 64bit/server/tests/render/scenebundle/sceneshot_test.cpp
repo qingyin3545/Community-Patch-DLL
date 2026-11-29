@@ -1877,6 +1877,24 @@ void CaseRefusals(Dev& dv)
 		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_defender_step=0"}));
 		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units defender_step 0"),
 		      "[%s] units gap with the 5061 key = 0: exit %d", dv.name, rc);
+		// ticket 5069 (rule A): without render_units_walk_home_nearest (recorded before 5069) rank i -> place i; "1" stock's
+		// pairing of the survivors with their places; "0" the rule before again
+		CHECK(Has("sceneshot: render_config: units walk_home_nearest 0"), "[%s] units gap: the 5069 key absent", dv.name);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_walk_home_nearest=1"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units walk_home_nearest 1"),
+		      "[%s] units gap with the 5069 key = 1: exit %d", dv.name, rc);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_walk_home_nearest=0"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units walk_home_nearest 0"),
+		      "[%s] units gap with the 5069 key = 0: exit %d", dv.name, rc);
+		// ticket 5068 (rule A): without render_units_attacker_step (recorded before 5068) only the strikers move; "1" stock's
+		// type 2 attacker step; "0" the rule before again
+		CHECK(Has("sceneshot: render_config: units attacker_step 0"), "[%s] units gap: the 5068 key absent", dv.name);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_attacker_step=1"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units attacker_step 1"),
+		      "[%s] units gap with the 5068 key = 1: exit %d", dv.name, rc);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_attacker_step=0"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units attacker_step 0"),
+		      "[%s] units gap with the 5068 key = 0: exit %d", dv.name, rc);
 
 		// ticket 5070: without render_units_positions / render_units_ready_hold_ms (recorded before 4753) own and the default
 		// hold; a bundle recorded with exe replays with the EXE's positions (before 5070 the player stayed at own whatever the

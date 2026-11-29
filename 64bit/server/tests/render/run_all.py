@@ -23,7 +23,10 @@ What it does, in a fixed order:
 Every build and every suite starts through `perf/quietlock/quietlock.py run --who ID` (never --take). A start refused by
 the lock or a launch gate ("refused, command not started", "launch gate: REFUSED") waits with `quietlock.py wait` (no
 --who, 170 s per call) and starts again, up to --gate-wait minutes in all; a stop file DIR/STOP ends the run before the
-next step (TaskStop does not stop the children of a wrapper).
+next step (TaskStop does not stop the children of a wrapper). In a copy without perf/quietlock/quietlock.py
+(the published `64bit/` folder) every step starts directly, once, after one warning line; with it nothing changes. The
+same copy has no tools/harness/exe_build.py: the start's EXE build check is then skipped with one warning (the suites'
+own checks through gameinstall.py still need it).
 
 Output: one line per build step, then one summary line per suite
     run_all: SUITE <name> PASS|FAIL|TIMEOUT <passed> passed, <failed> failed, <skipped> skipped[, <errors> errors]
@@ -75,6 +78,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 QL = REPO / 'perf' / 'quietlock' / 'quietlock.py'
+EXE_BUILD = REPO / 'tools' / 'harness' / 'exe_build.py'   # gameinstall.py's EXE build rule (ticket 0589)
 ASAN_RUNTIME = 'clang_rt.asan_dynamic-x86_64.dll'
 REFUSED = ('refused, command not started', 'launch gate: REFUSED')
 PY = [sys.executable, '-I']
@@ -106,6 +110,7 @@ BUILDS = {
                                      'c5render'] + _asan(c)),
     'rt': (['c5render'], lambda c: PY + [str(HERE / 'build_render_tests.py'), '--out', str(c.d('rt')),
                                          '--skip-c5render'] + _asan(c)),
+    'bi': ([], lambda c: PY + [str(HERE / 'bake_idle' / 'build_bake_idle_tests.py'), '--out', str(c.d('bi'))] + _asan(c)),   # 0749
     'cut': ([], lambda c: PY + [str(HERE / 'cut_tap' / 'build_cut_tap_tests.py'), '--out', str(c.d('cut'))] + _asan(c)),
     'decal': ([], lambda c: PY + [str(HERE / 'decal' / 'build_decal_tests.py'), '--out', str(c.d('decal'))] + _asan(c)),
     'ice': (['c5render'], lambda c: PY + [str(HERE / 'ice' / 'build_ice_tests.py'), '--out', str(c.d('ice')), '--setmesh',
@@ -144,11 +149,12 @@ def view(c, name):
 
 # The suites, in their fixed order: name, builds, kind, what it runs, env(ctx), bin-only views (copied under --asan).
 SUITES = [
-    ('render-host', ['rt'], 'pytest',
+    ('render-host', ['rt', 'bi'], 'pytest',
      [T + 'test_render_host.py', T + 'test_residency_source.py', T + 'test_bake_yield.py', T + 'test_bake_fit.py', T + 'test_prep_ahead.py',   # 0712
       T + 'test_decal_names_mods.py', T + 'test_decal_wiring.py', T + 'water/test_water_host.py', T + 'test_gameinstall.py',   # 0589: gameinstall
-      T + 'test_run_all.py'],   # 0800: this runner's scene-bundle timeouts
-     lambda c: {'C5_RENDER_TEST_BUILD': str(c.bin('rt'))}, []),
+      T + 'test_run_all.py',   # 0800: this runner's scene-bundle timeouts
+      T + 'bake_idle/test_bake_idle.py', T + 'bake_idle/test_bake_idle_rig.py'],   # 0749: the idle bakes after a load
+     lambda c: {'C5_RENDER_TEST_BUILD': str(c.bin('rt')), 'C5_BAKE_IDLE_BUILD': str(c.bin('bi'))}, []),
     ('cut-tap', ['cut'], 'pytest', [T + 'cut_tap/test_cut_tap_reader.py'],
      lambda c: {'C5_CUT_BUILD': str(c.d('cut')), 'C5_CUT_ASAN': asan_flag(c)}, []),
     ('decal-tap', ['decal'], 'pytest', [T + 'decal/test_decal_tap.py'],
@@ -242,7 +248,12 @@ def stopped(c):
 
 def gated(c, who, what, argv, env, log, gate_wait_s):
     """argv through `quietlock.py run --who WHO` (no --take); a refused start waits (quietlock.py wait) and starts again.
-    Returns the command's exit code; the log gets every attempt."""
+    Returns the command's exit code; the log gets every attempt. Without quietlock.py: argv once, directly."""
+    if not QL.is_file():
+        with open(log, 'ab') as f:
+            f.write(f'=== {time.strftime("%Y-%m-%d %H:%M:%S")} (no quietlock.py): {" ".join(argv)}\n'.encode())
+            f.flush()
+            return subprocess.call(argv, cwd=str(REPO), env=env, stdout=f, stderr=subprocess.STDOUT)
     deadline = time.time() + gate_wait_s
     attempt = 0
     while True:
@@ -384,9 +395,13 @@ def parse_args(argv=None):
         ap.error('an installed game is needed (--game or C5R_GAME_DIR; read-only): got %r' % a.game)
     # ticket 0589 (D200): only build 4390913 (tools/harness/exe_build.py's rule; C5_ALLOW_UNKNOWN_EXE_BUILD=1 overrides):
     # the EXE, the install's EXE and an inherited C5_GAME_DIR's EXE (the suites read it before C5R_GAME_DIR)
+    if not EXE_BUILD.is_file():   # a copy without the harness (the published folder)
+        print('run_all: warning: tools/harness/exe_build.py not found; the EXE build check at the start is skipped',
+              flush=True)
+        return a
     sys.path.insert(0, str(HERE))
     import gameinstall
-    checks = [('--exe/C5R_EXE', Path(a.exe)), ('--game/C5R_GAME_DIR', Path(a.game) / gameinstall.EXE_NAME)]
+    checks =[('--exe/C5R_EXE', Path(a.exe)), ('--game/C5R_GAME_DIR', Path(a.game) / gameinstall.EXE_NAME)]
     if os.environ.get('C5_GAME_DIR'):
         checks.append(('C5_GAME_DIR', Path(os.environ['C5_GAME_DIR']) / gameinstall.EXE_NAME))
     for what, exe in checks:
@@ -421,6 +436,9 @@ def main(argv=None):
     lines = []
     say(f'run_all: {variant} run of {len(suites)} suite(s) into {c.out}, owner {a.who}, {time.strftime("%Y-%m-%d %H:%M:%S")}',
         lines)
+    if not QL.is_file():
+        say('run_all: warning: perf/quietlock/quietlock.py not found; every step starts directly, without the lock',
+            lines)
     if asset_root:
         say(f'run_all: {ASSET_ROOT_VAR}={asset_root}: passed only to {", ".join(ASSET_ROOT_SUITES)}', lines)
     if not a.main and not a.only:

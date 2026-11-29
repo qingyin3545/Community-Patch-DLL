@@ -9,6 +9,7 @@
 #include "srv_exe_crash.h"
 // ticket 4966: the build the report names; by path, so every test builder of this file finds it without a new /I
 #include "../../../exebuild/include/vp_exe_build.h"
+#include "../../../shell/common/vp_overlays.h"   // ticket 0877: RTSS and the known overlays (header only, by path)
 #include <windows.h>
 #include <ctype.h>
 #include <stdio.h>
@@ -576,6 +577,9 @@ std::string SystemText()
 			mode = Fmt("%lux%lu, %lu bpp, %lu Hz", dm.dmPelsWidth, dm.dmPelsHeight, dm.dmBitsPerPel, dm.dmDisplayFrequency);
 		s += Fmt("display %lu%s: %s; %s; %s\n", i, primary ? " (primary)" : "", dd.DeviceString, drv.c_str(), mode.c_str());
 	}
+	// ticket 0877 (fork issue #14): the known hook modules in server.exe and the overlay programs running
+	s += VpOverlays::ModulesLine("server.exe");
+	s += VpOverlays::ProgramsLine();
 	return s;
 }
 
@@ -1349,9 +1353,30 @@ void OnAttach(uint32_t uPeerPid)
 	MaybeKill(kKillAttach);
 }
 
+// Ticket 0877 (fork issue #14): the known overlays' hook modules in server.exe and in the EXE (by its pid), one line
+// each into server.log, LOUD when RivaTuner Statistics Server is hooked into either (with it the world stays grey).
+static void LogOverlays()
+{
+	const std::vector<VpOverlays::Found> own = VpOverlays::LoadedModules();
+	SrvLog("overlay: in server.exe: %s (ticket 0877)", VpOverlays::Describe(own, "none of the known ones").c_str());
+	std::string loud = VpOverlays::LoudText(own, "server.exe");
+	if(!loud.empty())
+		SrvLog("%s", loud.c_str());
+	if(!s_uPeerPid)
+		return;
+	std::string err;
+	const std::vector<VpOverlays::Found> exe = VpOverlays::LoadedModulesOf(s_uPeerPid, &err);
+	SrvLog("overlay: in the EXE (pid %u): %s (ticket 0877)", s_uPeerPid,
+	       err.empty() ? VpOverlays::Describe(exe, "none of the known ones").c_str() : ("not readable: " + err).c_str());
+	loud = VpOverlays::LoudText(exe, "the EXE");
+	if(!loud.empty())
+		SrvLog("%s", loud.c_str());
+}
+
 void NoteBoot()
 {
 	s_tBoot = SrvNow();
+	LogOverlays();   // ticket 0877
 	MaybeKill(kKillBoot);
 }
 
@@ -1473,6 +1498,15 @@ FatalRecord FatalWords(int code, const std::string& why)
 	const uint32_t u = (uint32_t)code;
 	if(code == 0 || code == 3 || (u & 0xFFFF0000u) == 0x20560000u)
 		return r;
+	if(code == 5 && StartsWith(why, "scene insertion:"))
+	{
+		// ticket 0813: the composite never inserted the server's world (srv_fow_scene.cpp NoInsertionText): not a module's
+		// fault, so its own words (the reason, in report.txt's details, names the cause and the workaround)
+		r.token = "render-insertion";
+		r.summary = "The 64-bit patch never found where the game draws its map, so it ended the game. A known cause is "
+		            "anti-aliasing (MSAASamples above 1 with AllowLeaderAA = 1); AllowLeaderAA = 0 or MSAASamples = 1 avoids it.";
+		return r;
+	}
 	if(code == 5)
 	{
 		// the render modules' fatal steps (HostConfig::fatal(5, why)); the reason begins with the module's name

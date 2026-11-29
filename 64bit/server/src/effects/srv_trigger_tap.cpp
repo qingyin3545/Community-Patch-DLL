@@ -78,7 +78,7 @@ bool AnimTriggerTap::frame(int64_t frameId, double dt, const c5r::unitanim::Cont
 		return false;   // cannot happen after the emitter took the same dt
 	if(beforeFrame)
 		beforeFrame(c);
-	triggersOf(c.triggers(), em_, trig_);
+	triggersOf(c, em_, trig_);   // 0798: with each unit's clip-clock rate (the emitter's real-time sound rule)
 	ends_.assign(clipEnds.begin(), clipEnds.end());
 	for(const srvunits::FightEndRecord& e : ends)
 		ends_.push_back(e.end);

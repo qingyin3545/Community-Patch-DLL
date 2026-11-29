@@ -102,3 +102,32 @@ def test_scene_msaa_depth_write_off_still_draws_the_world(lrun):
     assert is_server(img.at(*SERVER_IN)), img.at(*SERVER_IN)
     assert img.at(*YELLOW_IN) == (255, 255, 0), img.at(*YELLOW_IN)
     assert sum(x["depth"] for x in ls) == 0 and sum(x["exact"] for x in ls) > 100
+
+
+NO_INS_LOUD = "LOUD: insertion: 300 map frames in a row were published at UpdateViews and none had an insertion"
+
+
+@pytest.mark.parametrize("scene", [False, True])
+def test_no_scene_clear_writes_one_loud_line(lrun, scene):
+    """Ticket 0813: test_no_scene_clear=1 (a frame structure the composite does not know: no clear is the scene's, as 0804's
+    8-sampled scene target before fix 2) on a single-sampled back buffer and on the 8-sampled scene target: no frame has an
+    insertion (noins = pub_uv, no exact frame, the host's grey where the server would draw) and after 300 published frames
+    the composite writes its LOUD line once, naming the insert rule and the switch."""
+    img, lines, ls = _run_depth_case(lrun, 8 if scene else 1, scene=scene, test_no_scene_clear="1")
+    assert sum("test_no_scene_clear=1 (TEST ONLY, ticket 0813)" in ln for ln in lines) >= 1, [ln for ln in lines if "test_no" in ln][:3]
+    assert sum(x["pub_uv"] for x in ls) > 300, ls[-1]
+    # every frame is noins, the published ones and the host's frames before its first publish (2026-11-26: 3948 / 3823)
+    assert sum(x["exact"] + x["older"] for x in ls) == 0 and sum(x["noins"] for x in ls) >= sum(x["pub_uv"] for x in ls), ls[-1]
+    loud = [ln for ln in lines if NO_INS_LOUD in ln]
+    assert len(loud) == 1, loud[:3]
+    assert "insert=tagged tag_rule=after tag_match='clear_bb'; test_no_scene_clear=1" in loud[0], loud[0]
+    assert not any("scene target:" in ln for ln in lines), [ln for ln in lines if "scene target:" in ln][:2]
+    assert not is_server(img.at(*SERVER_IN)), img.at(*SERVER_IN)   # the host's own picture there (its UI panel)
+
+
+@pytest.mark.parametrize("scene", [False, True])
+def test_no_loud_line_with_an_insertion(lrun, scene):
+    """Ticket 0813: the same runs without the switch have an insertion every frame and no LOUD line."""
+    img, lines, ls = _run_depth_case(lrun, 8 if scene else 1, scene=scene)
+    assert sum(x["exact"] for x in ls) > 300, ls[-1]
+    assert not any(NO_INS_LOUD in ln for ln in lines), [ln for ln in lines if "LOUD: insertion" in ln][:2]

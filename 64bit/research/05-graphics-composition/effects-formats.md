@@ -1250,6 +1250,28 @@ step through `quietlock.py run`, one at a time) [C: these runs]:**
 | `test_unitfeed.py -k "aiturn or special_fights or controller_timeline"` | 4 passed | 4 passed (ASan unitfeed) |
 | links: `build_units_extras_tests.py`, `build_scenebundle_tests.py` (no rule A run: MC #8300), `build_server.py --config release --offline` (inputs F:/c5-64bit-work/0454/build-inputs, as W25's) | OK; server.exe in 236 s | - |
 
+### 15.8 The server's props through the stream (ticket 0795, fallback B of 0784, impl-0795, 2026-11-26) [C: code and offline tests]
+
+Not a fight's: the units' model-effect props (the treads, rotor blades, engine fire, rockets, held spears, bolts and
+arrows; `unit-server-scene.md` 19.16) at the server's own figures, so that the EXE's copy at its hidden figure can be
+dropped (farm guard mode 2, `../02-exe-internals/farm-builder-guard.md` 15.5).
+- **Records:** R7's unit-owned form (owner 0, fightSeq 0, player and unit named, instance 0): EffectStart with FOLLOWS at
+  the bone's world point and orientation and the member's Scale, EffectMove, EffectStop, written by
+  `TriggerEmitter::propStart / propMove / propStop` after the emitter's `endFrame`, stamped with the same frame id (R1).
+  Handles from the emitter's own counter; a start the sink drops (route S not taken) does not use one up. The player
+  posts them as lasting 0x29 records and moves (its 4732 victory-tail path, unchanged).
+- **The player (0795):** `kMaxEffects` 512 -> **1024** (the server keeps at most 768 props: `PropParams::maxProps`); the
+  25-s lasting cap counts a **unit-owned** effect from its LAST record (the server sends a move at least every 5 s), any
+  other from its start, as before; `PropsOn()` = attached and `VPTrigPropsOn` (`VPTrigServer::propsGen`, offset 80, one of
+  the reserved words: the generation whose prop route runs, cleared by `VPTrigInit`). Its suite: core 152 checks (4727 and later's
+  121 + 0795's `CaseProps` and `CasePropsCost`: a moving prop lives past twice the cap, a silent one and a fight's are capped, PropsOn follows (an older server's re-init that leaves word 80 holding another generation: off)
+  the generation and Detach; `CaseLostAndBounded` adjusted to 1,024 = `kMaxRecordsPerStep`).
+- **Cost [L offline, workstation, an indication (COMMON 23), 2026-11-26 21:5x EST]:** `CasePropsCost`, 768 props and 256
+  fight effects live (the table full), every prop moved every frame (the worst case), mock poster: **281 us per `Step` on
+  average, 442 us the worst of 60 frames** in the proxy's toolchain (clang-cl -m32 /O2); 1.5 ms under ASan. The linear
+  `FindFx` over 1,024 slots per record is most of it [I]. The EXE posts its own 0x28 record for each of these props every
+  frame in stock (19.14.2), dropped in mode 2, so the EXE's queue carries about as many records as stock [I].
+
 ## 16. E2 as built: the `.psb` particle file reader (ticket 4787, 2026-11-23)
 
 W103 of epic 0042 (account B), branch `w103-4787` from main. Stage B groundwork (the Architect's route S note 2.2): the

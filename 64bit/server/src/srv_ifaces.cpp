@@ -880,9 +880,97 @@ void SrvSetExtraWriteRoot(const char* szDir)
 	}
 }
 
+// BEGIN 0864 FILE EXIST (server/tests/fileexist/run_fileexist_test.py compiles this block on its own: keep it
+// self-contained, Win32 and the C++ library only)
+// Ticket 0864: the disk half of the EXE's FIFileSystem::Exist, for a name the EXE could not be asked about: '/' turned
+// into '\', then GetFileAttributesW != INVALID_FILE_ATTRIBUTES (a folder counts, as in the EXE) [C, the EXE's disk
+// check read 2026-11-28, research/03-dll-engine-boundary/multiplayer-missing-dlc.md section 3]. The EXE resolves a
+// relative name against its working folder, the game folder; here gameDir stands for it (NULL or "" = as given). A name
+// that starts with one '\' takes gameDir's drive. The EXE's file catalog (pak files, bare names) is not reproduced.
+namespace fileexist
+{
+inline bool DiskExist(const wchar_t* name, const wchar_t* gameDir)
+{
+	if(!name || !*name)
+		return false;
+	std::wstring n(name);
+	for(size_t i = 0; i < n.size(); ++i)
+		if(n[i] == L'/')
+			n[i] = L'\\';
+	const bool bDrive = n.size() >= 2 && n[1] == L':';
+	const bool bUnc = n.size() >= 2 && n[0] == L'\\' && n[1] == L'\\';
+	std::wstring path = n;
+	if(!bDrive && !bUnc && gameDir && *gameDir)
+	{
+		std::wstring g(gameDir);
+		for(size_t i = 0; i < g.size(); ++i)
+			if(g[i] == L'/')
+				g[i] = L'\\';
+		if(n[0] == L'\\')
+			path = (g.size() >= 2 && g[1] == L':' ? g.substr(0, 2) : std::wstring()) + n;
+		else
+			path = g + (g[g.size() - 1] == L'\\' ? L"" : L"\\") + n;
+	}
+	return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+}  // namespace fileexist
+// END 0864 FILE EXIST
+
+namespace
+{
+	SrvFileExistFn s_pfnExist = NULL;
+	long s_lExistAsked = 0, s_lExistDisk = 0;
+
+	// Ticket 0864: FIFileSystem::Exist. The EXE's own answer through the remote hook (kRtH_FileExist) when it can be
+	// asked; else the disk check, logged once.
+	bool AnswerExist(const char* sz, const wchar_t* wsz)
+	{
+		if(s_pfnExist)
+		{
+			const int r = s_pfnExist(sz, wsz);
+			if(r >= 0)
+			{
+				InterlockedIncrement(&s_lExistAsked);
+				return r != 0;
+			}
+		}
+		std::wstring w;
+		if(sz)
+		{
+			wchar_t buf[MAX_PATH * 2];
+			if(!MultiByteToWideChar(CP_ACP, 0, sz, -1, buf, MAX_PATH * 2))
+				return false;
+			w = buf;
+		}
+		else if(wsz)
+			w = wsz;
+		wchar_t game[MAX_PATH] = L"";
+		if(SrvGameDir())
+			MultiByteToWideChar(CP_ACP, 0, SrvGameDir(), -1, game, MAX_PATH);
+		const bool res = fileexist::DiskExist(w.c_str(), game);
+		if(InterlockedIncrement(&s_lExistDisk) == 1)
+			SrvLog("file system: Exist(\"%ls\") answered by the server's disk check: %d (the EXE was not asked: %s; further "
+			       "disk answers not logged)", w.c_str(), res ? 1 : 0, s_pfnExist ? "no served call or the call failed" : "no hook");
+		return res;
+	}
+}
+void SrvSetFileExistHook(SrvFileExistFn pfn) { s_pfnExist = pfn; }
+
 class SrvFileSystem : public HostFileSystemGen
 {
 public:
+	// Ticket 0864: the DLL's CvPreGame::canReadyLocalPlayer asks whether the map script exists; the generated default
+	// (false) kept every player in a multiplayer staging room from readying.
+	bool Exist(const char* sz) override
+	{
+		HIT(HI_FILESYS, HM_HostFileSystem_Exist);
+		return AnswerExist(sz ? sz : "", NULL);
+	}
+	bool Exist(const wchar* wsz) override
+	{
+		HIT(HI_FILESYS, HM_HostFileSystem_Exist + 1);
+		return AnswerExist(NULL, wsz ? wsz : L"");
+	}
 	FIFile* Create(const char* sz, FIFile::OpenMode e, dword f, uint u) override
 	{
 		HIT(HI_FILESYS, HM_HostFileSystem_Create);
@@ -1167,5 +1255,7 @@ int SrvResolveSlots()
 	HostIfaceMarkImplemented(HI_UI, HM_HostUserInterface_IsLoadedGame);
 	HostIfaceMarkImplemented(HI_FILESYS, HM_HostFileSystem_Create);
 	HostIfaceMarkImplemented(HI_FILESYS, HM_HostFileSystem_Create + 1);
+	HostIfaceMarkImplemented(HI_FILESYS, HM_HostFileSystem_Exist);		// ticket 0864
+	HostIfaceMarkImplemented(HI_FILESYS, HM_HostFileSystem_Exist + 1);
 	return nBad;
 }

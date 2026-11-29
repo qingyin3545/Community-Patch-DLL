@@ -2381,6 +2381,29 @@ folder moved aside (copied and verified by hash first), the installer run again 
 owner's VP64Options.ini restored by hash. Any installer built from a cut older than 0733 and 0735 needs the same steps
 when it updates an install whose options file was edited.
 
+### 16.13 The finished page cut its text off; the details now scroll (the owner, in person, 2026-11-27) [C; L hermetic test]
+
+**What the owner saw [L, the owner's screenshot, 2026-11-27].** After an install, the finished page showed "The patch is
+installed (...)" and then "How to tell it runs: while a game is set up or running, Task Manager lists", and nothing more.
+It read like a typo, but the sentence goes on ("... lists server.exe, and the game window's title does not end with "VP64
+64-bit patch OFF"") and four paragraphs follow (the off switch, where reports go and the report link, Vox Populi's
+own crash fixes, the install record). **Why [C]:** `patch64.iss` put every paragraph into `WizardForm.FinishedLabel`,
+whose height Inno Setup sets for its own short default text; setting `Caption` later does not grow it, so the label
+showed its first lines and clipped the rest (WizardStyle modern, WizardSizePercent 120).
+
+**The fix [C].** `FinishedFill` (called from `CurPageChanged(wpFinished)`): the label holds only the first sentence
+(installed / removed / "Nothing is left half installed. What went wrong:") and is grown to it with
+`WizardForm.AdjustLabelHeight`; the rest goes into `FinishedMemo`, a read-only, word-wrapped `TNewMemo` with a
+vertical scroll bar (as the options page's `OptDesc`), from 12 px (scaled) below the label down to 12 px above the
+page's foot, hidden when there is nothing more (the removal). The texts are unchanged; a failure's text now comes
+after its lead sentence instead of before "Nothing is left half installed.".
+
+**Test [L hermetic, 2026-11-27].** Test mode `/P64FINISHTEST=<file>` writes the page as `FinishedFill` lays it out
+(page, label and memo geometry, the memo's lines) at `ssPostInstall`, without a window;
+`tools/harness/tests/test_installer.py` `test_finished_page_shows_every_paragraph` checks the box is shown, below the
+label, inside the page and holds every paragraph. **Not verified:** the page has not been seen on a screen with the
+fix (the test reads the layout of a hidden wizard).
+
 ## 17. Vox Populi 5.5 (ticket 0767, D259, 2026-11-25)
 
 Written by impl-0767 (account B), branch `impl-0767`. The installer for beta 5 is for Vox Populi 5.5 only.
@@ -2493,3 +2516,117 @@ reproduced by running the helper by hand on a copy of the fixture's file.
   started after it. It rides on 0759's C5 tier (MC-B #15112).
 - The modpack form of the update (only the "twice" refusal is tested).
 - The save sentence's cause (upstream 0848d52cc) is lead-0763's / 0766's finding, not measured here.
+
+## 18. The grey world: the patch's settings in config.ini while the game loads another DLL (ticket 0872, 2026-11-28)
+
+Written 2026-11-28 by impl-0872 (account B, branch `task-0872-grey-world-detect` from main 756629599). The state is
+`known-crash-causes.md` K15 (section 8 here: D125 keeps the memory savers in config.ini and accepts a loud failure). 0860
+matched a player's picture of a grey world with only a dark red patch around the settler to it [I, by picture:
+`research/05-graphics-composition/video-settings-sweep.md` 1.4]. Nothing of the patch runs in such a session, so the
+player cannot tell why. This section lists the routes into that state and what the patch now does to show it.
+
+### 18.1 The routes [C: the scripts named; I where marked]
+
+| Route | What happens to the files | Can the patch see it afterwards? |
+|---|---|---|
+| **Vox Populi's installer over a mods-form install** (a reinstall, an update, another component) | VP's `[InstallDelete]` removes the whole `MODS\(1) Community Patch` (proxy, helper, `vpproxy.ini`, the kept DLL) and copies its own DLL there (section 1; 11.3). It deletes `My Games\...\cache` but not `config.ini`, `vp64-config-side.ini` or `VP64\install\record.txt`, so config.ini keeps the D33 keys and the record is left stale (13.5; 17.3 for 5.5 over beta 4) | Nothing of the patch is left to run. Our installer's next run sees it: Install runs the new payload's helper `off` first for a stale i2/i3 record (12.7), and since 0872 its checks page says so (18.2). A silent Remove names it in its refusal (18.2). |
+| **Vox Populi's installer while the patch is in a modpack** | VP's installer only lays the mods form (section 1): afterwards VP is in `MODS\(1) Community Patch` and in the DLC folder with the proxy. When the player activates the mods (the Mods menu), the game loads the MODS DLL, not the modpack's [I: 0860's finding 4, not run] | The helper in the modpack folder sees the MODS copy (`status`, `report`). Our installer refuses this layout ("installed more than once", 4.3.1) when it runs again. |
+| **A second copy in MODS under another folder name**, or **another mod with a DLL of its own** (a Steam Workshop copy, a copy by hand, another total conversion) | The installer's `FindVp` looked only at `MODS\(1) Community Patch` and the DLC folders, so such a DLL was never named | Since 0872 both the installer (checks page, finished page) and the helper (`status`, `report`) list every `CvGameCore_Expansion2.dll` under `MODS` down to two folder levels. |
+| **The mods form, a game started without activating the mods** (the base game, another mod set) | Nothing changes on disk; the EXE loads its own Expansion2 DLL for that session (section 8) | No. It is the player's choice at each start; section 8's beta text covers it. |
+| **Steam's "Verify integrity of game files"** | Steam restores the files of its own depot in the game folder. It does not touch My Games (config.ini, MODS) and does not remove a modpack's DLC folder, which is not in the depot [I: Steam checks only the depot's files; not run] | Not a K15 route on its own [I]. It could matter only if a later patch wrote into a depot file; none does (the patch writes into the VP folder and My Games only). |
+| **The patch's files deleted by hand** | as the first route | as the first route |
+
+### 18.2 What the patch does now [C: code; L: the hermetic tests of 18.4]
+
+**`vp64helper status`** (the helper sits beside the proxy, so it can look) prints, after its switch lines:
+- `status: game DLL: <folder>\CvGameCore_Expansion2.dll is the patch's proxy (SHA-256 <16 hex>..., as
+  shell_composite.sha256 names it)`, or `is NOT the patch's proxy (...)`, with "it is the kept Vox Populi DLL's bytes"
+  when it equals `CvGameCore_Expansion2_x86.dll`. The proxy's hash is the `proxy` line of `shell_composite.sha256`, the
+  manifest the proxy itself checks before it loads the compositor (`proxy/src/proxy_shell.cpp`; `proxy/README.md`), so no
+  hash list ships in the helper. Without that file (a thin layout, a hand install) the kept DLL's bytes still identify
+  Vox Populi's DLL in the proxy's place; any other DLL is "not checked". No DLL in the folder: "none in <folder>".
+- `status: game DLL also in MODS: <path>` for every `CvGameCore_Expansion2.dll` under `<folder of config.ini>\MODS`,
+  down to two levels (`MODS\<mod>\` and `MODS\<mod>\<folder>\`), the helper's own folder left out, links not followed,
+  at most 32; "(the bytes of the Vox Populi DLL kept beside the patch)" when it is VP's own DLL. Else `... none`.
+- Only while config.ini holds the patch's settings (the switch on or partial), one plain line `status: WARNING: ...`:
+  for a DLL that is not the proxy, "Vox Populi was probably installed again over the patch ... every game shows a grey or
+  flat red map without terrain. Run the patch's installer again, after Vox Populi ..."; for another DLL in MODS, "When the
+  mods that hold it are activated, the game loads that DLL instead of the patch's ...", with "With Vox Populi as a
+  modpack, activate nothing in MODS: start games from the main menu, not from the Mods menu, or remove the copy in MODS"
+  (helper outside MODS) or "Keep only one Vox Populi in MODS, and activate only that one" (helper in MODS); both end with
+  the off switch (`vp64helper.exe off` in that folder). The exit code stays the switch's (0, 3, 4, 5; section 9), so no
+  caller changes.
+- SHA-256 through `bcrypt.dll` loaded by name, as `SystemLines` loads advapi32: the helper's imports stay kernel32, user32,
+  gdi32, shell32 (`test_vp64helper.py` imports check).
+
+**`vp64helper report`** (the double-click of 0861) writes the same lines under `[game DLL]` in `report.txt` and, when
+there is a warning, says it first (`report: WARNING: ...`; the double-click's message box shows the same list), so a
+player who reports a grey world gets the answer from the report itself. Under `[game DLL]` it also writes
+`config.ini last written: <local time>` and `newest run folder of the patch: <name>|none`: the EXE writes config.ini
+early in its front end at every start and nowhere else (release-driver W3c.2), and run folders are named by the proxy's
+local boot time (`proxy_rt.cpp`), so a reader can see whether the last start made a run folder. No verdict is printed:
+in the modpack form the proxy may boot before the EXE's write (not measured), so the order alone proves nothing.
+**Before 0872 (the helper of 0.1b5 h1)** the diagnostic report did not name the active game DLL: it held the helper's
+path, the newest run folder's `vpproxy.log` first line and the run folders' names, from which a missing run folder for
+the reported game is only an indirect sign of K15 (MC 15:5x, fork #14's report) [C: `CmdReport` at main 756629599].
+
+**The installer** (`tools/installer/patch64.iss`):
+- Checks page (install): one line per other `CvGameCore_Expansion2.dll` under `MODS` (two levels, CpDir left out,
+  `OtherGameDlls`); not a refusal, since a mod of the player's may carry one.
+- Checks page (install): when no install is found but `vp64-config-side.ini` is beside config.ini (the side file exists
+  exactly while the switch is on, `proxy_cfgini.h`), a line says config.ini still holds an earlier install's settings
+  whose files are gone, and that this install puts the patch back with the player's own values still recorded.
+- Finished page (i2 and i3, the configurations whose `vp64helper on` writes config.ini): a paragraph "If every game
+  shows a grey or flat red map without terrain ..." naming both routes, "Run this installer again after every Vox
+  Populi install, and with the modpack form activate nothing in MODS", and `vp64helper.exe status` / `off` in the
+  patch's folder; with another DLL found, a `WARNING:` paragraph before it (the form's advice as the helper's).
+- Remove with nothing installed (a silent `/ACTION=remove`; the wizard greys Remove out then): the refusal keeps "there
+  is nothing to remove" and, with `vp64-config-side.ini` present, adds that config.ini still holds the patch's settings
+  and to choose Install, then Remove (Install keeps the player's values recorded whether or not the stale record is
+  there: `on` keeps an existing side file, `proxy_cfgini.h`; the removal's `off` puts them back).
+- Not done: a hash comparison of the active DLL with the proxy on the finished page. Right after the install it is the
+  file the install has just placed and checked by hash (`P64PlaceFile`), so it says nothing; the later comparison is the
+  helper's `status`, which the page names.
+
+### 18.3 A check at game start: not possible in that session by approved means, not worth building now
+
+In a K15 session the EXE loads another DLL, and the proxy is the only part of the patch the EXE loads (the compositor
+and the server come from it), so nothing of the patch runs. The options considered:
+- **A Lua add-in in the modpack's files** that asks whether the proxy is loaded and shows a message. It would run only on
+  the modpack route (the DLC is loaded with the mods' DLL; [I], not tried), not after VP's installer removed the mods
+  form, not in a base-game start. It means shipping a file into VP's own modpack, which the patch does not do today
+  (D225's Lua fixes are VP's own files). Worth it only if such reports keep coming: a decision for the MC.
+- **The proxy, at its next load, notices a start without it** (the EXE rewrites config.ini at each start, release-driver
+  W3c.2, so a config.ini newer than the proxy's last run folder means a start without the proxy). After the fact, with
+  false alarms (mods form: the proxy loads only when the mods are activated, so a start quit at the menu counts), and
+  the first route never loads the proxy again.
+- **A watcher process or scheduled task** on the player's machine: a system change, not approved. **A code write in the
+  EXE**: not in the base product (D228).
+So the detection is the helper's `status` and `report` and the installer's pages (18.2), and the player's text (section
+8, the finished page).
+
+### 18.4 Tests
+
+[L, 2026-11-28, branch `task-0872-grey-world-detect`, through `quietlock.py run`, commands as in the runbook]:
+- `python -I proxy/tools/test_vp64helper.py --scratch C:/c5-64bit-work/0872/th`: 289/289 (16:08-16:09, 38 s), the new
+  `gamedll` case among them: 20 checks on a player's layout made by the test (the helper copied beside a stand-in
+  proxy, the kept DLL and `shell_composite.sha256`; the switch set by the copied helper's own `on`), with negatives
+  (switch off, the proxy in place, no manifest and an unknown DLL, a malformed proxy line, three folder levels down).
+- the same with `--asan`: 573/573 (16:09-16:11, 131 s; the canary caught, 278 checks under the MSVC
+  `/fsanitize=address` build, no AddressSanitizer report).
+- `tools/harness/tests/test_installer.py`: 65 tests OK, none skipped (16:12-16:15, 201 s; the ISCC builds of the thin,
+  i2 and i3 fixtures compile the changed `patch64.iss`); new tests
+  `test_0872_other_game_dll_in_mods_named`, `test_0872_stale_settings_named_on_install_and_remove`,
+  `test_0872_finished_page_warns_of_a_dll_in_mods` and three asserts in `test_finished_page_shows_every_paragraph`.
+- `tools/harness/tests/test_safety_static.py`: 55 passed (58 s).
+- Not done: a run of the new installer tests against the `patch64.iss` before 0872 (to show they fail without the
+  change); the helper's negatives cover its paths.
+
+### 18.5 Not verified
+
+- That the game loads the MODS DLL over the modpack's when the mods are activated (0860's finding 4 is [I]); that a
+  modpack's Lua would run in that session (18.3).
+- Steam's file check (18.1) was not run.
+- No live run of the new helper or installer on a game instance (hermetic tests only).
+- Whether the mods are activated is not read (`cache\Civ5ModsDatabase.db` holds the activation, `new-exe-live-mechanism-check.md`;
+  reading it needs SQLite in the helper): the warning names the risk, not a fact.

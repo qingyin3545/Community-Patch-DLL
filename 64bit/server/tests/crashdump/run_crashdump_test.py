@@ -20,8 +20,12 @@ error boxes off, as server.exe):
 Also importable: build(out) gives the test program (proxy/tools/test_proxy_session.py uses it as a crashing fake
 server.exe: it installs the filter on server.cfg's run_dir and faults).
 Exit 0 when every check passes. Outputs only under --out. Start it through perf/quietlock/quietlock.py run.
+In the exported 64bit/ folder (ticket 0857), which carries no proxy/tools/test_proxy_rt.py, the runner prints one
+warning and takes the toolchain from proxy/gen/toolchain.py, and starts the test program as a plain windowless child
+(CREATE_NO_WINDOW; it has its error boxes off) instead of on a hidden desktop. Here nothing changes.
 """
 import argparse
+import os
 import re
 import shutil
 import subprocess
@@ -31,7 +35,77 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO / 'proxy' / 'tools'))
-import test_proxy_rt as rt  # noqa: E402  (toolchain, hidden desktops, vcvarsall)
+if (REPO / 'proxy' / 'tools' / 'test_proxy_rt.py').is_file():
+    import test_proxy_rt as rt  # noqa: E402  (toolchain, hidden desktops, vcvarsall)
+else:
+    # Ticket 0857: the export. The few helpers of test_proxy_rt.py this runner uses, without its test-farm harness.
+    print('run_crashdump_test: warning: proxy/tools/test_proxy_rt.py not found; using proxy/gen/toolchain.py and '
+          'windowless children instead of a hidden desktop', file=sys.stderr)
+    sys.path.insert(0, str(REPO / 'proxy' / 'gen'))
+    import toolchain  # noqa: E402
+
+    class _NoDesktop:
+        name = None
+
+        def __init__(self, prefix=''):
+            pass
+
+        def close(self):
+            pass
+
+    class _Child:
+        """test_proxy_rt.OnDesktop's interface: started at once, stdout and stderr to out; wait() gives the exit code
+        or None after the timeout (then this test's own child is ended)."""
+
+        def __init__(self, desk, argv, env, out, cwd=None):
+            self.out = Path(out)
+            with open(self.out, 'wb') as f:
+                self.p = subprocess.Popen(argv, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
+                                          cwd=str(cwd or Path(argv[0]).parent), creationflags=0x08000000)
+
+        def wait(self, seconds):
+            try:
+                return self.p.wait(seconds)
+            except subprocess.TimeoutExpired:
+                self.p.terminate()
+                self.p.wait(5)
+                return None
+
+        def text(self):
+            return rt.text(self.out)
+
+    class rt:  # noqa: N801  (stands for the module test_proxy_rt)
+        tc = toolchain
+        os = os
+        RESULTS = []
+        VERBOSE = False
+        VCVARSALL = Path(r'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvarsall.bat')
+        OnDesktop = _Child
+
+        class desktops:  # noqa: N801
+            HiddenDesktop = _NoDesktop
+
+        @staticmethod
+        def check(name, ok, detail=''):
+            rt.RESULTS.append((name, bool(ok)))
+            print(('ok   ' if ok else 'FAIL ') + name + (('  [' + detail + ']') if (detail and (rt.VERBOSE or not ok))
+                                                         else ''))
+            return ok
+
+        @staticmethod
+        def text(p):
+            try:
+                return Path(p).read_text(encoding='utf-8', errors='replace')
+            except (OSError, TypeError):
+                return ''
+
+        @staticmethod
+        def vcvars_env(arch):
+            out = subprocess.run('call "%s" %s >nul && set' % (rt.VCVARSALL, arch), shell=True, capture_output=True,
+                                 text=True, env=dict(os.environ, VSCMD_SKIP_SENDTELEMETRY='1'))
+            if out.returncode:
+                return None
+            return {k: v for k, sep, v in (ln.partition('=') for ln in out.stdout.splitlines()) if sep and k}
 
 SRCS = [HERE / 'crashdump_test.cpp', REPO / 'server' / 'src' / 'srv_crashdump.cpp']
 AV = 0xC0000005

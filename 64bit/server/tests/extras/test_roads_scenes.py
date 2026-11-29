@@ -72,6 +72,9 @@ OFF = [
     # gives stock, for 1 and for 2
     (('RoadLayout=1',), 'road layout 0, junction 0, jitter 0 (--option)'),
     (('RoadLayout=2', 'RoadJunction=1', 'RoadJitter=3'), 'road layout 0, junction 0, jitter 0 (--option)'),
+    # ticket 0807: the connection look without the layout (RoadLayout 0) is nothing, also with the visual switch on
+    (('RoadLayout=0', 'EnableVisualAdditions=1', 'RoadConnectionLook=6', 'RailConnectionLook=5'),
+     'road layout 0, junction 0, jitter 0 (--option)'),
 ]
 ON = [
     (('RoadLayout=1', 'EnableVisualAdditions=1'), 'road layout 1, junction 0, jitter 0 (--option)',
@@ -130,7 +133,22 @@ def test_on_lays_out_and_differs(prefix, what, routes, tmp_path):
             f'{what}: all connections should draw more ({decals2} decals) than the tidy layout ({decals1}, {left1} edges left out)'
 
 
-@pytest.mark.parametrize('line', ['RoadLayout=3', 'RoadJunction=4', 'RoadJitter=8', 'FixRoadLayout=1'])
+@pytest.mark.parametrize('prefix,what,routes', SCENES)
+def test_connection_look(prefix, what, routes, tmp_path):
+    # ticket 0807: the city connections drawn 1.75x and as two lanes (roads), double track (railroads) under layout 1: the
+    # player takes the four keys, the producer names the look, and the network is the plain tidy layout's (a width changes
+    # no piece: the same route plots, decals and edges left out)
+    lines1, took1, says1 = ON[0]
+    plain = lay_out(prefix, what, routes, lines1, took1, says1, tmp_path / 'tidy')
+    lines = lines1 + ('RoadConnectionLook=6', 'RailConnectionLook=4')
+    look = lay_out(prefix, what, routes, lines, took1 + '; connections road 6 rail 4',
+                   'layout 1 (tidy, variant (e)); city connections: roads 1.75x two lanes, railroads 1.00x two lanes',
+                   tmp_path / 'look')
+    assert look == plain, f'{what}: the connection look changed the network: {look} against {plain}'
+
+
+@pytest.mark.parametrize('line', ['RoadLayout=3', 'RoadJunction=4', 'RoadJitter=8', 'FixRoadLayout=1',
+                                  'RoadConnectionLook=7', 'RailConnectionLook=-1'])
 def test_option_refusal(line, tmp_path):
     rc, text = play(bundle(SCENES[0][0]), tmp_path / 'bad', '--dumped', '--option', line)
     assert rc == 2, f'--option {line}: exit {rc} (want 2): {text[-1500:]}'

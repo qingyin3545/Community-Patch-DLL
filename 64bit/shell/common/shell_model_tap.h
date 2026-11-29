@@ -192,8 +192,25 @@ typedef struct VPModelTapFrame   // 128 bytes
 	uint32_t passedTapped;        // tapped and passed (not in the set, bit not latched, test key)
 	uint32_t truncated;           // draws not tapped because of a bound (all passed)
 	uint64_t fnv1a64;             // VPModelHash64 of the bytes [headerBytes, imageBytes)
-	uint32_t reserved[6];
+	// ticket 0792 (landmark-renderer.md 7.7.2; shell/composite/landmark_box.h): the landmark cull box this frame's landmark
+	// walk tested, read from the landmark vis system at the Present that ends the frame. The EXE submitted a landmark
+	// (material 4) only when its origin's world x, y lay strictly inside box 0, or box 1 with VPMTAP_BOX_TWO_VIEWS. Each
+	// box is x0, y0, x1, y1 in whole world units, the INNER integer box of the walk's open test region: every point of
+	// [x0, x1] x [y0, y1] is inside it, and the region reaches at most 1 unit beyond. All zero (boxFlags 0) from a
+	// compositor before 0792, or when the vis system's sites did not match.
+	uint32_t boxFlags;            // VPMTAP_BOX_*
+	int16_t box[2][4];
+	uint32_t boxCalls;            // bits 0-15: the views listener's calls through the patch since the last Present
+	                              // (0 = the node is the EXE's own: not counted); bits 16-31: the sweep strip + 1 (0 none)
 } VPModelTapFrame;
+#define VPMTAP_BOX_VALID 0x01u        /* box 0 was read (the vis system's own copy, this Present) */
+#define VPMTAP_BOX_TWO_VIEWS 0x02u    /* the walk tested two views (a wrapping map): box 1 is valid too */
+#define VPMTAP_BOX_PATCHED 0x04u      /* the last box handed to the vis system was the patch's (a margin or a sweep strip) */
+#define VPMTAP_BOX_SWEEP 0x08u        /* a sweep strip was handed in this frame */
+#define VPMTAP_BOX_CLAMPED 0x10u      /* a value did not fit int16 (clamped inward: still inner) */
+#define VPMTAP_BOX_INCOMPLETE 0x20u   /* a family draw of this frame was passed without a record for a bound (the budget, a
+                                         buffer not copied, a constant too big, a mismatch): the frame is no evidence that
+                                         an instance inside the box is absent */
 
 typedef struct VPModelTapDraw   // 128 bytes, in execution order (deferred draws at their ExecuteCommandList)
 {
@@ -301,7 +318,8 @@ static_assert(64u + VPSHELL_MODELGEOM_MAX_ENTRIES * 32u <= VPSHELL_MODELGEOM_DAT
 static_assert(sizeof(VPModelKey) == 48, "layout");
 static_assert(sizeof(VPModelSetHeader) == 64, "layout");
 static_assert(sizeof(VPModelSetKey) == 64, "layout");
-static_assert(sizeof(VPModelTapFrame) == 128, "layout");
+static_assert(sizeof(VPModelTapFrame) == 128 && offsetof(VPModelTapFrame, boxFlags) == 104 && offsetof(VPModelTapFrame, box) == 108 &&
+              offsetof(VPModelTapFrame, boxCalls) == 124, "layout");
 static_assert(sizeof(VPModelTapDraw) == 128 && offsetof(VPModelTapDraw, env) == 96, "layout");
 static_assert(sizeof(VPModelTapConst) == 16, "layout");
 static_assert(sizeof(VPModelTapTarget) == 32, "layout");

@@ -192,7 +192,18 @@ enum RtHumanMethod
 	//       kIniFloat), str group, str key, str description (null kept), the default (str with null kept | i32 | u32 |
 	//       f32), b value pointer present.
 	// ret:  b result of GetKeyValue, then the value when the pointer was present (str | i32 | u32 | f32).
-	kRtH_IniGetKeyValue = 0xFFF20001u
+	kRtH_IniGetKeyValue = 0xFFF20001u,
+	// Ticket 0864 (fork issue #10): FIFileSystem::Exist of the EXE's own file system (its export GetFileSystemMgr),
+	// asked by the server's SrvFileSystem::Exist inside a served call (the DLL's CvPreGame::canReadyLocalPlayer checks
+	// the map script with it; the server's own file system cannot see the EXE's file catalog).
+	// args: u32 form (kExistChar: str name, the char overload | kExistWide: wstr name, the wchar overload).
+	// ret:  b the EXE's answer. A failed call (no export, bad arguments) makes the server check the disk itself.
+	kRtH_FileExist = 0xFFF20002u
+};
+enum ExistNameForm
+{
+	kExistChar = 0,  // FIFileSystem::Exist(const char*)
+	kExistWide = 1   // FIFileSystem::Exist(const wchar*)
 };
 enum IniValueType
 {

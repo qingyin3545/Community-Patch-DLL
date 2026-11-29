@@ -19,6 +19,14 @@ REPO = HERE.parents[2]
 sys.path.insert(0, str(HERE.parent))
 import take_release as tr  # noqa: E402
 import descriptor  # noqa: E402
+sys.path.insert(0, str(HERE))
+import export_fixture as xf  # noqa: E402  (ticket 0857: the example descriptor in an export)
+# Ticket 0857: the cases below that read the test farm's own tools (tools/hi/: the journey index and stockctl.py;
+# tools/harness/dialogwatch.py: the crash-record reader; the release tiers; the first-playable kit of the 0324
+# evidence) skip in an export, which carries none of them. Here a missing one still fails (COMMON rule 9).
+needs_farm = unittest.skipIf(xf.IN_EXPORT and not (REPO / 'tools' / 'hi').is_dir(),
+                             'an export: needs the test farm tools (tools/hi/, tools/harness/dialogwatch.py, the '
+                             'release tiers), which are not exported')
 
 PY = sys.executable
 TAG = 'Release-9.9.9'
@@ -285,6 +293,9 @@ def sha(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
 
+COMPOSITOR = b'the compositor'   # ticket 0837: the fixture build is i3 (its compositor beside the proxy)
+
+
 class Fixture(unittest.TestCase):
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()
@@ -323,7 +334,7 @@ class Fixture(unittest.TestCase):
             self.env_keys.append(k)
 
     def make_desc(self):
-        d = json.loads((tr.HERE / 'releases' / 'Release-5.4.8.json').read_text(encoding='utf-8'))
+        d = xf.descriptor_raw('Release-5.4.8')
         save = self.tmp / 'REF.Civ5Save'
         save.write_bytes(b'ref')
         d.update(tag=TAG, reference_saves={'huge': {'path': save.as_posix(), 'sha256': sha(b'ref'), 'turn': 350}})
@@ -337,10 +348,12 @@ class Fixture(unittest.TestCase):
         (b / 'x64' / 'bin' / 'server.exe').write_bytes(b'server exe')
         (b / 'x64' / 'proxy' / 'bin' / 'CvGameCore_Expansion2.dll').write_bytes(b'proxy dll')
         (b / 'i0ia' / 'CvGameCore_Expansion2.dll').write_bytes(b'x86 instance-aware')
+        (b / 'x64' / 'proxy' / 'bin' / 'shell_composite.dll').write_bytes(COMPOSITOR)   # ticket 0837: an i3 build
         self.build = {'x64_commit': '04b1211b8' + '0' * 31, 'i0_commit': '26234371e' + '0' * 31,
                       'x64_layout': str(b / 'x64'), 'x64_bin': str(b / 'x64' / 'bin'),
                       'proxy_dll': str(b / 'x64' / 'proxy' / 'bin' / 'CvGameCore_Expansion2.dll'),
-                      'i0ia_dll': str(b / 'i0ia' / 'CvGameCore_Expansion2.dll')}
+                      'i0ia_dll': str(b / 'i0ia' / 'CvGameCore_Expansion2.dll'),
+                      'shell_config': 'i3', 'composite_sha256': sha(COMPOSITOR).upper()}
         pl = self.work / 'inputs' / 'player-x86'
         pl.mkdir(parents=True)
         (pl / 'CvGameCore_Expansion2.dll').write_bytes(b'player dll')
@@ -452,6 +465,7 @@ class Fixture(unittest.TestCase):
 
 
 class Journeys(Fixture):
+    @needs_farm
     def test_both_pass_on_both_routes(self):
         self.assertEqual(self.go(), tr.EXIT_OK, self.text())
         e = self.entry()
@@ -532,6 +546,7 @@ class Journeys(Fixture):
         self.assertEqual(rows['product']['removed_saves'], ['HI-T-SAVED.Civ5Save'])
         self.assert_restored()
 
+    @needs_farm
     def test_failed_checkpoint_is_reported_not_gated(self):
         self.setenv(FAKE_HI_PRODUCT='6', FAKE_HI_ONLY='release-large-menu')
         self.assertEqual(self.go(), tr.EXIT_OK, self.text())
@@ -1082,6 +1097,7 @@ class BoxlessCrash(Fixture):
         self.assertTrue(any('--original' in x for x in self.called('provision')))
         return c
 
+    @needs_farm
     def test_crash_with_the_watchers_marker_and_collect(self):
         self.large_product_crash(FAKE_WATCHER_COLLECT='1')
         self.assertEqual(self.go(), tr.EXIT_OK, self.text())
@@ -1094,6 +1110,7 @@ class BoxlessCrash(Fixture):
         # nothing to stop for the crashed game: the one stop is the stock 'menu' replay's
         self.assertEqual(sum(1 for x in self.called('cli') if ' stop ' in f' {x} '), 1)
 
+    @needs_farm
     def test_crash_with_a_marker_without_collect_runs_crash_collect_once(self):
         self.large_product_crash()
         self.assertEqual(self.go(), tr.EXIT_OK, self.text())
@@ -1105,6 +1122,7 @@ class BoxlessCrash(Fixture):
         self.assertIn('--pid 4242', calls[0])
         self.assertTrue(c['collect']['dest'].endswith('stage-crash'))
 
+    @needs_farm
     def test_crash_proved_by_the_proxy_record_alone(self):
         self.large_product_crash(FAKE_NO_MARKER='1')
         self.assertEqual(self.go(), tr.EXIT_OK, self.text())
@@ -1112,6 +1130,7 @@ class BoxlessCrash(Fixture):
         self.assertIn('exe-crash.txt', c['source'])
         self.assertEqual(len(self.called('crash')), 1)
 
+    @needs_farm
     def test_crash_during_mod_activation(self):
         self.setenv(FAKE_ACT_CRASH='1', FAKE_WATCHER_COLLECT='1')
         self.assertEqual(self.go(), tr.EXIT_OK, self.text())
@@ -1123,6 +1142,7 @@ class BoxlessCrash(Fixture):
         self.assertEqual(len(self.called('hi')), 3)
         self.assert_restored()
 
+    @needs_farm
     def test_crash_for_owner_stops_on_d162(self):
         self.large_product_crash(FAKE_WATCHER_COLLECT='1')
         self.assertEqual(self.go(for_owner=True), tr.EXIT_STOP, self.text())
@@ -1131,6 +1151,7 @@ class BoxlessCrash(Fixture):
 
     # --- negative: what is not a boxless crash keeps today's handling ---------------------------------------------
 
+    @needs_farm
     def test_crash_marker_carrying_the_patch_popup_stays_left_running(self):
         self.large_product_crash(FAKE_CRASH_POPUP='1')
         self.assertEqual(self.go(), tr.EXIT_FAILED, self.text())
@@ -1140,6 +1161,7 @@ class BoxlessCrash(Fixture):
         self.assertFalse(any(x.startswith('release') for x in self.called('pool')))
         self.assertEqual(self.called('crash'), [])
 
+    @needs_farm
     def test_game_gone_without_marker_or_record_is_no_crash(self):
         self.large_product_crash(FAKE_NO_MARKER='1', FAKE_NO_RECORD='1')
         self.assertEqual(self.go(), tr.EXIT_OK, self.text())
@@ -1151,6 +1173,7 @@ class BoxlessCrash(Fixture):
         self.assertEqual(self.called('crash'), [])
         self.assert_restored()
 
+    @needs_farm
     def test_a_stale_record_of_another_pid_is_no_crash(self):
         self.large_product_crash(FAKE_NO_MARKER='1', FAKE_STALE_RECORD='1')
         self.assertEqual(self.go(), tr.EXIT_OK, self.text())
@@ -1206,6 +1229,23 @@ class ForOwner(Fixture):
         self.assertIs(st['d162']['allowed'], True)
         self.assertIs(st['d162']['for_owner'], True)
         self.assert_restored()
+
+    def test_thin_build_that_passed_is_not_for_the_owner(self):
+        """Ticket 0837: beta 5's first take was thin (no compositor) and both product journeys passed on it. On the
+        stage-laid path the journeys still play and pass, but D162 refuses the build and the tier stops."""
+        self.build.pop('composite_sha256')
+        self.build.pop('shell_config')
+        self.seed_state()
+        self.assertEqual(self.go(for_owner=True), tr.EXIT_STOP, self.text())
+        e = self.entry()
+        self.assertEqual(e['outputs']['verdict'], 'passed')
+        self.assertIs(e['outputs']['owner']['allowed'], False)
+        self.assertIn('the build has no compositor', '; '.join(e['outputs']['owner']['why']))
+        self.assertIn('for the owner: NO, refused by D162', self.summary()[-1])
+        from stages import hi_journey
+        self.assertIn(hi_journey.THIN_WHY, hi_journey.owner_check(e, self.build)['why'])
+        self.build['composite_sha256'] = 'AB' * 32
+        self.assertNotIn(hi_journey.THIN_WHY, hi_journey.owner_check(e, self.build)['why'])
 
     def test_passed_report_only_says_yes_and_does_not_gate(self):
         self.assertEqual(self.go(), tr.EXIT_OK, self.text())
@@ -1410,6 +1450,7 @@ class ForOwner(Fixture):
         spec.loader.exec_module(m)
         return m
 
+    @needs_farm
     def test_play_first_build_kit_refuses_without_a_pass(self):
         """The kit (research evidence/0324/stage_first_playable.py): `stage` refuses before writing anything without
         --release-work, and on a take whose journeys did not pass; the kit's check command answers the hand-out."""
@@ -1461,11 +1502,13 @@ class Installed(Fixture):
     test_default_inputs_carry_no_installed_key here)."""
 
     def install(self, form='mods', x64=b'x64 dll', record=True, end=True, x64_name='CvGameCore_Expansion2.dll',
-                manifest_name=None):
+                manifest_name=None, composite=COMPOSITOR):
         u = self.user()
         cp = u / 'MODS' / '(1) Community Patch'
         (cp / 'CvGameCore_Expansion2_x86.dll').write_bytes(b'the instance dll')     # VP's own DLL, kept
         (cp / 'CvGameCore_Expansion2.dll').write_bytes(b'proxy dll')
+        if composite is not None:                  # ticket 0837: the installer lays the compositor beside the proxy
+            (cp / 'shell_composite.dll').write_bytes(composite)
         (cp / 'VP64').mkdir()
         (cp / 'VP64' / x64_name).write_bytes(x64)        # issue 2606: an installer pack's name is _x64
         (cp / 'VP64' / 'server.exe').write_bytes(b'server exe')
@@ -1475,7 +1518,7 @@ class Installed(Fixture):
         if record:
             rd = u / 'VP64' / 'install'
             rd.mkdir(parents=True)
-            lines = ['VP64-INSTALL-RECORD\t1', 'release\tRelease-9.9.9', 'variant\tstd', 'config\tthin',
+            lines = ['VP64-INSTALL-RECORD\t1', 'release\tRelease-9.9.9', 'variant\tstd', 'config\ti3',
                      f'form\t{form}', 'cpdir\tMG\\MODS\\(1) Community Patch', f'mygames\t{u}',
                      f'replaced\t{sha(b"the instance dll")}\t{sha(b"proxy dll")}\tCP\\CvGameCore_Expansion2.dll']
             lines += ['end\t1'] if end else ['partial\t1']
@@ -1570,6 +1613,34 @@ class Installed(Fixture):
         self.assertFalse([c for c in self.called('provision') if c.startswith(('set-dll', 'set-proxy'))])
         self.assertEqual((cp / 'VP64' / 'CvGameCore_Expansion2.dll').read_bytes(), b'another x64 dll')
         self.assertTrue(any(c.startswith('release c5h-t') for c in self.called('pool')))
+
+    def test_no_compositor_on_the_layout_is_refused_and_nothing_played(self):
+        """Ticket 0837: the product route is the shipped product only: an installed layout without the build's
+        compositor (missing, or other bytes) is refused before any launch."""
+        for comp, word in ((None, 'shell_composite.dll (the compositor) is missing'),
+                           (b'another compositor', 'shell_composite.dll (the compositor) is ')):
+            with self.subTest(comp=comp):
+                self.tearDown()
+                self.setUp()
+                self.install(composite=comp)
+                self.assertEqual(self.go(), tr.EXIT_FAILED, self.text())
+                self.assertIn(word, json.dumps(self.entry()))
+                self.assertIn('ticket 0837', json.dumps(self.entry()))
+                self.assertFalse(self.called('launch'))
+                self.assertFalse(self.called('hi'))
+
+    def test_thin_build_is_refused_on_the_installed_layout(self):
+        """Ticket 0837 (beta 5's first take): a build without a compositor (no composite_sha256) never plays the
+        product route there, even when the layout has some shell_composite.dll; for the owner the tier stops."""
+        self.install()
+        self.build.pop('composite_sha256')
+        self.build.pop('shell_config')
+        self.seed_state()
+        self.assertEqual(self.go(for_owner=True), tr.EXIT_FAILED, self.text())
+        e = self.entry()
+        self.assertIn('the build has no compositor', json.dumps(e))
+        self.assertFalse(self.called('launch'))
+        self.assertIs(e['outputs']['owner']['allowed'], False)
 
     def test_no_record_or_an_unfinished_one_is_refused(self):
         for kw in ({'record': False}, {'end': False}):
@@ -1771,6 +1842,7 @@ class Units(unittest.TestCase):
         with self.assertRaises(self.m.IndexError_):
             self.m.load_index(self.tmp / 'missing.json')
 
+    @needs_farm
     def test_only_listed_journeys_other_files_of_the_folder_ignored(self):
         """4509's real-input journey (focus-window.jsonl, another format) lives in the same folder: the stage takes
         only what the index names, never a glob of the folder."""
@@ -1907,6 +1979,7 @@ class TierPath(unittest.TestCase):
         os.environ['C5_RELEASE_HI_STAGE_LAID'] = '1'
         self.assertNotIn('path', self.m.inputs(self.ctx))
 
+    @needs_farm
     def test_the_real_tier_module_loads_and_its_original_plays_what_it_is_given(self):
         T = self.m.tier_module()
         self.assertTrue(hasattr(T, '_run') and hasattr(T, 'gate') and hasattr(T, 'inputs'))

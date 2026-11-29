@@ -144,8 +144,20 @@ struct UnitsOptions
 	bool triggerCityVolley = true;       // ticket 0742 (rule A): RouteParams::cityVolley (a city's volley flies from each
 	                                     // shot's launch at the city volley's scale; render_units_city_volley, default 1;
 	                                     // sceneshot: the bundle's key, absent = false: the EXE's effects, no server pixel)
+	bool props = false;                  // ticket 0795 (fallback B of 0784): TriggerStreamConfig::props, the units'
+	                                     // model-effect props drawn at the server's figures (srv_walk_effects.h);
+	                                     // render_units_props (internal, default 0 until the owner's D237 check, lead-0673
+	                                     // #18177) with VP64Options.ini [Renderer] HideTreadEffect = 1. The EXE's effects
+	                                     // either way: no server pixel (the shell draws them), so no bundle key
+	bool walkHomeNearest = true;         // ticket 5069 (rule A): CombatParams::walk_home_nearest (AnimRunner::
+	                                     // setWalkHomeNearest; render_units_walk_home_nearest; sceneshot: absent = false)
+	bool attackerStep = true;            // ticket 5068 (rule A): CombatParams::attacker_step (AnimRunner::setAttackerStep;
+	                                     // render_units_attacker_step; sceneshot: absent = false)
+	bool triggerCityAnswer = true;       // ticket 5063 (rule A): AnimRunner::setCityAnswer (a city defender answers a
+	                                     // melee attack with its owner era's volley, as stock; render_units_trigger_city_
+	                                     // answer, default 1; sceneshot: the bundle's key, absent = false)
 
-	bool openAsync = false;              // ticket 0704: the drawing renderer opened, and the art rows of the table's units loaded
+	bool openAsync = false;             // ticket 0704: the drawing renderer opened, and the art rows of the table's units loaded
 	                                     // and uploaded, on a worker thread after the pre-check passed (server.exe's factory
 	                                     // sets it; no configuration key); the frames until it is taken are not drawn (not
 	                                     // ready: the EXE draws its units, O6). false: opened on the render thread at the first

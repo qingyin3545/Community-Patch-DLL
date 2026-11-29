@@ -12,6 +12,7 @@
 #include <dxgi1_2.h>
 #include <math.h>
 #include <stdarg.h>
+#include "vp_shared_tex.h"
 
 namespace srvrender {
 
@@ -267,7 +268,7 @@ bool OverlayTapReader::acquire(OverlayFrame& out)
 	{
 		im.dev1 = nullptr;
 		m_failReason = VPOVLF_SHARED;
-		m_lastWhy = "the server's device has no ID3D11Device1 (OpenSharedResourceByName)";
+		m_lastWhy = "the server's device has no ID3D11Device1 (OpenSharedResource1)";
 		m_state = State::Failed;
 		RNote("overlay: LOUD: %s", m_lastWhy.c_str());
 		release();
@@ -397,9 +398,22 @@ bool OverlayTapReader::acquire(OverlayFrame& out)
 		wchar_t name[80];
 		_snwprintf_s(name, _TRUNCATE, VPSHELL_OVERLAY_TEXTURE_FMT, tb.exePid, s);
 		ID3D11Texture2D* t = nullptr;
-		HRESULT hr = im.dev1->OpenSharedResourceByName(name, DXGI_SHARED_RESOURCE_READ, __uuidof(ID3D11Texture2D), (void**)&t);
+		VPSharedOpen how;
+		HRESULT hr = VPOpenSharedTexture(im.dev1, tb.exePid, sl.ntHandle, name, DXGI_SHARED_RESOURCE_READ, &t, &how);
 		if(FAILED(hr) || !t)
-			return refuse(Fmt("OpenSharedResourceByName('%ls') failed 0x%08X", name, (unsigned)hr));
+		{
+			char why[400];
+			return refuse(VPSharedFailText(why, sizeof(why), how, name, tb.exePid, sl.ntHandle));
+		}
+		VPShellOverlaySlot again;
+		if(how.via == VPSHARED_HANDLE &&
+		   (!SnapSlot(ls, again) || again.texEpoch != sl.texEpoch || again.ntHandle != sl.ntHandle))
+		{
+			// the DLL made the slot's texture again while we opened it: the value may name the new one; next frame
+			t->Release();
+			InterlockedExchange((volatile LONG*)&live->inUseSlot, (LONG)(im.haveBound ? im.bound.slot : 0xFFFFFFFFu));
+			return keepOld(false);
+		}
 		D3D11_TEXTURE2D_DESC d;
 		t->GetDesc(&d);
 		// ticket 0858: the texture is the one the slot describes (one of the accepted sizes, checked above)
@@ -430,8 +444,9 @@ bool OverlayTapReader::acquire(OverlayFrame& out)
 		tx.pid = tb.exePid;
 		tx.width = d.Width;
 		tx.mips = d.MipLevels;
-		RNote("overlay: slot %u texture '%ls' opened (epoch %u, format %u, %u x %u, %u mips)", s, name, sl.texEpoch,
-		      (unsigned)d.Format, d.Width, d.Height, d.MipLevels);
+		// ticket 0862: the path (by handle, by name) after the description, so the line's earlier form still matches
+		RNote("overlay: slot %u texture '%ls' opened (epoch %u, format %u, %u x %u, %u mips), %s", s, name, sl.texEpoch,
+		      (unsigned)d.Format, d.Width, d.Height, d.MipLevels, VPSharedViaText(how));
 	}
 	// bound: ack
 	InterlockedExchange((volatile LONG*)&live->ackServerPid, (LONG)GetCurrentProcessId());

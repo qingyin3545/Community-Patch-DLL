@@ -48,7 +48,7 @@ workstation-5d23` (D33 target), the two in-game diagnostic shots of 13:14 and 13
 | P2 | **Holds.** Every highlight style sent drew into the target: HexContour ("Culture"), SplineBorder ("MovementRangeBorder"), FilledHex ("WorkedFill"); none drew anywhere else. | C (capture) | 3701 stock A, D33 |
 | P3 | **Holds.** Per frame: clear to (0,0,0,0), the border mesh with depth (DrawSimpleOverlay pass 2), clear depth ("Post Culture Borders Z Clear"), then everything else without depth. | C (capture, 6 of 6) | all six captures |
 | P4 | **Holds, with three corrections.** OverlayProj maps world to the target and covers a view-sized window, not the map. (a) It is an array, one matrix per view: `0xDA1690 + 0x40 * v` (view 0 at 0xDA1690, the wrap view at +0x40); the inventory's "TerrainFrame 0x040" is the frame's offset, not the address. (b) The window is snapped to multiples of 64 world units in origin and size, so it changes in steps when the camera moves, not continuously [I from 6 of 6 values]. (c) Its size changes with the zoom: 576x448, 832x640, 896x704, 1280x896 world units seen; aspect 9:7 or 13:10, so texels are not square. | C (capture) + L (read) | section 4 |
-| P6 | **Holds.** `[0xDA12A4]` is a small handle (0x248 in stock A, 0x247 in the D33 run: it differs per run); its view-table entry `0x414C348 + 12*h` holds two non-null view objects ([0] and [1]) and a null [2]; its texture record `0x4170B80 + 0x398*h` says 2048 x 2048, 12 mips, format 28 (R8G8B8A8_UNORM). `[0xDA12A8]` (the "Screen Overlay") is handle +1: 2554 x 1411 (the client size), 12 mips, format 28. Under RenderDoc the view objects carry RenderDoc's vtables, so a tap's d3d11.dll vtable check refuses there (expected; the product has no RenderDoc). | L | `target_probe.py` on c5h-a, 2026-11-14 13:14 (stock) and 13:18 (D33) |
+| P6 | **Holds.** `[0xDA12A4]` is a small handle (0x248 in stock A, 0x247 in the D33 run: it differs per run); its view-table entry `0x414C348 + 12*h` holds two non-null view objects ([0] and [1]) and a null [2]; its texture record `0x4170B80 + 0x398*h` says 2048 x 2048, 12 mips, format 28 (R8G8B8A8_UNORM) (*2026-11-28, ticket 0858: at the instances' `OverlayLevel` 2; Low gives 1024 x 1024, 11 mips, section 13*). `[0xDA12A8]` (the "Screen Overlay") is handle +1: 2554 x 1411 (the client size), 12 mips, format 28. Under RenderDoc the view objects carry RenderDoc's vtables, so a tap's d3d11.dll vtable check refuses there (expected; the product has no RenderDoc). | L | `target_probe.py` on c5h-a, 2026-11-14 13:14 (stock) and 13:18 (D33) |
 | P9 | **Holds for the movement and fire ranges, and the selection is not a highlight style.** MovementRangeBorder is a SplineBorder style sent by base `InGame.lua` (and FireRangeBorder etc. by `Bombardment.lua`, `disable-systems-and-masks.md` 5). The selection mark is the **UnitSelectionHighlight** of `Civ5ArtDefines_Overlay.xml` (colour 0.9/0.9/0.45/1, pulse speed 2, clockwise rotation speed 1): one textured quad per view drawn by Overlay_System itself (pass 3) into the same target, at the selected unit's plot. No separate system draws a selection hex on the ground. | C (capture + file) | 3701 stock A; 3601 cam1/cam2 (the ring is in all six captures) |
 | P10 | **Fails.** The hex grid is DrawSimpleOverlay pass 4 into the same target (one draw per view: 7,056 + 1,008 indices at stock A, 5,544 + 2,520 at stock B), with a 512x512 runtime texture; it appears only with the grid on. The GridShader (material 58) draws in every capture are UI nine-slice panels (54 indices = 9 quads, screen-pixel rectangles in VS b0, a screen ortho in b1, into the back buffer without depth), not the hex grid. So the grid needs no pass and no depth rule of its own in the server. | C (capture) | 3701 stock A/B, D33; all six captures for GridShader |
 | P13 | Holds (3702: VPUI's `Highlights.xml` with 43 styles is the one loaded; `CultureBorders.xml` and `HexGrid.xml` come from `MiscData.fpk`). See section 9. | C | 3702 |
@@ -91,6 +91,10 @@ second for pass 2 (the depth-tested border pass) [C, shader hashes].
   Overlay start-ups 0x57D2D6 / 0x6FFFAE (inventory 2.4) [C]; lives for the session (same resource through a capture
   frame and between the frames of one run). Companion depth target: 2048 x 2048 `D24_UNORM_S8_UINT`, used by the border
   pass only.
+  *Corrected 2026-11-28 by ticket 0858 (section 13; replaced nothing, narrowed): 2048 x 2048 with 12 mips holds only for
+  the ini's `OverlayLevel` 1 and 2 (the video options' Overlay Detail Medium and High; every capture and run above had
+  2). At `OverlayLevel` 0 (Low) the in-game start-up makes the target **1024 x 1024 with 11 mips** [C disassembly, L
+  live], and at 0 and 1 it makes no Screen Overlay `[0xDA12A8]` [C].*
 - **Contents are premultiplied** [C capture]: 0 texels with max(r,g,b) > a + 1 in the three decoded targets, matching
   the TerrainShader composition `colour * (1 - t1.a) + t1.rgb` (`terrain-surface.md` 1).
 - **Per frame, in this order** [C capture, 6 of 6; the deferred command lists inline in execution order]:
@@ -1306,3 +1310,222 @@ and under ASan.
 - Archived (D83, D133): pictures, difference images, census files and the run records (run.json, render.log,
   server.log, the composite's log, pan probes, the oldpc job's output) in `D:/c5-64bit-work/0167/captures/3706/`
   (823 MB; the team's captures folder 1.9 GB of its 4 GB). Never committed.
+
+## 13. The target's size follows `OverlayLevel`: Overlay Detail Low ends every game start (ticket 0858, upstream issue 13695)
+
+Written 2026-11-28 01:55-02:30 EST by impl-0858 (account B; branch `task-0858-overlay-desc`, worktree on main 3ab42e76a):
+step 1, reproduction and root cause (D185). Step 2, the fix, 2026-11-28 02:30-03:30 EST by impl-0858b (branch
+`task-0858-fix`): section 13.7. **Current state: the tap and the server accept the Low target; Overlay Detail Low plays
+with the borders, highlights and selection drawn [L, 13.7.3].**
+
+**The result in four lines.** (1) The in-game Overlay start-up sizes the Terrain Overlay target by the ini's
+`OverlayLevel`, which is the video options' **Overlay Detail** (0 Low, 1 Medium, 2 High): 1 and 2 give 2048 x 2048, every
+other value gives **1024 x 1024** [C, both EXE builds]. (2) At Low the target is **1024 x 1024, 11 mips, array 1, 1
+sample, format 27 (`R8G8B8A8_TYPELESS`)**, and the tap's install check (2048 x 2048, 12 mips) fails `VPOVL_FAILED DESC` at
+every load, then D125's route ends the game: the player's report reproduced word for word [L, beta 5 installer, EXE
+26577625]. (3) The map's size is no input: the reporter's 256 x 160 map is not the cause [C]; the player's own workaround
+is Overlay Detail Medium or High. (4) The error report carries no `shell_composite.log`, the only file that names the
+description [L].
+
+### 13.1 The code [C, llvm-objdump of the Ghidra input copy of build 4390913, SHA-256 b2ce96ae...; same logic in 26577625]
+
+Behaviour described, nothing quoted (D83). Addresses are build 4390913's; build 26577625 has the same instructions,
+constants and branch order at other addresses, which stay in the local address table only (D202).
+
+- **The setting.** The graphics settings reader binds the ini key `OverlayLevel` (string at 0xA1B574) to the dword
+  `[0xD90FA0]` (the call at 0x5D8D20-0x5D8D49), next to `ShadowLevel` -> `[0xD90F9C]` (the shadow quality q of
+  `terrain-surface.md` 11.9) and `TextureQuality` -> `[0xD90F90]`. The front end's `Assets/UI/Options/OptionsMenu.lua`
+  (and `DLC/UI_bc1`'s copy) shows the pulldown "Overlay Detail" with 0 = Low, 1 = Medium, 2 = High
+  (`m_OverlayText`, `OptionsManager.SetOverlayLevel_Cached`) [C, file read on c5h-55-mpk].
+- **The in-game Overlay start-up 0x6FFEE0** (the one that calls the HighlightSystem start-up at 0x6FFFAE, section 3)
+  reads `[0xD90FA0]` at 0x6FFF05 and picks: **1 -> 2048, no Screen Overlay; 2 -> 2048 and the Screen Overlay; any other
+  value (0, or 3 and above by hand) -> 1024, no Screen Overlay**. It creates "Terrain Overlay" (0xA24B84) square at that
+  size through the engine's render-target maker 0x8C6650 (mip argument 0: the full chain [I, by the live 11 and 12
+  mips]) and stores the handle at `[0xDA12A4]` (0x6FFF48); the Screen Overlay (0xA24B94, the client size) goes to
+  `[0xDA12A8]` (0x6FFF79), else `[0xDA12A8]` = 0 (0x6FFF80). No map size, no file and no mod data enter the choice.
+- **The other start-up 0x57D270** (calls the HighlightSystem start-up at 0x57D2D6) always makes 2048 x 2048 (two
+  `push 0x800`), with no Screen Overlay; its bytes are the ones the tap's `ovl_startup` pattern checks (section 11).
+  Which game state runs it was not traced; the in-game target is 0x6FFEE0's [L: the 1024 seen live can only come from
+  it].
+- **The TerrainShader's `OverlaySize`** (TerrainFrame +0x240, `render/src/terrainsets/sets.cpp`) is written as a
+  constant 2048.0 (the float at 0x9E9710, stored to `TR+0x528` at 0x5BCFBB) whatever `OverlayLevel` is [C]. So stock at
+  Low samples a 1024 target with `OverlaySize` 2048.0. The server's terrain module sets `OverlaySize` to the bound
+  texture's width (`render/src/terrain/terrain.cpp` 1662-1676), which at Low would be 1024.0: a difference from stock
+  that the fix must remove (keep 2048.0) [C both sides; what the shader does with it not traced]. (Removed by step 2,
+  2026-11-28: the server writes 2048.0 at every level, 13.7.1.)
+
+### 13.2 Live confirmation (2026-11-28 02:00-02:16 EST, c5h-55-mpk, MC-B's grant #20411)
+
+Setup: instance c5h-55-mpk (Goldberg, VP 5.5 as the DLC modpack, EUI, EXE build 26577625, no CEG), the beta 5 installer
+`0.1b5/VP64-Patch-0.1b5-for-VP5.5.exe` (SHA-256 c49187ee...) laid by `server/evidence/0858/drv_0858.sh` over VP 5.5's
+own release DLL (fd2fc01f...; the installer refuses the instance-aware test build with exit 7, "not one of a Vox Populi
+release"). Options as installed. `GraphicsSettingsDX11.ini` backed up by SHA-256 (f1d9cf01...) and only `OverlayLevel`
+changed; the instance's other levels as provisioned (ShadowLevel 3, TextureQuality 1). Save `MPK55-STD-T0019` (an agent
+copy in the instance). Launch hidden through `tools/harness/cli.py` (watcher per launch).
+
+| Arm | OverlayLevel | The tap's line in `shell_composite.log` | Outcome |
+|---|---|---|---|
+| A0 | 0 | none: the composite never saw a Present (`hook IDXGISwapChain::Present: target ... is in steam_api.dll ... NOT hooked`) | harness trap, not the bug: VP's modpack form needs `C5_FRAME_CAP_AFTER=shell_composite.dll` (`../06-tooling-and-workflows/run-and-drive-the-game.md` 15, 0620); the driver sets it since; stopped by the safe stop |
+| A1 | 0 (Low) | `FAILED DESC at the install: handle 0x2ED: the texture is 1024x1024, 11 mips, array 1, 1 samples, format 27 (expected 2048 x 2048, 12 mips, R8G8B8A8) (for 30 map frames)`, 19.9 s after the patterns matched | the server's lines equal the player's (`tap block state FAILED (fail reason DESC, ... load seq 3, 0 copies ...)`, exit 5, code `render-overlay`); the EXE ended 85 s after the launch (02:09:11 -> 02:10:36); no box |
+| B1 | 1 (Medium) | `target resolved: handle 0x2ED, ... 2048x2048 12 mips format 27 (load seq 3)`; `3 slots of 2048x2048, 12 mips, format 27 created ... 64.0 MB` | tap ACTIVE (2 copies at the first block read), 0 LOUD lines in render.log, alive after 60 s of watching |
+
+After the arms: the ini back by hash (f1d9cf01...), the installer's removal (exit 0), the instance's DLL back by
+`set-dll --previous` (63e997c1...), arm A1's report folder `VP64/reports/` removed after a byte-equal copy was kept, then
+0 differences in the user tree outside the run outputs (`server/evidence/0858/outside_outputs.py`), `provision.py verify
+--quick` ok. Logs and the report copy on `C:/c5-64bit-work/0858/run/` (not committed).
+
+### 13.3 The player's setup [L, the player's report files; I where marked]
+
+The report (`%USERPROFILE%/c5-ops/upstream-13695/attachments/`, outside the repository) shows the shadow tap at
+**quality 1** (`slot 0 texture ... (1920 x 1080, format 10, quality 1)`), that is `ShadowLevel` = 1: the player runs
+low graphics settings. The report holds no `GraphicsSettingsDX11.ini`, so `OverlayLevel` is not seen; that it is 0 is
+[I], strong: the tap's failure, its timing (the first load, load seq 3) and the server's lines are the same as arm A1's,
+and 13.1 leaves no other way to a description other than 2048 x 2048 x 12 (no map, file or mod input). The 256 x 160
+map is not involved [C].
+
+### 13.4 Other suspects, closed
+
+- **Map size**: not an input of the start-up [C]. Not run live (no 256 x 160 map at hand); not needed for the cause.
+- **Texture quality**: `TextureQuality` (`[0xD90F90]`) is not read by the start-up [C]; arm A1 had TextureQuality 1.
+- **Mods that replace overlay or border textures**: the target is a render target made from the setting alone; no
+  file decides its size or format [C]. A mod could only change it by changing the ini [I]. Not run.
+- **Format**: 27 (`R8G8B8A8_TYPELESS`) at both levels [L]; inside the tap's accepted family.
+
+### 13.5 What the fix needs (step 1's proposal; done in step 2 as 13.7 says, kept as written)
+
+Recommended: **accept the 1024 x 1024 x 11 target end to end** (the ticket's option "the server's reader sized from the
+published description"), not a rescaling copy and not a refusal before the game: the EXE itself draws the overlay into
+1024 texels at Low, so the server shows what stock shows when it samples the same texture through the same OverlayProj
+(the matrix maps world to uv, independent of the texel count [C, section 4]). The slots already take the source's
+description (`MakeSlots` copies `D3D11_TEXTURE2D_DESC` from the target, and each slot publishes width, height, mips and
+format [C]). Files:
+
+- `shell/composite/overlay_tap.cpp`: the install check (`Resolve`, near line 552, `OT_SIZE` / `OT_MIPS`) accepts a square
+  target of 2048 or 1024 with the full mip chain (12 or 11), array 1, 1 sample, R8G8B8A8 family; the slot arrays sized
+  by `OT_MIPS` (test textures, line 238) stay at the maximum; a description change between loads re-creates the slots
+  (the target is made once per session, so a change of the setting in game would need a reload [I]).
+- `server/src/render/srv_overlay_tap.cpp` (lines 382 and 402) and `srv_overlay_tap.h` (the comment at 62): the reader
+  accepts the same set.
+- `render/src/terrain/terrain.cpp` 1662-1676: `OverlaySize` stays 2048.0 as stock (13.1), not the bound width.
+- `server/src/render/srv_scene_bundle.h/.cpp`, `srv_scene_recorder.cpp`, `srv_scene_sources.cpp/.h` (the offline
+  harness's overlay member and reader, `kOverlaySize` / `kOverlayMips`): accept or record 1024 x 1024 x 11 too, or the
+  recorder refuses that member with a reason (it must not end a recording session).
+- Tests: `shell/tests/test_overlay_tap.py` already has `overlay_test=wrongsize` (line 172: it expects DESC with "the
+  texture is 1024x1024, 11 mips, array 1, 1 samples, format 27", the live line of 13.2 to the character); it turns from an expected DESC failure into an expected install; keep a negative test with a
+  description outside the set (e.g. `wrongmips`, 2048 x 2048 x 1). `server/tests/render/overlay/test_reader_overlay.py`
+  and `test_reader_tool.cpp`: a 1024 x 1024 x 11 slot is bound. `server/tests/render/scenebundle/*` for the bundle form.
+- The error report: `proxy/src/proxy_report.cpp` (the tails list, `in.tails`, around line 538) and whoever fills it,
+  add `Logs/shell_composite.log`'s tail (the report's own text points there).
+- `research/06-tooling-and-workflows/known-crash-causes.md`: a K row (every game start ends at Overlay Detail Low).
+- Fidelity, to check in the fix [I]: at Low and Medium stock has no Screen Overlay (`[0xDA12A8]` = 0), which the tree
+  shader samples as t3 at High (`trees.md` 11); the server's forest makes its own Screen Overlay target
+  (`server/src/forest/srv_forest_scene.cpp`) at every level, so trees at Low and Medium may differ from stock.
+
+### 13.6 Not verified
+
+- (Done 2026-11-28 by step 2, 13.7.3: a play at Low with the fixed tap. It read "A play at Low with a fixed tap (the fix
+  is not written)".) What TerrainShader does with `OverlaySize` 2048.0 over a 1024 target: still not traced (13.7.4).
+- `OverlayLevel` 3 or above (only by hand in the ini): 1024 by the code [C], not run.
+- The player's `OverlayLevel` value (13.3, [I]).
+- Which game state runs start-up 0x57D270.
+
+### 13.7 The fix (ticket 0858 step 2, 2026-11-28, branch `task-0858-fix` from 61a865f6a)
+
+Chosen: **accept the 1024 x 1024 x 11 target end to end** (13.5's recommendation), not a rescaling copy and not a refusal
+before the game. Every description the EXE's start-up can make (13.1: 2048 x 12 at Overlay Detail Medium and High, 1024 x
+11 at Low and at OverlayLevel 3 or above by hand) is now accepted; nothing else is.
+
+#### 13.7.1 What changed [C]
+
+- `shell/composite/overlay_tap.cpp`: `OtAcceptedDesc` accepts a square target of 2048 with 12 mips or 1024 with 11 (the
+  full chains), array 1, 1 sample, R8G8B8A8 family; anything else stays `VPOVL_FAILED DESC` before the install, its
+  `why` now naming both accepted sizes. The slots copy the target's description as before (`MakeSlots`), so at Low they
+  are 3 x 1024 x 1024 x 11 (16 MB instead of 64 MB). `g_slotDesc` keeps the slots' description: a target of the other
+  accepted size after the slots were made (Overlay Detail changed and the target re-made in one process, not traced
+  whether the EXE does that [I]) is a LOUD missed copy and a fault, never a copy between textures of different sizes; the
+  slots are not re-made under the reader (each slot's NT name is fixed and the reader may still hold the old texture),
+  so the server keeps its last pair until the game is started again. Test mode `overlay_test=wrongsize` (the synthetic
+  1024 x 1024 x 11 target) is now an install, not a failure; `wrongmips` (2048 x 2048 x 1) stays the negative case.
+- `server/src/render/srv_overlay_tap.cpp` / `.h`: `OverlayTapSizeAccepted(w, h, mips)` (the same two sizes); the slot's
+  published description must be one of them, and the opened shared texture must equal the slot's description (width,
+  height, mips), else the slot is refused (LOUD, counted, the last pair stays). The SRV covers the texture's own mips
+  (11 or 12), not a fixed 12. A texture is re-opened when the slot's size changes, as when its epoch does.
+- `render/src/terrain/terrain.cpp`: `OverlaySize` is the constant 2048.0, as stock writes it at every level (13.1). Before
+  0858 the server set it to the bound texture's width, which would have been 1024.0 at Low.
+- `proxy/src/proxy_report.cpp`: every error report now carries `shell_composite.log.tail.txt` (the last 64 KB,
+  scrubbed) and, under `[failure]`, "shell_composite.log, last FAILED or LOUD line: ...", the line that names the
+  overlay target's description. The log is found as the compositor names it: `VPSHELL_LOG`, else `VPSHELL_OUT_DIR` (set
+  by the proxy, `proxy_shell.cpp` `OutDirFor`) or the folder of the loaded `shell_composite.dll`, with
+  `shell_composite.<pid>.log` of this process preferred over `shell_composite.log` (ticket 0385's fallback). No line and
+  no file when no compositor is in the process (the pack and boot stages before it). The upstream reporter's report
+  lacked exactly this file (13.3). The report also copies the game's `GraphicsSettingsDX11.ini` whole (scrubbed) from
+  config.ini's folder when it exists and no caller listed it (MC #20456; ticket 0861 reads it), so `OverlayLevel` and the
+  other levels that decide the EXE's target descriptions are in every report; 13.3 could only infer the player's level.
+- The scene bundle keeps 2048 x 12 only (`srv_scene_bundle.h` `kOverlaySize`, `kOverlayMips`; files outside the fix).
+  At Low the recorder refuses the overlay member with its reason ("texels 1024x1024 x 11 mips, 5592404 bytes: not the
+  tap's 2048 x 2048 x 12"), counts a record error and marks the bundle incomplete; the game and the session go on. Rule A's
+  gap note: `../06-tooling-and-workflows/offline-scene-harness.md` section 3, row 4.
+
+#### 13.7.2 Tests [L, 2026-11-28, the workstation, branch task-0858-fix]
+
+- `shell/tests/test_overlay_tap.py`: 24 passed (8 min 3 s), with the new `test_overlay_detail_low_target_installs`
+  (`wrongsize`: target resolved 1024x1024 11 mips format 27, 3 slots of 1024x1024 x 11, 20 pairs exact and consecutive
+  through the real reader with readback, the verify mode's second read equal to the copy over 11 mips, 5,592,404
+  bytes, no LOUD, no FAILED) and the failure table without `wrongsize` (`wrongmips` and `wrongformat` with the new `why`).
+- `server/tests/render/overlay/test_reader_overlay.py`: 41 passed, with a bound 1024 x 1024 x 11 slot
+  (`test_reader_binds_the_overlay_detail_low_slot`) and refused slots of 1024 x 12, 2048 x 11 and 512 x 10, and a texture
+  that is not the slot's size each way (`texsize`, `texsizelow`).
+- `server/tests/render/scenebundle/recorder_test.cpp` (case `overlay_low`): 24 passed (with `bundle_format_test`,
+  `sources_test`: 3 programs, 0 failed).
+- `proxy/tools/test_proxy_session.py --only unit`: 9/9, `session_unit` 146/146 (03:26), with five new report checks (the
+  tail attached and scrubbed and its line quoted; `shell_composite.<pid>.log` preferred; no compositor, no line;
+  `GraphicsSettingsDX11.ini` copied whole and scrubbed; none beside config.ini, none copied). `TestReport` now points
+  `VPPROXY_TEST_CONFIG_INI` at a scratch folder first, so no report of the test copies the real Documents' file.
+- Builds linked: `shell/build.cmd` (composite and c5render), `server/build_server.py --config release` (server.exe and the
+  proxy, pin a98c277ed), `proxy/build_proxy.py`, `test_reader_build.py`, `build_scenebundle_tests.py`, and
+  `server/tests/render/run_all.py --only render-host --only overlay-reader --only overlay-scene` on a 4390913 copy
+  (c5render, rt, bi, ovr-reader, ovl built; render-host 281 passed, overlay-reader 41, overlay-scene 3; `run_all: OK`,
+  03:03-03:2x). Every other builder `tools/exebuild/compiled_by.py` names for the changed sources, linked one at a time
+  through the quiet lock by `server/evidence/0858/allb_0858.sh` against run_all's c5render (2026-11-28 03:29-03:47):
+  units, units extras, farm fields, forest, fow, shadow scene, sceneshot, unitfeed, trigger scene, decal, ice, logwriter,
+  shadow, unit shadow, water, liveterrain, liveterrain derived and the proxy (`build_proxy.py`, with the
+  GraphicsSettingsDX11.ini copy): `SUMMARY 18 linked, 0 failed` [L].
+- Rule A, offline equals live (2026-11-28 03:41-04:00, MC-B #20493): `run_all.py --only offline-equals-live
+  --sb-timeout-scale 2` with `C5_SCENE_LIBRARY` = the checked C: copy (`scenelib: OK`, 17 bundles, 13.07 GB, matches the F:
+  master) and `C5_SCENE_ASSET_ROOT` = `mods548-vt`, on a 4390913 copy: 18 passed, 0 failed, 0 skipped, 751 s, `run_all:
+  OK` [L]. The library's bundles are all 2048 x 12 (the gap note above), so this shows the fix changes nothing in their
+  replay, OverlaySize included.
+
+#### 13.7.3 Live check (2026-11-28 02:50-03:03 EST, c5h-55-c, MC-B's grant #20460) [L]
+
+Instance c5h-55-c (Goldberg, VP 5.5 in the mods form, EXE build 26577625), the fixed build laid by
+`research/02-exe-internals/evidence/4967/lay.py` (it does not lay the modpack form, so not c5h-55-mpk), the helper on,
+`VP64Options.ini` = the beta 5 installer's own set ([Performance] as installed, [Renderer] ServerRenderer, Cities, Combat,
+FarmFields, Landmarks, Units = 1, Arc and Path = 0), `GraphicsSettingsDX11.ini` backed up by SHA-256 and only
+`OverlayLevel` changed (ShadowLevel 3, TextureQuality 1), save `REL55-TINY_0008`, hidden launch with a watcher. Driver:
+`server/evidence/0858/drv_0858b.sh`.
+
+| Arm | OverlayLevel | The tap | The server | Outcome |
+|---|---|---|---|---|
+| L | 0 (Low) | `target resolved: ... 1024x1024 11 mips format 27 (load seq 3)`; `3 slots of 1024x1024, 11 mips, format 27 created ... 16.0 MB`; `INSTALLED` 0.3 s later | `slot N texture ... opened (epoch N, format 27, 1024 x 1024, 11 mips)` for the 3 slots, `first pair bound` | borders, the city's tinted area and the selected unit's ring drawn (diagnostic picture, not in git); alive after 150 s of watching; over 5,000 copies, missed 0, faults 0; 0 LOUD in the tap's lines and in render.log |
+| M | 1 (Medium) | `... 2048x2048 12 mips format 27`; `3 slots of 2048x2048, 12 mips ... 64.0 MB`; `INSTALLED` | the same lines at 2048 x 2048, 12 mips | the same picture; alive after 150 s; 0 LOUD |
+
+The two pictures differ only where the overlay's texel size shows (the border line at Low a little softer) [I, by
+eye]. After the arms: both ini files back by hash (f1d9cf01..., 4a0ce159...), `lay.py restore` ok (`provision.py verify
+--quick` ok), the claim released. The server's last line in both arms is the harness stop's `PeerDied` (the stop ends
+the EXE), as in every stopped run.
+
+#### 13.7.4 Not verified
+
+- **What TerrainShader does with `OverlaySize` 2048.0 over a 1024 target.** The server now writes stock's value, so
+  whatever the shader does with it is what stock does; the use of the constant in the shader (a texel offset, a filter
+  width) was not traced. At Low the picture shows the borders where Medium shows them [L, by eye only, no pixel compare
+  against stock at Low].
+- No stock-against-product picture at Low (the pictures are diagnostic, D112).
+- A change of Overlay Detail inside one running game (13.7.1): the tap then stops copying until a restart, by design;
+  whether the EXE re-makes the target in one process was not run.
+- The error report's new tail was tested offline only (`session_unit`); no live failure was forced, as a fixed build
+  no longer fails at Low. The modpack form at Low (c5h-55-mpk) was not run with the fix (step 1 ran it with beta 5).
+- `OverlayLevel` 3 or above by hand: 1024 by the code [C], accepted the same way, not run.
+- `shell/common/shell_shared.h` (outside the ticket's files) still says 2048 x 2048, 12 mips in its comments on the
+  overlay section and slot (lines near 562-645); the code reads the slot's own description.

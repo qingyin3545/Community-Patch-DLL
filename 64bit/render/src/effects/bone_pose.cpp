@@ -4,11 +4,13 @@
 
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 #include "c5models/anim.h"
 #include "c5models/gr2.h"
 #include "c5r/effects/projectile.h"
+#include "c5r/unitanim/controller_pose.h"
 
 namespace c5r { namespace effects {
 
@@ -75,6 +77,192 @@ const unitanim::PoseNode* dominant(const unitanim::PoseProgram& prog, bool& blen
     return nullptr;
 }
 
+// 0838: true when some Blend node of the program names a track mask (mask >= 0). Such a program is posed by the unit
+// module's whole-program rule (programWorld below); every other program keeps dominant()'s one Sample, bit for bit.
+bool hasMaskedBlend(const unitanim::PoseProgram& prog) {
+    for (const unitanim::PoseNode& n : prog.nodes)
+        if (n.kind == unitanim::PoseNode::Blend && n.mask >= 0) return true;
+    return false;
+}
+
+// ---- 0838: a mirror of the unit module's program pose (render/src/units/pose.cpp, as of main 32b1cb33d: BonePose and
+// blendBone lines 354-389, checkProgram 391-418, programWorld 420-490; those are file-local there and pose.cpp is not
+// in 0838's touches, lead-0673 #19352 answer). The same float operations in the same order; test_bone_pose.cpp pins
+// this mirror's bone matrices equal to the module's drawn rows (poseFigureProgram) on the mobile SAM's real art.
+struct BoneLocal {
+    bool rest = true;
+    float p[3] = {0, 0, 0};
+    float q[4] = {0, 0, 0, 1};
+    float ss[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+};
+
+bool sameBasis(const units::Basis& a, const units::Basis& b) {
+    if (a.identity || b.identity) return a.identity == b.identity;
+    for (int i = 0; i < 9; ++i)
+        if (a.m[i] != b.m[i]) return false;
+    return true;
+}
+
+void restOf(const c5m::Bone& b, BoneLocal& o) {
+    o.rest = false;
+    for (int i = 0; i < 3; ++i) o.p[i] = b.local.translation[i];
+    for (int i = 0; i < 4; ++i) o.q[i] = b.local.rotation[i];
+    for (int i = 0; i < 9; ++i) o.ss[i] = b.local.scale_shear[i];
+}
+
+void blendBone(const BoneLocal& a, const BoneLocal& b, float w, BoneLocal& o) {
+    o.rest = false;
+    for (int i = 0; i < 3; ++i) o.p[i] = a.p[i] + (b.p[i] - a.p[i]) * w;
+    for (int i = 0; i < 9; ++i) o.ss[i] = a.ss[i] + (b.ss[i] - a.ss[i]) * w;
+    const float d = a.q[0] * b.q[0] + a.q[1] * b.q[1] + a.q[2] * b.q[2] + a.q[3] * b.q[3];
+    const float sb = d < 0 ? -1.0f : 1.0f;
+    float q[4], n = 0;
+    for (int i = 0; i < 4; ++i) {
+        q[i] = a.q[i] * (1.0f - w) + sb * b.q[i] * w;
+        n += q[i] * q[i];
+    }
+    n = std::sqrt(n);
+    for (int i = 0; i < 4; ++i) o.q[i] = n > 0 ? q[i] / n : a.q[i];
+}
+
+// checkProgram's node checks (scale, yaw and T are the caller's, checked in boneWorld); "" when well formed.
+std::string programProblem(const unitanim::PoseProgram& prog) {
+    for (size_t k = 0; k < prog.nodes.size(); ++k) {
+        const unitanim::PoseNode& n = prog.nodes[k];
+        const std::string at = "program node " + std::to_string(k);
+        if (n.kind == unitanim::PoseNode::Sample) {
+            if (!std::isfinite(n.t)) return at + ": t not finite";
+            continue;
+        }
+        if (n.a < 0 || n.b < 0 || static_cast<size_t>(n.a) >= k || static_cast<size_t>(n.b) >= k)
+            return at + ": blend of nodes that are not earlier nodes";
+        if (!std::isfinite(n.w)) return at + ": weight not finite";
+        if (n.mask >= 0) {
+            if (static_cast<size_t>(n.mask) >= prog.masks.size())
+                return at + ": mask " + std::to_string(n.mask) + " out of range";
+            const unitanim::TrackMaskWeights& m = prog.masks[static_cast<size_t>(n.mask)];
+            if (!m.binding.empty() && m.bones.empty()) return at + ": track mask " + m.binding + " not resolved to bones";
+            if (m.bones.size() != m.weights.size()) return at + ": track mask bones and weights differ in count";
+        }
+    }
+    return std::string();
+}
+
+// programWorld: skeleton s's world transforms from a checked program with resolved masks.
+units::PoseStatus programWorld(units::ClipCache& cache, const units::PoseModel& pm, const unitanim::PoseProgram& prog,
+                               int32_t s, std::vector<Mat4>& world) {
+    auto bad = [&](const std::string& msg) {
+        units::PoseStatus st;
+        st.code = units::PoseErr::BadModel;
+        st.msg = pm.key + ": " + msg;
+        return st;
+    };
+    const c5m::Skeleton& sk = pm.skeletons[static_cast<size_t>(s)];
+    const size_t nb = sk.bones.size();
+    std::vector<std::vector<BoneLocal>> poses(prog.nodes.size());
+    std::vector<units::Basis> bases(prog.nodes.size());
+    for (size_t k = 0; k < prog.nodes.size(); ++k) {
+        const unitanim::PoseNode& n = prog.nodes[k];
+        std::vector<BoneLocal>& P = poses[k];
+        P.resize(nb);
+        if (n.kind == unitanim::PoseNode::Sample) {
+            const units::CachedClip* cc = nullptr;
+            units::PoseStatus st = cache.get(pm, n.clip, static_cast<uint32_t>(s), cc);
+            if (!st.ok()) return st;
+            if (!cc) return bad("clip " + n.clip + ": no binding");
+            bases[k] = cc->basis;
+            const float tc = c5m::clip_time(n.t, cc->duration, false);
+            for (size_t b = 0; b < nb; ++b) {
+                const int32_t ti = b < cc->bound.bone_track.size() ? cc->bound.bone_track[b] : -1;
+                if (ti < 0) continue;   // rest
+                const c5m::ClipTrack& tr = cc->bound.tracks[static_cast<size_t>(ti)];
+                P[b].rest = false;
+                c5m::eval_curve(tr.position, tc, false, P[b].p);
+                c5m::eval_curve(tr.orientation, tc, true, P[b].q);
+                c5m::eval_curve(tr.scale_shear, tc, false, P[b].ss);
+            }
+            continue;
+        }
+        const std::vector<BoneLocal>& A = poses[static_cast<size_t>(n.a)];
+        const std::vector<BoneLocal>& B = poses[static_cast<size_t>(n.b)];
+        if (!sameBasis(bases[static_cast<size_t>(n.a)], bases[static_cast<size_t>(n.b)]))
+            return bad("program node " + std::to_string(k) + ": blend of clips in different file bases");
+        bases[k] = bases[static_cast<size_t>(n.a)];
+        const unitanim::TrackMaskWeights* mask = n.mask >= 0 ? &prog.masks[static_cast<size_t>(n.mask)] : nullptr;
+        for (size_t b = 0; b < nb; ++b) {
+            if (A[b].rest && B[b].rest) continue;
+            float m = 1;
+            if (mask) {
+                m = mask->default_weight;
+                for (size_t j = 0; j < mask->bones.size(); ++j)
+                    if (mask->bones[j] == sk.bones[b].name) {
+                        m = mask->weights[j];
+                        break;
+                    }
+            }
+            BoneLocal ra, rb;
+            const BoneLocal* pa = &A[b];
+            const BoneLocal* pb = &B[b];
+            if (pa->rest || pb->rest) {
+                if (!sameBasis(pm.basis, bases[k]))
+                    return bad("program node " + std::to_string(k) + ": a rest bone and a clip in different file bases");
+                if (pa->rest) { restOf(sk.bones[b], ra); pa = &ra; }
+                if (pb->rest) { restOf(sk.bones[b], rb); pb = &rb; }
+            }
+            blendBone(*pa, *pb, n.w * m, P[b]);
+        }
+    }
+    const std::vector<BoneLocal>& F = poses.back();
+    const units::Basis& fb = bases.back();
+    Mat4 cm{}, cmi{};
+    const bool conj = !fb.identity;
+    if (conj) {
+        double a[9], ai[9];
+        for (int i = 0; i < 9; ++i) a[i] = fb.m[i];
+        inv3(a, ai);   // the clip cache's fileBasis() made sure it is invertible (pose.cpp conjOf)
+        float fi[9];
+        for (int i = 0; i < 9; ++i) fi[i] = static_cast<float>(ai[i]);
+        cm = fromBasis(fb.m);
+        cmi = fromBasis(fi);
+    }
+    std::vector<Mat4> local(nb);
+    for (size_t b = 0; b < nb; ++b) {
+        if (F[b].rest) {
+            local[b] = pm.rest[static_cast<size_t>(s)][b];
+            continue;
+        }
+        const Mat4 l = c5m::compose_transform(F[b].p, F[b].q, F[b].ss);
+        local[b] = conj ? mul4(mul4(cm, l), cmi) : l;
+    }
+    c5m::AnimError ae;
+    if (!c5m::world_from_local(sk, local, world, &ae)) return bad(std::string(c5m::anim_err_name(ae.code)) + ": " + ae.what);
+    return units::PoseStatus();
+}
+
+bool sameBits(float a, float b) { return std::memcmp(&a, &b, sizeof a) == 0; }
+
+// Two programs that pose alike (every field the pose reads, floats by bits; pose.cpp samePrograms' rule).
+bool samePrograms(const unitanim::PoseProgram& a, const unitanim::PoseProgram& b) {
+    if (a.nodes.size() != b.nodes.size() || a.masks.size() != b.masks.size()) return false;
+    for (size_t k = 0; k < a.nodes.size(); ++k) {
+        const unitanim::PoseNode& x = a.nodes[k];
+        const unitanim::PoseNode& y = b.nodes[k];
+        if (x.kind != y.kind || x.clip != y.clip || x.ec != y.ec || !sameBits(x.t, y.t) || x.a != y.a || x.b != y.b ||
+            !sameBits(x.w, y.w) || x.mask != y.mask)
+            return false;
+    }
+    for (size_t k = 0; k < a.masks.size(); ++k) {
+        const unitanim::TrackMaskWeights& x = a.masks[k];
+        const unitanim::TrackMaskWeights& y = b.masks[k];
+        if (x.binding != y.binding || !sameBits(x.default_weight, y.default_weight) || x.bones != y.bones ||
+            x.weights.size() != y.weights.size() || !sameBits(x.target_weight, y.target_weight))
+            return false;
+        for (size_t j = 0; j < x.weights.size(); ++j)
+            if (!sameBits(x.weights[j], y.weights[j])) return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 BonePoser::BonePoser(c5m::FileProvider& files, const c5m::StringDatabase* strings)
@@ -121,6 +309,10 @@ const units::PoseModel* BonePoser::model(const units::MemberArt& m, std::string&
     ++counts_.models;
     const units::PoseModel* out = pm.get();
     models_[key] = std::move(pm);
+    // 0838: the skeletons alone, for resolveTrackMasks (it reads FileInfo::skeletons only; no mesh data is kept)
+    std::unique_ptr<c5m::FileInfo> sk(new c5m::FileInfo());
+    sk->skeletons = std::move(info.skeletons);
+    skeletons_[out] = std::move(sk);
     return out;
 }
 
@@ -135,9 +327,14 @@ bool BonePoser::boneWorld(const units::MemberArt& m, const unitanim::PoseProgram
     if (!std::isfinite(f.x) || !std::isfinite(f.y) || !std::isfinite(f.z) || !std::isfinite(f.yaw))
         return refuse("bone " + bone + ": the figure's frame is not finite");
     bool blended = false;
-    const unitanim::PoseNode* n = dominant(prog, blended);
-    if (!n || !std::isfinite(n->t)) return refuse("bone " + bone + ": an empty or broken pose program");
-    if (blended) ++counts_.blends;
+    const bool masked = hasMaskedBlend(prog);   // 0838: posed as the unit module draws it
+    const unitanim::PoseNode* n = masked ? nullptr : dominant(prog, blended);
+    if (masked) {
+        ++counts_.masked;
+    } else {
+        if (!n || !std::isfinite(n->t)) return refuse("bone " + bone + ": an empty or broken pose program");
+        if (blended) ++counts_.blends;
+    }
     const units::PoseModel* pm = model(m, w);
     if (!pm) return refuse(w);
     // the skeleton that has the bone (the first, in file order)
@@ -153,6 +350,44 @@ bool BonePoser::boneWorld(const units::MemberArt& m, const unitanim::PoseProgram
         ++counts_.noBone;
         return refuse(pm->key + ": no bone " + bone);
     }
+    const c5m::Skeleton& sk = pm->skeletons[static_cast<size_t>(s)];
+    std::vector<Mat4> world;
+    if (masked) {
+        // 0838: a figure's props ask one program for several bones (the SAM's three rockets): the skeleton's world of
+        // the last few (model, skeleton, program) asks is kept, so the program is posed once for them
+        for (const WorldMemo& mm : memo_)
+            if (mm.pm == pm && mm.skeleton == s && samePrograms(mm.prog, prog) && static_cast<size_t>(bi) < mm.world.size()) {
+                ++counts_.memoHits;
+                return place(mm.world[static_cast<size_t>(bi)], f, pm->key, bone, pos, orient, why);
+            }
+        // the masks resolved for the bone's skeleton as the controller's PoseSource resolves them for the drawn
+        // mesh (controller_pose.cpp ControllerPose::rows: resolveTrackMasks, 0617's rule), then the whole program
+        auto sit = skeletons_.find(pm);
+        if (sit == skeletons_.end()) {
+            ++counts_.clipFails;
+            return refuse(pm->key + ": the model's skeletons are not kept");
+        }
+        unitanim::PoseProgram resolved = prog;
+        const unitanim::AnimStatus ms = unitanim::resolveTrackMasks(*sit->second, s, resolved);
+        if (!ms.ok()) {
+            ++counts_.clipFails;
+            return refuse(pm->key + ": bone " + bone + ": " + unitanim::name(ms.code) + ": " + ms.text);
+        }
+        const std::string pp = programProblem(resolved);
+        if (!pp.empty()) return refuse(pm->key + ": bone " + bone + ": " + pp);
+        const units::PoseStatus ps = programWorld(cache_, *pm, resolved, s, world);
+        if (!ps.ok() || static_cast<size_t>(bi) >= world.size()) {
+            ++counts_.clipFails;
+            return refuse(ps.ok() ? pm->key + ": bone " + bone + ": no world transform" : ps.str());
+        }
+        WorldMemo& mm = memo_[memoNext_];
+        memoNext_ = (memoNext_ + 1) % kWorldMemo;
+        mm.pm = pm;
+        mm.skeleton = s;
+        mm.prog = prog;
+        mm.world = std::move(world);
+        return place(mm.world[static_cast<size_t>(bi)], f, pm->key, bone, pos, orient, why);
+    }
     const units::CachedClip* cc = nullptr;
     const units::PoseStatus cs = cache_.get(*pm, n->clip, static_cast<uint32_t>(s), cc);
     if (!cs.ok() || !cc) {
@@ -161,7 +396,6 @@ bool BonePoser::boneWorld(const units::MemberArt& m, const unitanim::PoseProgram
     }
     // the unit module's sampling (pose.cpp sampleWorld): tracks in the clip's basis brought to the stock unit basis; the
     // controller has wrapped or clamped t already (a program's Sample is clamped, as rowsProgram does)
-    const c5m::Skeleton& sk = pm->skeletons[static_cast<size_t>(s)];
     bool conj = !cc->basis.identity;
     Mat4 cm{}, cmi{};
     if (conj) {
@@ -177,7 +411,7 @@ bool BonePoser::boneWorld(const units::MemberArt& m, const unitanim::PoseProgram
         cmi = fromBasis(fi);
     }
     const float tc = c5m::clip_time(n->t, cc->duration, false);
-    std::vector<Mat4> local(sk.bones.size()), world;
+    std::vector<Mat4> local(sk.bones.size());
     for (size_t b = 0; b < sk.bones.size(); ++b) {
         const int32_t ti = b < cc->bound.bone_track.size() ? cc->bound.bone_track[b] : -1;
         if (ti < 0) {
@@ -197,7 +431,16 @@ bool BonePoser::boneWorld(const units::MemberArt& m, const unitanim::PoseProgram
         ++counts_.clipFails;
         return refuse(pm->key + ": " + c5m::anim_err_name(ae.code) + ": " + ae.what);
     }
-    const Mat4& W = world[static_cast<size_t>(bi)];   // column convention, row-major: W[r * 4 + c]
+    return place(world[static_cast<size_t>(bi)], f, pm->key, bone, pos, orient, why);
+}
+
+bool BonePoser::place(const c5m::Mat4& W, const FigureFrame& f, const std::string& key, const std::string& bone,
+                      float pos[3], float orient[4], std::string* why) {
+    // W: the bone's world transform in the model, column convention, row-major: W[r * 4 + c]
+    auto refuse = [&](const std::string& text) {
+        if (why) *why = text;
+        return false;
+    };
     const float sc = std::isfinite(f.scale) && f.scale > 0 ? f.scale : 1.0f;
     const float c = std::cos(f.yaw), sn = std::sin(f.yaw);
     const float Rz[9] = {c, -sn, 0, sn, c, 0, 0, 0, 1};
@@ -231,9 +474,9 @@ bool BonePoser::boneWorld(const units::MemberArt& m, const unitanim::PoseProgram
         for (int j = 0; j < 3; ++j) M.m[i * 4 + j] = G[j * 3 + i];
     rotationQuaternion(M, orient);
     for (int k = 0; k < 3; ++k)
-        if (!std::isfinite(pos[k])) return refuse(pm->key + ": bone " + bone + ": not finite");
+        if (!std::isfinite(pos[k])) return refuse(key + ": bone " + bone + ": not finite");
     for (int k = 0; k < 4; ++k)
-        if (!std::isfinite(orient[k])) return refuse(pm->key + ": bone " + bone + ": not finite");
+        if (!std::isfinite(orient[k])) return refuse(key + ": bone " + bone + ": not finite");
     ++counts_.ok;
     return true;
 }

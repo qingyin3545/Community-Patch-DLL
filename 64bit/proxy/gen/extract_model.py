@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import toolchain as tc  # noqa: E402
 
 OUT = os.path.join(tc.BUILD_ROOT, 'model')
-DEST = os.path.join(tc.PROXY, 'model', 'interfaces.json')
+DEST = os.path.join(tc.MODEL_DIR, 'interfaces.json')   # one-off 9087: the release's model folder
 EXP2 = os.path.join(tc.FORK, 'CvGameCoreDLL_Expansion2')
 
 # Name families for -ast-dump-filter (substring of the qualified name).

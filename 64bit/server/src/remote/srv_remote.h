@@ -122,6 +122,9 @@ namespace UiRec
 enum : uint32_t { kBytes = 32 };
 enum : uint16_t { kVersion = 1 };
 enum : uint16_t { kKindUnitPosition = 6, kKindFrameMark = 7, kKinds = 8 };   // UiBridge::Kind (1-5: 0178's)
+// Ticket 0865: kind 9, the EXE's whole-map HexFOWStateChanged (a[0] fowType, a[1] = 1, a[2], a[3] the hex), mapped as kinds
+// 1-5 (plot = turn = -1) and read by the fog scene (srv_fow_scene.h); the Tally counts it (and kind 8) as "other".
+enum : uint16_t { kKindFowWhole = 9, kKindFowPlot = 10 };   // kind 10: after a whole-map one, a plot's first per-plot event
 enum : uint32_t { kPosPlayerShift = 16, kPosPlayerMask = 0xFFu << 16, kPosArrival = 1u << 24 };   // kind 6's flags
 
 struct Fields

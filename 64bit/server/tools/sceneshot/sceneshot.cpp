@@ -1369,6 +1369,10 @@ int OptionsFromBundle(const Args& a, const sb::Manifest& m, SceneOptions& o, std
 		// "1"; absent, a bundle recorded before 5065, or "0": the rule before 5065)
 		o.unitsOpt.ordersAfterWalk = get("render_units_orders_after_walk") == "1";
 		Emit("sceneshot: render_config: units orders_after_walk %d", o.unitsOpt.ordersAfterWalk ? 1 : 0);
+		// ticket 5069 (rule A): the survivors' places as recorded (render_units_walk_home_nearest "1": stock's pairing;
+		// absent, a bundle recorded before 5069, or "0": rank i -> place i, the rule before 5069)
+		o.unitsOpt.walkHomeNearest = get("render_units_walk_home_nearest") == "1";
+		Emit("sceneshot: render_config: units walk_home_nearest %d", o.unitsOpt.walkHomeNearest ? 1 : 0);
 		// ticket 5052 (rule A): the trigger stream's names as recorded (render_test_units_trigger_striker_weapon "1" /
 		// render_test_units_trigger_terrain "1"; absent, a bundle recorded before 5052, or "0": the rules before 5052). They
 		// change trigger names only, never a drawn pixel (sceneshot opens no trigger stream), so absent stays 0 although
@@ -1402,6 +1406,14 @@ int OptionsFromBundle(const Args& a, const sb::Manifest& m, SceneOptions& o, std
 		// a pixel of the server's, so absent stays 0 although the product's default is 1.
 		o.unitsOpt.triggerCityShot = get("render_units_trigger_city_shot") == "1";
 		Emit("sceneshot: render_config: units trigger_city_shot %d", o.unitsOpt.triggerCityShot ? 1 : 0);
+		// ticket 5068 (rule A): the type 2 attacker's step as recorded (render_units_attacker_step "1"; absent, a bundle
+		// recorded before 5068, or "0": only the attacking figures holding a strike moved)
+		o.unitsOpt.attackerStep = get("render_units_attacker_step") == "1";
+		Emit("sceneshot: render_config: units attacker_step %d", o.unitsOpt.attackerStep ? 1 : 0);
+		// ticket 5063 (rule A): a city defender's answer to a melee attack as recorded (render_units_trigger_city_answer
+		// "1"; absent, a bundle recorded before 5063, or "0": the attacker's deaths at its hit on the city, no name)
+		o.unitsOpt.triggerCityAnswer = get("render_units_trigger_city_answer") == "1";
+		Emit("sceneshot: render_config: units trigger_city_answer %d", o.unitsOpt.triggerCityAnswer ? 1 : 0);
 		// ticket 4749 (format version 10): the units' shadow as recorded (render_units_shadow "0": off; "1" or absent, the
 		// server's default): with it the scene merges the server's unit mask on every frame whose shadow.bin record carries
 		// kUnitMaskDropped, as the live render thread did (Scene::unitShadowStep); a version-9 record never carries it
@@ -1494,7 +1506,8 @@ int OptionsFromBundle(const Args& a, const sb::Manifest& m, SceneOptions& o, std
 		bool given = false;
 		for(const std::string& l : a.options)
 			given = given || _strnicmp(l.c_str(), "RoadLayout", 10) == 0 || _strnicmp(l.c_str(), "RoadJunction", 12) == 0 ||
-			        _strnicmp(l.c_str(), "RoadJitter", 10) == 0;
+			        _strnicmp(l.c_str(), "RoadJitter", 10) == 0 || _strnicmp(l.c_str(), "RoadConnectionLook", 18) == 0 ||
+			        _strnicmp(l.c_str(), "RailConnectionLook", 18) == 0;   // 0807: the connection keys
 		srvextras::RoadLayoutChoice rc;
 		if(given)
 		{
@@ -1504,6 +1517,11 @@ int OptionsFromBundle(const Args& a, const sb::Manifest& m, SceneOptions& o, std
 			{
 				rc.junction = Vp64Opt::Extra(SrvOptions(), Vp64Opt::kRoadJunction).value;
 				rc.jitter = Vp64Opt::Extra(SrvOptions(), Vp64Opt::kRoadJitter).value;
+			}
+			if(o.roadLayout)
+			{   // ticket 0807: the city connections' look under either layout
+				rc.roadConn = Vp64Opt::Extra(SrvOptions(), Vp64Opt::kRoadConnectionLook).value;
+				rc.railConn = Vp64Opt::Extra(SrvOptions(), Vp64Opt::kRailConnectionLook).value;
 			}
 		}
 		else
@@ -1516,12 +1534,21 @@ int OptionsFromBundle(const Args& a, const sb::Manifest& m, SceneOptions& o, std
 				rc.junction = j.size() == 1 ? j[0] - '0' : 0;
 				rc.jitter = t.size() == 1 ? t[0] - '0' : 0;
 			}
+			const std::string cn = get("render_roadlayout_connection");   // ticket 0807 (CheckBundle checked it)
+			if(o.roadLayout && cn.size() == 2)
+			{
+				rc.roadConn = cn[0] - '0';
+				rc.railConn = cn[1] - '0';
+			}
 		}
 		rc.layout = o.roadLayout == 2 ? 2 : 1;
 		srvextras::RoadLayoutChoiceSlot() = rc;
 		o.roadThreaded = false;
-		Emit("sceneshot: render_config: road layout %d, junction %d, jitter %d%s", o.roadLayout, rc.junction, rc.jitter,
-		     given ? " (--option)" : "");
+		char conn[48] = "";
+		if(rc.roadConn || rc.railConn)   // ticket 0807: only when chosen
+			_snprintf_s(conn, sizeof(conn), _TRUNCATE, "; connections road %d rail %d", rc.roadConn, rc.railConn);
+		Emit("sceneshot: render_config: road layout %d, junction %d, jitter %d%s%s", o.roadLayout, rc.junction, rc.jitter,
+		     given ? " (--option)" : "", conn);
 	}
 	// ticket 0199 part 2: the ranged-attack arc as recorded (render_arc "1": its spawn and remove records from feed.bin, the
 	// recorded clock, ArrowSettings.xml and ArrowShader from the given install and EXE); a bundle without the key draws none

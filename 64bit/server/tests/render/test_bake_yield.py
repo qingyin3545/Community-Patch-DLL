@@ -44,6 +44,9 @@ def run_with_cameras(rig, hz=100.0, **keys):
     0365's 2 s decal hold and the bake-ahead did under ASan on a loaded machine)."""
     rig.sec.write_camera(fx.synth_camera(frame=1, pan=AWAY))
     rig.tap(load_seq=1)
+    # ticket 0749 (MC #18268): these cases measure the idle bake itself, so the window after a load (no idle bake while the
+    # camera moves in the first 60 s) is off here; server/tests/render/bake_idle/ tests the window
+    keys.setdefault("render_idle_bake_after_load_ms", 0)
     p = rig.start_until(render_tiles="bake", render_baker="standin", render_test_bake_cpu_ms=BAKE_MS,
                         render_bake_budget_ms=BUDGET_MS, render_bake_rate=100000, **keys)
     stop = threading.Event()

@@ -31,7 +31,7 @@ def _audited_src(ctx):
     hook = ctx.config.get('purity_audited_src')
     if hook:
         return None, hook
-    base = REPO / 'proxy' / 'model' / 'purity-baseline.json'
+    base = _common.model_dir(ctx) / 'purity-baseline.json'   # one-off 9087: proxy/model unless C5_VP_RELEASE
     try:
         commit = json.loads(base.read_text(encoding='utf-8'))['audited_at']
     except (OSError, ValueError, KeyError) as e:

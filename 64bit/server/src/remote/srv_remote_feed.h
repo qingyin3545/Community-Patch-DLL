@@ -26,6 +26,12 @@ void OnFowChanged(int iX, int iY, int iMode, bool bSetAll);
 void OnCity(uint16_t uKind, ICvCity1* pCity, int iArg);        // kCityCreated / kCityDestroyed / kCityCaptured
 void OnPlotOnly(uint16_t uKind, ICvPlot1* pPlot);               // kNaturalWonder / kWallCreated / kYieldChanged
 void OnBorder(ICvPlot1* pPlot);                                 // ICvUserInterface1::UpdateCountryBorder
+// Ticket 0656: the DLL's render message kind 1002 (a plot's type or terrain changed where no layout update reports it;
+// research/03-dll-engine-boundary/render-events.md), from server.exe's export VP64RenderEvent on the thread the DLL sent
+// it from. Marks the plot dirty, so the next AtLeaveUpdate re-reads its getter fields; a change found there is named by
+// the plot-message path in the per-update line. Makes no DLL call; returns at once while the feed is off or for a plot
+// index below 0.
+void OnPlotChangedMessage(int iPlot);
 // The snapshot / refresh point: the first call after a load (no table, another grid, the turn not the previous + 1)
 // takes a snapshot; a turn change re-reads every plot (the refresh rule for changes no notification carries); any
 // other call re-reads the plots the notifications named since the previous call.

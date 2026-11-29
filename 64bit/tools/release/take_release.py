@@ -5,7 +5,7 @@
                                                   [--jobs N] [--ia-patch FILE|by-base] [--descriptor FILE]
                                                   [--gate-wait MIN] [--who ID]
                                                   [--major-civs N [--unvalidated-major-civs]]
-                                                  [--for-owner | --not-for-owner]
+                                                  [--for-owner | --not-for-owner] [--test-only]
                                                   [--series FILE] [--base-commit HASH] [--base-release TAG]
     python -I tools/release/take_release.py <tag> --owner-check [--work DIR] [--build-folder DIR]
 
@@ -38,6 +38,13 @@ yes | NO, refused by D162: ...` and records it as `d162` in the state. --owner-c
 state alone for a hand-out (exit 0 yes, 10 no); --build-folder also requires the staged files to be the bytes the
 journeys were played on.
 
+--test-only (ticket 0837, MC 2026-11-27): the take is only a test. Every other take must start from the shipped
+product's descriptor: shell_config "i3" and a non-empty `options` set (player_descriptor_missing()); without them the
+take is refused before the lock, the state or any stage (exit 2, naming each missing field), so that a thin take (no
+compositor) cannot pass as a release, as beta 5's first take did. --test-only with --for-owner is exit 2; both are
+recorded in the state (--not-test-only takes it back). The check is in Driver._take_driver_lock, so take_tier.py's
+takes (serial and with --places) are checked too.
+
 Old option names (ticket 0708): --for-art, --not-for-art and --art-check are hidden aliases of --for-owner,
 --not-for-owner and --owner-check; they work as before and print one note naming the new option. A state written before
 0708 records the marker as config `for_art` and hi_journey's answer as outputs `art`: both are still read.
@@ -65,7 +72,8 @@ compiler line (stages/build.py), names the layouts and lock keys with it (x64-<c
 release-43) and binds the pack to the tag's `(3b) 43 Civs Community Patch` 32-bit DLL (stages/pack.py). Only 22 and 43
 are validated; another value of 2..62 needs --unvalidated-major-civs. The default work folder of a count other than 22
 is <root>/<tag>-m<N>, so the two variants of a tag never share a work folder. The value is recorded in the state; a
-work folder of one count refuses another (exit 2).
+work folder of one count refuses another (exit 2). A take of more than 22 majors leaves offline and savetest out of
+both plans (ticket 0834, MC #19100: their games are 22-slot specs; left_out(), MAJOR_LEFT_OUT_WHY).
 
 Every heavy command starts through a gated launch point (server/build_server.py, tools/d10/run_d10.py, the fix checks'
 server/run_server.py) or through `perf/quietlock/quietlock.py run` (COMMON rule 16); never two at once. Nothing is
@@ -124,19 +132,45 @@ CANDIDATE = [
 TIERS = ('candidate', 'validated')
 
 
-def tier_stages(tier, stages_dir: Path | None = None):
+# Ticket 0834 (MC #19100, 2026-11-27): a take of more than 22 majors leaves offline and savetest out of both plans, as
+# the validation tiers do (tools/release/tiers/plans.py dropped()): offline's verify plays the 22-slot
+# server/specs/continents-tiny-fixed-seed.json and savetest's run_d10 the 22-slot Tiny, Standard and Huge games and
+# the descriptor's reference save; the 43-civ DLL on a 22-slot host reads a civilisation the host never set
+# (CvGame::InitPlayers) and the server dies in ICvGame1::Init2 (impl-0759 #18971, [C] symbolized). The 43-civ checks of
+# the validated plan are wholegames (its games of more than 22 majors) and hi_journey (the m43 journeys).
+MAJOR_LEFT_OUT_WHY = ('ticket 0834: its games are 22-slot specs (offline: continents-tiny-fixed-seed.json; savetest: '
+                      'the Tiny, Standard and Huge games and the 22-slot reference save); a 43-civ DLL on a 22-slot '
+                      'host reads a civilisation the host never set (CvGame::InitPlayers, server ICvGame1::Init2 access '
+                      'violation, impl-0759 #18971): not a test of a 43-civ take')
+MAJOR_LEFT_OUT = ('offline', 'savetest')
+
+
+def left_out(major=None) -> dict:
+    """{stage: why} of the stages the plans leave out for a take of `major` major civilisations ({} for 22)."""
+    if int(major or 22) <= 22:
+        return {}
+    return {n: MAJOR_LEFT_OUT_WHY for n in MAJOR_LEFT_OUT}
+
+
+def tier_stages(tier, stages_dir: Path | None = None, major=None):
     """The stages of a tier. validated = candidate + the registry `STAGES` [(name, CL step, owner)] of
     stages/validated.py (3506 owns it; this hook means it needs no edit here); while that module is missing, one
-    placeholder stage `validated` that stops "not built yet (issue 3506)"."""
+    placeholder stage `validated` that stops "not built yet (issue 3506)". A take of more than 22 majors: without
+    left_out(major) (ticket 0834)."""
+    gone = left_out(major)
     if tier == 'candidate':
-        return list(CANDIDATE)
-    reg = Path(stages_dir or STAGES_DIR) / 'validated.py'
-    if reg.is_file():
-        mod = load_stage_module('validated', reg.parent)
-        extra = [tuple(s) for s in getattr(mod, 'STAGES', [])]
-        if extra:
-            return list(CANDIDATE) + extra
-    return list(CANDIDATE) + [('validated', '14-17', '3506')]
+        plan = list(CANDIDATE)
+    else:
+        plan = None
+        reg = Path(stages_dir or STAGES_DIR) / 'validated.py'
+        if reg.is_file():
+            mod = load_stage_module('validated', reg.parent)
+            extra = [tuple(s) for s in getattr(mod, 'STAGES', [])]
+            if extra:
+                plan = list(CANDIDATE) + extra
+        if plan is None:
+            plan = list(CANDIDATE) + [('validated', '14-17', '3506')]
+    return [s for s in plan if s[0] not in gone]
 
 # Gate refusals print one of these (perf/quietlock/gate.py; quietlock.py run without --take).
 REFUSAL_MARKERS = ('launch gate: REFUSED', 'refused, command not started')
@@ -262,6 +296,50 @@ def release_env(desc) -> str | None:
     if repo.is_file() and f.resolve() == repo.resolve():
         return desc.tag
     return str(f.resolve())
+
+
+# Ticket 0837 (MC, 2026-11-27): beta 5's first take started from a descriptor without shell_config and options; its
+# build stage then built no compositor (a "thin" take), and both product HI journeys passed on it. A take for the owner
+# is the take of a build meant for players, so its descriptor must name the shipped configuration.
+PLAYER_SHELL_CONFIG = 'i3'
+
+
+def player_descriptor_missing(desc) -> list:
+    """Ticket 0837: what the descriptor of a take for the owner lacks to describe the shipped product, one entry per
+    field, each starting with the field's name: [] when it has shell_config "i3" and a non-empty options set. `desc` is a
+    descriptor.Descriptor; the raw fields are read, so an absent field is named as absent."""
+    raw = getattr(desc, 'raw', None) or {}
+    src = getattr(desc, 'file', '') or '?'
+    out = []
+    sc = raw.get('shell_config')
+    if sc is None:
+        out.append(f'shell_config: absent in {src} (absent = thin: the build stage builds no compositor and the take '
+                   f'is not the shipped product; a release for players says "{PLAYER_SHELL_CONFIG}")')
+    elif sc != PLAYER_SHELL_CONFIG:
+        out.append(f'shell_config: {sc!r} in {src}, a release for players is "{PLAYER_SHELL_CONFIG}" (the compositor '
+                   'and the option set)')
+    opts = raw.get('options')
+    if not isinstance(opts, dict) or not any(isinstance(v, dict) and v for v in opts.values()):
+        out.append(f'options: {"absent" if opts is None else "empty"} in {src} (the option set the installer writes '
+                   'into VP64Options.ini; a release for players names every option it ships, '
+                   'research/06-tooling-and-workflows/release-builds.md "The shipped option set")')
+    return out
+
+
+def check_player_descriptor(desc, cfg):
+    """Ticket 0837: refuse (ArgError, exit 2) a take whose descriptor lacks shell_config i3 or the option set, naming
+    each missing field, unless the take says it is only a test (--test-only, recorded in the state; never with
+    --for-owner, check_config refuses the pair). Every other take may end in an installer for players (the D162 take
+    for the owner above all), so it must be the shipped product. A stand-in that is not a descriptor.Descriptor (the
+    stage tests' object()) is not checked."""
+    if cfg.get('test_only') or not isinstance(desc, _descriptor.Descriptor):
+        return
+    miss = player_descriptor_missing(desc)
+    if miss:
+        who = 'a take for the owner (--for-owner)' if cfg.get('for_owner') else 'a take not marked --test-only'
+        raise ArgError(f'{who} needs the shipped product\'s descriptor (ticket 0837): ' + '; '.join(miss)
+                       + '. Use the repository descriptor tools/release/releases/<tag>.json or a copy that keeps its '
+                       'shell_config and options; a take that is only a test says --test-only (never for the owner)')
 
 
 # ------------------------------------------------------------------------------------------------------- tools
@@ -635,6 +713,9 @@ class Driver:
             self._release_driver_lock(lock)
 
     def _take_driver_lock(self):
+        # ticket 0837: every take's start passes here (Driver.run, and the tiers' ParallelMixin.run, which does not
+        # call Driver.run), so the descriptor is checked before the lock, the state or any stage is touched
+        check_player_descriptor(self.desc, self.config)
         self.work.mkdir(parents=True, exist_ok=True)
         p = self.work / 'driver.pid'
         if p.exists():
@@ -955,6 +1036,11 @@ def parse_args(argv):
                          'and stock; recorded in the state')
     ap.add_argument('--not-for-owner', dest='for_owner', action='store_false', default=None,
                     help='take the recorded --for-owner back (the journeys report again and do not gate)')
+    ap.add_argument('--test-only', dest='test_only', action='store_true', default=None,
+                    help='this take is only a test (ticket 0837): its descriptor may lack shell_config i3 and the '
+                         'option set (a thin take); never with --for-owner; recorded in the state')
+    ap.add_argument('--not-test-only', dest='test_only', action='store_false', default=None,
+                    help='take the recorded --test-only back (the descriptor must then be that of the shipped product)')
     ap.add_argument('--owner-check', action='store_true', default=False,
                     help='only answer D162 for the work folder\'s state (reads, writes nothing): exit 0 when the '
                          'build may go to the owner, 10 when not, 2 when there is no state')
@@ -997,6 +1083,7 @@ def build_config(a, work: Path):
         'major_civs': pick('major_civs', a.major_civs, MAJOR_CIVS_DEFAULT),
         'unvalidated_major_civs': bool(pick('unvalidated_major_civs', a.unvalidated_major_civs, False)),
         'for_owner': bool(pick('for_owner', a.for_owner, rec.get('for_art', False))),   # for_art: before 0708
+        'test_only': bool(pick('test_only', getattr(a, 'test_only', None), False)),       # ticket 0837
         'series': str(a.series.resolve()) if a.series else rec.get('series'),                    # issue 3509
         'base_commit': a.base_commit.strip().lower() if a.base_commit else rec.get('base_commit'),  # issue 3509
         'base_release': a.base_release.strip() if a.base_release else rec.get('base_release'),       # issue 3512
@@ -1056,6 +1143,10 @@ def _ia_patch_config(given, recorded):
 
 
 def check_config(cfg, work: Path):
+    if cfg.get('for_owner') and cfg.get('test_only'):
+        raise ArgError('--for-owner and --test-only (given or recorded in the state): a take for the owner is the '
+                       'shipped product, a test-only take never is (ticket 0837); --not-test-only or --not-for-owner '
+                       'takes the recorded one back')
     if cfg.get('for_owner') and cfg['tier'] != 'validated':
         raise ArgError(f'--for-owner (given or recorded in the state) needs --tier validated: the HI release journeys '
                        f'that D162 requires before a build goes to the owner are its hi_journey stage (--not-for-owner '
@@ -1123,6 +1214,9 @@ def owner_check_main(tag, work: Path, build_folder, out, stages_dir=STAGES_DIR) 
     conf = data.get('config') or {}
     if not conf.get('for_owner', conf.get('for_art')):                   # for_art: a state written before 0708
         chk['notes'] = ['the take was not marked --for-owner (the journeys reported, they did not gate)']
+    if conf.get('test_only'):                                            # ticket 0837: never a build for the owner
+        chk['why'].append('the take was marked --test-only: a test take is never handed out (ticket 0837)')
+        chk['allowed'] = False
     if build_folder is not None:
         bf = Path(build_folder)
         recorded = (((ents.get('hi_journey') or {}).get('outputs') or {}).get('candidate') or {}).get('sha256') or {}
@@ -1158,8 +1252,7 @@ def main(argv=None, out=_say_flush) -> int:
         if not NAME_RE.match(a.tag):
             raise ArgError(f'tag {a.tag!r}: expected Release-<major>.<minor>.<patch> (or, with --base-commit, a '
                            'release name of letters, digits, . _ -)')
-        stages = tier_stages(a.tier, a.stages_dir)
-        names = [s[0] for s in stages]
+        names = [s[0] for s in tier_stages(a.tier, a.stages_dir)]
         for opt, v in (('--from', a.frm), ('--only', a.only)):
             if v and v not in names:
                 raise ArgError(f'{opt} {v}: not a stage of the {a.tier} tier ({", ".join(names)})')
@@ -1183,6 +1276,16 @@ def main(argv=None, out=_say_flush) -> int:
                     raise ArgError(f'--scratch {cfg["scratch"]} is under {bad} (never the repository, never the '
                                    'pins folder)')
         check_config(cfg, work)
+        # ticket 0834: the plan of the take's major count (given now or recorded in the state)
+        gone = left_out(cfg.get('major_civs'))
+        stages = tier_stages(a.tier, a.stages_dir, cfg.get('major_civs'))
+        if gone:
+            out(f'take_release: the {a.tier} plan of a {cfg.get("major_civs")}-major take leaves out '
+                f'{", ".join(gone)} ({MAJOR_LEFT_OUT_WHY})')
+            for opt, v in (('--from', a.frm), ('--only', a.only)):
+                if v in gone:
+                    raise ArgError(f'{opt} {v}: not a stage of the {a.tier} plan of a {cfg.get("major_civs")}-major '
+                                   f'take ({MAJOR_LEFT_OUT_WHY})')
         try:
             desc = load_descriptor(a.tag, Path(cfg['descriptor']) if cfg['descriptor'] else None,
                                    cfg.get('base_release'))

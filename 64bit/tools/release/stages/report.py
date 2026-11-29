@@ -14,12 +14,14 @@ from __future__ import annotations
 import json
 import time
 
-from take_release import CANDIDATE, StageResult
+from take_release import CANDIDATE, StageResult, left_out
 from stages import validated as V
 
 DEPENDS = ['refsave', 'instance', 'wholegames']
 JSON_NAME = 'validated-report.json'
 MD_NAME = 'validated-report.md'
+# ticket 0834: a stage the plan leaves out for the take's major count (take_release.left_out): shown, never a gap
+LEFT_OUT = 'left out'
 
 
 def _entry_view(e, pending=None):
@@ -44,6 +46,8 @@ def verdict(stages: dict) -> str:
         if name == 'report':
             continue
         s = stages.get(name) or {}
+        if s.get('status') == LEFT_OUT:
+            continue
         if s.get('status') not in ('ok', 'skipped'):
             what = f": {s.get('what')}" if s.get('what') else ''
             return f"candidate, validated tier not reached ({name} {s.get('status')}{what})"
@@ -55,7 +59,11 @@ def verdict(stages: dict) -> str:
 def build(ctx, current=None, result=None) -> dict:
     """The report's data. current/result: the stage now ending and its StageResult (not yet in the state)."""
     st = {}
+    gone = left_out((getattr(ctx, 'config', None) or {}).get('major_civs'))
     for name, cl, owner in CANDIDATE + V.STAGES:
+        if name in gone:
+            st[name] = {'status': LEFT_OUT, 'what': gone[name], 'outputs': {}, 'cl_step': cl, 'owner': owner}
+            continue
         e = ctx.state.get(name)
         st[name] = dict(_entry_view(e, result if name == current else None), cl_step=cl, owner=owner)
     d = ctx.desc

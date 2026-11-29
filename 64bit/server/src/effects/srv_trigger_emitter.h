@@ -85,6 +85,10 @@ struct TriggerIn
 	// the unit's living figures when it was crossed (-1 = not known); see unitTierOf and EmitterParams::tierGate.
 	int32_t tier = -1;
 	int32_t unitFigures = -1;
+	// 0798 (additive; Quick Combat Animations T3): the unit's clip-clock rate in this frame (Controller::rateOf: a fight
+	// played faster, quick_combat.h): offset and duration above are in its clip seconds, `rate` of them per real second.
+	// 1 (or not above 0, not finite) = real time, the rule before 0798.
+	float rate = 1;
 };
 
 // 4737: the unit's tier as the EXE's Sound-trigger handler computes it from the unit's figures (exe-audio.md 13.1):
@@ -429,6 +433,19 @@ struct EmitterParams
 	// detail (tier 0, heard from a unit of 3 figures or fewer). Dropped ones are counted droppedTier. false: every
 	// Sound trigger of every figure is sent (route S before 4737: 2-5 times stock's one-shots).
 	bool tierGate = true;
+	// true (0798, Quick Combat Animations T3; research/05-graphics-composition/quick-combat-extra.md 13): for a Sound
+	// trigger of a unit whose clip clock runs faster than real time (TriggerIn::rate > 1): (1) its offset and duration are
+	// taken in real seconds (offset / rate, duration / rate), so its lateness, its place in the frame and a loop's
+	// heartbeat age are real time, as at 1x; (2) its one-shots are thinned per (player, unit, script) to the density they
+	// have at 1x: each trigger adds 1 / rate to the key's credit (capped at 1, a new key starts at 1) and is sent only when
+	// the credit reaches 1, which it then spends; so the unit's first of each script is sent, one in `rate` after it (its
+	// figures' crossings counted together: a crowd's cry is as dense in real time as at 1x), and a sound at 1x (the first
+	// strike) is never thinned; a figure whose last one-shot of the script was sent less than quickFigureGap before
+	// passes its turn to the next figure's crossing (the credit stays). Loops are not thinned (a renewal starts nothing). Dropped ones are counted
+	// thinned. At rate 1 nothing here acts (the rule before 0798, byte for byte). false: the rates are ignored (each trigger
+	// as if at rate 1: offsets in clip seconds, every one-shot sent).
+	bool quickSounds = true;
+	double quickFigureGap = 0.1;     // 0798: real seconds between two one-shots of one figure and script at a rate above 1
 };
 
 struct EmitterCounters
@@ -449,6 +466,8 @@ struct EmitterCounters
 	uint64_t effectsOwnerEnd = 0;            // lasting effects stopped by their owner's end
 	uint64_t actions = 0, transfers = 0;     // hit moments and projectile hand-offs: no record (4775 / 4792 own them)
 	uint64_t droppedTier = 0;                // 4737: Sound triggers whose tier is not the unit's (tierGate): not sent
+	uint64_t rated = 0;                      // 0798: Sound triggers taken at a rate above 1 (quickSounds)
+	uint64_t thinned = 0;                    // 0798: of them, one-shots not sent by the thinning (quickSounds)
 	uint64_t unknownScript = 0;              // a sound name not in the ScriptTable: not sent
 	uint64_t loopUnknown = 0;                // sounds sent as one-shots because no ScriptTable was given
 	uint64_t victoryTail = 0;                // records sent in a victory tail (owned by the unit)
@@ -463,6 +482,7 @@ struct EmitterCounters
 	uint64_t ownerUnknown = 0;               // fights whose owner (the EXE's event id) was not known (owner 0)
 	uint64_t ownersLate = 0;                 // 4783: of them, the owner set later (fightOwner)
 	uint64_t apiRefused = 0;                 // startSound / startEffect / moveEffect / stopEffect refusals
+	uint64_t propRefused = 0;                // 0795: propStart / propMove / propStop refused or dropped by the sink
 	std::map<int32_t, uint64_t> exeCodes;    // exeClass by action code
 };
 
@@ -523,6 +543,22 @@ public:
 	bool stopEffect(uint32_t handle, std::string& why);
 	bool stopSound(uint32_t handle, std::string& why);
 
+	// ---- Ticket 0795 (fallback B; unit-server-scene.md 19.16): the server's prop route (srv_walk_effects.h) ----
+	// Outside a frame, after endFrame: one unit-owned effect record (R7's second owner form: owner 0, fightSeq 0, the
+	// player and unit named, instance 0) written to the sink at once, stamped with the last frame's id (R1 holds: no record
+	// of a later frame is written before it). propStart takes a new handle from the emitter's own (one handle space per
+	// generation) with FOLLOWS; 0 when refused (no frame yet, inside a frame, no name, the sink dropped it: route S not
+	// taken, R3). Move and stop: false when the sink dropped the record. Counted in kinds, propRefused.
+	uint32_t propStart(int32_t player, int32_t unit, int32_t figure, const std::string& name, const float pos[3],
+	                   const float orient[4], float scale, int32_t ec, int32_t trigger, float clipTime);
+	bool propMove(uint32_t handle, int32_t player, int32_t unit, int32_t figure, const float pos[3], const float orient[4]);
+	bool propStop(uint32_t handle, int32_t player, int32_t unit, int32_t figure);
+	// Whether this emitter sends the triggers of clip `ec` of (player, unit) itself (triggers()'s rule): a running fight's
+	// Server-class clips (and Movement with movementInFight), a victory tail's Victory clips.
+	bool takesClip(int32_t player, int32_t unit, int32_t ec) const;
+	int64_t frameId() const { return frame_; }
+	bool haveFrame() const { return haveFrame_; }
+
 	bool inFight(int32_t player, int32_t unit) const { return units_.count(std::make_pair(player, unit)) != 0; }
 	// in a running fight or in its victory tail: the emitter takes this unit's triggers
 	bool wants(int32_t player, int32_t unit) const
@@ -568,6 +604,8 @@ private:
 	using UnitKey = std::pair<int32_t, int32_t>;
 	using LoopKey = std::tuple<int32_t, int32_t, uint32_t>;          // player, unit, script name index
 	using InstKey = std::tuple<int32_t, int32_t, int32_t, uint64_t>;  // player, unit, figure, instance
+	using ThinKey = std::tuple<int32_t, int32_t, uint32_t>;           // 0798: player, unit, script name index
+	using ThinFigKey = std::tuple<int32_t, int32_t, int32_t, uint32_t>;   // 0798: player, unit, figure, script name index
 
 	const FightRef* fightOf(int32_t player, int32_t unit) const;
 	bool ended(const FightRef& f, int32_t player, int32_t unit, int32_t figure, uint64_t instance) const;
@@ -583,6 +621,7 @@ private:
 	void ageLoops();
 	void ageEffects();
 	void endOwner(const srvunits::OwnerEnd& e);
+	void dropThin(int32_t player, int32_t unit);   // 0798: the unit's thinning credits (its fight started or ended)
 
 	TriggerSink& sink_;
 	EmitterParams p_;
@@ -603,6 +642,8 @@ private:
 	std::vector<Pending> pending_;
 	std::vector<srvunits::OwnerEnd> ends_;           // this frame's, applied at endFrame after its triggers
 	std::map<UnitKey, double> tails_;                // victory tails: unit -> until (now_ seconds)
+	std::map<ThinKey, double> thin_;                 // 0798: one-shot credits of units that played at a rate above 1
+	std::map<ThinFigKey, double> thinFig_;           // 0798: their figures' last sent one-shot per script (real s)
 	double now_ = 0;                                 // the sum of the frames' dt
 	uint64_t lateThisFrame_ = 0;
 	EmitterCounters c_;

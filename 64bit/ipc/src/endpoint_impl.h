@@ -36,6 +36,8 @@ struct EpCfg {
     PeerEventHook onPeerEvent;
     void* hookCtx;
     TestOverrides test;
+    volatile long* monitorStarted;  // ticket 0820: EndpointConfig::monitorStarted (nullptr: not stored)
+    volatile long* monitorLeaving;  // ticket 0820: EndpointConfig::monitorLeaving (nullptr: not stored)
     char badConfig[256];  // non-empty: copy_config found the public config invalid (text says why)
 };
 
@@ -65,6 +67,7 @@ public:
 
     // ---- public API behind vpipc::Endpoint ----
     Status close();
+    HANDLE stop_monitor_nowait(DWORD* tid);  // ticket 0820: vpipc::Endpoint::stop_monitor_nowait
     Status wait_for_server(uint32_t timeoutMs);
     void set_resync_hook(ResyncHook hook, void* ctx);
     uint32_t channel_count() const { return channelCount_; }

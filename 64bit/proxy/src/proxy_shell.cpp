@@ -34,6 +34,7 @@
 #include "proxy_shell.h"
 #include "proxy_queue_guard.h"  // ticket 0492
 #include "proxy_kbhook.h"       // ticket 0720
+#include "proxy_thread_stop.h"  // ticket 0812
 #include "vp64_options.h"
 #include "proxy_exe.h"  // ticket 4963: the build table (the view mask's and the white mask's addresses and patterns)
 #include <windows.h>
@@ -621,9 +622,7 @@ bool g_bLoggedWaitApp = false;
 bool g_bLoggedWaitGvs = false;
 double g_watchClearedAtMs = 0;  // when the watcher last cleared the Terrain bit (0 = not since the last Update)
 // the watcher thread
-HANDLE g_hWatch = NULL;
-volatile LONG g_watchStop = 0;
-volatile LONG g_watchBusy = 0;
+ProxyThreadStop::Worker g_watch = {NULL, NULL, 0, 0};  // ticket 0812: the thread, its stop event, its leaving flag
 volatile LONG g_watchPolls = 0;
 DWORD g_watchFaults = 0;  // polls ended by an access violation (the EXE freed what the poll read)
 double g_watchLastPollMs = 0;
@@ -974,55 +973,48 @@ HANDLE CreatePeriodTimer()
 	return create(NULL, NULL, kHighResolution, kTimerAllAccess);
 }
 
-void WaitPeriod(HANDLE hTimer)
+// True when the watcher's stop was asked during the wait (ticket 0812).
+bool WaitPeriod(HANDLE hTimer)
 {
 	if (hTimer)
 	{
 		LARGE_INTEGER due;
 		due.QuadPart = -(LONGLONG)WATCH_EVERY_MS * 10000;  // relative, in 100 ns
-		if (SetWaitableTimer(hTimer, &due, 0, NULL, NULL, FALSE) && WaitForSingleObject(hTimer, 1000) == WAIT_OBJECT_0)
-			return;
+		if (SetWaitableTimer(hTimer, &due, 0, NULL, NULL, FALSE)) return ProxyThreadStop::WaitStopOr(g_watch, hTimer, 1000);
 	}
-	Sleep(WATCH_EVERY_MS);
+	return ProxyThreadStop::WaitStopOr(g_watch, NULL, WATCH_EVERY_MS);
 }
 
 HANDLE g_hWatchTimer = NULL;  // the watcher's high-resolution timer (NULL: Sleep)
 
 DWORD WINAPI WatchThread(LPVOID pTimer)
 {
-	// Never returns: OnUnload terminates it while it is outside its work (g_watchBusy == 0), under the loader lock,
-	// where a thread that ended by itself could not be waited for.
+	// Ticket 0812: ends by itself when its stop event is set (between polls), and only through Leave
+	// (proxy_thread_stop.h: never returns, never killed).
 	HANDLE hTimer = static_cast<HANDLE>(pTimer);
-	for (;;)
+	while (!ProxyThreadStop::StopAsked(g_watch))
 	{
-		InterlockedExchange(&g_watchBusy, 1);
-		if (g_watchStop == 0)
-		{
-			EnterCriticalSection(&g_lock);
-			const double dNow = NowMs();
-			const double dGap = g_watchLastPollMs > 0 ? dNow - g_watchLastPollMs : -1;
-			g_watchLastPollMs = dNow;
-			InterlockedIncrement(&g_watchPolls);
-			if (g_bActive && (PollGuarded(dGap) & TERRAIN_BIT) != 0) g_watchClearedAtMs = NowMs();
-			LeaveCriticalSection(&g_lock);
-		}
-		InterlockedExchange(&g_watchBusy, 0);
-		WaitPeriod(hTimer);
+		EnterCriticalSection(&g_lock);
+		const double dNow = NowMs();
+		const double dGap = g_watchLastPollMs > 0 ? dNow - g_watchLastPollMs : -1;
+		g_watchLastPollMs = dNow;
+		InterlockedIncrement(&g_watchPolls);
+		if (g_bActive && (PollGuarded(dGap) & TERRAIN_BIT) != 0) g_watchClearedAtMs = NowMs();
+		LeaveCriticalSection(&g_lock);
+		if (WaitPeriod(hTimer)) break;
 	}
+	ProxyThreadStop::Leave(g_watch);
 }
 
 void StartWatcher()
 {
-	if (g_hWatch) return;
-	g_watchStop = 0;
+	if (g_watch.thread) return;
 	g_watchLastPollMs = 0;
-	DWORD tid = 0;
 	g_hWatchTimer = CreatePeriodTimer();
-	g_hWatch = CreateThread(NULL, 64 * 1024, WatchThread, g_hWatchTimer, STACK_SIZE_PARAM_IS_A_RESERVATION, &tid);
-	if (g_hWatch)
+	if (ProxyThreadStop::Start(g_watch, WatchThread, g_hWatchTimer))
 		ProxyRtInt::Log("shell: view mask: watcher thread %lu re-checks every %lu ms (%s; the window between "
 		                "GVS::StartupGame and the first Update)",
-		                tid, WATCH_EVERY_MS, g_hWatchTimer ? "high-resolution timer" : "Sleep, up to ~31 ms");
+		                g_watch.tid, WATCH_EVERY_MS, g_hWatchTimer ? "high-resolution timer" : "Sleep, up to ~31 ms");
 	else
 	{
 		ProxyRtInt::Log("shell: view mask: the watcher thread could not be created (error %lu); the Update hook alone "
@@ -1033,18 +1025,22 @@ void StartWatcher()
 	}
 }
 
-// Under the loader lock (or from a test): no logging.
-void StopWatcher()
+void LogLine(const char* line)
 {
-	if (!g_hWatch) return;
-	InterlockedExchange(&g_watchStop, 1);
-	for (int i = 0; i < 500 && g_watchBusy != 0; ++i) Sleep(1);  // its work takes microseconds; a log line, a few ms
-	TerminateThread(g_hWatch, 0);
-	WaitForSingleObject(g_hWatch, 1000);  // a terminated thread is signalled at once; no loader lock is needed for it
-	CloseHandle(g_hWatch);
-	g_hWatch = NULL;
-	if (g_hWatchTimer) CloseHandle(g_hWatchTimer);
-	g_hWatchTimer = NULL;
+	ProxyRtInt::Log("%s", line);
+}
+
+// Ticket 0812 (proxy_thread_stop.h): its work takes microseconds (a log line, a few ms). loaderLock: from the unload
+// (DLL_PROCESS_DETACH); else before it (Shutdown). Logs only a LOUD line when the thread does not stop in order.
+ProxyThreadStop::Result StopWatcher(bool loaderLock, DWORD* waitedMs)
+{
+	const ProxyThreadStop::Result r = ProxyThreadStop::Stop(g_watch, loaderLock, 2000, "view-mask watcher", LogLine, waitedMs);
+	if (r != ProxyThreadStop::kPinned)
+	{
+		if (g_hWatchTimer) CloseHandle(g_hWatchTimer);  // a pinned thread runs on and still waits on it
+		g_hWatchTimer = NULL;
+	}
+	return r;
 }
 
 // Installs against the image at dwBase. The caller has decided the rule bits.
@@ -1150,7 +1146,7 @@ void OnUpdate()
 
 void Reset()
 {
-	StopWatcher();
+	StopWatcher(false, NULL);  // the tests: not under the loader lock
 	EnsureLock();
 	EnterCriticalSection(&g_lock);
 	g_bActive = false;
@@ -2336,9 +2332,21 @@ void OnUpdate()
 	ProxyKbHook::OnUpdate();      // ticket 0720: what changed, at most one line per 10 s
 }
 
+void OnShutdown(char* line, size_t cap)
+{
+	// Ticket 0812: before the loader lock, the threads that only serve a running game end in order (joined on their
+	// handles); the farm guard's watcher stays until OnUnload (it guards the EXE's farm builder up to the unload).
+	DWORD maskMs = 0;
+	const ProxyThreadStop::Result mask = Mask::StopWatcher(false, &maskMs);
+	char kb[200];
+	ProxyKbHook::OnShutdown(kb, sizeof(kb));
+	_snprintf_s(line, cap, _TRUNCATE, "the view-mask watcher: %s (%lu ms); %s", ProxyThreadStop::ResultText(mask),
+	            (unsigned long)maskMs, kb);
+}
+
 void OnUnload()
 {
-	Mask::StopWatcher();
+	Mask::StopWatcher(true, NULL);  // ticket 0812: under the loader lock (nothing left after OnShutdown)
 	ReleaseHeld();
 	ProxyQueueGuard::OnUnload();  // ticket 0492: the import slot's previous value back (the thunk is in this image)
 	ProxyKbHook::OnUnload();      // ticket 0720: both import slots back, the helper's hook removed, its thread ended

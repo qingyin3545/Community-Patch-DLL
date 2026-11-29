@@ -452,3 +452,126 @@ generation; quiet job `20261112-213910-c3f5`, 22:43-22:53 EST, foreign 0.029 cor
 
 Sources: `perf/` tools and their outputs named above; DLL source at the fork commit c43ea1b9f (read with `git show`);
 `server/src/srv_main.cpp`; `~/Documents/civ5-headless/host/driver/HHMain.cpp` (read in place).
+
+## 12. End Turn wait on a fresh 8-player Standard Communitu game: beta 5 at its fastest against stock (ticket 0843, 2026-11-27)
+
+A ballpark for the owner's comparison chart, **not a performance claim** under `docs/briefs/PERFORMANCE.md`: one save,
+3 fresh loads per arm, the workstation in a semi-quiet window (not a quiet hold), the machine load recorded beside
+each wait. The owner's chart values come from another PC and another mod set and stay out of the repository (D179;
+`C:/c5-64bit-work/0843/owner-chart.txt`).
+
+### 12.1 Method `[C, the driver; 2026-11-27]`
+
+- **Drivers.** `research/08-performance/evidence/0843/run_0843.sh INST go1|stock|install|patch|remove|putsave|takesave`
+  (the sequence, inputs checked by SHA-256) over `drv_0843.py` (the steps) and `chart_0843.py` (the chart, written to
+  `C:/c5-64bit-work/0843/chart-0843.{png,svg}`, never committed).
+- **The save.** A new game: map script `Communitu_79a` (VP 5.5's own copy), `WORLDSIZE_STANDARD`, 8 majors (the human
+  and 7 AIs, random civilisations), the size's default city states, `GAMESPEED_STANDARD`, `ERA_ANCIENT`,
+  `HANDICAP_PRINCE`, all victories; Quick Combat and Quick Movement on (PreGame, from the instance's
+  `UserSettings.ini`, both `1`); seeds fixed in the instance's `config.ini` (`SyncRandSeed = 843`, `MapRandSeed = 843`,
+  the file backed up by SHA-256 first and put back by hash afterwards). The human's settler founds the capital where it
+  stands on turn 0 (`tools/instances/evidence/0766/found.lua`), turns 0 and 1 are ended by the harness, and the game is
+  saved at the start of turn 2 (`Game.GetGameTurn()` 2, the human's turn active) as `C5H-0843-STD8-T2`. Mods: Community
+  Patch, Vox Populi, VP - EUI Compatibility Files (`frontend.py` `cp,vp,eui`, the project's standard set on the mods55
+  instances); the owner's own extra mods (Squads for VP and others in his own install) are not loaded. Made with VP
+  5.5's instance-aware 32-bit DLL (the Lua channel), `C:/c5-64bit-work/keep/vp-release/dlls/vp55-ia` (`63e997c1...`).
+- **Turn numbers** are `Game.GetGameTurn()`: "turn 2 to 3" is the End Turn of game turn 2 until game turn 3 is the
+  human's.
+- **The wait.** From the return of the harness's forced End Turn (`tools/harness/turns.py` `END_TURN_CHUNK`: the
+  human's blockers settled and `CONTROL_FORCEENDTURN` in one Lua chunk; `choose.lua` gives the city a build first) to
+  the first Lua channel answer that shows the human's turn active at a higher turn: `turns.wait_turn` with a poll of
+  0.05 s and the channel's answer read every 0.02 s, so the clock resolves about 0.1 s. Identical in both arms. A
+  player's click and the screen are not in it: the chart's "original" was timed from a screen recording, its "port"
+  from its own log, ours from neither (this patch logs no turn time). The harness's diplomacy handler (`diplo.py`)
+  closes AI leader screens at once, as a click would; the screens it closed are in each repeat's record. 5 s pass
+  after the load or the new turn before each End Turn (the autosave written, the map settled), in both arms.
+- **Launch.** `cli.py launch --timing` (no harness frame cap), the hidden workstation window (D63), the instance's own
+  `GraphicsSettingsDX11.ini` and `UserSettings.ini` as provisioned (autosave every turn, as the game's default).
+- **Arms.** *stock*: VP 5.5's instance-aware 32-bit DLL in the instance (the plain VP 5.5 DLL with the Lua channel; the
+  player's own build has no channel to time with). *patch*: beta 5's installer (`VP64-Patch-0.1b5-for-VP5.5.exe`,
+  the re-take of 19:22, SHA-256 `c49187ee...3055c`; corrected 2026-11-27 20:05, the 14:49 build `34f0a9c9...` was
+  replaced before the run) installed over the player's own VP 5.5 DLL (`fd2fc01f...`), its options file then set
+  to every speed key at its fastest (below), and removed again afterwards.
+- **Options of the patch arm** (beta 5's `release-options.txt` writes the first, `drv_0843.py opts` the rest):
+  `[Performance] AiUpdateTickMs = 0`, `AiSkipVisualDrain = 1` (2 waits after heavy AI players, so 1 is the fastest),
+  `AiDrainUnordered = 1`, `GameEventsOneCrossing = 1` (the release writes 0), `HiddenEmbarks = 1`, `RenderFrameJobs = -1`
+  (automatic: 2 helper threads; docs/OPTIONS.md: more than 2 not measured to help). Not set because beta 5 does not
+  have them (none of its binaries, its `options-schema.tsv` or its `release-options.txt` names them; checked
+  2026-11-27): `[Extras] QuickCombatAnimations` (it would do nothing with the game's Quick Combat on anyway: no fight is
+  shown), `FullExeOptimizations`, `DeferAIDiplomacy` (no DLL export yet). The renderer keys stay as the release writes
+  them (`ServerUnits`, `ServerCombat`, `ServerCities`, `ServerLandmarks`, `ServerFarmFields` 1; `ServerArc`,
+  `ServerPath` 0).
+
+### 12.2 The save `[L, c5h-55-c, 2026-11-27 16:36-16:49 EST]`
+
+- `C5H-0843-STD8-T2.Civ5Save`, 359,919 bytes, SHA-256 `d14287e7e53df176ac6613ad28de02e90e5287bdf78fba68a2539cde683ccca7`,
+  kept in `C:/c5-64bit-work/0843/save/` with `save.json` (not committed; taken out of the instance again). Game turn 2,
+  the human (player 0) America, Prince, 8 majors (`MAX_MAJOR_CIVS` 22), 16 city states (the Standard default), map
+  79 x 53; the human has Washington at (35, 42), a warrior and a Shoshone pathfinder; PreGame Quick Combat and Quick
+  Movement true; autoplay 0.
+- Instance c5h-55-c (C:, mods55, EXE build 26577625), its own DLL the VP 5.5 -ia build `63e997c1...` (the instance's
+  provisioned DLL, so no `set-dll`). Its `UserSettings.ini` had `SinglePlayerQuickCombatEnabled = 0` and
+  `SinglePlayerQuickMovementEnabled = 0`; both were set to 1 for the new game (`evidence/0843/set_quick.py`, the file
+  backed up with `tools/harness/backup.py` and restored by hash, `fc8ebe46...` checked with `sha256sum -c`), together with the
+  seeds in `config.ini` (restored, `3f8363be...`). `verify --quick` ok afterwards; released 16:49.
+- **The map script actually used** is the game folder's `install/Assets/Maps/Communitu_79a.lua` (SHA-256 `7ef16c89...`),
+  the first match of the front end's script lookup (`vpDevStartNewGame` in the vp-dll-dev skill's `MainMenu.lua`,
+  exact file-name suffix), not Vox Populi's own `MODS/(2) Vox Populi/Mapscripts/Communitu_79a.lua` (`99b2b406...`): the
+  two files differ `[L]`. A rerun that wants VP's copy needs a lookup that prefers the mod's path.
+- **A box on the way** `[L]`: the forced End Turn of turn 0, right after the settler founded, raised the -ia DLL's
+  continuable assert `CvPlayer.cpp:34626` "Expecting the end-turn blocking to be NO_ENDTURN_BLOCKING_TYPE, got 3"
+  (`ENDTURN_BLOCKING_UNITS`: `END_TURN_CHUNK` zeroes the units' moves and forces in the same chunk, before the DLL has
+  recomputed the blocking), the signature ticket 0766 met. Harness input, not a product fault; closed with OK at 16:46
+  (MC-B ratified the close afterwards, #19639). The timed driver therefore fortifies or sleeps the human's units on the
+  main thread before each End Turn, reads `GetEndTurnBlockingType()` into each record, and launches with
+  `--assert-policy record-and-continue` declared.
+- The untimed turn 1 -> 2 on the capped (30 fps) stock launch took 7.5 s (an indication only).
+
+### 12.3 Results `[L, workstation, c5h-55-c, 2026-11-27 20:05-20:25 EST, MC-B's semi-quiet window #19949]`
+
+Machine: the workstation (i9-13900KS, 64 GB, Windows 11 10.0.26100), the window semi-quiet (no new LTO link, build
+or timing series; running work went on: `cl.exe` and `sceneshot.exe` were among the busiest processes at the waits'
+start), total CPU 38-52 % during the waits (`psutil`, all 32 logical CPUs, per wait in each record). Instance c5h-55-c
+(C:, mods55, EXE build 26577625). Save `C5H-0843-STD8-T2` (`d14287e7...`), put in and taken out by hash. Launch
+uncapped (`--timing`), hidden, a dialog watcher per launch, `--assert-policy record-and-continue` (no box appeared).
+Blocks: stock 3 loads (20:05-20:14), then the install, then patch 3 loads (20:15-20:24); not interleaved.
+
+- *stock*: the instance's own VP 5.5 -ia DLL `63e997c1...`.
+- *patch*: beta 5's re-taken installer `VP64-Patch-0.1b5-for-VP5.5.exe` of 19:22 (SHA-256
+  `c49187eedf73ebf768ddf5a75ad2f321cdf0fb6ec1d596b0a26cfae2a8e3055c`; the 14:49 build `34f0a9c9...` was replaced
+  that evening; its record names patch commit `0f2b39a0a`, DLL commit `c70b3f66f`), installed over the player's DLL
+  `fd2fc01f...` (the proxy DLL in the game was `14a7ed93...`). The run's own logs confirm every speed key:
+  `options: [Performance] AiUpdateTickMs = 0`, `AiSkipVisualDrain = 1`, `AiDrainUnordered = 1`,
+  `GameEventsOneCrossing = 1`, `HiddenEmbarks = 1` (all "from the file"), `RenderFrameJobs = -1` (default; the
+  installed file has no line for it) with `frame jobs: 2 workers`; `pacing: D246: Quick Combat and Quick Movement on:
+  ... act from this AI player on`; `hidden-embark: ... told the DLL on`; `GameEventsOneCrossing on; 3997-4152 raises
+  (one crossing ...)`. Quick Combat and Quick Movement true in PreGame at every load (from the save).
+
+| Arm | Turn | n | median s | range s | without the leader-screen handler: median (range) s |
+|---|---|---|---|---|---|
+| stock | 2 -> 3 | 3 | **4.41** | 4.31-4.51 | 4.41 (4.31-4.51) |
+| stock | 3 -> 4 | 3 | **5.42** | 5.38-5.49 | 3.42 (3.37-3.48) |
+| patch | 2 -> 3 | 3 | **3.14** | 2.97-3.31 | 3.14 (2.97-3.31) |
+| patch | 3 -> 4 | 3 | **3.95** | 3.92-5.72 | 1.95 (1.92-3.72) |
+
+- Per repeat (s): stock 2->3 4.31, 4.41, 4.51; 3->4 5.38, 5.49, 5.42. Patch 2->3 3.14, 2.97, 3.31; 3->4 3.95, 3.92,
+  5.72 (the third at 52 % total CPU, the highest of the series). Loads to in game 103-118 s (stock), 112-113 s (patch).
+- **Turn 3 -> 4 includes a first-contact leader screen** in every repeat of both arms (Pedro of Brazil greets the
+  human): the harness's handler closed it in 2.0 s each time (its `seconds_to_done`; about 1 s before it acts and 1 s
+  to close), and a player's click would take its own time instead. The last column subtracts it.
+- Each End Turn found the city's production blocking (`GetEndTurnBlockingType()` 2) despite `choose.lua` 1.5 s
+  earlier; `END_TURN_CHUNK` gave the city wealth and forced on its next try. The call took 0.67-0.88 s in both arms and
+  is not in the wait (the wait starts at its return).
+- **Reading.** On this machine and save the patch at its fastest shortens the early End Turn wait by about 1.3-1.5 s
+  (to 71-73 % of stock's wait; to 57 % on turn 3->4 without the leader screen). The owner's comparison chart (its values are kept outside the repository, D179) comes from another program on another PC and mod set, timed another way; the two are
+  not like with like. What the remaining 3 s of an early patch turn is made of was not measured here `[I]`: the
+  autosave of each turn (every turn on this instance), the turn change and the 23 AI players' and city states' first
+  turns are the candidates; a split needs the 5030 method (`turn-time-study.md`, "The frame between two AI Updates").
+- Not measured: interleaved arms (blocks only), a quiet machine, more than 3 repeats, the player's own 32-bit DLL
+  (the -ia build stands in for it), Vox Populi's own copy of the map script (12.2), the owner's own mod set.
+- Files (not committed): `C:/c5-64bit-work/0843/results/{stock,patch}-{1,2,3}.json` (each wait, its load, the
+  screens closed), `table.txt` (`evidence/0843/table_0843.py`), `summary.json` and `chart-0843.{png,svg}`
+  (`evidence/0843/chart_0843.py`; the chart is in Visual Checks as `vc-20261127-202537-workstation-0c86`, a diagnostic
+  figure), the install, option and removal records under `inst-c5h-55-c/` (removal: My Games and the DLC folder
+  identical to before outside the run outputs; the instance's DLL back to `63e997c1...`; `verify --quick` ok; released
+  20:25).

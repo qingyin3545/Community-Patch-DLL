@@ -52,7 +52,24 @@ dll_source = _load_dll_source()
 # the upstream layout `..`); used only if it is at the locked commit (resolve_src). Ticket 4701.
 DEFAULT_SRC = dll_source.dll_source()
 DEFAULT_SRC_ORIGIN = dll_source.origin()
-DLL_LOCK = REPO / 'deps' / 'dll.lock'
+
+
+def _load_vp_release():
+    """tools/x64-dll/vp_release.py by path (one-off 9087): the build setting C5_VP_RELEASE (main's pins unless set)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('vp_release', HERE / 'vp_release.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+vp_release = _load_vp_release()
+# deps/dll.lock, or the lock of the release C5_VP_RELEASE names (one-off 9087: deps/vp-5.4.8/dll.lock for 5.4.8); an
+# unknown value stops every builder here, before anything is built.
+try:
+    DLL_LOCK = vp_release.dll_lock()
+except vp_release.VpReleaseError as _e:
+    sys.exit(f'build.py: FAILED: {_e}')
 NARROWING_BASELINE = HERE / 'narrowing-baseline.tsv'
 SHORTEN_FLAG = '-Wshorten-64-to-32'
 # Ticket 4810: with --shorten every diagnostic names the PHYSICAL file and line, not the '#line'-remapped ones (the
@@ -368,22 +385,70 @@ def lock_fingerprint(lock: dict):
     return None
 
 
-def resolve_src(src, unlocked: bool = False) -> dict:
+UPSTREAM = 'upstream'   # resolve_src's mode without deps/dll.lock (ticket 0777)
+
+
+def upstream_source_info(src) -> dict:
+    """Ticket 0777: the DLL source of a build without deps/dll.lock (the upstream layout: this folder as `64bit/`
+    inside the DLL repository, which upstream builds without a pin, plan 4.5). Nothing is checked against a pin and no
+    pin is recorded: head and describe come from the DLL repository's git (describe as build_vp_clang.py's
+    update_commit_id.bat would, `No-Tag <head>` without a tag), else 'unknown'; dirty = tracked changes in the build
+    inputs only (FINGERPRINT_FILES and FINGERPRINT_DIRS: in the upstream layout the same repository holds `64bit/`,
+    whose changes are not the DLL's). Returns resolve_src's dict with mode 'upstream', lock_commit '' and `git`."""
+    src = Path(src)
+    is_git = (src / '.git').exists()
+    head = git_out(src, 'rev-parse', 'HEAD') if is_git else ''
+    if is_git and head:
+        changes = git_out(src, 'status', '--porcelain', '--untracked-files=no', '--',
+                          *FINGERPRINT_FILES, *(d.rstrip('/') for d in FINGERPRINT_DIRS))
+        describe = git_out(src, 'describe', '--tags', '--long', 'HEAD') or f'No-Tag {head[:9]}'
+        dirty = bool(changes)
+        what = f'git HEAD {head[:9]}{", tracked changes in the DLL sources" if dirty else ""}'
+    else:
+        head, describe, dirty = 'unknown', 'unknown', False
+        is_git = False
+        what = 'no git (describe unknown)'
+    layout = 'the upstream layout' if src.resolve() == REPO.parent.resolve() else f'the DLL source {src}'
+    return {'src': src, 'mode': UPSTREAM, 'head': head, 'describe': describe, 'dirty': dirty, 'git': is_git,
+            'lock_commit': '', 'lock_describe': '',
+            'note': f'no deps/dll.lock: {layout}, no pin; {what}'}
+
+
+def _lock_rel(lock_path) -> str:
+    """A lock's path for messages: relative to the repository with forward slashes (deps/dll.lock), else as given."""
+    try:
+        return Path(lock_path).resolve().relative_to(REPO.resolve()).as_posix()
+    except ValueError:
+        return str(lock_path)
+
+
+def resolve_src(src, unlocked: bool = False, lock_path=None) -> dict:
     """Check --src against deps/dll.lock. Returns {src, mode, head, describe, dirty, lock_commit, note}.
 
     mode 'git': a git working tree at the locked commit without tracked changes.
     mode 'git-unlocked': any other git state, only with unlocked=True (fork development).
     mode 'copy': no `.git` (a plain source copy, e.g. `git archive <commit> | tar -x`); accepted only if its source
     fingerprint (fingerprint_dir) equals the `fingerprint` line of deps/dll.lock (issue 1508).
+    mode 'upstream' (ticket 0777): no deps/dll.lock at all (an export built in the upstream layout): any fork-shaped
+    source, no pin recorded, described from its git or 'unknown' (upstream_source_info); --unlocked changes nothing.
+    lock_path: another lock file (tests); default DLL_LOCK, read at call time.
     Raises SrcError with a one-line reason otherwise; every caller exits non-zero on it before compiling anything."""
-    lock = read_dll_lock()
-    commit = lock['commit']
+    lock_path = Path(lock_path) if lock_path else DLL_LOCK
     given = src is not None
     src = Path(src if given else DEFAULT_SRC).resolve()
-    how = (f'deps/dll.lock pins {commit[:9]} ({lock.get("describe", "?")}). Pass --src <git checkout at that commit> '
+    whence = '' if given else f' (the default, from {DEFAULT_SRC_ORIGIN})'
+    if not lock_path.is_file():
+        if not (src / 'build_vp_clang.py').is_file() or not (src / 'CvGameCoreDLL_Expansion2').is_dir():
+            raise SrcError(f'--src {src}{whence}: not a DLL fork source tree (no build_vp_clang.py / '
+                           f'CvGameCoreDLL_Expansion2); there is no {lock_path.name}, so any DLL source is taken, '
+                           'unpinned (the upstream layout: the DLL repository, with this folder as 64bit/ inside it)')
+        return upstream_source_info(src)
+    lock = read_dll_lock(lock_path)
+    commit = lock['commit']
+    lock_name = _lock_rel(lock_path)   # one-off 9087: deps/dll.lock, or the C5_VP_RELEASE release's lock
+    how = (f'{lock_name} pins {commit[:9]} ({lock.get("describe", "?")}). Pass --src <git checkout at that commit> '
            f'or a plain copy of it (git -C <fork> archive {commit[:9]} | tar -x -C <dir>), or --unlocked to build '
            'another commit on purpose')
-    whence = '' if given else f' (the default, from {DEFAULT_SRC_ORIGIN})'
     if not (src / 'build_vp_clang.py').is_file() or not (src / 'CvGameCoreDLL_Expansion2').is_dir():
         raise SrcError(f'--src {src}{whence}: not a DLL fork source tree (no build_vp_clang.py / '
                        'CvGameCoreDLL_Expansion2). ' + how)
@@ -397,7 +462,7 @@ def resolve_src(src, unlocked: bool = False) -> dict:
             info.update(mode='git', note=f'git checkout at the locked commit {commit[:9]}, no tracked changes')
         elif unlocked:
             info.update(mode='git-unlocked', note=f'--unlocked: HEAD {head[:9]}'
-                        f'{", tracked changes" if changes else ""}; deps/dll.lock pins {commit[:9]}')
+                        f'{", tracked changes" if changes else ""}; {lock_name} pins {commit[:9]}')
         else:
             what = f'HEAD is {head[:9] or "unknown"}' if head != commit else 'HEAD is the locked commit'
             if changes:
@@ -427,7 +492,8 @@ def version_string(info: dict, major_tag: str = '') -> str:
     """CURRENT_GAMECORE_VERSION: "<describe> <Clean|Dirty|Copy>", with "+<tag>" after the describe for another major
     count than 22 (issue 4252: "Release-5.4.8-51-g04b1211b8+m43 Copy"), so a 43 DLL never reports itself as the 22 one
     (the save carries the string, player-limits.md 5.1). The form follows the instance-aware builds' "+ia<n>"."""
-    status = 'Copy' if info['mode'] == 'copy' else ('Dirty' if info['dirty'] else 'Clean')
+    no_git = info['mode'] == 'copy' or info.get('git') is False   # ticket 0777: an upstream source without git
+    status = 'Copy' if no_git else ('Dirty' if info['dirty'] else 'Clean')
     return f'{info["describe"]}{"+" + major_tag if major_tag else ""} {status}'
 
 
@@ -621,6 +687,8 @@ def link_path(p, cwd) -> str:
 MARKER_DEFINES = (
     ('VP64HiddenEmbark.h', ('VP64_HIDDEN_EMBARK',)),                          # ticket 0573 (hidden embarks)
     ('VP64SpeedDanger.h', ('VP64_SPEED_DANGER', 'VP64_SPEED_DANGER_DG7')),    # epic 0504's danger package
+    ('VP64DeferAIDiplomacy.h', ('VP64_DEFER_AI_DIPLOMACY',)),                 # tickets 0786/0835 (deferred AI
+    # diplomacy: the export VP64DeferAIDiplomacyControl; the feature stays off unless the server tells it on, 0787)
 )
 MARKER_OPT_OUT_ENV = 'VP64_MARKER_DEFINES'
 
@@ -1319,22 +1387,45 @@ def link_lines(out: Path, config: str, census: bool, stubs, objs: list, demangle
 
 
 LINK_PLACE_EXIT = 4  # gave up waiting for the whole-program link place (the objects stay; --link-only links them)
+# Ticket 0848: the folder of linkplace.py (and gate.py) for a tree without perf/quietlock/ (the upstream export), set by
+# the tool that runs this build (tools/export/cleanbuild.py --link-place). Set, it wins over this tree's own folder.
+LINKPLACE_DIR_ENV = 'C5_LINKPLACE_DIR'
+
+
+def link_place_dir():
+    """Ticket 0848: (folder of linkplace.py, from_env). C5_LINKPLACE_DIR when set (it must hold linkplace.py: an outer
+    tool named it, so a wrong folder is a failure, ValueError), else <repo>/perf/quietlock (unchecked: absent in the
+    export, where the link goes on without a place as before)."""
+    v = os.environ.get(LINKPLACE_DIR_ENV, '').strip()
+    if not v:
+        return REPO / 'perf' / 'quietlock', False
+    d = Path(v)
+    if not (d / 'linkplace.py').is_file():
+        raise ValueError(f'{LINKPLACE_DIR_ENV}={v}: no linkplace.py there (name the perf/quietlock folder of a '
+                         'checkout)')
+    return d, True
 
 
 def take_link_place(config: str, out: Path, log, wait_min=None, linkplace=None):
     """Ticket 0159 (D107): a whole-program link (config in WHOLE_PROGRAM) first takes a place of
     perf/quietlock/linkplace.py, waiting in place with progress lines naming the holder; gives up after the limit
     (exit LINK_PLACE_EXIT). Returns the Place, or None for a configuration that is not counted. linkplace: the module
-    (tests pass a stand-in)."""
+    (tests pass a stand-in). Ticket 0848: the module comes from C5_LINKPLACE_DIR when it is set (link_place_dir)."""
     if config not in WHOLE_PROGRAM:
         return None
     if linkplace is None:
         try:
-            sys.path.insert(0, str(REPO / 'perf' / 'quietlock'))
+            d, from_env = link_place_dir()
+        except ValueError as e:
+            die(log, str(e))
+        try:
+            sys.path.insert(0, str(d))
             import linkplace  # noqa: E402
         except ImportError as e:
             log(f'WARNING: perf/quietlock/linkplace.py not importable ({e}); linking without a place')
             return None
+        if from_env:
+            log(f'link place helper from {LINKPLACE_DIR_ENV}: {Path(linkplace.__file__).resolve()}')
     log(f'Whole-program link: taking a link place (perf/quietlock/linkplace.py; {linkplace.default_places()} '
         'place(s) on this machine)...')
     try:
@@ -1486,6 +1577,11 @@ def main():
     a = ap.parse_args()
     pgo = check_pgo_args(a)  # tickets 4801, 0513: before anything else, so a wrong use costs nothing
     profile_sha = pgo['sha256'] if pgo else None
+    if a.config in WHOLE_PROGRAM and not a.compile_only:
+        try:
+            link_place_dir()  # ticket 0848: a wrong C5_LINKPLACE_DIR fails here, not after the compile
+        except ValueError as e:
+            sys.exit(f'build.py: FAILED: {e}')
 
     try:
         srcinfo = resolve_src(a.src, a.unlocked)
@@ -1577,7 +1673,7 @@ def main():
     timings['vcvars'] = time.perf_counter() - t0
 
     git = ['git', '-C', str(src)]
-    is_git = srcinfo['mode'] != 'copy'
+    is_git = srcinfo['mode'] != 'copy' and srcinfo.get('git') is not False   # ticket 0777: 'upstream' may lack git
     versions = {
         'clang-cl': first_line([str(CLANG_CL), '--version']),
         'lld-link': first_line([str(LLD_LINK), '--version']),
@@ -1587,7 +1683,7 @@ def main():
         'VS (VisualStudioVersion)': env.get('VisualStudioVersion', '?'),
         'python': sys.version.split()[0],
         'src mode': f'{srcinfo["mode"]} ({srcinfo["note"]})',
-        'deps/dll.lock commit': srcinfo['lock_commit'],
+        'deps/dll.lock commit': srcinfo['lock_commit'] or 'none (no deps/dll.lock: not pinned, ticket 0777)',
         'src HEAD': first_line(git + ['rev-parse', 'HEAD']) if is_git else 'n/a (no .git)',
         'src describe': srcinfo['describe'],
         'src branch': first_line(git + ['rev-parse', '--abbrev-ref', 'HEAD']) if is_git else 'n/a (no .git)',
@@ -1745,6 +1841,7 @@ def main():
     finally:
         if place is not None:
             place.release()
+            summary['link_place']['held_s'] = round(time.time() - link_started, 1)   # ticket 0848
     timings['link'] = dt
     summary['link_peak_private_mb'] = peaks.get('peak_private_mb')
     summary['link_peak_working_set_mb'] = peaks.get('peak_working_set_mb')

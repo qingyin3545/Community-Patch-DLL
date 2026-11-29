@@ -75,11 +75,20 @@ struct ExeBuild
 	bool supported;        // ExeBuildSupported(id)
 	bool devReady;         // DevReadyBuild(id): supported only through the developer switch
 	std::string exeName;   // the process image's file name (UTF-8)
-	ExeBuild() : id(-1), stamp(0), sizeOfImage(0), gameExe(false), test(false), supported(false), devReady(false) {}
+	int variant;           // ticket 0863: kVpExeVariantDx9 / kVpExeVariantTablet when id is unknown and the header is one
+	                       // of vp_exe_build.h VPEXE_OTHER_EXES (the DX9 or Touch EXE of a known build); else
+	                       // kVpExeVariantNone
+	const char* variantBuild;  // that EXE's Steam build ("4390913", "26577625"), NULL when variant is none
+	ExeBuild()
+		: id(-1), stamp(0), sizeOfImage(0), gameExe(false), test(false), supported(false), devReady(false), variant(-1),
+		  variantBuild(0)
+	{
+	}
 };
 // The process's build: GetModuleHandleW(NULL) (or the test switch).
 ExeBuild ReadExeBuild();
-// "build 26577625 (stamp 0x6AF3837D, SizeOfImage 0x063A2000)" or "an unknown build (stamp 0x..., SizeOfImage 0x...)".
+// "build 26577625 (stamp 0x6AF3837D, SizeOfImage 0x063A2000)", "the Touch EXE (CivilizationV_Tablet.exe) of build
+// 26577625 (stamp 0x..., SizeOfImage 0x...)" (ticket 0863) or "an unknown build (stamp 0x..., SizeOfImage 0x...)".
 std::string ExeBuildText(const ExeBuild& b);
 
 // ================================================================================================ the masks
@@ -183,6 +192,11 @@ Kind SessionKind(const Masks& m, std::string* why);
 //         notice.
 // The summary line (popup-summary.txt, the popup's second paragraph) says that Civilization V was updated, the build found,
 // that the 64-bit patch is off until a version that supports it is installed, and where to look for one.
+// Ticket 0863 (fork issue #11): the DX9 or Touch EXE of a known build (ExeBuild.variant) is not a new build. The same
+// actions (A'' form: no play; stock: the 32-bit DLL, the popup once per EXE), but under its own report stage
+// "exe-not-dx11" (code "dx9-exe" or "touch-exe"), which vp64helper failed does NOT switch off: nothing is restored, the
+// patch stays on and the next DirectX 11 start uses it. Its summary says that the patch runs only in the DirectX 11
+// version and how to start that one; no "Civilization V was updated" text.
 enum ConfigForm
 {
 	kFormStock = 0,  // every rule key on (Classify kStock)
@@ -208,9 +222,11 @@ struct BootGateIn
 	bool noticeShown;     // NoticeShown() for this stamp and SizeOfImage
 	uint32_t stamp;       // for the texts
 	uint32_t sizeOfImage;
+	int variant;              // ExeBuild.variant (ticket 0863)
+	const char* variantBuild; // ExeBuild.variantBuild (may be NULL)
 	BootGateIn()
 		: pathOn(true), gameExe(true), build(-1), supported(false), devReady(false), form(kFormStock), noticeShown(false),
-		  stamp(0), sizeOfImage(0)
+		  stamp(0), sizeOfImage(0), variant(-1), variantBuild(0)
 	{
 	}
 };
@@ -220,11 +236,13 @@ struct BootGate
 	bool report;          // write the D119 report and start the helper (popup for kBootOff32, failed for kBootNoPlay)
 	bool remember;        // after the helper started: RememberNotice for this build
 	int exitCode;         // kBootNoPlay: 3 (as on_server_death=exit); else 0
-	std::string code;     // the report's code under stage "exe-build": "unknown-build" or "unsupported-build" ("" on go)
+	std::string stage;    // the report's stage: "exe-build", or "exe-not-dx11" for the DX9 or Touch EXE (ticket 0863)
+	std::string code;     // the report's code: "unknown-build" or "unsupported-build" under exe-build, "dx9-exe" or
+	                      // "touch-exe" under exe-not-dx11 ("" on go)
 	std::string why;      // one log line
 	std::string summary;  // the player's summary line (popup-summary.txt); "" unless report
 	std::string notice;   // the title notice of the 32-bit fallback (kBootOff32)
-	BootGate() : action(kBootGo), report(false), remember(false), exitCode(0) {}
+	BootGate() : action(kBootGo), report(false), remember(false), exitCode(0), stage("exe-build") {}
 };
 BootGate DecideBoot(const BootGateIn& in);
 // The record of builds whose notice was shown: <config.ini's folder>\VP64\exe-build-notices.txt, one line per build

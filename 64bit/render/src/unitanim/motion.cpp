@@ -127,6 +127,10 @@ Status FightMotion::build(const CombatResult& r, const CombatUnitFigures& attack
                                                     std::to_string(moves_[i].id) + ", not a standing figure");
         it->second.legs.push_back(i);
     }
+    for (const HomePlace& h : r.homes) {   // 5069: the survivors' places (walk_home_nearest; empty when off)
+        auto it = figs_.find(std::make_tuple(h.player, h.id, h.figure));
+        if (it != figs_.end()) it->second.home = h.place;
+    }
     for (auto& kv : figs_)
         std::stable_sort(kv.second.legs.begin(), kv.second.legs.end(),
                          [this](size_t a, size_t b) { return moves_[a].t0 < moves_[b].t0; });
@@ -315,11 +319,31 @@ bool FightMotion::offsets(double t, int32_t player, int32_t id, const units::Uni
     for (auto& fp : p.placed) slots.push_back(&fp);
     std::sort(slots.begin(), slots.end(),
               [](const units::FigurePlacement* a, const units::FigurePlacement* b) { return a->figure < b->figure; });
+    // 5069: a survivor with a place in CombatResult::homes takes that slot; the others take the slots left by rank (with
+    // no places, survivor i -> slot i, the rank order before 5069)
+    std::vector<size_t> slotOf(alive.size(), slots.size());
+    std::vector<bool> taken(slots.size(), false);
+    for (size_t i = 0; i < alive.size(); ++i) {
+        const int32_t h = alive[i]->home;
+        if (h >= 0 && static_cast<size_t>(h) < slots.size() && !taken[static_cast<size_t>(h)]) {
+            slotOf[i] = static_cast<size_t>(h);
+            taken[slotOf[i]] = true;
+        }
+    }
+    for (size_t i = 0, k = 0; i < alive.size(); ++i) {
+        if (slotOf[i] < slots.size()) continue;
+        while (k < slots.size() && taken[k]) ++k;
+        if (k >= slots.size()) break;
+        slotOf[i] = k;
+        taken[k] = true;
+    }
     bool walking = false;
-    for (size_t i = 0; i < alive.size() && i < slots.size(); ++i) {
+    for (size_t i = 0; i < alive.size(); ++i) {
+        if (slotOf[i] >= slots.size()) continue;
+        const units::FigurePlacement* sl = slots[slotOf[i]];
         FigurePose e;
         pose(end_, player, id, alive[i]->figure, e);
-        const float ex = slots[i]->x - e.x, ey = slots[i]->y - e.y;
+        const float ex = sl->x - e.x, ey = sl->y - e.y;
         const double d = std::sqrt(static_cast<double>(ex) * ex + static_cast<double>(ey) * ey);
         // 4726: an aircraft still in the air at the end (a flight home cut by the limit) comes down along its walk back
         // over the longer of the ground distance and its height [I]
@@ -327,7 +351,7 @@ bool FightMotion::offsets(double t, int32_t player, int32_t id, const units::Uni
         const double walked = (t - end_) * static_cast<double>(alive[i]->rate) * kMoveRateUnits;
         if (walked >= span) continue;   // in its slot: placed as the inner source says
         const double a = walked / span;
-        push(*slots[i], static_cast<float>(e.x + ex * a), static_cast<float>(e.y + ey * a),
+        push(*sl, static_cast<float>(e.x + ex * a), static_cast<float>(e.y + ey * a),
              d > 0 ? yawFacing(ex, ey) : e.yaw, static_cast<float>(std::max(0.f, e.z) * (1.0 - a)),
              d > 0 || e.yaw_known);
         walking = true;

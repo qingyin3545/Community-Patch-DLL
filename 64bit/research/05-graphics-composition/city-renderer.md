@@ -799,10 +799,12 @@ The bit is set at a drawn frame when ready and fresh. Lost (not ready, or not fr
 (Corrected 2026-11-21 by impl-0641, section 16: both `render_models_no_frame_ms` and the hold count step time, a step
 adding at most 250 ms; was "hold 2000 ms of wall time", which a 2.4 s stall of the server's own render thread turned
 into the end of a game.) Never set
-within `render_models_install_ms` (30000, 0 = none) of the later of the load's first drawn frame and the end of the
-model layer's open = the D125 step (an option the player turned on must not stay off silently); the bound does not run
-while the open runs, and the open has bounds of its own (11.13). (Corrected 2026-11-19 by worker-4885; was "of the
-load's first drawn frame", which turned a disk-bound open of 18-32 s into the fatal step, 11.13.) `filterState2`'s half of the bit = `VPFILTER_CANNOT_DROP` while the bit
+within `render_models_install_ms` (30000, 0 = none) **of drawn-frame time** since the later of the load's first drawn
+frame and the end of the model layer's open = the D125 step (an option the player turned on must not stay off
+silently); the bound does not run while the open runs, and the open has bounds of its own (11.13). (Corrected
+2026-11-19 by worker-4885; was "of the load's first drawn frame", which turned a disk-bound open of 18-32 s into the
+fatal step, 11.13. Corrected 2026-11-28 by impl-0874; was wall time, which 30 s in the strategic view, where the server
+draws no frame and so cannot set a bit, turned into the fatal step: 11.15.) `filterState2`'s half of the bit = `VPFILTER_CANNOT_DROP` while the bit
 is held and latched = the D125 step at once, the bit cleared first. A load (`kLoadBegin`) clears both bits and ends a
 loss. The offline player has no mode block: no bits, no bounds [C].
 The database copy (MC #6166): the model library needs the game database; the copy is the units' one
@@ -1093,10 +1095,10 @@ reconfigure keeps it.
 
 | Stage | Bound | Fatal text names |
 |---|---|---|
-| before the open begins (no game database copy yet) | `render_models_install_ms` from the load's first drawn frame, as before | "the model layer's open has not begun ... (no game database copy, or no model layer)" |
+| before the open begins (no game database copy yet) | `render_models_install_ms` from the load's first drawn frame, as before (since 0874, 11.15: of drawn-frame time) | "the model layer's open has not begun ... (no game database copy, or no model layer)" |
 | the open runs | no install bound; **no progress** for `render_models_open_stall_ms` (60000) and a **ceiling** `render_models_open_max_ms` (600000) from its begin, 0 = none | "the model layer's open ... made no progress for N ms" / "has not ended N ms after it began" |
 | the open fails | at once | the module's "models: the model layer cannot open: <reason>" (the writer's own line: "the model layer's open ... failed after N ms: <reason>") |
-| after the open | `render_models_install_ms` from the **later** of the load's first drawn frame and the open's end (identity set, compositor's verdict, tap frames, renderer) | "... within render_models_install_ms=N of the later of the load's first drawn frame and the model layer's open (open after N ms; ...)" |
+| after the open | `render_models_install_ms` from the **later** of the load's first drawn frame and the open's end (identity set, compositor's verdict, tap frames, renderer); since 0874 (2026-11-28, 11.15) of drawn-frame time, was wall time | "... within render_models_install_ms=N of the later of the load's first drawn frame and the model layer's open (open after N ms; ...)" |
 
 **Progress** = the open's worker thread ran since the last poll: its `QueryThreadCycleTime` count grew (sampled each
 render-thread poll while the open runs). Reading and parsing files keeps it growing; a worker blocked for good (a
@@ -1160,6 +1162,115 @@ span where the layer holds any and at every change of the held set; the player h
 `ModelsScene::loadGeometry` before the frame's tap (`ApplyModelTapFrame`). `kModelGeomNote` is now written only when such
 a member cannot be written. The huge bundle was recorded again with it. File form, checks, tests and the re-recording:
 `research/06-tooling-and-workflows/offline-scene-harness.md` section 32.
+
+### 11.15 The install bound counts drawn-frame time: the strategic view after a load (ticket 0874, impl-0874, 2026-11-28)
+
+Written 2026-11-28 by impl-0874 (account B, Opus 5.5) on `task-0874-models-install-bound`. Marks: `[C]` code read or
+this ticket's `models_test` cases, `[L]` a live run, `[I]` inferred.
+
+**The report.** Fork issue #12's second report (released 0.1b5 for VP 5.5, EUI, about 22 UI mods; 2026-11-28): after an
+AI leader screen, a reload, and straight into the strategic view, idle, the patch's popup ended the game with
+`models: cities: the option is on but the module was not ready within render_models_install_ms=30000 of the later of
+the load's first drawn frame and the model layer's open (open after 11440 ms; then the identity set, the compositor's
+verdict, tap frames, renderer): the server cannot draw them (D118)`. 11440 ms is the layer's open at the process's first
+load (the open's state is the layer's, 11.13), so the bound ran from the reload's first drawn frame.
+
+**Root cause [C].** The bit can be set only at a drawn frame: `ModelModeWriter::onFrame` runs from
+`ModelsScene::frameDone`, which `Scene::draw` calls after the units' scene pass. `Scene::decide` draws nothing unless the
+camera block is OK: in the strategic view the EXE runs no world UpdateViews and publishes camera status NOT_MAP (0866
+step 1: its ticket log and `server/evidence/0866/README.md`; its research text goes to shared-texture-and-compositor.md
+16.13 with 0866's fix), the scene state is `HIDDEN` (`terrain: state OK -> HIDDEN` in
+render.log), and no frame is drawn, so no `onFrame` call comes and no bit can be set, whatever the identity set, the
+compositor's verdict and the tap do. `onPoll` still runs every loop, and `checkBounds` measured the install bound in
+**wall time** from the later start (`ms(installFrom, qpc)`), so 30 s in the strategic view before the first set of the
+load's bits ended the game. Any view without a world picture does the same (a game not presenting, a minimised window
+[I]); the first load straight into the strategic view as well, once the open has ended [I]. The stages the text names
+(identity set, verdict, tap frames, renderer) were not stuck: the clock ran while the server was not asked to draw.
+
+**The rule now [C, `srv_models_mode.cpp/.h`].** The install bound counts **drawn-frame time**: each drawn frame adds the
+wall time since the previous drawn frame of the load (or since the later start of 11.13, when that is later), at most
+`kModelsInstallFrameGapMs` = 250 ms (the step clock's cap, 0641); nothing while the open runs (4885) or once no bit
+waits. While the server draws (16-250 ms a frame) that equals wall time, so a module that never gets ready in the map
+view takes the fatal step 30 s after the later start with the **same text** as before; a stretch with no drawn frame
+of any length costs 250 ms. The open's end clears the clock (frames counted toward the pre-open bound do not carry
+over); a load clears it. The fatal check stays in `checkBounds` (both `onPoll` and `onFrame`); the clock grows only
+in `onFrame`. No option key (no feature added: a bug fix of the bound, D255 not involved); `render_models_install_ms`
+keeps its meaning and range. The other bounds are unchanged: the open's stall and ceiling (wall time from the open's
+begin), the hold of a lost bit (step time, 0641), the filter's cannot-drop (at once).
+
+**Log and counters [C].** The writer's start line names `install_ms=N of drawn-frame time (a drawn frame adding at
+most 250 ms)`. At a drawn frame after a longer gap while a bit waits: `models mode: no drawn frame for N ms while a model
+bit waits (the EXE asked for no world picture, as in the strategic view, or the server did not draw; K such gaps): the
+install bound counts 250 ms of it (N of 30000 ms counted, N ms not counted)` (the first 20, then every 100th). Before a
+fatal install step: `models mode: <bit>: the install bound ran out: N ms of drawn-frame time (N ms wall since the later
+start; N ms without a drawn frame not counted, K gaps, the longest N ms)`. The models line gains ` | install frame_ms=
+hidden_ms= gaps= max_gap_ms=` after the open's part.
+
+**Other options (acceptance 4) [C].** Landmarks are the same writer and the same rule (case (g) below). The units'
+writer (`srv_units_mode`) has no install bound (its start-up transition is unbounded) and its bit is not set in the
+product (`render_units_positions` own); its hold counts step time only after a loss. A model bit already LIVE when the
+player enters the strategic view stays live: the view publishes no tap frames, the tap stays RUNNING with every frame
+read (fresh, 11.4), the readiness holds, so no loss and no hold bound (case (h); 0866's patch arm sat in the strategic
+view over a minute with the 0.1b5 defaults, cities on, without a fatal step [L, 0866's run]).
+
+**Tests [C, `models_test` case `mode_install_bound`, 2026-11-28].** The 4885 cases that modelled "no bits for 30 s" as
+one poll 30 s later now draw frames for that time (`ModeRig::frames`; polls alone are the strategic view,
+`ModeRig::polls`). New (`CaseModeInstallHidden`): (a) the reporter's path: an open of 11440 ms at the first load, the
+bit live, a reload, 500 ms of drawn frames, 120 s of polls only: no fatal; the next frame counts the gap as 250 ms and
+says it; back in the map view the bit is set; (b) a real stall in the map view (frames every 33 ms, never ready):
+fatal after 30023 ms wall with the reporter's text byte for byte, nothing hidden; (c) the same stall split by three
+60 s strategic stretches (9.8 s of map each): still fatal, gaps = 3; (d) a 5 s stall of the server's loop counts 250 ms;
+(e) the open not begun and 90 s in the strategic view: no fatal; then the pre-open text after 30 s of map frames;
+(f) the open ending during a strategic stretch: the clock starts at the open's end, the pre-open frames do not count;
+(g) landmarks never ready with cities live: the strategic view does not count, the map time ends it naming landmarks;
+(h) both bits live and 120 s in the strategic view: no loss; (i) a load during a strategic stretch clears the clock.
+Results: see the ticket's log (plain and ASan builds of `models_test`).
+
+**Reproduced [L, laptop tb1-55, 2026-11-28, job 20261128-161137-01cc].** The 0.1b5 release files (server.exe
+5bda9674..., x64 DLL 8ffaa9d1..., proxy 14a7ed93..., composite a0435a2e..., copied from the payload) laid by capture_job's
+product arm (D33, the release's [Renderer] set: cities, landmarks, units, farm fields, combat on), VP 5.5 with
+cp,vp,eui, the save copy `C5H-0874-MEDIEVAL` (the kit's HI-KIT-MEDIEVAL-LARGE-55-T200), `server/evidence/0874/svjob_0874.py
+--seq first`: the load's first frames at 16:24:31 (`terrain: state NO_FIELD -> OK`), the strategic view by
+`ToggleStrategicView()` at 16:24:45.9 (`terrain: state OK -> HIDDEN (camera status NOT_MAP, ...)`), the model layer's open
+ended at 16:24:55.844 while hidden (28375 ms, the laptop's disk), and at **16:25:25.877, 30.03 s later**, the reporter's
+text byte for byte apart from the open's time (`... (open after 28375 ms; ...)`), server exit 5, the game ended with exit
+code 3. So the first load straight into the strategic view takes the same path as the reporter's reload; no leader
+screen is needed. No patch popup came up in that layout (no vp64helper.exe shipped) [L, the dialog watcher: 0 boxes].
+In the map view the same build sets both bits 513 ms after the open's end [L, job 20261128-162738-0edc: `cities bit 1
+after 13331 ms since the load's first drawn frame (513 ms after the model layer's open)`].
+**Trap [L].** While an AI leader screen is up the Lua channel is dead (the harness: "the channel is dead ... while a
+leader screen holds CvGame::update"), so a job cannot read the screen's state through Lua there; ESC through
+`tools/hi/actions.key(Instance, "{ESC}")` closed it (job 20261128-165654-bc51). `tools/hi/actions` takes the harness's
+`Instance` object, not the instance name (the name raises `AttributeError: 'str' object has no attribute 'refresh'`).
+
+**The fix live [L, laptop tb1-55, 2026-11-28, job 20261128-170120-3306].** server.exe and the x64 DLL built from this
+branch on main's pins 8459e414d (`build_server.py --config release`, server.exe e1d27cd7...), the proxy of that build,
+0.1b5h1's composite (093f2f8d...); not the h2 cut (build_server refuses `keep/pins-5.5` against main's lock, so h2 needs
+its own build). The same `--seq first`: the strategic view at 17:04:35.6, the open ended at 17:04:42.263 while hidden,
+75 s idle: **no fatal step**; back in the map view at 17:05:54.430 `models mode: no drawn frame for 72192 ms while a
+model bit waits ... the install bound counts 250 ms of it (250 of 30000 ms counted, ...)` and both bits set in the same
+frame (`cities bit 1 after 84279 ms since the load's first drawn frame (72192 ms after the model layer's open)`).
+
+**A second fault of the same class, not the models' [L, the same job; C].** In the same job's `--seq reload` (bits live,
+Bismarck's leader screen opened and closed by ESC, the strategic view, an in-game reload of the save copy by
+`Events.PlayerChoseToLoadGame`, the load screen closed, the strategic view again within 0.5 s, before the new load's
+field had come: render.log `terrain: state NO_FIELD -> HIDDEN` at 17:11:26.8), 75 s idle in the strategic view passed,
+but on leaving it the composite ended the game at 17:12:46: `LOUD: lockstep: the server's HOLD is STUCK: server held frame
+13432 for EXE inputs for 80.5 s while the EXE presented 21 frames (hold reasons 0x00000020 no-field)` -> proxy `FATAL:
+the server hung in a D33 session (no play, D125): the process ends with exit code 3`. Cause [C,
+`shell/composite/shell_composite.cpp` `LkHeldSkip` / `LkHeldRunEnd`, ticket 0691]: a held run starts at the first held
+skip and ends only at a lockstep frame the server did not hold; frames of the strategic view run no world UpdateViews and
+so are neither, and the run's **wall** clock (`lockstep_hung_ms` 30000) ran on across the hidden stretch (21 held frames
+in 80.5 s). The new load's field comes from the composite's tap only after 30 Presents with the camera OK (its reload
+gate, 0691), so the hold is expected there and ends a few frames after the map view returns. After this ticket's fix that
+fault is what a player sees on the reporter's path whenever the strategic view is entered before the reload's field
+arrives; the shell side is outside this ticket (reported to the MC, desk 0136, 2026-11-28 17:2x). **It is in the
+released 0.1b5 too [L, job 20261128-171607-a12a]:** the 0.1b5 files, the same reload path (bits live 541 ms after the
+open, leader screen, strategic view, reload, `NO_FIELD -> HIDDEN` at 17:20:25.4, 75 s idle): at 17:21:44.049 `... HOLD is
+STUCK: server held frame 3430 for EXE inputs for 80.3 s while the EXE presented 27 frames (hold reasons 0x00000020
+no-field)` and the same FATAL, exit code 3. On that path the models' bound never started (no drawn frame after the
+reload), so the reporter, whose models text needs the bound to have started, had drawn frames after the reload before
+entering the strategic view [I].
 
 ## 12. Acceptance (4878)
 
@@ -2424,6 +2535,214 @@ default file's comment) and `docs/OPTIONS.md` say that with 1 or 2 bridges keep 
 **Not verified:** the reporter's options (asked on thread 0806); pontoon bridges; the ANC (earlier era) bridge pieces;
 other saves and the 43-civ layout; a same-session overlay of the EXE's and the server's bridge (no live switch draws
 both; the offline compare of 13.6, P6_road within 16 0.988, is the evidence for the placement).
+
+### 13.12 The server keeps the buffers the section frees (ticket 0791, impl-0791, account A, 2026-11-26)
+
+D269 step E (`research/07-architecture-decisions/architect-2026-11-25-retained-world.md` 6.3 and 10, rule R2). Branch
+`task-0791-server-keeps-meshes`. Marks: `[C]` this ticket's code and tests, `[L]` live logs read here, `[I]` inferred.
+
+**Before (4879, 13.4) [C]:** `ModelGeomReader::poll` released every buffer the layer held that was no longer an entry of
+the section. The compositor frees an entry by the idle rule (unnamed 18,000 Presents) and, when the section is full, by
+its LRU (unnamed 120 Presents); on a huge map the EXE culls these meshes by the view (13.10 r3), so with a full section
+the LRU frees the meshes out of view (13.10 r4: 229 entries freed for room in an 8-minute tour; the server's CPU keys went
+10 -> 71 -> 40 with the camera). A released buffer's keys leave the layer's CPU keys, so the identity set is rebuilt
+without them; when the camera comes back, the EXE draws the mesh (passed: no entry, not in the set), the compositor copies
+it again under the same content hash, the server adds it again, `resolveCpu` makes the key again and the set is published
+again (at most every 500 ms): a hand-over each time, and 0789's store cannot draw a stored instance of that mesh meanwhile
+(the store's CPU-built records need the buffers).
+
+**Now [C]:**
+- A buffer that leaves the section is **kept**: the layer still holds it under the same (kind, hash), its keys stay in the
+  set. When the compositor copies it again (same content, same hash), the reader counts it `returned`, adds nothing and
+  copies nothing; the compositor drops the draw again as soon as both entries are back (13.3's drop rule), and the
+  server draws it from that tap at once.
+- The bound: server.cfg `render_models_geom_keep_mb` (0..4096, default 256 = `kGeomKeepBytesDefault`, `ModelsOptions::
+  geomKeepMb`; no player option), counted in the entry's bytes as the section gave them. Past it the buffer that left the
+  section first is released (`evicted`, one LOUD note per reader naming the key). **0 = 4879's rule** (released when it
+  leaves). 256 MB: the section holds 32 MB by default, a huge late game held 11.7 MB in 251 entries after a whole-map tour
+  (13.10 r3), a wall is about 105 KB and the Great Wall ring about 885 KB (13.9): every CPU-built mesh of a huge map
+  several times over [I]. The memory is the server's (and the device copies the renderer makes at first draw).
+- A kept buffer the layer no longer holds (a new layer, an offline `loadGeometry`) is forgotten with its bytes; a buffer
+  held before this reader saw it as an entry (a new EXE pid's reader) gets its size from `geometryBytes`.
+- The bundle's `model_geom` member records the held buffers (4888), so a kept buffer is in it and a replay draws what the
+  live side drew (rule A); `render_models_geom_keep_mb` is recorded in the bundle's `render_config` with cities on, as a
+  record only (a replay does not run the reader). No library bundle changes (none was recorded with a freed entry).
+- **The double while the compositor lacks the entry [C, I]:** between the section freeing an entry and its copy again
+  (a few Presents: at most 8 copies started per Present, mapped at a later one, 13.3) and while a buffer is refused `full`,
+  the compositor passes the draw (no flag: not NOT_IN_SET, the key is in the set) and 0789's R5 (`drawsAtP`) draws the
+  passed record too, so the mesh is drawn by both. Before 0791 the same happened until the set without the key was
+  applied (up to 500 ms). R5's premise "a model drawn by both lands on the same pixels" holds for the block walls
+  (opaque); for the material-3 meshes (the Great Wall, bridges), which blend [I, 13.6], a double could show; not compared
+  in a picture (the Architect's open point 11, 0789's section 5). **Corrected 2026-11-27 (ticket 0845, 13.12.1):** the
+  cause is R5's premise, not only the missing entry: under 0788's hold such a draw is drawn by the EXE in EVERY frame the
+  entry is missing and in the frame it returns (held), so R5's copy was always the second one; since 0845 R5 leaves such
+  a record to the EXE (`srv_model_r5.h`). What stays: the one frame in which the section frees the entry (tap C DROPPED,
+  frame P passed), not R5's. (Replaced: "a double could show; not compared in a picture" as the open state.)
+
+**Counters [C]:**
+- render.log's `models store:` line ends with ` geomkeep bound_mb= kept= now= kb= max_kb= returned= evicted=` (kept:
+  buffers kept on leaving the section, total; now / kb: kept at this moment and their KB; max_kb: the high-water mark
+  after the bound; returned: kept buffers the section named again; evicted: released for the bound, LOUD). On the store's
+  line because the models line is near the log's 1,536-character body. The models line's ` geom ... released=` now
+  counts only buffers actually released (for the bound, or with the key 0).
+- The models line's ` cpu ...` part, after `notex=` (`nogeom=` is unchanged: the last tap's count): ` nogeom_frames=`
+  (accepted taps with any CPU-built draw whose buffers the store lacks; passed draws count: a new mesh before its first
+  copy is the EXE's) ` nogeom_dropped_frames= nogeom_dropped=` (taps and records the compositor DROPPED or HELD whose
+  buffers the store lacks: missing from both pictures, the hole). With the buffers kept, `nogeom_dropped` can only come
+  from the bound's evictions [I: a key enters the set only once the server resolved it, i.e. held both buffers].
+
+**What 0788's save copy shows before the change [L, 0789's live arms a3, a4, b on `C5H-0789-T305`, 2026-11-26 03:5x-04:2x,
+logs `F:/c5-64bit-work/0789/ws/<arm>/`]:** the compositor freed nothing (`modelgeom totals` evicted 0, 52-67 entries,
+2.0-2.9 MB of 32 MB) and the server released nothing (`released=0`) in sessions of 165-177 logged seconds; `nogeom` > 0 in
+1-2 logged seconds per arm (4, 1, 2 and 1 draws), each in a pan with `added` rising in the same seconds: first copies of
+meshes new to the server, passed by the compositor (their keys not yet in the set), not holes. So in a short session on
+that save step E changes nothing; it acts where entries are freed: the idle rule over a long session, and a full
+section (13.10 r4's tour of the huge save with `model_geom_kb=4096`).
+
+**Tests [C, 2026-11-26]:** `server/tests/render/cities/models_test.cpp`: `geom_reader` (4879's case: a freed entry is now
+kept, not released; a second generation does not count it again; the same bytes copied again into another slot are
+`returned` with no new add), `geom_keep_bound` (key 0: released, and a copy again is a new add; a 6,000-B bound: kept up
+to it, the oldest released past it, one note, the high-water mark, a buffer bigger than the bound; a kept buffer the
+layer released itself forgotten), `scene_geom_keep` (`ModelsOptions::geomKeepMb` reaches the reader through `setExePid`;
+the store line's `geomkeep` part with 1 MB and 0; not on the models line). `test_models.py` 38 passed (normal build).
+`countNoGeometry` (the layer, `srv_model_layer_c5r.cpp`) is not in models_test's link (no c5r adapter there): compiled by
+the server and render-host builders only, not unit-tested.
+
+**Live A/B with entries freed [L, 2026-11-26 23:26 - 2026-11-27 00:25 EST, c5h-c (EXE 4390913, hidden, guard on;
+MC-B #18196)].** A copy of 0788's T305 save (`C5H-0791-T305` from `F:/c5-64bit-work/0788/in/OWNER-0788_T305.Civ5Save`,
+huge, 128 x 80) with the owner's mods as 0789 had them; cand7's 5.4.8 layout with this ticket's server built on its
+repository commit (`server/evidence/0791/src548_0791.sh`, `mklayout0791.sh`; server.exe `5c1012fa...`, composite
+`40a94ed7...`); the geometry section made small (`model_geom_kb=1024`) so that the compositor's LRU frees the meshes out
+of view; a camera tour of two rounds over a 6 x 4 grid of the map, 4 s a point (`tour0791.py`, Lua `UI.LookAt`: a
+diagnostic driver), then end turn and 60 s of drags; logs in `F:/c5-64bit-work/0791/ws/<arm>/`, read by `read0791.py`.
+(That tree has no HELD flag, 0788's, so its `nogeom_dropped` counts DROPPED records only.)
+
+| Counter (end of the run) | k0u: `render_models_geom_keep_mb=0` (4879's rule) | k256u: 256 (0791) |
+|---|---|---|
+| compositor: entries freed for room / `full` refusals / copied KB | 252 / 61 / 12,837 | 262 / 81 / 13,287 |
+| compositor: `cpu_nogeom` (draws in the set passed for a missing entry) | 7 | 4,544 |
+| server: buffers added / released | 283 / 252 | 138 / 0 |
+| server: kept / returned / kept now (KB) / evicted for the bound | - | 262 / 156 / 106 (5,529) / 0 |
+| server: buffers held (KB) / CPU-built keys | 31 (972) / 17 | 138 (6,497) / 89 |
+| identity set generations published (`set_gen`) | 82 | 41 |
+| `nogeom_frames` / `nogeom_dropped_frames` / `nogeom_dropped` | 2,036 / **0** / 0 | 1,313 / **0** / 0 |
+| 0789's `missed` (inst / frames / known to the store) | 485 / 52 / 54 | 532 / 56 / 58 |
+
+Two more keep-0 arms (k0b: wide drags, 34 entries freed; k0t: a tour that stayed on two map columns by a parse bug of the
+first `tour0791.py`, 38 freed) also counted `nogeom_dropped_frames` 0.
+
+What it shows:
+- **No hole in either arm [L]:** the compositor drops a CPU-built draw only while both buffers are its own entries
+  (13.3), so a mesh it freed is passed to the EXE until copied again, and a key the server released has left the set as
+  well: the old rule lost no picture to a missing copy; it cost a new copy on the server (`added` 283 against 138), the
+  key leaving and re-entering the set, and twice the set generations (82 against 41), each a hand-over (6.3 R5).
+- **0791 does what step E says [L]:** `released` 0, every freed buffer kept (262), 156 of them named again and taken back
+  with no copy (`returned`), the keys stay in the set (89 against 17), 5.5 MB kept at the end, far under the bound.
+- **The other side [L, I]:** with the keys kept in the set, every frame in which the compositor lacks an entry (freed,
+  not yet copied again, or refused `full`) passes the draw with no flag, so `cpu_nogeom` counts it (4,544 against 7) and
+  0789's R5 draws the passed record on the server as well: the mesh is drawn twice (EXE and server). With the default
+  32 MB section none of this happens on this save (0789's arms: nothing freed); it needs a section too small for the meshes
+  in view within 120 Presents. Same pixels for the opaque block walls; for the blended material-3 meshes (the Great Wall,
+  bridges) not compared in a picture [I].
+- 0789's `missed` did not move (485 / 52 frames against 532 / 56): it counts dropped instances drawn by nobody, which
+  CPU-built meshes do not cause here (no hole); its causes are 0789's (first entries, new keys). One LOUD still-camera
+  bridge of 0789's store in k256u (11 absent instances, one frame), its R3 counter at work, not this ticket's.
+
+**Not verified (13.12):** the double of a material-3 mesh in a picture (the forced small section; never with the default
+section on this save); the device memory of kept buffers on a long huge game; the bound's eviction live (5.5 MB of 256).
+
+#### 13.12.1 The double's cause and fix: R5 leaves the passed CPU-built record to the EXE (ticket 0845, impl-0845, account B, 2026-11-27)
+
+Branch `task-0845-double-draw`. Fix choice (a) named to and OKed by lead-0673 before code (thread 0845 #20112, #20113).
+Marks: `[C]` code read or this ticket's tests, `[L]` live logs read here, `[I]` inferred.
+
+**Cause [C, `shell/composite/unit_filter.cpp` ModelDraw and HoldSeenBefore, `srv_model_layer_c5r.cpp` drawsAtP].** A
+CPU-built draw whose key is in the set under a latched bit is passed when its two buffers are not both entries of the
+section (`cpu_nogeom`); its record then carries no pass flag (not NOT_IN_SET, BIT_OFF, UNHASHED or HELD). Being not
+droppable at C, it is either passed again at P (the entry still missing) or, the first frame it is droppable again,
+HELD (0788: `HoldSeenBefore` is false for a key not droppable in the frame before): the EXE draws it at P in every case.
+R5 drew tap C's passed record at P on the premise that the compositor drops it there, so every frame with the entry
+missing plus its return frame was a double. With 0791 the keys stay in the set while the entry is missing, so the double
+lasts as long as the entry is missing (0791's k256u: `cpu_nogeom` 4,544 against 7, 13.12).
+
+**Fix [C].** `server/src/render/landmarks/srv_model_r5.h` (new, header only, included by the layer and by models_test):
+`R5LeavesToExe(flags, cpuBuilt)` is true for a CPU-built record (a `CpuDrawItem`) without DROPPED, HELD, NOT_IN_SET,
+BIT_OFF and UNHASHED; `drawsAtP` (now with `cpuBuilt`) answers false for it after all of R5's other checks, so the count of
+such records equals what the old rule drew. Every other record is decided as before: a library key's at any flags, a
+CPU-built one with NOT_IN_SET / BIT_OFF / UNHASHED (a key joining the set, a bit being latched: R5's designed hand-over)
+or HELD / DROPPED. With the store off (`ModelStore = 0`, `render_models_store=0`) `drawsAtP` returns before the new check:
+nothing changes. A shader read-back mismatch (`mismatch`) gives the same flags and is left to the EXE as well (the EXE
+draws it at P for the same reason; 0 in 0791's k256u).
+- **The cost [C].** Only with the hold off (`C5_SHELL_MODEL_HOLD=0`, diagnostic) or for a key the hold table had no slot
+  for (`g_holdFull`, the composite's LOUD line "the hold table had no free entry", logged once) does the compositor drop
+  the draw at the entry's return frame without a hold: that one frame lacks the mesh. The layer counts it exactly:
+  ` r5cpu holes=` = the keys whose record R5 left to the EXE in tap C that tap C + 1 holds DROPPED without HELD.
+- **What stays [C, I].** The frame in which the section frees the entry: tap C DROPPED (the server draws it at P), frame
+  P passed (the EXE draws it): a one-frame double, not R5's, as for any key leaving the droppable state.
+- **Counters.** The models line's ` cpu ...` part gains, only once one is non-zero, ` r5cpu skipped= frames= drawn=
+  holes=` (records left to the EXE, the taps with any, records drawn by the old rule, the holes above).
+- **Diagnostic switch** `C5_RENDER_MODELS_R5_CPU_PASSED=1` in the server's environment (no config or options key, lead-0673's
+  condition): the old rule (records counted `drawn=`), LOUD at the layer's open. For A/B runs only.
+
+**Test [C, 2026-11-27].** models_test `r5_cpu_passed`: the predicate over every flag byte for library and CPU-built
+records, and a model of one CPU-built key in the set, latched, written from ModelDraw's rule (frames with and without the
+entries; the EXE draws what is not DROPPED; the server draws tap P - 1's DROPPED / HELD records and, by R5, a passed one).
+On the old rule (`server/evidence/0845/before0845.sh`: the predicate answering false) it FAILS: a freed entry over frames
+3-6 gives 4 doubles, a `full` refusal from the start 5, the hold off 3; on the fix it PASSES: 0 doubles, 0 holes with the
+hold; the hold off 1 hole (frame 7, the return); in all, the one freeing-frame double that is not R5's. The same case pins
+the hole counter (`R5CpuHoles`, the layer's `r5cpu holes=`): over the model's taps it counts exactly the model's holes (0
+with the hold, 1 with it off), pairs only consecutive Presents, keeps only the last tap's keys and forgets them at a load.
+`test_models.py` 39 passed, normal and ASan builds (F:/c5-64bit-work/0845/allb/models, 22:5x).
+
+**Builders and rule A [C, 2026-11-27, on c177a4208 / f4d8c2584, `server/evidence/0845/allb0845.sh`].** Every builder of
+`srv_model_layer_c5r.cpp` and the header: `server/build_server.py` on the 5.5 pins (`keep/pins-5.5`, release, no LTO link,
+with the proxy) OK in 88 s; `build_scenebundle_tests.py` OK; `build_sceneshot.py --smoke` OK; `build_models_tests.py`
+normal and `--asan` OK. `run_all.py --only render-host`: 274 passed (its builds do not compile the layer). Rule A
+(MC-B's go #20139): `run_all.py --only offline-equals-live --sb-timeout-scale 2` on the C: scene library copy (17
+bundles, 13.07 GB, synced 2026-11-25): **18 passed** (23:01-23:13). The library's bundles replay with the store off
+(recorded before 0789) or without CPU-built passed records left to the EXE, so no frame moved; with the store off
+`drawsAtP` returns before the new check, so the props and stores off are byte-equal to main by construction [C].
+
+**Live A/B [L, 2026-11-27 23:15-23:30 EST, c5h-55-c (VP 5.5 mods55, EXE 26577625, hidden, guard on; MC-B #20139)].**
+`server/evidence/0845/live0845.sh` (runbook 4.32): the product layout by lay.py with this branch's server.exe (5.5 pins,
+`475005c3...`) and a shell build of the same tree (no shell change; composite `0c6a40eb...`), the beta's `[Renderer]` set,
+`model_geom_kb=1024` (0791's small section), a copy of `C5H-0673-D237-VP55-HUGE_0350-B` (the Great Wall built:
+`Game.GetBuildingClassCreatedCount` 1; 238 river plots with a route, i.e. bridges [L, Lua]); per arm the same drive:
+settle, key pans in four directions, wheel zooms, 0791's tour (2 rounds of a 6 x 4 grid, 3 s a point), 60 s of drags;
+logs in `F:/c5-64bit-work/0845/live/<arm>/`, read by `read0845.py`.
+
+| Counter (end of the run) | old1: `C5_RENDER_MODELS_R5_CPU_PASSED=1` (the old rule) | fix1: the fix |
+|---|---|---|
+| compositor: `cpu_nogeom` (draws in the set passed for a missing entry) | 7,923 | 6,404 |
+| server: `r5cpu drawn` (R5 drew such a record: the double) / `skipped` (left to the EXE) | **7,923** / 0 | **0** / 6,404 (in 1,596 taps) |
+| server: `r5cpu holes` | 0 | **0** |
+| hold off line / hold-table LOUD line (`g_holdFull`) | no / no | no / no |
+| R5 hand-overs (`handover frames / recs / inst`) | 1,705 / 8,513 / 9,006 | 50 / 611 / 1,072 |
+| `nogeom_dropped_frames` / `nogeom_dropped` | 0 / 0 | 0 / 0 |
+| 0789's `missed` (inst / frames / known) | 380 / 20 / 163 | 381 / 20 / 141 |
+| section: entries freed for room / `full` refusals / copied KB | 360 / 494 / 13,091 | 358 / 512 / 12,794 |
+
+What it shows:
+- **The double, counted [L]:** with the old rule R5 drew every pass of this kind a second time: `drawn` equals the
+  compositor's `cpu_nogeom` exactly (7,923 = 7,923), so the server's classification (a CPU-built record with no pass
+  flag) is the compositor's "passed for want of an entry" one for one on this save. With the fix `skipped` equals
+  `cpu_nogeom` exactly (6,404 = 6,404) and `drawn` is 0. Most of R5's hand-overs on this save were this double: they fall
+  from 8,513 records to 611.
+- **No new hole [L]:** `holes` 0 with the hold on and no hold-table line; `nogeom_dropped` 0 in both arms.
+- **`missed` +1 is timing [I, lead-0673 #20221]:** per second, the first far jump of the tour gives 258 (old) and 291
+  (fix) instances never drawn before (first entries, the class 0788's hold covers; known 59 and 69), every later second
+  122 and 90 together; the seconds with misses line up one for one (16 and 15 seconds, 20 frames each). The only miss the
+  fix can add is a CPU-built hole, and `holes` is 0.
+- `flash0790.py counters`: the same non-zero rows in both arms (`budget_fail` about 11,000, `no_shadow`, LOUD model lines
+  11 and 9, and the forced section's `cpu_nogeom` / `geom_full`); nothing new.
+- **No frames check:** flash0790's every-frame recording cannot record a hidden workstation instance (dupcap, runbook
+  4.15) and the laptop and oldpc were not this ticket's; lead-0673 (#20142) accepted the counters instead (the fix can
+  make only one new kind of missing model and `holes=` counts exactly that kind). The harness pictures are in Visual Checks
+  issue 0845, DIAGNOSTIC.
+
+**Not verified (13.12.1):** a picture of the double on a blended mesh (the counters show it was drawn, not how it looked);
+the hole's cost with the hold off live (only the model and the counter's test); R5's remaining one-frame hand-over double
+for other keys and the freeing-frame double are unchanged and not measured here.
 
 ## 14. The model pass's cost on the server (ticket 4884, worker-4884, 2026-11-19)
 

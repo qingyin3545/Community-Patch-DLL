@@ -17,6 +17,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import take_release as tr  # noqa: E402
 import descriptor  # noqa: E402
+sys.path.insert(0, str(HERE))
+import export_fixture as xf  # noqa: E402  (ticket 0857: the example descriptor in an export)
 
 PY = sys.executable
 FAKE = HERE / 'fake_validated_tool.py'
@@ -86,7 +88,7 @@ class Fixture(unittest.TestCase):
         save = self.tmp / 'saves' / 'REF-HUGE_0350.Civ5Save'
         save.parent.mkdir(exist_ok=True)
         save.write_bytes(b'huge save bytes')
-        d = json.loads((tr.HERE / 'releases' / 'Release-5.4.8.json').read_text(encoding='utf-8'))
+        d = xf.descriptor_raw('Release-5.4.8')
         d.update(tag=TAG, reference_saves={'huge': {'path': save.as_posix(), 'sha256': sha(b'huge save bytes'),
                                                     'turn': 350}},
                  # ticket 0574: the fake run_d10's rows, not the real descriptor's (which follow the pins)
@@ -300,6 +302,8 @@ class RefSave(Fixture):
     def test_new_save_listing_the_modpack_dlc_fails(self):
         from stages import refsave
         modpack = refsave.modpack_dlc(self.state_ctx())
+        if xf.IN_EXPORT and not modpack:   # ticket 0857: the example descriptor names no real game folder
+            self.skipTest('an export: the example descriptor\'s game folder has no VP_MODPACK package')
         self.assertTrue(modpack, 'the descriptor game folder has no VP_MODPACK package to test with')
         self.setenv(FAKE_RS_LOAD_FAIL='inputs', FAKE_RS_SAVE_DLC=modpack[0])
         self.assertEqual(self.go(only='refsave'), 1, self.text())

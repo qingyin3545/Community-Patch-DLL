@@ -4,9 +4,12 @@ on thread 0042, and the fight lengths per kind with the walk on and off (the ref
 
     python -I server/tests/effects/run_walk_home_scenes.py --exe TRIGGER_SCENE.EXE --game INSTALL --db DB --work DIR
         [--seed N] [--cases h1,...] [--csv OUT.csv] [--before-only] [--exe-base BASE_TRIGGER_SCENE.EXE [--no-5050] [--no-4743] [--no-5057] [--no-5061]
-        [--no-victory-word]]
+        [--no-victory-word] [--no-5068]]
     python -I server/tests/effects/run_walk_home_scenes.py --lengths --exe ... --game ... --db ... --work DIR
         [--seeds 1,2,3] [--turns 0,2] [--csv OUT.csv]
+    python -I server/tests/effects/run_walk_home_scenes.py --nearest --exe ... --game ... --db ... --work DIR
+        [--seeds 1,2,3] [--csv OUT.csv]   (5069: walk_home_nearest off and on over W91's type 2 cases; see nearest())
+    --no-5069 (with --exe-base): every run of EXE gets --no-walk-home-nearest (5069's knob, on by default since W177)
 
 Cases (plots and damage are stand-ins on trigger_scene's flat field; --attacker-turn K: the attacker stands K facings away
 from its opponent, so that a unit whose ReformBeforeCombat names it re-lays its figures first). Each runs twice: `before`
@@ -77,6 +80,17 @@ KINDS = {
         ('0:4345:UNIT_ARTILLERY:49:15:0:0:100', '63:4346:UNIT_MACHINE_GUN:51:15:0:35:100', ['--ranged']),
     ],
 }
+# 5069 (--nearest): W91's type 2 cases (unit-combat-server.md 18.33, 18.45; route_w139.W91_CASES) on trigger_scene's field,
+# the kills apart; foot (Swordsman, Spearman, Warrior, a Longswordsman on a Lancer) and mounted (Knight)
+NEAREST = {
+    'melee': ('0:4401:UNIT_SWORDSMAN:50:15:0:20:100', '63:4402:UNIT_BARBARIAN_SWORDSMAN:51:15:0:35:100', []),
+    'sp_warrior': ('0:4403:UNIT_SPEARMAN:50:15:0:10:100', '63:4404:UNIT_BARBARIAN_WARRIOR:51:15:0:45:100', []),
+    'wh_warrior': ('0:4405:UNIT_WARRIOR:50:15:0:25:100', '63:4406:UNIT_BARBARIAN_WARRIOR:51:15:0:30:100', []),
+    'wh_sword': ('0:4407:UNIT_SWORDSMAN:50:15:0:10:100', '63:4408:UNIT_BARBARIAN_WARRIOR:51:15:0:55:100', []),
+    'rf_lancer': ('0:4409:UNIT_LONGSWORDSMAN:50:15:0:15:100', '63:4410:UNIT_LANCER:51:15:0:40:100', []),
+    'wh_knight': ('0:4411:UNIT_KNIGHT:50:15:0:15:100', '63:4412:UNIT_SPEARMAN:51:15:0:40:100', []),
+    'wh_knight_pike': ('0:4413:UNIT_KNIGHT:50:15:0:25:100', '63:4414:UNIT_PIKEMAN:51:15:0:30:100', []),
+}
 # stock's live means (unit-combat-server.md 18.15.1, W52 2026-11-22, c5h-c, build 4390913): whole simulation, end phase
 STOCK = {
     'melee type 1': ('5.576 [0.521] n23', '1.126 [0.230]'),
@@ -95,7 +109,7 @@ NO_4743_HELP = ('4743 off on EXE only (charge_any on by default again since 4743
                 'against a base built before W81')
 
 
-def run_one(a, exe, out, att, dfn, extra, off, seed=None):
+def run_one(a, exe, out, att, dfn, extra, off, seed=None, nearest_off=False):
     out = pathlib.Path(out)
     out.mkdir(parents=True, exist_ok=True)
     cmd = [exe, '--game', a.game, '--db', a.db, '--out', str(out), '--attacker', att, '--defender', dfn,
@@ -110,10 +124,14 @@ def run_one(a, exe, out, att, dfn, extra, off, seed=None):
         cmd.append('--no-defender-step')
     if a.no_victory_word and pathlib.Path(exe) == pathlib.Path(a.exe):   # 5059 W100: on by default; off on EXE only
         cmd.append('--no-victory-word')
+    if (a.no_5069 and pathlib.Path(exe) == pathlib.Path(a.exe)) or nearest_off:   # 5069 W177: on by default
+        cmd.append('--no-walk-home-nearest')
+    if a.no_5068 and pathlib.Path(exe) == pathlib.Path(a.exe):   # 5068 W176: on by default; off on EXE only
+        cmd.append('--no-attacker-step')
     p = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
     text = (p.stdout + p.stderr).strip()
     d = {}
-    for pre in ('trigger_scene:', 'walk:', 'reform:'):
+    for pre in ('trigger_scene:', 'walk:', 'reform:', 'home:', 'tail:'):
         line = next((l for l in text.splitlines() if l.startswith(pre)), '')
         d['line_' + pre[:-1]] = line
         for k, v in re.findall(r'(\w+)=(\S+)', line):
@@ -199,6 +217,66 @@ def lengths(a):
     return 0 if allok and d210ok else 1
 
 
+def nearest(a):
+    """5069: each NEAREST case and seed twice, CombatParams::walk_home_nearest off (--no-walk-home-nearest: rank i ->
+    place i) and on (the default), from trigger_scene's `home:` line. A row passes when both arms ran, the walk home is
+    4742's (meets(): walkers refaced, the end at the last arrival, D210), the arms' deaths are equal, and with the knob on
+    no two walkers of one unit aim at one point (dupPlaces 0), every walk ends on a start position of its unit (offPlace
+    0), the core named its pairing (homes > 0 when anyone walked), the longest walk is no longer than the rank order's
+    and the walk window no longer than the rank order's plus one step. The run passes when every row does and some row's
+    longest walk is shorter by more than half a unit (the knob acts). A build before 5069 prints no `home:` line: FAIL."""
+    rows = []
+    seeds = [s for s in a.seeds.split(',') if s]
+    for label, (att, dfn, extra) in NEAREST.items():
+        for seed in seeds:
+            arms = {}
+            for arm in ('off', 'on'):
+                out = pathlib.Path(a.work) / 'nearest' / arm / ('%s-s%s' % (label, seed))
+                arms[arm] = run_one(a, a.exe, out, att, dfn, extra, False, seed, nearest_off=arm == 'off')
+            on, off = arms['on'], arms['off']
+            have = 'home.walkers' in on and 'home.walkers' in off
+            lon, loff = num(on, 'home.longest'), num(off, 'home.longest')
+            won, woff = num(on, 'home.window'), num(off, 'home.window')
+            deaths = all(on.get('tail.' + k) == off.get('tail.' + k) and on.get('tail.' + k) is not None
+                         for k in ('attDeaths', 'defDeaths'))
+            walked = int(num(on, 'home.walkers', 0)) > 0
+            # 4742's walk with the knob on: every walker refaces, the end at or after the last arrival (the walkers may
+            # differ by one or two from the rank order's: a place within walk_home_min_move is not walked to)
+            same_walk = (int(num(on, 'walk.refaces', -1)) == walkers(on) and
+                         num(on, 'walk.end') >= num(on, 'walk.arrive') - 1e-6)
+            ok = (on['ok'] and off['ok'] and have and same_walk and deaths and
+                  int(num(on, 'home.dupPlaces', 1)) == 0 and int(num(on, 'home.offPlace', 1)) == 0 and
+                  (not walked or int(num(on, 'home.homes', 0)) > 0) and lon <= loff + 0.01 and won <= woff + STEP + 1e-6 and
+                  d210(on))
+            rows.append({'case': label, 'seed': seed, 'result': 'pass' if ok else 'FAIL',
+                         'walkers_off': off.get('home.walkers', ''), 'walkers_on': on.get('home.walkers', ''),
+                         'longest_off': loff, 'longest_on': lon, 'window_off': woff, 'window_on': won,
+                         'longestS_off': num(off, 'home.longestS'), 'longestS_on': num(on, 'home.longestS'),
+                         'total_off': num(off, 'home.total'), 'total_on': num(on, 'home.total'),
+                         'end_off': num(off, 'walk.end'), 'end_on': num(on, 'walk.end'),
+                         'dup_on': on.get('home.dupPlaces', ''), 'offPlace_on': on.get('home.offPlace', ''),
+                         'homes_on': on.get('home.homes', '')})
+            r = rows[-1]
+            print('%-12s s%s %-4s walkers %s/%s longest %.2f -> %.2f window %.3f -> %.3f total %.1f -> %.1f end %.3f -> %.3f '
+                  'dup %s off %s homes %s' % (label, seed, r['result'], r['walkers_off'], r['walkers_on'], loff, lon, woff,
+                                              won, r['total_off'], r['total_on'], r['end_off'], r['end_on'], r['dup_on'],
+                                              r['offPlace_on'], r['homes_on']), flush=True)
+            for d in (off, on):
+                if not d['ok'] or not have:
+                    print('      ' + d['text'].replace('\n', '\n      ')[-1500:])
+    if a.csv:
+        with open(a.csv, 'w', newline='', encoding='utf-8') as f:
+            w = csv.DictWriter(f, fieldnames=list(rows[0].keys()) if rows else ['case'])
+            w.writeheader()
+            w.writerows(rows)
+    acts = any(r['longest_on'] < r['longest_off'] - 0.5 for r in rows)
+    passed = sum(1 for r in rows if r['result'] == 'pass')
+    ok = passed == len(rows) and acts
+    print('RESULT %s %d/%d (shorter longest walk in %d rows)' % (
+        'PASS' if ok else 'FAIL', passed, len(rows), sum(1 for r in rows if r['longest_on'] < r['longest_off'] - 0.5)))
+    return 0 if ok else 1
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--exe', required=True)
@@ -214,6 +292,14 @@ def main():
     ap.add_argument('--no-5061', action='store_true',
                     help='5061 off on EXE only (--no-defender-step; on by default since 5061 W139): with --exe-base, the '
                          'identity against a base built before 5061')
+    ap.add_argument('--no-5069', action='store_true',
+                    help='5069 off on EXE only (--no-walk-home-nearest; on by default since 5069 W177): with --exe-base, '
+                         'the identity against a base built before 5069')
+    ap.add_argument('--nearest', action='store_true',
+                    help='5069: the NEAREST cases over --seeds, walk_home_nearest off and on (see nearest())')
+    ap.add_argument('--no-5068', action='store_true',
+                    help='5068 off on EXE only (--no-attacker-step; on by default since 5068 W176): with --exe-base, the '
+                         'identity against a base built before 5068')
     ap.add_argument('--game', required=True)
     ap.add_argument('--db', required=True)
     ap.add_argument('--work', required=True)
@@ -231,6 +317,8 @@ def main():
             return 2
     if a.lengths:
         return lengths(a)
+    if a.nearest:   # 5069
+        return nearest(a)
     want = [c for c in a.cases.split(',') if c]
     for c in want:
         if c not in CASES:

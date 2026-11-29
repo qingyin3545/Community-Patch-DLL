@@ -672,7 +672,10 @@ The fix of the load deadlock above (lead-0673's option (a), MC #11169; worker-06
   0x... names): not waited for (X ms until the hold was seen), no server world in this frame (held run: n frames, t ms)`
   line per held frame, `held_skip` in the 1 s line, `heldSkips` in the publish block. A lockstep frame not held ends the
   run ("held run ended at frame F: n frames held, t ms"). A run longer than `lockstep_hung_ms` (the EXE presenting
-  meanwhile) is a fault: one `LOUD: lockstep: the server's HOLD is STUCK: server held frame F for EXE inputs for X s
+  meanwhile) is a fault. **Corrected 2026-11-28 (ticket 0880):** the run's time is counted over its lockstep frames only.
+  A frame without a lockstep UpdateViews (the strategic view, a leader screen) pauses the clock, and the next held frame
+  resumes it. Before, it was the run's wall time, and a reload straight into the strategic view ended the game when the
+  player went back to the map (shared-texture-and-compositor.md 16.14). The fault is: one `LOUD: lockstep: the server's HOLD is STUCK: server held frame F for EXE inputs for X s
   while the EXE presented n frames (hold reasons ...)` line, `held_faults`, and the proxy's sink once per process (the
   same `VPShell_SetHungSink` -> `ProxyRtInt::ServerHung` route as a hung server, D118/D240, with this reason text); after
   the fault the held_skip lines come once per second. Normal play after the first world frame: `held_skip` must be 0

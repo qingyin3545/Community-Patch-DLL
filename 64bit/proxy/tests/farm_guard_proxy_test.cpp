@@ -33,6 +33,14 @@ void Log(const char* fmt, ...)
 	LeaveCriticalSection(&g_logLock);
 }
 }  // namespace ProxyRtInt
+// Ticket 0795: proxy_farm_guard.cpp asks the effect player whether the server's prop route runs (the tread filter's mode 2);
+// the player is not in this program: a stand-in the test sets (section 7). Its own cases (propsGen 0 of an older server, a
+// route that is off, a new generation, Detach) are proxy/tests/effect_player's CaseProps.
+static volatile LONG g_propsOnStub = 0;
+namespace ProxyEffectPlayer
+{
+bool PropsOn() { return g_propsOnStub != 0; }
+}  // namespace ProxyEffectPlayer
 static bool LogHas(const char* s)
 {
 	EnterCriticalSection(&g_logLock);
@@ -404,6 +412,54 @@ int main(int argc, char** argv)   // (not wmain: VC9's libcmt and lld-link pull 
 		SetEnvironmentVariableW(L"VPSHELL_FARM_BUILDER", NULL);
 		ProxyFarmGuard::Test::Unload();
 		printf("farm_guard_proxy_test: the farm-end post (ticket 0655): done\n");
+	}
+
+	// ---- 7. ticket 0795: the tread filter's mode follows the effect player: 2 only while PropsOn (the server's prop route
+	// runs for the live generation and route S is armed); a server that never sets propsGen (an older server, or the route
+	// off: PropsOn false) keeps mode 1, so the EXE's props are never dropped with nobody drawing them ---------------------------
+	{
+		static __declspec(align(16)) unsigned char tmgr[0x200 + 0x600 * 2];
+		static unsigned char tLockInit = 1;
+		static volatile LONG tLock;
+		static List tlist;
+		static Node tnodes[4];
+		static unsigned char tobj[16];
+		memset(tmgr, 0, sizeof(tmgr)); memset(&tlist, 0, sizeof(tlist)); memset(tnodes, 0, sizeof(tnodes));
+		tlist.data = (uint32_t)(uintptr_t)tnodes; tlist.cap = 4; tlist.head = tlist.tail = NIL; tlist.freeHead = NIL;
+		*(uint32_t*)(tmgr + FG_TREAD_SLOT_OFF) = (uint32_t)(uintptr_t)FakeTrampoline;
+		*(uint32_t*)(tmgr + FG_TREAD_SLOT_OFF + 4) = (uint32_t)(uintptr_t)&tlist;
+		tnodes[0].obj = (uint32_t)(uintptr_t)tobj; tnodes[0].fn = (uint32_t)(uintptr_t)FakeTrampoline; tnodes[0].next = NIL;
+		tnodes[0].prev = NIL; tlist.head = tlist.tail = 0; tlist.size = tlist.count = tlist.live = 1;
+		FgWorld tw;
+		memset(&tw, 0, sizeof(tw));
+		tw.lockInit = (uintptr_t)&tLockInit; tw.lock = (uintptr_t)&tLock; tw.mgr = (uintptr_t)tmgr; tw.slotOff = FG_TREAD_SLOT_OFF;
+		tw.stride = 0x600; tw.trampoline = (uintptr_t)FakeTrampoline; tw.builder = (uintptr_t)FakeTrampoline;
+		tw.builderObj = (uintptr_t)tobj;
+		ResetWorld();
+		WriteIni(ini, "[composite]\r\nfarm_guard=1\r\n");
+		SetEnvironmentVariableW(L"VPSHELL_TREAD_FILTER", L"1");
+		g_propsOnStub = 0;
+		LogClear();
+		ProxyFarmGuard::Test::InstallWorld(&g_w, scratch.c_str(), ini.c_str());
+		FarmGuard_TestUseTread(&tw);
+		ProxyFarmGuard::SetComposite(true);
+		WAIT_FOR(St().treadMode == 1, 3000);
+		Sleep(30);
+		CHECK(ProxyFarmGuard::Test::TreadFilter() == 1 && St().treadMode == 1);   // no prop route: mode 1 (the treads only)
+		CHECK(!LogHas("farm_guard: props (ticket 0795): mode 2"));
+		g_propsOnStub = 1;                                                       // the server's prop route runs, route S armed
+		WAIT_FOR(St().treadMode == 2, 3000);
+		CHECK(St().treadMode == 2 && LogHas("farm_guard: props (ticket 0795): mode 2: the EXE's own copies of the 12 prop names"));
+		g_propsOnStub = 0;                                                       // the route stopped (or route S disarmed)
+		WAIT_FOR(St().treadMode == 1, 3000);
+		CHECK(St().treadMode == 1 && St().treadModeChanges == 2 && LogHas("farm_guard: props (ticket 0795): mode 1"));
+		ProxyFarmGuard::SetComposite(false);                                     // no composite: the filter off altogether
+		WAIT_FOR(St().treadMode == 0, 3000);
+		CHECK(St().treadMode == 0);
+		SetEnvironmentVariableW(L"VPSHELL_TREAD_FILTER", NULL);
+		ProxyFarmGuard::Test::Unload();
+		FarmGuard_TestUseTread(NULL);
+		printf("farm_guard_proxy_test: the tread filter's mode follows the prop route (ticket 0795): done\n");
 	}
 
 	if (g_fails)

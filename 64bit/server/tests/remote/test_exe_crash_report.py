@@ -783,6 +783,11 @@ def fatal_record_cases(s, unit, tag):
         ('5', 'fog of war: no mask', 'render-fog', D % 'the fog of war'),
         ('5', "the server's renderer could not start: server.cfg render_x=1", 'render-start', D % "the game's world"),
         ('5', 'map size: 9999 x 9999', 'render', D % "the game's world"),
+        # ticket 0813: the composite never inserted the world (srv_fow_scene.cpp NoInsertionText): its own words
+        ('5', 'scene insertion: the 64-bit patch never found where the game draws its map, so ...', 'render-insertion',
+         'The 64-bit patch never found where the game draws its map, so it ended the game. A known cause is anti-aliasing '
+         '(MSAASamples above 1 with AllowLeaderAA = 1); AllowLeaderAA = 0 or MSAASamples = 1 avoids it.'),
+        ('5', 'scene insertions: x', 'render', D % "the game's world"),
         ('1', 'the EXE did not run the event', 'server-error',
          'The 64-bit server met an error it cannot go on from, so it ended the game.'),
         ('2', 'an exception (see server.log)', 'server-exception', 'The 64-bit server crashed, so the game had to end.'),

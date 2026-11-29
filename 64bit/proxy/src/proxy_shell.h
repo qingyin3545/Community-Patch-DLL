@@ -62,8 +62,13 @@ void OnBootOff();
 // From ProxyRtInt::BeforeUpdate (the game-core thread, top of each ICvGame1::Update): the re-check, and the white mask's
 // pool pass at most once a second. Cheap.
 void OnUpdate();
-// From DetachOnUnload (DLL_PROCESS_DETACH by FreeLibrary, under the loader lock): stops the watcher thread, which must
-// not outlive the proxy's image. Logs nothing (the log may be closed).
+// Ticket 0812 (proxy_thread_stop.h): from Shutdown (SetDLLIFace(NULL), before the loader lock): the view-mask watcher and
+// the keyboard-hook helper end in order (joined, 2 s each; one that does not end pins the image with a LOUD line). One
+// line for the log into `line`.
+void OnShutdown(char* line, size_t cap);
+// From DetachOnUnload (DLL_PROCESS_DETACH by FreeLibrary, under the loader lock): stops the threads still running (all of
+// them without an orderly shutdown and in mode=off; else the farm guard's watcher) without killing any (ticket 0812),
+// which must not outlive the proxy's image. Logs only a LOUD line of a thread that did not stop in order.
 void OnUnload();
 
 // Ticket 0535: the farm builder guard's entry points (proxy_farm_guard.h), set by proxy_farm_guard.cpp's static initialiser,

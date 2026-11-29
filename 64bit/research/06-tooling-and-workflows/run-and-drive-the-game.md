@@ -114,6 +114,11 @@ against the modinfo files]. `vp_modgame.installed_mods()` only sees `MODS/*/*.mo
 nested deeper (Continental Drift) cannot be named in `--mods` [C]. With `--no-exclusive`, or `--mods` naming a mod the
 engine will not activate, the patched MainMenu re-activates on every pass, because `vpDevModsAlreadyActive` compares
 `#activated == #wanted` [C, from the code; not seen live]: a second "activating" line in `Lua.log` means abort.
+A `--mods` list naming one mod twice is the same trap, seen live [L] (0790, oldpc tb1-55, 2026-11-27): 'eui' plus
+'(3a)' gave 10 entries for 9 mods, the prepared MainMenu re-ran "activating N mods" every 100 ms without end, and the
+harness stop then refused because the mods-DB journal kept changing (a coordinator-override stop ended it). Since 0826
+(2026-11-27) `frontend.prepare` resolves every entry to its mod id first and refuses a second entry naming the same mod
+(exit 2, both entries and the mod named) before anything is written [C, `tools/harness/tests/test_frontend_mods.py`].
 `vp_modgame.py` records nothing about the set it disables. The owner decided on 2026-11-10 that the enabled/disabled state
 of the Steam install's mods need not be preserved or restored (tracker 0071, dropped).
 

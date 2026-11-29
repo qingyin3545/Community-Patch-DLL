@@ -9,7 +9,8 @@ inheritance is the one the VC9-built EXE uses (it has not changed since VC6) [C 
 VC9's own cl.exe cannot parse the fork's C++11 headers, see the research note].
 
 It also compares the x64 slots against the table the x64 smoke host measured at run time
-(tools/x64-dll/evidence/2026-11-10-smoke/run3/interface-slots.tsv, issue 1007, [L]).
+(tools/x64-dll/evidence/2026-11-10-smoke/run3/interface-slots.tsv, issue 1007, [L]; read from its copy in
+proxy/model/inputs/, ticket 0777).
 Writes proxy/model/slot-proof.json and prints a summary.
 Usage: python -I proxy/gen/verify_slots.py --src <fork source> [--lock F | --unlocked --commit C] [--work DIR]
                                            [--model-dir DIR] [--out-dir DIR]
@@ -28,9 +29,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import toolchain as tc  # noqa: E402
 
 OUT = os.path.join(tc.BUILD_ROOT, 'slots')
-MODEL = os.path.join(tc.PROXY, 'model', 'interfaces.json')
-DEST = os.path.join(tc.PROXY, 'model', 'slot-proof.json')
-SMOKE = os.path.join(tc.REPO, r'tools\x64-dll\evidence\2026-11-10-smoke\run3\interface-slots.tsv')
+MODEL = os.path.join(tc.MODEL_DIR, 'interfaces.json')   # one-off 9087: the release's model folder
+DEST = os.path.join(tc.MODEL_DIR, 'slot-proof.json')
+# Ticket 0777: a byte copy of tools/x64-dll/evidence/2026-11-10-smoke/run3/interface-slots.tsv beside the model, so the
+# model chain also runs in an export (proxy/model/inputs/README.md)
+SMOKE = os.path.join(tc.SHARED_MODEL_DIR, 'inputs', 'smoke-interface-slots.tsv')
 VCVARS = {
     'x86': r'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars32.bat',
     'x64': r'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat',

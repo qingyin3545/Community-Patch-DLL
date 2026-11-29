@@ -129,6 +129,16 @@ UiBridge::PathStats g_pathStats;
 uint32_t g_pathCalls = 0;             // main thread: the first calls log what they read
 uint32_t g_pathUpdate = 0;            // the update number of the current generation (a[3] of the records)
 
+// ---- ticket 0865: the EXE-side whole-map fog (main thread only, except the switch) ------------------------------------
+volatile LONG g_fog = 0;              // ConfigureFog(true)
+const char* const kFowEvent = "HexFOWStateChanged";         // (hexPos, fowType, isWholeMap)
+bool g_installedFog = false;          // the current generation's install has the listener
+bool g_fogTried = false;              // the current generation's install was asked for the fog (not retried in it)
+UiBridge::FogStats g_fogStats;
+uint32_t g_fogCalls = 0;              // main thread: the first whole-map calls log their arguments (as F6)
+bool g_fogAfterWhole = false;         // main thread: a whole-map event was posted in this generation (kind 10 from then on)
+uint8_t g_fogDone[(kFogGridMax * kFogGridMax) / 8];   // main thread: the plots posted as kind 10 since the last whole-map event
+
 // The units' last positions, for the arrival record: (player, unit) -> x, y, z bits. Open addressing, linear probing;
 // cleared at a new InGame environment and when three quarters full (counted).
 enum { kLastCap = 8192 };             // a power of two
@@ -216,6 +226,8 @@ const char* KindName(int k)
 	case kKindUnitPosition: return "unit-position";
 	case kKindFrameMark: return "frame-mark";
 	case kKindPathNode: return "path-node";
+	case kKindFowWhole: return "fow-whole";
+	case kKindFowPlot: return "fow-plot";
 	default: return "?";
 	}
 }
@@ -735,6 +747,139 @@ int PathListenerBody(lua_State* L)
 	return 0;
 }
 
+// ---- ticket 0865: the fog listener (upvalue 1 = generation) ---------------------------------------------------------
+// The hex's x and y: lua_pcall body, argument 1 = the HexXY (light userdata), argument 2 = the hex (a table or a userdata;
+// a metamethod that raises is caught by the pcall).
+struct HexXY
+{
+	int32_t x, y;
+	bool ok;
+};
+int HexReadBody(lua_State* L)
+{
+	HexXY& h = *static_cast<HexXY*>(lua_touserdata(L, 1));
+	if (lua_type(L, 2) != LUA_TTABLE && lua_type(L, 2) != LUA_TUSERDATA) return 0;
+	lua_getfield(L, 2, "x");
+	lua_getfield(L, 2, "y");
+	int32_t x = 0, y = 0;
+	if (WholeArg(L, 3, -32768.0, 32767.0, &x) && WholeArg(L, 4, -32768.0, 32767.0, &y))
+	{
+		h.x = x;
+		h.y = y;
+		h.ok = true;
+	}
+	return 0;
+}
+bool ReadHex(lua_State* L, int idx, int32_t* x, int32_t* y)
+{
+	HexXY h = { 0, 0, false };
+	const int top = lua_gettop(L);
+	lua_pushcfunction(L, HexReadBody);
+	lua_pushlightuserdata(L, &h);
+	lua_pushvalue(L, idx);
+	lua_pcall(L, 2, 0, 0);
+	lua_settop(L, top);
+	*x = h.x;
+	*y = h.y;
+	return h.ok;
+}
+
+// A per-plot event after a whole-map event (main thread): one kind-10 record for the plot's first such event.
+void FogPlotEvent(lua_State* L)
+{
+	int32_t fowType = 0, hx = 0, hy = 0;
+	if (!WholeArg(L, 2, 0.0, 2.0, &fowType) || !ReadHex(L, 1, &hx, &hy))
+	{
+		++g_fogStats.plotBad;
+		return;
+	}
+	const int32_t gx = hx + (hy >= 0 ? hy / 2 : -((1 - hy) / 2));   // the EXE's grid x (fog-of-war.md 3.2: hx + (hy >> 1))
+	if (gx >= 0 && gx < kFogGridMax && hy >= 0 && hy < kFogGridMax)
+	{
+		const int i = hy * kFogGridMax + gx;
+		if (g_fogDone[i >> 3] & (1u << (i & 7))) return;
+		g_fogDone[i >> 3] = (uint8_t)(g_fogDone[i >> 3] | (1u << (i & 7)));
+	}
+	else
+		++g_fogStats.plotOutside;
+	Record r;
+	memset(&r, 0, sizeof(r));
+	r.kind = kKindFowPlot;
+	r.a[0] = fowType;
+	r.a[2] = hx;
+	r.a[3] = hy;
+	++g_fogStats.plotRecords;
+	Emit(r);
+}
+
+// HexFOWStateChanged(hexPos, fowType, isWholeMap): with isWholeMap true one kind-9 record, posted at once (inside the EXE's
+// raise); a per-plot event after one: FogPlotEvent; otherwise counted. Every Lua read is protected (lua_rawget, lua_pcall).
+int FogListener(lua_State* L)
+{
+	if (lua_tointeger(L, lua_upvalueindex(1)) != g_gen)
+	{
+		++g_fogStats.staleCalls;
+		return 0;
+	}
+	if (!lua_toboolean(L, 3))
+	{
+		++g_fogStats.perPlot;   // a plain counter: per-plot events may come on any thread, the count is diagnostic only
+		if (!g_fogAfterWhole) return 0;
+		if (!OnMainThread())
+		{
+			InterlockedIncrement((volatile LONG*)&g_stats.wrongThread);
+			if (++g_fogStats.wrongThread <= (uint32_t)kArgLogLines)
+				Logf("ui bridge: %s per-plot event after a whole-map one on thread %lu, not the main thread: no record (ticket 0865)",
+				     kFowEvent, GetCurrentThreadId());
+			return 0;
+		}
+		LARGE_INTEGER t0, t1, fq;
+		QueryPerformanceCounter(&t0);
+		FogPlotEvent(L);
+		QueryPerformanceCounter(&t1);
+		QueryPerformanceFrequency(&fq);
+		const uint64_t us = fq.QuadPart ? (uint64_t)((t1.QuadPart - t0.QuadPart) * 1000000 / fq.QuadPart) : 0;
+		++g_fogStats.timedCalls;
+		g_fogStats.costUs += us;
+		if (us > g_fogStats.costMaxUs) g_fogStats.costMaxUs = (uint32_t)(us > 0xFFFFFFFFull ? 0xFFFFFFFFull : us);
+		return 0;
+	}
+	if (!OnMainThread())
+	{
+		InterlockedIncrement((volatile LONG*)&g_stats.wrongThread);
+		if (++g_fogStats.wrongThread <= (uint32_t)kArgLogLines)
+			Logf("ui bridge: %s whole-map event on thread %lu, not the main thread: no record (ticket 0865)", kFowEvent,
+			     GetCurrentThreadId());
+		return 0;
+	}
+	int32_t fowType = 0;
+	const bool goodType = WholeArg(L, 2, 0.0, 2.0, &fowType);
+	if (++g_fogCalls <= (uint32_t)kArgLogLines)   // F6, without LogArgs (its lua_getfield could run a metamethod here)
+		Logf("ui bridge: %s whole-map call %u: hex a %s, fowType %s%s", kFowEvent, g_fogCalls, lua_typename(L, lua_type(L, 1)),
+		     lua_typename(L, lua_type(L, 2)), goodType ? (fowType == 2 ? " 2" : (fowType == 1 ? " 1" : " 0")) : " (not 0, 1 or 2: no record)");
+	if (!goodType)
+	{
+		++g_fogStats.badArgs;
+		return 0;
+	}
+	Record r;
+	memset(&r, 0, sizeof(r));
+	r.kind = kKindFowWhole;
+	r.a[0] = fowType;
+	r.a[1] = 1;
+	int32_t hx = 0, hy = 0;
+	if (ReadHex(L, 1, &hx, &hy))
+	{
+		r.a[2] = hx;
+		r.a[3] = hy;
+	}
+	++g_fogStats.wholeMap;
+	g_fogAfterWhole = true;   // from here the first per-plot event of each plot is posted (kind 10)
+	memset(g_fogDone, 0, sizeof(g_fogDone));
+	Emit(r);
+	return 0;
+}
+
 // Pops one queued raise into out; false when the queue is empty.
 bool PopRaise(Raise& out)
 {
@@ -952,6 +1097,8 @@ struct InstallCtx
 	bool path;        // ticket 0300 part 2: the UIPathFinderUpdate listener and a DisplayMovementIndicator listener
 	bool pathListener;
 	bool pathShow;    // the show listener added (or the whole bridge's generic one)
+	bool fog;         // ticket 0865: the HexFOWStateChanged listener
+	bool fogListener;
 	char missingNames[256];
 };
 
@@ -1070,6 +1217,12 @@ int InstallBody(lua_State* L)
 				lua_pushcclosure(L, RemoveArrowsListener, 1);
 				c.arrowRemove = AddListener(L, 1, kRemoveArrowsEvent, c);
 			}
+		}
+		if (c.fog)   // ticket 0865
+		{
+			lua_pushinteger(L, c.gen);
+			lua_pushcclosure(L, FogListener, 1);
+			c.fogListener = AddListener(L, 1, kFowEvent, c);
 		}
 		if (c.positions)   // issue 4754
 		{
@@ -1240,6 +1393,19 @@ void SetPathTests(PathTestsFn fn) { g_pathTests = fn; }
 
 PathStats GetPathStats() { return g_pathStats; }
 
+void ConfigureFog(bool on)
+{
+	InterlockedExchange(&g_fog, on ? 1 : 0);
+	Logf("ui bridge: fog %s (ticket 0865: a listener of the InGame context's Events.%s posts kind 9 for each whole-map event "
+	     "and, after one, kind 10 for the first per-plot event of each plot)%s", on ? "on" : "off", kFowEvent,
+	     !on ? "" : (g_enabled ? ", with the whole bridge (ui_bridge=1)"
+	                           : ", fog only: no test table, no UnitMoving replacement, no other listener, no raises"));
+}
+
+bool FogOn() { return g_fog != 0; }
+
+FogStats GetFogStats() { return g_fogStats; }
+
 void SetFrameHook(void (*onFrame)())
 {
 	g_frameHook = onFrame;
@@ -1271,7 +1437,7 @@ bool OnStateRegistered(lua_State* L)
 
 bool OnLuaEntry(lua_State* L)
 {
-	if ((!g_enabled && !g_positions && !g_arrows && !g_path && !HaveFrameHook()) || !L) return false;
+	if ((!g_enabled && !g_positions && !g_arrows && !g_path && !g_fog && !HaveFrameHook()) || !L) return false;
 	if (!OnMainThread()) return false;   // the Lua channel's chunks call DLL functions on the core thread: not ours
 	const uint32_t t = NowMs();
 	if (g_checked && t - g_lastCheck < (uint32_t)kCheckMs) return false;
@@ -1303,7 +1469,9 @@ bool OnLuaEntry(lua_State* L)
 	const bool addArrows = !otherEnv && !silent && g_arrows && !g_installedArrows && !g_arrowsTried;
 	// Ticket 0300 part 2: the path was asked for after this environment's install (a failed install is not retried here).
 	const bool addPath = !otherEnv && !silent && g_path && !g_installedPath && !g_pathTried;
-	if (!otherEnv && !silent && !addPositions && !addArrows && !addPath) return false;
+	// Ticket 0865: the fog was asked for after this environment's install (a failed install is not retried here).
+	const bool addFog = !otherEnv && !silent && g_fog && !g_installedFog && !g_fogTried;
+	if (!otherEnv && !silent && !addPositions && !addArrows && !addPath && !addFog) return false;
 
 	// Issue 4754: the held positions go out under the generation that made them, before the new one starts; a new
 	// environment (a new game or load) forgets the units' last positions.
@@ -1315,6 +1483,7 @@ bool OnLuaEntry(lua_State* L)
 	c.positions = g_positions != 0;
 	c.arrows = g_arrows != 0;   // ticket 0199
 	c.path = g_path != 0;       // ticket 0300
+	c.fog = g_fog != 0;         // ticket 0865
 	c.gen = InterlockedIncrement(&g_gen);   // closures of every older generation are stale from here on
 	g_pathUpdate = 0;           // ticket 0300: the update numbers start again with the generation
 	g_stats.gen = (uint32_t)c.gen;
@@ -1342,12 +1511,23 @@ bool OnLuaEntry(lua_State* L)
 		g_stats.listenersAdded += (c.pathListener ? 1u : 0u) + (c.pathShow ? 1u : 0u);
 	else if (c.path)
 		g_stats.listenersAdded += c.pathListener ? 1u : 0u;
+	g_installedFog = c.fog && c.fogListener;   // ticket 0865
+	if (otherEnv)   // a new InGame environment (a load: the server's kLoadBegin) starts without a whole-map event
+	{
+		g_fogAfterWhole = false;
+		memset(g_fogDone, 0, sizeof(g_fogDone));
+	}
+	g_fogTried = c.fog;
+	if (c.fogListener) ++g_stats.listenersAdded;
 	const int wantListeners = c.arrows ? kListenCount - 1 : kListenCount;   // ticket 0199: no generic SpawnArrowEvent one
 	const bool ok = rc == 0 && c.haveEvents && c.drain && (!c.full || (c.listeners == wantListeners && c.replaced)) &&
 	                (!c.positions || c.posListeners == kPosListenCount) && (!c.arrows || g_installedArrows) &&
-	                (!c.path || g_installedPath);
+	                (!c.path || g_installedPath) && (!c.fog || g_installedFog);
 	if (ok) ++g_stats.installs;
 	else ++g_stats.installFailures;
+	if (c.fog)   // ticket 0865: its own line
+		Logf("ui bridge: gen %ld: fog: Events.%s listener %s%s", c.gen, kFowEvent, c.fogListener ? "added" : "NOT added",
+		     c.full ? " (with the whole bridge)" : " (fog only)");
 	if (c.path)   // ticket 0300: its own line
 		Logf("ui bridge: gen %ld: path: Events.%s listener %s, %s listener %s%s, tests %s", c.gen, kPathEvent,
 		     c.pathListener ? "added" : "NOT added", kShowEvent, c.pathShow ? "added" : "NOT added",
@@ -1357,7 +1537,7 @@ bool OnLuaEntry(lua_State* L)
 		     c.arrowWrapped ? "wrapped" : "NOT wrapped", c.arrowUnwrapped ? " (an older generation's wrapper taken off)" : "",
 		     kRemoveArrowsEvent, c.arrowRemove ? "added" : "NOT added", c.full ? " (the whole bridge's)" : " (arrows only)");
 	char posPart[96] = "";
-	if (!c.full && !c.positions && !c.arrows && !c.path)   // ticket 0487: drain only, for the frame hook
+	if (!c.full && !c.positions && !c.arrows && !c.path && !c.fog)   // ticket 0487: drain only, for the frame hook
 		Logf("ui bridge: gen %ld installed (drain only, for the frame hook) into the %s context (thread %p, environment %p, "
 		     "%d contexts; %s) from a Lua call on thread %lu: Events %s, drain (%s) %s", c.gen, kInGameState, (void*)T,
 		     f.env, f.contexts, otherEnv ? "a new environment" : "the drain was silent", GetCurrentThreadId(),
@@ -1372,7 +1552,8 @@ bool OnLuaEntry(lua_State* L)
 		     f.env, f.contexts,
 		     otherEnv ? "a new environment" : (silent ? "the drain was silent" : (addPositions ? "the positions were asked for"
 		                                                                     : (addArrows ? "the arrows were asked for"
-		                                                                                  : "the path was asked for"))),
+		                                                                                  : (addPath ? "the path was asked for"
+		                                                                                             : "the fog was asked for")))),
 		     GetCurrentThreadId(), c.haveEvents ? "found" : "MISSING", c.listeners, c.full ? wantListeners : 0,
 		     c.missing ? " (missing: " : "", c.missingNames, c.missing ? ")" : "", posPart, kDrainEvent,
 		     c.drain ? "added" : "NOT added", kReplacedGlobal,
@@ -1406,7 +1587,7 @@ bool QueueRaise(const char* eventName, int nargs, const Arg* args)
 
 void OnUpdate()
 {
-	if ((!g_enabled && !g_positions && !g_arrows && !g_path && !HaveFrameHook()) || g_stats.installs == 0) return;
+	if ((!g_enabled && !g_positions && !g_arrows && !g_path && !g_fog && !HaveFrameHook()) || g_stats.installs == 0) return;
 	const LONG tick = g_drainTick;
 	if (tick != g_seenTick)
 	{
@@ -1480,6 +1661,17 @@ void FormatStats(char* out, size_t cap)
 		            p.staleCalls, s.records[kKindDisplayMovement], (double)p.costUs / 1000.0,
 		            p.updates ? (double)p.costUs / p.updates : 0.0, p.costMaxUs);
 	}
+	if (g_fog)   // ticket 0865
+	{
+		const FogStats f = g_fogStats;
+		const size_t used = strlen(out);
+		if (used + 1 >= cap) return;
+		_snprintf_s(out + used, cap - used, _TRUNCATE,
+		            "; fog: whole-map records %u, per-plot events %u, plot records %u (outside the bitmap %u, unreadable %u), bad "
+		            "arguments %u, wrong-thread %u, stale calls %u, after-whole-map listener time %.3f ms (%u calls, max %u us)",
+		            f.wholeMap, f.perPlot, f.plotRecords, f.plotOutside, f.plotBad, f.badArgs, f.wrongThread, f.staleCalls,
+		            (double)f.costUs / 1000.0, f.timedCalls, f.costMaxUs);
+	}
 }
 
 void ResetForTest()
@@ -1521,6 +1713,13 @@ void ResetForTest()
 	memset(&g_pathStats, 0, sizeof(g_pathStats));
 	g_pathCalls = 0;
 	g_pathUpdate = 0;
+	g_fog = 0;                     // ticket 0865
+	g_installedFog = false;
+	g_fogTried = false;
+	memset(&g_fogStats, 0, sizeof(g_fogStats));
+	g_fogCalls = 0;
+	g_fogAfterWhole = false;
+	memset(g_fogDone, 0, sizeof(g_fogDone));
 	LastClear();
 }
 }  // namespace UiBridge

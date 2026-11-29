@@ -39,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import toolchain as tc  # noqa: E402
 
-MODEL_DIR = os.path.join(tc.PROXY, 'model')
+MODEL_DIR = tc.MODEL_DIR   # one-off 9087: the release's model folder (proxy/model unless C5_VP_RELEASE)
 FILES = ['interfaces.json', 'slot-proof.json', 'lua.json', 'model.json', 'policy-table.tsv']
 MASK = [('generated_at',), ('source', 'fork_path'), ('source', 'commit'), ('usage_scan_source', 'commit'),
         ('lua', 'generated_at'), ('lua', 'source', 'fork_path'), ('lua', 'source', 'commit')]   # model.json embeds lua.json

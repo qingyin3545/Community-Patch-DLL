@@ -20,6 +20,7 @@
 #include "c5r/shaders/shadersection.h"
 #include "feed/srv_feed.h"
 #include "srv_decal_tap.h"     // epic 0166, issue 4105: DecalChange
+#include "srv_bake_idle.h"     // ticket 0749: the idle bakes after a load
 #include "c5r/decal/decal.h"
 #include <map>
 #include <memory>
@@ -212,6 +213,37 @@ struct ResidencySourceConfig
 	// and that was already a matter of timing (which frame first shows a re-baked tile).
 	int bakeFit = -1;
 
+	// ticket 0749 (research/05-graphics-composition/pan-coherence.md 5.21; 0738's Result 2, 5.18): the idle bakes after a
+	// load. 0738 found one product-only pan-start hitch on the laptop: the first drag after a load (onset 707 ms after the
+	// button against stock's 427-513, W1 20 fps with an 82-ms gap) while the post-load idle bakes (162 ms of them in the
+	// 500 ms before the drag) and the units' first passes kept the 4 cores busy. For this many ms from the first drawn
+	// frame of a new load's field (another load sequence than the last; a live edit's field of the same load does not
+	// restart it), an idle() slice gets at most the cap (idleBakeAfterLoadCapMs below, default 0: no background bake
+	// starts) while the camera moves (a moving frame within kIdleAfterLoadHoldMs; TEST ONLY
+	// C5_RENDER_IDLE_BAKE_AFTER_LOAD_MOVING_MS, 0 to 600000; it was C5_RENDER_IDLE_BAKE_AFTER_LOAD_HOLD_MS until ticket
+	// 0822 gave that name to the rest hold below).
+	// The decision and the window's state: srv_bake_idle.h (IdleAfterLoadWindow; tests in server/tests/render/bake_idle/).
+	// A frame's picture does not change: a visible tile without a bake is still baked before the draw (beforeDraw); only the
+	// background bakes (bake-ahead, re-bakes of stale tiles) wait until the camera has been still for the hold, and the
+	// residency's token bucket fills meanwhile up to its burst. A parity fix under D255 (MC #18140): no options-file key.
+	//   0: off, the idle slices of the build before 0749.
+	//   > 0: the window in ms (at most kIdleAfterLoadMaxMs).
+	// -1 = the environment variable C5_RENDER_IDLE_BAKE_AFTER_LOAD_MS (a whole number, 0 to kIdleAfterLoadMaxMs; a test
+	// switch as C5_RENDER_BAKE_FIT), else kIdleAfterLoadDefaultMs. The host's server.cfg key render_idle_bake_after_load_ms
+	// sets this field once srv_render_host.cpp's hunk lands (MC #17834: that file is other tickets' on 2026-11-26). settle()
+	// (the offline players) never caps.
+	int idleBakeAfterLoadMs = -1;
+	// ticket 0749: the cap (an idle slice's budget in ms while the camera moves in the window, 0 to kIdleAfterLoadMaxCapMs).
+	// -1 = the environment variable C5_RENDER_IDLE_BAKE_AFTER_LOAD_CAP_MS, else 0. The host's server.cfg key
+	// render_idle_bake_after_load_cap_ms sets it with the same hunk as the window's key.
+	double idleBakeAfterLoadCapMs = -1;
+	// ticket 0822 (pan-coherence.md 5.24): the rest hold. For this many ms from the window's start an idle() slice gets at
+	// most the cap at rest too (the bakes before the first drag after a load, which run at rest, wait as well); inside the
+	// window only (the window's end ends it). 0: off, the slices of 0749. A whole number 0 to kIdleAfterLoadMaxRestHoldMs.
+	// -1 = the environment variable C5_RENDER_IDLE_BAKE_AFTER_LOAD_HOLD_MS (a test switch), else
+	// kIdleAfterLoadRestHoldDefaultMs (0). The host's server.cfg key render_idle_bake_after_load_hold_ms sets it.
+	int idleBakeAfterLoadHoldMs = -1;
+
 	// ticket 0712 (research/05-graphics-composition/terrain-bake-residency.md 9): prep ahead. The pipeline's worker computes
 	// a bake's CPU products (layer list, slope classes, blend vertices and indices, grid normals: about 2.1 of a 3-4 ms bake)
 	// for the tiles the residency expects to bake next (Residency::nextBakes: the near pairs' next up-res beyond this frame's
@@ -309,6 +341,10 @@ public:
 	// writes one "residency fit 1s:" line into render.log per second in which idle() was called with a budget.
 	int bakeFitMode() const { return m_fitMode; }
 	const BakeFitCounters& bakeFit() const { return m_fit; }
+
+	// ---- ticket 0749: the idle bakes after a load (ResidencySourceConfig::idleBakeAfterLoadMs) ----
+	// The window in force (0: off), the cap and the hold; windows opened, idle() calls inside a window and those capped.
+	const IdleAfterLoadWindow& idleAfterLoad() const { return m_ial; }
 
 	// ---- ticket 0712: prep ahead (ResidencySourceConfig::prepAhead) and the bakes' step times per kind ----
 	// prepJoin: every writer of the grid's samples or material bytes (Scene::tapPoll's new field, loadField, a live
@@ -478,6 +514,12 @@ private:
 	BakeFitCounters m_fitLast;                // the counters at that line
 	bool m_fitLineDue = false;                // idle() had a budget since that line
 	void fitIdle(ID3D11DeviceContext* ctx, double budgetMs);
+	// ticket 0749: the window (its settings read at construction) and the log lines of its events
+	IdleAfterLoadWindow m_ial;
+	char m_ialSource[96] = {};                // what set the window (for init's line)
+	char m_ialBad[200] = {};                  // variables with a value they cannot take (named at init; defaults kept)
+	char m_ialHoldSource[96] = {};            // ticket 0822: what set the rest hold (for init's line)
+	void ialNote(IdleAfterLoadWindow::Event e);
 	void fitLine(double nowMs);
 	// ticket 0712: prep ahead's mode (0 off, 1 on), verify (TEST ONLY), the hints, the kind of the bakes being made and the
 	// step times per kind (the second's and since init), the "pipeline steps 1s:" line

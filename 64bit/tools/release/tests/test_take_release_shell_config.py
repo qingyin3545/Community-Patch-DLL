@@ -22,6 +22,7 @@ REPO = REL.parent.parent
 sys.path.insert(0, str(REL))
 sys.path.insert(0, str(HERE))
 import descriptor  # noqa: E402
+import export_fixture as xf  # noqa: E402  (ticket 0857: the example descriptor in an export)
 import pack  # noqa: E402
 from test_take_release_stages import StageFixture  # noqa: E402
 
@@ -75,25 +76,30 @@ class Layout:
 
 
 class TestDescriptor(unittest.TestCase):
-    def test_existing_descriptors_have_no_shell_config_and_read_as_thin(self):
+    def setUp(self):
+        xf.skip_without_releases()   # ticket 0857: these read the committed descriptors
+
+    # Ticket 0837 (2026-11-27) replaced issue 2602's two guards here ("the existing descriptors have no shell_config and
+    # read as thin", "the existing descriptor files are unchanged byte for byte"): beta 5's first take was thin because
+    # the repository descriptor was, so every repository descriptor now carries the shipped product's configuration.
+    def test_existing_descriptors_carry_i3_and_an_option_set(self):
         for p in sorted((REL / 'releases').glob('Release-*.json')):
             raw = json.loads(p.read_text(encoding='utf-8'))
-            self.assertNotIn('shell_config', raw, p)
+            self.assertEqual(raw.get('shell_config'), 'i3', p)
             d = descriptor.load(p.stem)
-            self.assertIsNone(d.shell_config)
-            self.assertEqual(d.shell_configuration, 'thin')
+            self.assertEqual(d.shell_configuration, 'i3')
+            self.assertTrue(d.options and all(d.options.values()), p)
 
-    def test_existing_descriptor_files_unchanged_byte_for_byte(self):
-        base = git('merge-base', 'HEAD', 'origin/main').decode().strip()
-        names = git('ls-tree', '--name-only', base, 'tools/release/releases/').decode().split()
-        self.assertTrue(names)
-        for n in names:
-            old = git('show', '%s:%s' % (base, n))
-            new = (REPO / n).read_bytes().replace(b'\r\n', b'\n')
-            self.assertEqual(old.replace(b'\r\n', b'\n'), new, n)
+    def test_existing_descriptors_carry_one_option_set(self):
+        sets = {p.stem: json.loads(p.read_text(encoding='utf-8')).get('options')
+                for p in sorted((REL / 'releases').glob('Release-*.json'))}
+        self.assertGreaterEqual(len(sets), 2)
+        self.assertEqual(len({json.dumps(v, sort_keys=True) for v in sets.values()}), 1, sets)
 
     def _parse(self, **over):
-        d = json.loads((REL / 'releases' / 'Release-5.4.8.json').read_text(encoding='utf-8'))
+        d = xf.descriptor_raw('Release-5.4.8')
+        if over.get('shell_config', 'i3') != 'i3':
+            d.pop('options', None)   # ticket 0837: the file carries the i3 option set, allowed only with i3
         d.update(over)
         return descriptor.parse(d, 'test', expect_tag='Release-5.4.8')
 
@@ -125,6 +131,8 @@ class TestPackShellConfig(unittest.TestCase):
         return json.loads((out / 'vp64pack' / 'manifest.json').read_text(encoding='utf-8'))
 
     def test_without_the_option_the_pack_is_byte_for_byte_the_old_one(self):
+        if xf.IN_EXPORT:   # ticket 0857
+            self.skipTest("an export: compares with an older file of this repository's git history")
         base = git('merge-base', 'HEAD', 'origin/main').decode().strip()
         old = self.tmp / 'old' / 'tools' / 'release' / 'pack.py'
         old.parent.mkdir(parents=True)
@@ -286,6 +294,9 @@ class TestPackStage(StageFixture):
         self.assertNotIn('shell_config', st['inputs']['own'])
 
     def test_descriptor_shell_config_goes_to_pack(self):
+        if xf.IN_EXPORT:   # ticket 0857: StageFixture has no build_shell stand-in, so an i2/i3 take runs the
+            # real shell/build.cmd; a unit test in an export must not start the compositor build
+            self.skipTest('an export: this case would start the real shell/build.cmd')
         self.desc = self.make_desc(shell_config='i2')
         self.assertEqual(self.driver().run(), 0, self.lines[-3:])
         self.assertIn('--shell-config i2', self.called('pack')[0])
@@ -297,6 +308,9 @@ class TestPackStage(StageFixture):
         self.assertNotIn('options', st['inputs']['own'])
 
     def test_descriptor_i3_and_its_options_go_to_pack(self):   # ticket 0574
+        if xf.IN_EXPORT:   # ticket 0857: StageFixture has no build_shell stand-in, so an i2/i3 take runs the
+            # real shell/build.cmd; a unit test in an export must not start the compositor build
+            self.skipTest('an export: this case would start the real shell/build.cmd')
         opts = {'Renderer': {'ServerUnits': 1}, 'Performance': {'AiUpdateTickMs': 0}}
         self.desc = self.make_desc(shell_config='i3', options=opts)
         self.assertEqual(self.driver().run(), 0, self.lines[-3:])

@@ -9,6 +9,7 @@
 #include "proxy_rt_internal.h"
 #include "proxy_ifaces.gen.h"
 #include <FireWorks/FIGameIniParser.h>
+#include <FireWorks/FIFile.h>   // ticket 0864: FIFileSystem (kRtH_FileExist)
 #include <new>
 #include <string.h>
 #include <vector>
@@ -208,6 +209,27 @@ FStringA::FStringAData* FStringA_GetStringInitData()
 	}
 	return s_fn();
 }
+
+namespace
+{
+// Ticket 0864: the EXE's file system object, from its export GetFileSystemMgr (the function the DLL's FireWorks code
+// calls for FIFileSystem::GetInstance in process; an exported function of the EXE, no code write, D228). NULL when the
+// host executable has no such export (a test host); then kRtH_FileExist fails and the server checks the disk itself.
+FIFileSystem* EngineFileSystem()
+{
+	typedef FIFileSystem*(__cdecl * Fn)();
+	static Fn s_fn = NULL;
+	static bool s_bLooked = false;
+	if (!s_bLooked)
+	{
+		s_fn = reinterpret_cast<Fn>(GetProcAddress(GetModuleHandleA(NULL), "GetFileSystemMgr"));
+		s_bLooked = true;
+		if (!s_fn)
+			Log("kRtH_FileExist: the host executable does not export GetFileSystemMgr: the server checks the disk itself");
+	}
+	return s_fn ? s_fn() : NULL;
+}
+}  // namespace
 
 // ===================================================================================================== engine -> DLL
 
@@ -555,6 +577,33 @@ bool VpHumanServe(uint32_t method, vpipc::Reader& args, vpipc::Writer& ret, vpip
 			break;
 		}
 		}
+		return true;
+	}
+	case vpw::kRtH_FileExist:
+	{
+		// Ticket 0864: the EXE's own FIFileSystem::Exist (file catalog and disk, as the in-process DLL got it), on this
+		// thread, which is the EXE thread of the engine -> DLL call the server is serving (canReadyLocalPlayer, setReady).
+		const uint32_t form = args.u32();
+		const char* sz = NULL;
+		const wchar_t* wsz = NULL;
+		if (form == vpw::kExistChar) sz = args.cstr();
+		else if (form == vpw::kExistWide) wsz = args.wcstr();
+		else return ProxyRt::DispatchFail(ch, ret, vpw::kStatusBadArguments, "kRtH_FileExist: unknown name form");
+		if (!args.ok())
+			return ProxyRt::DispatchFail(ch, ret, vpw::kStatusBadArguments, "kRtH_FileExist: bad arguments");
+		FIFileSystem* fs = EngineFileSystem();
+		if (!fs)
+			return ProxyRt::DispatchFail(ch, ret, vpw::kStatusFailed, "kRtH_FileExist: the EXE exports no GetFileSystemMgr");
+		bool res = false;
+		if (form == vpw::kExistChar)
+			res = sz ? fs->Exist(sz) : false;
+		else
+			res = wsz ? fs->Exist(static_cast<const wchar*>(wsz)) : false;
+		static long s_lFirst = 0;
+		if (InterlockedIncrement(&s_lFirst) == 1)
+			Log("kRtH_FileExist: first answer of the EXE's FIFileSystem::Exist(%s): %d for '%s' (further calls not logged)",
+			    form == vpw::kExistChar ? "char" : "wchar", res ? 1 : 0, sz ? sz : (wsz ? "(wide name)" : "(null)"));
+		ret.b(res);
 		return true;
 	}
 	default:

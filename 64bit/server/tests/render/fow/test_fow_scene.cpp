@@ -1159,6 +1159,90 @@ bool CaseStallNotCounted(std::string& why)
 	return true;
 }
 
+// Ticket 0813: the install's wait ends (no pair, 1 s wait, a frame at every 100-ms check) with the composite's counters
+// (FowScene::setComposite) as the host copies them from the publish block:
+//  (a) published at UpdateViews, frame ids advancing, drawn / exact / held / missed / wait-off unchanged (the insertion never
+//      ran: 0804's reporters): the no-insertion text (the map, anti-aliasing, the workaround), not the fog's; one fatal;
+//  (b) the same with heldSkips advancing (the insertion runs, the server holds for the fog: a real missing pair): the fog's text;
+//  (c) misses advancing instead (an insertion that did not wait): the fog's text;
+//  (d) no counters (a host that sets none, a composite without a frame section): the fog's text;
+//  (e) published at Present (no UpdateViews hook: no frame wanted at the insertion, nothing to tell): the fog's text;
+//  (f) frame ids not advancing (nothing published in the wait): the fog's text;
+//  (g) counters known only from the 20th check on, all unchanged after: the no-insertion text (the base taken at first read).
+bool CaseNoInsertion(std::string& why)
+{
+	const double kStep = 100, t0 = 50000;
+	struct Arm
+	{
+		const char* name;
+		uint32_t source;
+		int heldPer, missPer;   // added per check
+		bool known, advance;
+		int knownFrom;
+		bool noIns;             // the no-insertion text expected
+	};
+	const Arm arms[] = {
+	    {"(a)", 1, 0, 0, true, true, 0, true},  {"(b)", 1, 1, 0, true, true, 0, false}, {"(c)", 1, 0, 1, true, true, 0, false},
+	    {"(d)", 1, 0, 0, false, true, 0, false}, {"(e)", 2, 0, 0, true, true, 0, false}, {"(f)", 1, 0, 0, true, false, 0, false},
+	    {"(g)", 1, 0, 0, true, true, 20, true},
+	};
+	for(const Arm& a : arms)
+	{
+		g_log.clear();
+		g_fatalCalls = 0;
+		Rig r;
+		RigOpt ro;
+		ro.givePair = false;
+		ro.waitMs = 1000;
+		if(!r.start(ro, why))
+			return false;
+		r.src->st = OverlayTapReader::State::Waiting;
+		FowCompositeCounts c;
+		c.source = a.source;
+		c.frameId = 500;
+		c.framesDrawn = 7;   // an earlier map's (cumulative): only the change over the wait counts
+		c.framesExact = 7;
+		bool done = false;
+		int checks = 0;
+		for(double t = t0; checks < 1000 && !done; t += kStep, ++checks)
+		{
+			const int64_t fr = r.frameNo++;
+			WriteCamera(r.m, (float)(fr % 5), fr);
+			r.scene.poll();
+			if(a.advance)
+				c.frameId++;
+			c.heldSkips += a.heldPer;
+			c.misses += a.missPer;
+			c.known = a.known && checks >= a.knownFrom;
+			r.scene.fow().setComposite(c);
+			r.scene.fowAdmit(*VPSHELL_CAMERA(r.m.hdr), t);
+			FowFatalStep(r.scene, &FatalHook, done);
+		}
+		const std::string n = a.name;
+		CHECK(done && g_fatalCalls == 1 && g_fatalCode == 5, n + " no failure after " + S(checks) + " checks, hook calls " + S(g_fatalCalls));
+		const bool noIns = g_fatalWhy.find("scene insertion: the 64-bit patch never found where the game draws its map") == 0;
+		CHECK(noIns == a.noIns && r.scene.fow().failedNoInsertion() == a.noIns, n + " text: " + g_fatalWhy);
+		if(a.noIns)
+		{
+			CHECK(g_fatalWhy.find("fog of war") == std::string::npos, n + " the fog named: " + g_fatalWhy);
+			CHECK(g_fatalWhy.find("MSAASamples above 1 together with AllowLeaderAA = 1") != std::string::npos &&
+			          g_fatalWhy.find("0.1b4 and earlier") != std::string::npos &&
+			          g_fatalWhy.find("set AllowLeaderAA = 0 or MSAASamples = 1") != std::string::npos,
+			      n + " cause or workaround missing: " + g_fatalWhy);
+			CHECK(g_fatalWhy.find("drawn 7, exact 7, held 0, missed 0, wait-off 0") != std::string::npos &&
+			          g_fatalWhy.find("no overlay pair yet (overlay WAITING)") != std::string::npos,
+			      n + " counters or the fog's wait missing: " + g_fatalWhy);
+			// FatalWords (srv_exe_crash.cpp) takes the module from the reason's first words: none of its prefixes
+			for(const char* p : {"models", "units", "unit shadow", "terrain", "fog", "decal", "shadow", "ice", "overlay", "forest"})
+				CHECK(g_fatalWhy.compare(0, strlen(p), p) != 0, n + " starts with a module prefix " + p);
+			CHECK(CountLog("LOUD: scene insertion: the 64-bit patch never found") == 1, n + " no LOUD line");
+		}
+		else
+			CHECK(g_fatalWhy.find("fog of war: no overlay pair yet (overlay WAITING)") == 0, n + " the fog's text: " + g_fatalWhy);
+	}
+	return true;
+}
+
 // Ticket 0491: on 9074's huge late loads (T1100, 180 x 112, 43 civs) the EXE presents only now and then after the map's
 // first frame, and the overlay's pair is taken at a Present; the 10-s wait failed with the overlay WAITING. The wait now
 // ends after 10 s only once the EXE presented 30 map frames, else at the slow-load bound (12 x the wait, 120 s). Made-up
@@ -3118,6 +3202,274 @@ struct Case
 	const char* name;
 	bool (*fn)(std::string&);
 };
+// ---- ticket 0865 (fork issue #9; fog-of-war.md 13.5): the EXE-side whole-map override --------------------------------
+// The proxy's whole-map HexFOWStateChanged record (SrvFeed::kUiMirror flags 9, a[0] = fowType 0 unexplored / 1 seen /
+// 2 visible) as the host's feed carries it.
+SrvFeed::Event ExeWhole(int32_t fowType)
+{
+	SrvFeed::Event e = Ev(SrvFeed::kUiMirror, -1, fowType, 1, 0, 0);
+	e.turn = -1;
+	e.flags = 9;
+	return e;
+}
+
+// The bridge's kind 10 for plot i (the hex: x - (y >> 1), y)
+SrvFeed::Event ExePlot(uint32_t i, int32_t fowType = 1)
+{
+	SrvFeed::Event e = ExeWhole(fowType);
+	e.flags = 10;
+	e.a[1] = 0;
+	e.a[2] = (int32_t)(i % kPlots) - (int32_t)(i / kPlots) / 2;
+	e.a[3] = (int32_t)(i / kPlots);
+	return e;
+}
+
+// A per-plot DLL fog event for plot i (OnFowChanged's layout: a[0] the DLL's mode, a[1] setAll, a[2] x, a[3] y)
+SrvFeed::Event DllFow(uint32_t i) { return Ev(SrvFeed::kFowChanged, (int32_t)i, 0, 0, (int32_t)(i % kPlots), (int32_t)(i / kPlots)); }
+
+// every plot's state equals want(i)
+template <class F> bool StatesAre(Rig& r, F want)
+{
+	const std::vector<cf::PlotState>& st = r.scene.fow().states();
+	if(st.size() != (size_t)kPlots * kPlots)
+		return false;
+	for(uint32_t i = 0; i < st.size(); ++i)
+		if(st[i] != want(i))
+			return false;
+	return true;
+}
+
+// The save's fog: plot 5 unexplored, plot 6 seen, the rest visible.
+std::vector<uint8_t> SaveBits()
+{
+	std::vector<uint8_t> bits(kPlots * kPlots, 3);
+	bits[5] = 0;
+	bits[6] = 1;
+	return bits;
+}
+cf::PlotState SaveState(uint32_t i) { return i == 5 ? cf::PlotState::Unexplored : (i == 6 ? cf::PlotState::Seen : cf::PlotState::Visible); }
+
+// InGame Editor+'s Reveal map and the '~' panel's Reveal All (FOW_SetAll(0): one whole-map event, fowType 2): every plot
+// visible, the mask rebuilt; the table's re-reads (a per-turn snapshot, an overflow, a gap) keep it; a per-plot DLL event
+// gives that plot back to the DLL's table; a load (kLoadBegin) and a DLL setAll event end it; a bad fowType is LOUD once.
+bool CaseExeWholeMap(std::string& why)
+{
+	Rig r;
+	RigOpt ro;
+	if(!r.start(ro, why))
+		return false;
+	CHECK(r.drawn(), "no first frame");
+	r.table->snapshot(SaveBits());
+	r.batch({Ev(SrvFeed::kSnapshot, -1, kPlots, kPlots, (int32_t)r.table->gen)});
+	CHECK(StatesAre(r, SaveState), "the save's fog not read");
+	CHECK(r.drawn(false), "no frame after the save's fog");
+	const uint32_t g0 = r.scene.fow().fogGeneration();
+	const int builds0 = r.fow->builds;
+	// Reveal map
+	r.batch({ExeWhole(2)});
+	auto visible = [](uint32_t) { return cf::PlotState::Visible; };
+	CHECK(StatesAre(r, visible) && r.scene.fow().fogGeneration() == g0 + 1, "the whole-map event did not reveal every plot");
+	CHECK(r.scene.fow().exeOverrideOn() && r.scene.fow().exeOverridePlots() == kPlots * kPlots && r.scene.fow().exeWholeRecords == 1,
+	      "override counters");
+	CHECK(r.drawn(false) && r.fow->builds == builds0 + 1 && r.fow->lastStates[5] == cf::PlotState::Visible &&
+	          r.fow->lastStates[6] == cf::PlotState::Visible && RedPixels(r.pixels()) == 0,
+	      "no redraw / mask rebuild with every plot visible after the reveal");
+	CHECK(CountLog("fog: an EXE-side whole-map fog event (fowType 2, visible; record 1") == 1, "the reveal not noted");
+	// the table's re-reads keep it: the per-turn snapshot (a new generation), an overflow, a sequence gap
+	r.table->snapshot(SaveBits());
+	r.batch({Ev(SrvFeed::kSnapshot, -1, kPlots, kPlots, (int32_t)r.table->gen)});
+	r.batch({Ev(SrvFeed::kOverflow, -1, 3)});
+	SrvFeed::Event gap = Ev(SrvFeed::kYieldChanged, 3);
+	gap.seq = r.seq + 4;
+	r.batch({gap});
+	CHECK(StatesAre(r, visible) && r.scene.fow().exeOverrideOn(), "a re-read of the table wiped the override");
+	// a per-plot DLL event (a unit moved, the plot's UpdateFog): that plot follows the DLL's table again
+	r.batch({DllFow(5)}, {5});
+	CHECK(r.scene.fow().states()[5] == cf::PlotState::Unexplored && r.scene.fow().states()[6] == cf::PlotState::Visible &&
+	          r.scene.fow().exeOverridePlots() == kPlots * kPlots - 1 && r.scene.fow().exeOverrideClears == 1,
+	      "a per-plot DLL event did not give its plot back");
+	CHECK(r.drawn(false) && r.fow->lastStates[5] == cf::PlotState::Unexplored, "the mask not rebuilt after the plot's event");
+	// a second reveal covers it again
+	r.batch({ExeWhole(2)});
+	CHECK(StatesAre(r, visible) && r.scene.fow().exeOverridePlots() == kPlots * kPlots, "a second reveal did not cover every plot");
+	// a load (a new game, a save loaded): stock's per-game FluidFOW init resets its grid
+	r.batch({Ev(SrvFeed::kLoadBegin, -1, 2, 0)});
+	CHECK(StatesAre(r, SaveState) && !r.scene.fow().exeOverrideOn() && r.scene.fow().exeOverrideResets == 1,
+	      "a load did not end the override");
+	CHECK(CountLog("fog: the EXE-side whole-map fog state ends (a load (kLoadBegin)") == 1, "the load's end not noted");
+	// a fowType the event never carries: LOUD once, counted, nothing changed
+	const uint32_t g1 = r.scene.fow().fogGeneration();
+	r.batch({ExeWhole(3)});
+	r.batch({ExeWhole(-1)});
+	CHECK(r.scene.fow().exeWholeBad == 2 && !r.scene.fow().exeOverrideOn() && r.scene.fow().fogGeneration() == g1 &&
+	          CountLog("LOUD: fog: an EXE whole-map fog record with fowType 3 (not 0, 1 or 2; 1 so far): ignored") == 1 &&
+	          CountLog("LOUD: fog: an EXE whole-map fog record") == 2,
+	      "a bad fowType");
+	// fowType 1 (seen) and a DLL setAll event (the DLL sends none today) ending it
+	r.batch({ExeWhole(1)});
+	CHECK(StatesAre(r, [](uint32_t) { return cf::PlotState::Seen; }), "fowType 1 is not every plot seen");
+	r.batch({Ev(SrvFeed::kFowChanged, -1, 2, 1, -1, -1)});
+	CHECK(StatesAre(r, SaveState) && !r.scene.fow().exeOverrideOn(), "a DLL setAll event did not end the override");
+	// another bridge kind (a path node) leaves the fog alone
+	SrvFeed::Event node = ExeWhole(2);
+	node.flags = 8;
+	const uint32_t g2 = r.scene.fow().fogGeneration();
+	r.batch({node});
+	CHECK(StatesAre(r, SaveState) && r.scene.fow().fogGeneration() == g2, "a path-node record changed the fog");
+	CHECK(CountLog("fog: the EXE-side whole-map fog state ends (a whole-map fog event of the DLL; 16 plot(s) still held it): the DLL's "
+	               "table again (ticket 0865: records 3, bad 2, plot records 0, plot clears 1, load clears 1)") == 1,
+	      "the counters' line");
+	return true;
+}
+
+// InGame Editor+'s Cover map (RestoreFog: FOW_SetAll(1), one whole-map event fowType 0, then Plot:UpdateFog on every plot,
+// one per-plot DLL event each) after a reveal: in feed order the record first, so the end is the DLL's table (stock's
+// picture), in one drain or two; a part of the plots' events leaves the rest unexplored; the record after the plots'
+// events (the opposite order) covers them, as the feed order says.
+bool CaseExeWholeMapOrder(std::string& why)
+{
+	Rig r;
+	RigOpt ro;
+	if(!r.start(ro, why))
+		return false;
+	CHECK(r.drawn(), "no first frame");
+	r.table->snapshot(SaveBits());
+	r.batch({Ev(SrvFeed::kSnapshot, -1, kPlots, kPlots, (int32_t)r.table->gen)});
+	r.batch({ExeWhole(2)});
+	CHECK(StatesAre(r, [](uint32_t) { return cf::PlotState::Visible; }), "the reveal");
+	auto unexplored = [](uint32_t) { return cf::PlotState::Unexplored; };
+	std::vector<SrvFeed::Event> plots;
+	std::vector<uint32_t> all;
+	for(uint32_t i = 0; i < kPlots * kPlots; ++i)
+	{
+		plots.push_back(DllFow(i));
+		all.push_back(i);
+	}
+	// one drain: the record, then the 16 plots' events
+	std::vector<SrvFeed::Event> cover = {ExeWhole(0)};
+	cover.insert(cover.end(), plots.begin(), plots.end());
+	r.batch(cover, all);
+	CHECK(StatesAre(r, SaveState) && !r.scene.fow().exeOverrideOn(), "Cover map in one drain does not end at the save's fog");
+	CHECK(CountLog("every plot had a per-plot event after it") == 1, "the override's end not noted");
+	CHECK(r.drawn(false) && r.fow->lastStates[5] == cf::PlotState::Unexplored && r.fow->lastStates[6] == cf::PlotState::Seen,
+	      "the mask not rebuilt to the save's fog");
+	// two drains: the record alone (the whole map unexplored), then the plots' events
+	r.batch({ExeWhole(2)});
+	r.batch({ExeWhole(0)});
+	CHECK(StatesAre(r, unexplored) && r.scene.fow().exeOverridePlots() == kPlots * kPlots, "the record alone: not every plot unexplored");
+	CHECK(r.drawn(false) && r.fow->lastStates[0] == cf::PlotState::Unexplored, "no redraw with every plot unexplored");
+	r.batch(plots, all);
+	CHECK(StatesAre(r, SaveState) && !r.scene.fow().exeOverrideOn(), "Cover map in two drains does not end at the save's fog");
+	// a part of the plots' events (0..7): those follow the table, 8..15 stay unexplored
+	r.batch({ExeWhole(0)});
+	std::vector<SrvFeed::Event> half(plots.begin(), plots.begin() + 8);
+	r.batch(half, std::vector<uint32_t>(all.begin(), all.begin() + 8));
+	CHECK(StatesAre(r, [](uint32_t i) { return i < 8 ? SaveState(i) : cf::PlotState::Unexplored; }) &&
+	          r.scene.fow().exeOverridePlots() == 8,
+	      "half of the plots' events");
+	// the opposite order in one drain: the plots' events, then the record: the record covers every plot (after the load's
+	// first drawn frame: ticket 0897, a fowType 0 record during a load is the load's own reset, see CaseExeWholeMapLoad)
+	r.batch({Ev(SrvFeed::kLoadBegin, -1, 3, 0)});
+	CHECK(r.scene.fow().exeInLoad() && r.drawn(false) && !r.scene.fow().exeInLoad(), "the load's first frame did not end the load");
+	std::vector<SrvFeed::Event> late(plots.begin(), plots.end());
+	late.push_back(ExeWhole(0));
+	r.batch(late, all);
+	CHECK(StatesAre(r, unexplored) && r.scene.fow().exeOverridePlots() == kPlots * kPlots,
+	      "the record after the plots' events did not cover them (the feed order)");
+	// ... and the EXE as it is (13.6 [L]): its queue raises the whole-map event and then each plot's own event after the
+	// DLL's calls were served: the bridge's kind-10 records give every plot back (in two drains: the EXE's frame)
+	std::vector<SrvFeed::Event> raised;
+	for(uint32_t i = 0; i < kPlots * kPlots; ++i)
+		raised.push_back(ExePlot(i));
+	r.batch(raised);
+	CHECK(StatesAre(r, SaveState) && !r.scene.fow().exeOverrideOn() && r.scene.fow().exePlotRecords == kPlots * kPlots,
+	      "the EXE's raise order (DLL events, the record, kind-10 records) does not end at the save's fog");
+	CHECK(r.drawn(false) && r.fow->lastStates[5] == cf::PlotState::Unexplored && r.fow->lastStates[0] == cf::PlotState::Visible,
+	      "the mask not rebuilt after the kind-10 records");
+	// the same in one drain, and a kind-10 record of a plot outside the rows or before any override does nothing
+	cover = plots;
+	cover.push_back(ExeWhole(0));
+	cover.insert(cover.end(), raised.begin(), raised.end());
+	r.batch(cover, all);
+	CHECK(StatesAre(r, SaveState) && !r.scene.fow().exeOverrideOn(), "the EXE's raise order in one drain");
+	SrvFeed::Event off = ExePlot(5);
+	off.a[3] = (int32_t)kPlots + 3;
+	r.batch({ExePlot(5), off});
+	CHECK(StatesAre(r, SaveState) && !r.scene.fow().exeOverrideOn(), "a kind-10 record without an override changed the fog");
+	// MC #20917 (b): a load: kLoadBegin, the save's table (the load snapshot), the DLL's per-plot events, then the EXE's own
+	// whole-map event (fowType 0) and its per-plot raises (kind 10): the explored plots stay explored, as in stock. Ticket
+	// 0897: the load's own record starts no override at all now, so the save's fog stands from the record on (0.1b5h2's take:
+	// the override hid every revealed plot until the raises came, and the install's wait ended the game)
+	r.batch({Ev(SrvFeed::kLoadBegin, -1, 4, 0)});
+	r.table->snapshot(SaveBits());
+	std::vector<SrvFeed::Event> load = {Ev(SrvFeed::kSnapshot, -1, kPlots, kPlots, (int32_t)r.table->gen)};
+	load.insert(load.end(), plots.begin(), plots.end());
+	load.push_back(ExeWhole(0));
+	r.batch(load, all);
+	CHECK(StatesAre(r, SaveState) && !r.scene.fow().exeOverrideOn() && r.scene.fow().exeWholeLoadResets == 1,
+	      "the load's whole-map event hid the save's fog (ticket 0897)");
+	r.batch(raised);
+	CHECK(StatesAre(r, SaveState) && !r.scene.fow().exeOverrideOn(), "after a load's raises the explored plots are not explored");
+	CHECK(r.drawn(false) && !r.scene.fow().exeInLoad(), "the load's first frame");
+	// a hex x below 0 maps to its grid plot: row 3, hex x -1 = grid x 0 (plot 12)
+	r.batch({ExeWhole(2)});
+	SrvFeed::Event west = ExePlot(12);
+	CHECK(west.a[2] == -1, "the test's hex of plot 12");
+	r.table->rec[12].fow = 1;
+	r.batch({west}, {12});
+	CHECK(r.scene.fow().states()[12] == cf::PlotState::Seen && r.scene.fow().states()[13] == cf::PlotState::Visible &&
+	          r.scene.fow().exeOverridePlots() == kPlots * kPlots - 1,
+	      "a negative hex x not mapped to its grid plot");
+	return CountLog("LOUD") == 0 ? true : (why = "a LOUD line", false);
+}
+
+// Ticket 0897 (fog-of-war.md 13.8; 0.1b5h2's take, 2026-11-28): the EXE raises its whole-map event with fowType 0 at a
+// load (stock FluidFOW's reset of its grid). (1) The session's first load: the record comes before any table and before
+// the fog's first frame: no override, the save's table stands, the install passes at once; (2) a later load (kLoadBegin
+// with a table): the same; (3) after the load's first drawn frame a fowType 0 record is a player's Cover map again and
+// overrides, and Reveal (fowType 2) still does; (4) only fowType 0 is a load's reset: a fowType 2 record during a load
+// still overrides (no player path raises one there, but nothing else is changed by this ticket).
+bool CaseExeWholeMapLoad(std::string& why)
+{
+	Rig r;
+	RigOpt ro;
+	ro.bits = SaveBits();
+	if(!r.start(ro, why))
+		return false;
+	CHECK(r.scene.fow().exeInLoad(), "the session does not start in a load");
+	// (1) the first load: the record in the first batch, before any table read
+	r.batch({ExeWhole(0)});
+	CHECK(StatesAre(r, SaveState) && !r.scene.fow().exeOverrideOn() && r.scene.fow().exeWholeLoadResets == 1 &&
+	          r.scene.fow().exeWholeRecords == 1,
+	      "the first load's whole-map record hid the save's fog");
+	CHECK(CountLog("during a load, before the fog's first frame of it: the load's own fog reset, not an override") == 1,
+	      "the load's reset not noted");
+	CHECK(r.drawn() && !r.scene.fow().exeInLoad(), "the install did not pass with the save's fog");
+	CHECK(r.fow->lastStates[5] == cf::PlotState::Unexplored && r.fow->lastStates[6] == cf::PlotState::Seen &&
+	          r.fow->lastStates[0] == cf::PlotState::Visible,
+	      "the first mask is not the save's fog");
+	// (3) after the first frame: a player's Cover map (fowType 0) overrides, Reveal (fowType 2) too
+	r.batch({ExeWhole(0)});
+	CHECK(StatesAre(r, [](uint32_t) { return cf::PlotState::Unexplored; }) && r.scene.fow().exeOverrideOn() &&
+	          r.scene.fow().exeWholeLoadResets == 1,
+	      "Cover map after the load's first frame is not an override");
+	r.batch({ExeWhole(2)});
+	CHECK(StatesAre(r, [](uint32_t) { return cf::PlotState::Visible; }), "Reveal map after the load is not an override");
+	// (2) a later load with a table: kLoadBegin ends the override, the load's record starts none
+	r.batch({Ev(SrvFeed::kLoadBegin, -1, 2, 0)});
+	CHECK(r.scene.fow().exeInLoad() && !r.scene.fow().exeOverrideOn() && StatesAre(r, SaveState), "kLoadBegin");
+	r.table->snapshot(SaveBits());
+	r.batch({Ev(SrvFeed::kSnapshot, -1, kPlots, kPlots, (int32_t)r.table->gen), ExeWhole(0)});
+	CHECK(StatesAre(r, SaveState) && !r.scene.fow().exeOverrideOn() && r.scene.fow().exeWholeLoadResets == 2,
+	      "the second load's whole-map record hid the save's fog");
+	// (4) a fowType 2 record during a load still overrides
+	r.batch({ExeWhole(2)});
+	CHECK(StatesAre(r, [](uint32_t) { return cf::PlotState::Visible; }) && r.scene.fow().exeOverrideOn(),
+	      "a fowType 2 record during a load");
+	CHECK(r.drawn(false) && !r.scene.fow().exeInLoad(), "the second load's first frame");
+	return CountLog("LOUD") == 0 ? true : (why = "a LOUD line", false);
+}
+
 const Case kCases[] = {
 	{"all_visible_todays_picture", CaseAllVisible},
 	{"one_plot_per_class", CaseOnePlotPerClass},
@@ -3128,6 +3480,7 @@ const Case kCases[] = {
 	{"field_hold_on_reload", CaseFieldHold},          // ticket 0691 (cand4)
 	{"stall_not_counted", CaseStallNotCounted},       // ticket 0429
 	{"slow_load_waits", CaseSlowLoad},               // ticket 0491
+	{"no_insertion_text", CaseNoInsertion},          // ticket 0813
 	{"option", CaseOption},
 	{"install_failure_fatal_once", CaseInstallFailureFatalOnce},
 	{"in_play_fault_never_fatal", CaseInPlayFaultNeverFatal},
@@ -3154,6 +3507,9 @@ const Case kCases[] = {
 	{"camera_window_handover", CaseCameraWindowHandover},
 	{"camera_window_history", CaseCameraWindowHistory},   // ticket 0793
 	{"units_plot_table_5052", CasePlotTable5052},     // ticket 5052 (T)
+	{"exe_whole_map_override", CaseExeWholeMap},      // ticket 0865
+	{"exe_whole_map_order", CaseExeWholeMapOrder},
+	{"exe_whole_map_load_reset", CaseExeWholeMapLoad},   // ticket 0897
 #ifdef SRV_FOW_PARTICLE_STATE
 	{"particle_state", CaseParticleState},            // ticket 0403
 #endif

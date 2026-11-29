@@ -1288,6 +1288,9 @@ by SHA-256 (f1d9cf01...) and set per arm (`drv_0804.sh msaa 8`, `LEADERAA=1`):
 
 ### 16.7 Fix 2b: a single-sampled offscreen scene (the Architect's second case, 2026-11-26) [C; L stand-in]
 
+**Correction (2026-11-27, ticket 0844): this rule is removed.** Its only live match was an AI leader screen's own FP16
+target and depth, which drew the server's world into the leader room (16.12). It read: the rule below, current until 0844.
+
 Asked for by the Architect through the MC (#17795): the insertion must also find a scene drawn into a single-sampled
 offscreen target that the EXE copies or resolves into the back buffer (not seen in a game: no trace on the workstation
 instances' composite logs of 2026-11-2x has a list clearing an offscreen render target and a depth of the back
@@ -1299,6 +1302,12 @@ the back buffer (its clear is `clear_bb`, the insertion draws into it; its textu
 `bind_bb`; forgotten when a new back buffer is adopted). Logged once: `scene target: the EXE clears a single-sampled
 WxH texture ...`. A back-buffer-sized target cleared without a depth (the FP16 target of 16.3's trace) is not taken.
 Stand-in: `test_host --scene-msaa 1` (the scene in a single-sampled target copied into the back buffer before the UI).
+*2026-11-27 CORRECTION (ticket 0846 item 4, 16.11) [C logs]: the rule DOES fire in a game, on the leader screen: on
+the laptop's beta 5 runs (MSAASamples 1, AllowLeaderAA 0) the `scene target: the EXE clears a single-sampled 1530x835
+texture (format 10)` line comes at the first AI trade-offer leader screen of every product run. The format-10 target
+the line names is the leader room's FP16 target, and 0844's root cause is this latch (lead-0673 #19582). The earlier
+statement above ("not seen in a game", from the workstation's map-only traces) held only for traces without a leader
+screen.*
 
 ### 16.8 Fix 2b live at 2x, 4x and 8x with AllowLeaderAA = 1 (c5h-a, 2026-11-26 15:30-16:3x) [L]
 
@@ -1342,3 +1351,579 @@ lay.py product layout with the branch's builds, not an installer take; acceptanc
 come with the beta 5 take).
 Afterwards the ini came back by hash (f1d9cf01...), `lay.py restore` ok, the save copy removed, `provision.py verify --quick`
 ok, c5h-55-c released (18:0x).
+
+### 16.10 The error text when the insertion is never found (ticket 0813, 2026-11-26) [C; results below]
+
+0804's reporters read `fog of war: no overlay pair yet (overlay WAITING)` and the popup "could no longer draw the fog of
+war" (16.5) when the real fault was that no command list matched the composite's insert rule. What tells the two apart
+(code read 2026-11-26 at main be30b81ec) [C]:
+- **`framesDrawn` alone does not.** While the fog holds its install, the server holds every frame (0691); the composite's
+  insertion of such a frame takes the held path (`LkHeldSkip`, counted in `VPFramePublish::heldSkips`) and returns before
+  `framesDrawn++`. So in a normal install wait with a real missing overlay pair `framesDrawn` is 0 too.
+- **An insertion that ran moves one of five counters** of the publish block: `framesDrawn` (drawn), `framesExact` (an exact
+  frame, also when hidden as stale), `heldSkips` (held by the server), `misses` (no or an older frame at the deadline, also
+  when it did not wait) or `waitOffFrames` (after a give-up or a hung end). Only an early return before them moves none
+  (`EnsureResources` or the ring source failing; each has its own LOUD line). With no insertion at all none moves.
+- So the server's rule (`srv_fow_scene.cpp`, at the end of the fog's install wait): frames published at UpdateViews
+  (`source` = 1, the newest `frameId` above the one at the wait's start) and the sum of the five counters unchanged since
+  the wait's start (or since their first read in it) = **no insertion**: the failure's reason is `NoInsertionText`
+  ("scene insertion: the 64-bit patch never found where the game draws its map ...", the known cause MSAASamples > 1 with
+  AllowLeaderAA = 1 on 0.1b4 and earlier, the workaround AllowLeaderAA = 0 or MSAASamples = 1, the counters and the fog's
+  own wait). `FatalWords` (srv_exe_crash.cpp) gives a reason that starts `scene insertion:` its own token
+  `render-insertion` and the popup's summary "The 64-bit patch never found where the game draws its map, so it ended the
+  game. A known cause is anti-aliasing (MSAASamples above 1 with AllowLeaderAA = 1); AllowLeaderAA = 0 or MSAASamples = 1
+  avoids it."; the full reason is in report.txt's details. Published at Present (no UpdateViews hook), frame ids not
+  advancing, or no counters read: the fog's own text, as before. Only the fog's install wait uses the rule; the other
+  modules' first-frame waits (overlay, decals, shadow, ice, units, models, forest) keep their own texts. In 16.5 and 16.6 the
+  fog's wait was the first to end (10 s); a module whose wait ends first would still name itself.
+- The host copies the counters every pass (`FowScene::setComposite`, `srv_render_host.cpp` `CompositeToFow`).
+- The composite's own LOUD line (`LkNoInsertionRun`): 300 map frames in a row published at UpdateViews without an
+  insertion, once per process: `LOUD: insertion: 300 map frames in a row were published at UpdateViews and none had an
+  insertion (insert=tagged tag_rule=after tag_match='clear_bb'...)`.
+- Test switch `test_no_scene_clear=1` (ini key or `VPSHELL_TEST_NO_SCENE_CLEAR`; tests only, not in the shipped ini nor in
+  "values used"): no clear or bind is known as the scene's (the back buffer's are tagged `clear_rt` / `bind_rt`, no scene
+  target is taken), so the insertion never runs: the frame structure of 16.5 on any setting.
+
+Stand-in and unit results (2026-11-26, branch task-0813-no-insertion-text, builds on F:/c5-64bit-work/0813) [L stand-in]:
+- `test_fow_scene.exe` (WARP, `C5R_EXE` = c5h-a's 4390913 copy): 36/36 cases, the new `no_insertion_text` with 7 arms:
+  (a) published at UpdateViews and the counters still -> the no-insertion text, one fatal, code 5; (b) `heldSkips` moving,
+  (c) `misses` moving, (d) no counters, (e) published at Present, (f) frame ids still -> the fog's own text; (g) counters
+  read first at the 20th check -> the no-insertion text.
+- `shell/tests/test_msaa.py`: 14 passed (2:50); new: the switch on a single-sampled back buffer and on the 8-sampled scene
+  target: no exact or older frame, noins >= pub_uv (3948 >= 3823: the host's frames before its first publish count too),
+  the LOUD line once naming the rule and the switch; without the switch an exact frame every frame and no LOUD line.
+  First run found the host's UI panel (17, 17, 22), not its grey, at the server's pixel, and a scene-target line from the
+  bind hook: the switch now untags binds too.
+- `server/tests/remote/test_exe_crash_report.py --out <dir>`: 108/108, the new cases: `scene insertion: ...` ->
+  `render-insertion` with its words; `scene insertions: x` -> `render` (the prefix is exact).
+
+The forced run live (c5h-55-c: Goldberg, EXE build 26577625, VP 5.5 mods form; 2026-11-26 21:47-22:18; the branch's
+server and proxy built on the 5.5 pin `keep/pins-5.5`, server.exe 97b0ab1c..., proxy d5c69d8b..., composite 1d8b6cec...;
+the harness's 30 fps cap; save REL55-TINY_0008 through `frontend.py prepare --load`; the instance's own GraphicsSettingsDX11.ini,
+not touched) [L]:
+- Layout: `server/evidence/0600/lay.py prep` with `--composite-ini` = this build's shell_composite.ini plus
+  `test_no_scene_clear=1`, `lay.py helper ... on`, the 0.1b4h1 installer's VP64Options.ini (0804's copy), and **`lay.py pack`**
+  with a test pack (`tools/release/pack.py --layout <server build> --out <dir> --x86-dll <the instance's own 32-bit DLL>
+  --x86-origin "test only: ..." --release 0813-test`). **Without the pack (4967's lay.py alone, run 1 at 21:48) there is no
+  report and no popup**: vpproxy.ini has no `pack=1`, so the proxy's failure route is `on_server_death=exit` (exit 3) [L].
+- Run 2 (launched 22:08:40, load screen closed 22:11:04): the composite's line `LOUD: insertion: 300 map frames in a row
+  were published at UpdateViews and none had an insertion (insert=tagged tag_rule=after tag_match='clear_bb';
+  test_no_scene_clear=1) ...` at 22:10:45.500; the server's `LOUD: scene insertion: the 64-bit patch never found where the
+  game draws its map ...` at 22:10:46.168 (301 frames published in the fog's wait, newest frame id 335, drawn / exact /
+  held / missed / wait-off 0, `no overlay pair yet (overlay WAITING)`, 10021 ms of the fog's own wait, 293 map frames
+  presented); `server-fatal.txt` code `render-insertion`; the proxy's report `VP64/reports/20261126-221046`: report.txt
+  `stage: server-death`, `code: render-insertion`, the server's reason in full; the popup (`VP64HelperPopup`, title
+  "Vox Populi 64-bit patch: error report") opens with the reason ("The game's 64-bit server stopped with this error: scene
+  insertion: the 64-bit patch never found where the game draws its map ...", cut after the counters with `[...]`) and
+  shows the summary under "Details:". Closed by the claim's owner after the game had ended (`cli.py dismiss --button Close
+  --patch-popup`). Run 1 had the same server text and the composite's LOUD line 0.4 s before the server's (21:50:42.737,
+  21:50:43.139).
+- **The composite's LOUD line comes only about 0.4-0.7 s before the server ends the game** at the 30 fps cap: its 300
+  frames and the fog's 10 s wait start together. Below about 30 fps over the wait the fog's text ends the game first and
+  the composite's line is not written; the server's text names the same fault, so nothing is lost for the report [L at
+  30 fps; below it I].
+- Afterwards: `frontend.py restore`, `lay.py restore` (ok, provision verify ok), the instance's DLL back by hash
+  (63e997c1...), c5h-55-c released 22:18. Run outputs: F:/c5-64bit-work/0813/inst-c5h-55-c (outside git; the report
+  folder holds the instance's paths). The driver: F:/c5-64bit-work/0813/live_0813.sh (scratch, outside git: lay / launch
+  / watch / collect / close / unlay, the phases of shell/evidence/0804/drv_0804.sh).
+
+### 16.11 The 0804 latch on the laptop's runs: the owner's laptop sighting of 0844 (ticket 0846 item 4, 2026-11-27) [C logs; I for what the owner saw]
+
+The question: whether the laptop's hibernation (15:43:49-15:48:24 on 2026-11-27, a false critical-battery reading,
+research/06 quiet-testbed.md) explains the owner's laptop sighting of 0844 ("I also glanced upon this happening a few
+times on the laptop test game though I don't think it had the leaderscreen onset"). **No.** It was 0844's own cause,
+on leader screens that the harness answered within 2 s.
+
+Evidence (impl-0846, offline, from 0831's laptop runs, `C:/c5-64bit-work/0831/lap/` and `lap2/`: tb1-55, VP 5.5, beta 5
+re-take std build, save VP55-HUGE_0350-B, ModelStore 1, `MSAASamples = 1`, `AllowLeaderAA = 0` in each run's collected
+GraphicsSettingsDX11.ini):
+- **The latch fired in every product run.** In shell_composite.log of 20261127-125726-18aa (13:02:10.708),
+  -131225-f129 (13:16:41.035), -153849-f83c (15:42:51.845) and -155319-ab89 (15:57:33.041) there is the one-time line
+  `scene target: the EXE clears a single-sampled 1530x835 texture (format 10) and a depth of the back buffer's size ...`
+  (16.7's `SsSceneAtFinish`; format 10 = R16G16B16A16_FLOAT, the leader room's target). The stock runs (-124152-e66f,
+  -152259-84d9) have no composite.
+- **It fires at the first leader screen.** The harness's `c5h-diplo` answers every AI diplomacy screen
+  (`LeaderHeadRoot: c5h-diplo: seen ... done`, 2.0 s apart in Lua.log); while the screen is up the composite publishes
+  frames without a world (`lockstep 1s` `nopub` > 0). Each product run has one window of `nopub` frames (26-40 frames,
+  about 2 s) for each `c5h-diplo` screen. Screens against windows: 8/8 in 18aa, 8/8 in f129, 8/8 in ab89 and 2/2 in f83c. The gaps between
+  the windows equal the gaps between the screens (18aa: +45.5, +28.5, +101.6, +42.4, +45.8, +97.1, +93.1 s against
+  Lua.log's +46.0, +27.9, +102.1, +42.0, +45.5, +97.1, +93.8 s). The latch line is in the first window in every run
+  (Selassie's trade offer, turn 350).
+- **What the owner then saw** [I, from 0844's root cause]: from the latch on, every leader screen of that process has
+  the world drawn into the leader room's HDR target: the 0844 picture (washed out, white tile-shaped blocks, the room's
+  models as cut-outs). On the laptop each such screen was up about 2 s, during the AI's turn, and the harness answered
+  it without any leader-room picture first. The four runs have 26 leader screens: the four that latched and 22 more after
+  them. This matches "a few times" and "no leaderscreen onset". The map view between screens is not
+  affected: impl-0831's per-frame scan of the recorded cases (`C:/c5-64bit-work/0831/wash.py`, wash1.txt and
+  wash2.txt) found no near-white frames (white share <= 0.005 in every case).
+- **Why not the hibernation**: during a hibernation the display is off, so nothing is shown. The server's render loop ran
+  again at 15:48:22.86, before Power-Troubleshooter's resume event at 15:48:24, so the window never hung while the
+  laptop was awake. The 10:46:48 hibernation was before the first 0831 laptop run (12:41). The leader screen just
+  before the second hibernation (Pacal, 15:43:37) was 12 s earlier and was answered normally.
+
+So 0844's fix covers the laptop sighting as well. 0844's acceptance item (4) needs no ticket of its own.
+
+### 16.12 Leader screens drawn into the world: both scene-target rules took the leader room (ticket 0844, 2026-11-27) [L, C]
+
+**The fault (beta 5 showstopper).** The owner's playtest of 0.1b5 (repo 7b58a8214, the C5 cut, EXE build 26577625, VP 5.5,
+ServerRenderer 1, `[Proxy] LeaderScenes = 0`): every AI leader screen (trade request, discussion) showed the server's world
+at the map camera where the leader room should be, the room's props (canopy, columns, candelabras, drapes, a head) as
+white or line-art cut-outs, washed-out areas and white tile-shaped blocks; from the first leader screen on, on every later
+one. Deterministic on the owner's save Catherine_0205 AD-1450 (its first screen after the load is England's request), also
+after a restart.
+
+**Cause [L + C].** 0804's fix 2 (e3b5831e4, in beta 5) let the composite take an offscreen render target's clear for the
+scene clear (16.6-16.8). The EXE draws its leader room into an offscreen target of the back buffer's size with its own
+depth, so both of 0804's rules match it:
+- **MSAA 1 (the owner's setting: MSAASamples = 1, AllowLeaderAA = 0, read by the MC from the owner's
+  GraphicsSettingsDX11.ini):** the leader room's list clears a single-sampled 2554x1411 `R16G16B16A16_FLOAT` (format 10)
+  texture and a back-buffer-sized depth and does not clear the back buffer: 16.7's single-sampled rule (`SsSceneAtFinish`).
+  The owner's `shell_composite.log` (their later repro run, about 15:5x) has the rule's once-line at 15:52:49.305: `scene
+  target: the EXE clears a single-sampled 2554x1411 texture (format 10) and a depth of the back buffer's size in one list
+  that does not clear the back buffer` [L, owner]. The texture then stayed remembered (`g_ssSceneRes`) as the scene for the
+  rest of the process, which is why every later leader screen showed it too.
+- **MSAA 8 + AllowLeaderAA 1:** the leader room draws into the map's own 8-sample FP16 scene target and depth, so
+  `IsMsScene` (16.6) takes its clear as well [L, below].
+The composite then inserted the newest server frame into the leader room's HDR target and wrote the server's depth into the
+room's depth view (`depth_write=1`, 0490): the room's own draws failed the depth test where the world was nearer (the
+cut-outs), and the room's HDR resolve and tone mapping of the inserted LDR world gave the washed-out and white areas.
+16.9's acceptance arms never opened a leader screen. The owner's sighting on the laptop test game without a leader screen at hand (the ticket's item 4) is the same cause:
+the rule's line is in impl-0831's laptop product runs at their first AI leader screen (16.11, ticket 0846). Lead (a) of the ticket, 0789's model store, is not involved: the
+insertion is the composite's; the store only fills the inserted frame.
+
+**The discriminator [L].** In every frame of a leader screen the EXE does not run the world's UpdateViews: the composite's
+`lockstep 1s` lines read `pub_uv=0 pub_present=N` (nopub = N) for the whole screen (product arm 16:20:01-16:21:12, 72 s;
+the MSAA 8 arm likewise 16:26-16:27), against `pub_uv` = frames in map frames, back on the first map frame after the
+screen closed (16:21:13 `pub_uv=7 pub_present=24`, then `pub_uv=31`).
+
+**Live arms [L]** (c5h-55-a: Goldberg, EXE build 26577625, VP 5.5 mods form, cp + vp as the save lists; the 0.1b5 release
+installer laid by `server/evidence/0844/drv_0844.sh install`, SHA-256 34f0a9c9...; the owner's save copy as
+`C5H-0844-CATHERINE`, SHA-256 46b0d2f4...; RTX 4080, windowed, back buffer 2554x1411, the harness's 30 fps cap; pictures
+in Visual Checks issue 0844, diagnostic; outputs `C:/c5-64bit-work/0844/inst-c5h-55-a-run1/`):
+
+| Arm | Settings | Composite's scene-target line | First screen after the load |
+|---|---|---|---|
+| p2 product as shipped | MSAA 1, AllowLeaderAA 0 | 16:20:00.992 `clears a single-sampled 2554x1411 texture (format 10)` (the leader scene's first frames) | Elizabeth's request over the server's world, room as white cut-outs, white blocks: the owner's picture |
+| p3 | MSAA 8, AllowLeaderAA 1 (ini backed up and put back by SHA-256, f1d9cf01...) | 16:24:42 `draws its scene into a 8-sample 2554x1411 texture (format 10)` (map frames at the load) | the same picture |
+
+After REFUSE the map on the owner's turn looked right in p2. The instance's mod set raises a `Texture Load Error`
+(`DC45_WorkerPlanner.dds`, carried only by the EUI compatibility mod (3a), asked for by CP 5.5's WorkerPlanner.lua) at every
+load of this save with cp + vp: not part of 0844's picture. While it is open the EXE presents nothing, and after 120 s the
+fog's slow-load bound ends the game (the first launch, 16:13:50); lead-0673 allowed pressing its OK (#19552).
+
+**Fix (ticket 0844, `shell/composite/shell_composite.cpp`) [C].** (1) The single-sampled rule is removed (`SsSceneAtFinish`,
+`IsSsScene`, the remembered texture, the candidate tag): no map frame of any setting used it (16.7, 16.9), its only live
+match was the leader room. What is lost: a game that drew its map into a single-sampled offscreen target would get 0813's
+no-insertion line and popup (16.10), which name the cause, instead of a world. (2) `IsMsScene`'s clear is the scene clear
+only in a frame in which the world's UpdateViews ran (`SceneTargetGuard`, at `SafeExecBefore` on the immediate context:
+the UpdateViews hook's count moved since the last Present); otherwise the list counts as an ordinary render-target clear:
+no insertion, no scene frame, no clear..3D window. Counted per stats interval as `scene_target_no_uv`, one log line
+`scene target: its clear in a frame without the world's UpdateViews (an AI leader screen) is not the scene clear`. With
+the UpdateViews hook off (refused) the 0804 rule stands as it was, one line. The back buffer's own scene clear is untouched:
+leader screens never clear the back buffer with a depth (miss_nomatch, 9.1). Tests: `shell/tests/test_leader_scene.py`
+(new), `test_msaa.py` (its samples=1 case went with the removed rule). The guard skips the one frame in which the
+UpdateViews hook is enabled (the hook was off at that frame's start, so its UpdateViews may be uncounted; a stand-in run
+refused one frame there before this was added).
+
+**Stand-in [L stand-in, 2026-11-27].** `test_leader_scene.py` with `test_host --game --fake-uv --scene-msaa N
+--fake-uv-every 2` (every other frame without UpdateViews, as a leader screen's): on 7b58a8214 before the fix 2 of 3 fail
+(the 8-sample frames without UpdateViews are inserted, kind nopub; the single-sampled target is taken, its line logged), the
+map case passes; with the fix all pass on 7b58a8214 and on main, with `test_msaa.py` (counts in the ticket's hand-back).
+The first frames of a run can have UpdateViews and still be published at Present (the lockstep source not yet open), so
+the test reads rows from 300 on.
+
+**Live check of the fix, arm F1 (MSAA 1, AllowLeaderAA 0) [L, 2026-11-27 16:43-17:05].** The 0.1b5 installer layout on
+c5h-55-a with the composite built from 7b58a8214 + the fix swapped in by hash (`drv_0844.sh composite`, manifest
+rewritten), the owner's save copy, `lc_0844.sh` and `stats_0844.py` (pictures `C:/c5-64bit-work/0844/inst-c5h-55-a-run1/lc-F1-msaa1-fix/`,
+Visual Checks 0844, diagnostic): Elizabeth's request after the load, two AI leader screens back to back in the AI turn
+(Boudicca, Hiawatha) and Suleiman opened on the owner's turn all look as stock; no `scene target` line. Per step: every map
+step has comp_n = pub_uv and miss_nomatch 0 (key pans 305, wheel zooms 973, a far jump 275, the city screen in 208 + 208 and
+out 185, the Civilopedia popup 425, the World Congress popup 369 + 153, the AI turn's map frames 85 + 63); every leader
+step has comp_n 0 and miss_nomatch = its frames (Elizabeth 244, the AI turn's screens 137,195, Suleiman 3,276).
+
+**Arm F2 (MSAA 8, AllowLeaderAA 1; the composite of 7b58a8214 + the amended fix, SHA-256 9985d511...) [L, 2026-11-27
+17:08-17:19].** The scene target is taken at the load (`draws its scene into a 8-sample 2554x1411 texture`) and the guard's
+line follows in the leader screen's first frame. Elizabeth's request, Suleiman and Sejong opened back to back on the owner's
+turn, and Boudicca and Hiawatha in the AI turn all look as stock (`lc-F2-msaa8-l1-fix/`). Per step: scene_target_no_uv is
+0 in every map step (key pans 275 frames, wheel zooms 615, the far jump 184, the city screen 181 + 116 / 93, the World
+Congress popup 276 + 122, the AI turn's map frames, the map after it 1,065), each with comp_n = pub_uv and miss_nomatch 0;
+in the leader steps it equals their frames published at Present (Elizabeth 334 + 75, Suleiman 388, Sejong 330, the AI
+turn's screens 10,608 + 627 + 15), with no insertion in them.
+
+**Arm P4, the same steps with the shipped 0.1b5 composite (MSAA 8, AllowLeaderAA 1) [L, 2026-11-27 17:22-17:27].** Every
+leader step is inserted (Suleiman: comp_n 366 of which 338 frames published at Present; Sejong 364 / 314) and the leader
+screens show the 0844 picture; the map steps are the same as F2 (comp_n = pub_uv, miss_nomatch 0). The map pictures of
+F2 and P4 (`M1`-`M4`, half size) differ only where the scene moves (mean absolute difference 6.5-8.6 of 255, 6.5-9 % of
+pixels above 24: water, clouds, units' idle animation; no region of the map changed) [L, by eye and `PIL` difference].
+
+After the arms: the composite and its manifest back by hash, GraphicsSettingsDX11.ini back by hash (f1d9cf01...), the save
+copy out by hash, the installer removed (tree identical to before outside the run outputs, once the first launch's patch
+report folder `VP64/reports/20261127-161350` had been moved to the evidence folder), the runs' two autosaves moved out,
+`provision.py verify --quick` ok, `cli.py leftovers` clean.
+
+**The strategic view (lead-0673's review check) [L, 2026-11-27 17:37-17:55].** Four loads on c5h-55-a with the 0.1b5
+installer layout (`server/evidence/0844/sv_0844.sh`: REFUSE on Elizabeth's request, `ToggleStrategicView()` on, key pans
+and wheel zooms in it, off; outputs `C:/c5-64bit-work/0844/inst-c5h-55-a-sv/`): S1 the fixed composite at MSAA 1, S2 the
+fixed composite at MSAA 8 + AllowLeaderAA 1, S3 the shipped composite at MSAA 8 + AllowLeaderAA 1, S4 the shipped
+composite at MSAA 1.
+- **The strategic view's frames have no world UpdateViews** (pub_uv 0, every frame published at Present, in all four arms),
+  but they clear the scene target and depth like a map frame: at MSAA 1 the back buffer, so the composite inserts the
+  server's newest frame in every strategic frame with or without the fix (S1 and S4 alike: comp_n = frames); at MSAA 8 +
+  AllowLeaderAA 1 the 8-sample target, which the shipped composite takes (S3: comp_n = frames) and 0844's guard refuses
+  (S2: scene_target_no_uv = every strategic frame, e.g. 364 in the pans step and 458 in the zooms step, comp_n 0).
+- **No visible difference:** the strategic view's own draws cover the whole picture. The fixed and the shipped pictures of
+  the same setting are the same: S1 against S4 mean absolute difference 0.00 on the entered and the zoomed pictures and
+  1.07 of 255 after the pans (0.57 % of pixels above 24); S2 against S3 0.24-0.87 (0.35-0.65 %), the differing pixels being
+  one-pixel hex outlines and interface icons (the pans' end position and the icons' animation), no filled region. The map
+  after leaving the strategic view is inserted again at once (pub_uv = comp_n) in every arm.
+- The MSAA 1 shipped arm (S4) logged 0804's single-sampled line at Elizabeth's screen, as before; no arm logged a scene
+  target in the strategic view itself.
+- **Correction (2026-11-28, ticket 0866):** "no visible difference" held only with the hex grid off, as in all four arms.
+  With the grid on, the grid lines are gaps between the strategic view's hexes, and the inserted world showed through
+  them (fork issue #12). See 16.13, which also covers the fix.
+
+### 16.13 The strategic view's hex grid showed the server's world: the back buffer's scene clear in frames without UpdateViews (ticket 0866, 2026-11-28) [L, C]
+
+The root-cause text below is impl-0866's hand-back, taken word for word (step 1, merged at c355fd3f3). The fix (step 2)
+follows it in 16.13.1 to 16.13.4.
+
+Fork issue #12 (beta 5 for VP 5.5, EUI): in the strategic view the hex grid was see-through and showed a map ("a leader screen without the leader, the map around that leader's capital"). **Live [L]** on c5h-55-c (EXE 26577625, VP 5.5 mods form, cp,vp,eui, MSAA 1 / AllowLeaderAA 0, a copy of HI-KIT-MEDIEVAL-LARGE-55-T200; `server/evidence/0866/`): with the patch removed the strategic view draws the grid (key G) as black lines; with the 0.1b5 re-take installer (c49187ee...) the lines show the server's world, also with no leader screen before. Black pixels in the strategic area: grid on, stock 4.2 % / patch 1.1 %; grid off, 1.0 % / 1.0 %. **Cause [C, L counters]:** the strategic view's frames have no world UpdateViews (published at Present, camera NOT_MAP, the server HIDDEN) but clear the back buffer with a depth, so `clear_bb` matches and `CompositeSource` draws `want = 0`, the server's newest frame (kind nopub, since 3304), under the strategic view's draws. The grid lines are gaps between its hexes, where stock shows the cleared black. In the patch arm every strategic step has comp_n = nopub = pub_present and every map step comp_n = exact = pub_uv. **Why a leader's capital [L]:** opening an AI leader screen moves the map camera to that AI's capital (stock too); the server draws that camera while the screen is up (terrain drawn 30/s, camera OK), so a strategic view after a leader screen shows that capital's surroundings through the grid. **0844:** its guard refuses only the multisampled scene target (MSAA > 1 + AllowLeaderAA 1), which therefore does not show this; MSAA 1 and MSAA > 1 + AllowLeaderAA 0 insert into the back buffer in every strategic frame. 0035 and 0844's strategic checks had the grid off, where the strategic view covers every pixel. Fix: ticket 0866's hand-back (SceneTargetGuard for the back buffer's clear, or no draw when want = 0 and the camera is NOT_MAP).
+
+Not verified in step 1 (impl-0866's list): the MSAA > 1 settings live (their status comes from code and 0844's
+counters); the AI-initiated trade-offer route; the player's 22 UI mods; their AMD GPU. That the camera jump to the AI's
+capital is the EXE's own behaviour, not EUI's, is [I]. It happens the same way with the patch removed, so it is not the
+patch.
+
+#### 16.13.1 The fix: no world in a frame without UpdateViews while the camera is not the map's [C]
+
+Step 2, branch `task-0866-fix-strategic-grid` (2026-11-28), the narrow form MC-B and the MC chose (#20934, #20948); a
+parity fix back to stock, with no option key (D255).
+- **Rule.** `CompositeSource` (`shell/composite/shell_composite.cpp`) draws no world when the frame has no world
+  UpdateViews (`want == 0`) and the EXE's view mode (GVS+0x758) is not 1. The mode is read at the insertion itself
+  (`SafeCamViewModeNow`: g_Civ5App, the GVS, its camera vtable checked as `CamRead` checks it, under SEH), not taken from
+  the last Present's status. So the first strategic frame after a map frame is covered too: the last read there was the
+  map frame's UpdateViews read, status OK. When the camera is not read in the process (camera=0, refused, not validated,
+  disabled after faults, no GVS, another vtable), the mode is unknown and the frame is drawn as before.
+- **Unchanged.** Frames with UpdateViews (every map frame, research 16.12 and 0866 step 1's counters). Frames without
+  UpdateViews while the mode is 1: they are still drawn as nopub. Leader screens opened from the map keep mode 1, and
+  most of their frames have no insertion at all (miss_nomatch, 0844). The version-3 path (`Composite` without a frame
+  source) is unchanged.
+- **Why mode != 1 never shows the world in stock [C].** UpdateViews sets up the 3D map views only when GVS+0x758 is 1.
+  For mode 2 it sets up the strategic view's 2D views, and other modes skip both paths
+  (research/02-exe-internals/camera-and-picking.md section 4, the 3007 note). A frame with mode != 1 therefore has no 3D map
+  view to draw, and the back buffer's scene clear is the only "world" it has. The live stock arm in 16.13.3 checks this view
+  by view.
+- **Outputs.** The row kind `notmap` = 6 in `shell_composite.lockstep.csv`; its header now names `5 held,6 notmap`, and 5 was
+  missing from it before. The per-second counter `notmap=` is at the end of the `lockstep 1s:` line's counters, before the ring's
+  fields. The line `insertion: frame N: no world drawn: the camera is not the map's (view mode M) in a frame without UpdateViews`
+  is written at the start of each run of such frames, and `... the server's world is inserted again (...) after N frames
+  without it` at its end, 20 lines at most per process. A notmap frame counts as not shown in the pacing numbers (0688's
+  `shown`: exact, older and nopub only).
+- **Not chosen:** the wider form (0844's `SceneTargetGuard` for the back buffer's scene clear in every frame without
+  UpdateViews). It would also stop the insertion in mode-1 frames without UpdateViews, which the stock check below did not
+  need.
+
+#### 16.13.2 Stand-in tests [L stand-in]
+
+- `shell/tests/test_leader_scene.py::test_single_sampled_back_buffer_strategic_view_draws_no_world` sets up the
+  strategic view's form at MSAA 1 (or MSAA > 1 with AllowLeaderAA 0). test_host draws its scene into the back buffer itself
+  (no `--scene-msaa`), with `--fake-uv-every 2` and `--fake-cam-mode-at 0.001:2` (GVS+0x758 = 2 from the first frames).
+  Every frame published at Present is kind notmap, with nothing taken. The frames with UpdateViews are inserted as before
+  (exact, older or none, at least 90 % with a frame taken). nopub is 0, the `notmap=` sum covers the Present frames, and the
+  run's start line is written. On the stand-in the fake UpdateViews still runs in mode 2, and its frames are drawn without a
+  wait; in the game, strategic frames have no UpdateViews at all (step 1's counters).
+- `test_lockstep.py::test_frames_without_updateviews_do_not_wait` now also asserts the map's case: the camera's mode is 1,
+  the frames without UpdateViews stay nopub, and none is notmap.
+- Run on 2026-11-28 16:10-16:13, through `quietlock.py run`, on the shell build of branch `task-0866-fix-strategic-grid`
+  @faa05be67 (code at 8912771b9) in `C:/c5-64bit-work/0866-fix/shell-build`, with `C5_FRAME_BUILD` from
+  `shell/frame/build.cmd`: `test_leader_scene.py`, `test_msaa.py` and the lockstep case together, **18 passed** in 166 s
+  (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -X utf8 -m pytest -q -p no:cacheprovider shell/tests/test_leader_scene.py
+  shell/tests/test_msaa.py "shell/tests/test_lockstep.py::test_frames_without_updateviews_do_not_wait"`). The new test
+  was not run on a build without the fix, so it has no failing control.
+
+#### 16.13.3 Live: the views the rule reaches, against stock [L]
+
+The live check ran 2026-11-28 16:37-17:01 on c5h-55-a (Goldberg, F:, EXE 26577625, VP 5.5 mods form, mods cp,vp,eui,
+MSAASamples 1 / AllowLeaderAA 0, windowed 2560x1440). It has the same form as step 1's c5h-55-c, on another instance. Each arm
+was one load of a copy of HI-KIT-MEDIEVAL-LARGE-55-T200 (SHA-256 699e9bde...) as C5H-0866-MEDIEVAL, with the steps of
+`server/evidence/0866/seq_0866fix.sh`:
+- the map with the grid on;
+- the tech tree (F6) over the map and over the strategic view;
+- the capital's city screen opened from the map and from the strategic view;
+- the strategic view entered cold, with the grid on and off, and key pans;
+- an AI leader screen opened from the map, and one opened from inside the strategic view.
+The arms:
+- **stock**: no patch, with the vp55-ia DLL (63e997c1) for the Lua channel;
+- **shipped**: the 0.1b5 release installer (c49187ee...) over VP 5.5's release DLL (fd2fc01f);
+- **fix**: the same layout with the fix's `shell_composite.dll` (361e0ad9..., the branch's shell build) and the manifest
+  rewritten.
+Outputs: `C:/c5-64bit-work/0866-fix/inst-c5h-55-a/` (pictures DIAGNOSTIC, local only), and the text in
+`server/evidence/0866/step2-*`.
+- **Where the rule acts** (the fix arm's per-step counters, `step2-stats-fix.tsv`): nopub is 0 in every step. Every frame
+  without UpdateViews in these views is notmap: the strategic view (grid on, grid off, pans), the tech tree over the
+  strategic view, the city screen opened from the strategic view (it stays in mode 2: `InStrategicView()` true, every
+  frame published at Present), and the leader screen opened from the strategic view (8 and 82 notmap frames in its steps;
+  most of its frames have no insertion). Altogether 4,264 notmap frames and 0 nopub in the run. In the map's views (the map,
+  the tech tree over the map, the city screen from the map) every frame has UpdateViews and is exact, as before. The leader
+  screen opened from the map has mode 1: 463 frames are published at Present, with no insertion and no notmap frame. The
+  first frame after F10 is notmap too: the steps that cross into the strategic view, such as `M2-map-after-city` (pub_uv 33,
+  notmap 150), have nopub 0. The shipped arm's counters for the same steps: nopub = pub_present in every strategic step
+  (`step2-stats-shipped.tsv`), as in step 1. The composite logged two runs of no-world frames (3,185 and 1,079 frames),
+  each ended by the first frame with UpdateViews after F10 (`step2-fix-notmap-lines.txt`).
+- **Black pixels in the strategic area** (`blackpix_0866.py`: the central box x 25-75 %, y 15-70 % of the half-size
+  pictures; a pixel is black when its largest channel is at most 12; `step2-blackpix.tsv`). These are against the stock
+  arm's PrintWindow pictures. The fix arm's composite back-buffer dumps and its PrintWindow pictures give the same numbers.
+
+  | picture | stock | shipped | fix |
+  |---|---|---|---|
+  | S1 strategic view, grid on, cold | 3.86 % | (black capture) | 3.86 % |
+  | S2 grid off | 0.98 % | (black capture) | 0.98 % |
+  | S3 grid on, after key pans | 33.44 % | 9.70 % | 32.84 % |
+  | S4 grid on, after a leader screen | 3.82 % | (black capture) | 3.86 % |
+  | S5 after a leader screen opened in the strategic view | 3.82 % | 0.98 % | 3.86 % |
+  | S6 after the city screen opened in the strategic view | 3.82 % | 0.98 % | 3.86 % |
+  | C2 city screen opened in the strategic view | 4.51 % | (black capture) | 4.50 % |
+
+  The fix is within 0.05 points of stock in every strategic picture except S3, which is 0.60 points off. S3's key pans
+  end a little differently in each arm; the picture shows the same black area beyond the map's edge as stock. The shipped
+  arm fills the grid lines (0.98 % against 3.82 %, step 1: 1.1 % against 4.2 %). Its S3 fills the whole area beyond the
+  map's south edge with the server's 3D world, units and cities, where stock and the fix show black: 9.70 % against
+  33.44 %. With the grid off (S2), both arms read 0.98 %. The map pictures are within 0.12 points of stock in every arm.
+  The tech tree pictures (P1, P3) differ from stock by 2-8 points in every patched arm, with no world in them: the tree's
+  own scroll and animation differ from load to load.
+- **Stock check of every view the rule reaches [L]:** the views above with notmap frames are the strategic view, the
+  tech tree over it, the city screen opened from it, and the leader screen opened from it. In each of them the stock
+  arm's picture shows no 3D world: the strategic view's own hexes, black grid lines, and black beyond the map's edge. The
+  tech tree, the city screen and the leader room show their own picture. This agrees with the code reading in 16.13.1.
+  So the narrow form is enough, and the wider SceneTargetGuard form was not needed.
+- **Trap [L]:** on the product path, the harness's PrintWindow `shot` gave all-black pictures for 5 of 9 strategic-view
+  pictures in the shipped arm. `shot` retakes only one-colour pictures that are not black. It gave none in the fix arm
+  or the stock arm. `seq_0866fix.sh` retakes a black capture up to 4 times. On the product path it also takes the
+  composite's back-buffer dump (the trigger file `shell_composite.shot` beside the composite, the BMP in `Logs`), and that
+  dump is the picture to judge (run-and-drive-the-game.md 4.1).
+
+#### 16.13.4 Not verified
+
+- MSAA > 1 settings: AllowLeaderAA 0 inserts into the back buffer like MSAA 1, by code. AllowLeaderAA 1 is 0844's guard,
+  and 16.12's S2 shows no insertion in strategic frames. Neither was run live with the fix.
+- The new stand-in test has no failing control: it was not run on a build without the fix.
+- The player's own setup (22 UI mods, an AMD GPU), other popups over the strategic view (only the tech tree was run), and
+  the AI-initiated trade-offer route.
+- Other view modes than 1 and 2: the code reading says they draw no 3D world, but none was seen live.
+
+### 16.14 A reload straight into the strategic view ended the game: the held run's wall clock ran across frames without UpdateViews (ticket 0880, 2026-11-28) [L, C]
+
+**The fault [L, impl-0874, laptop tb1-55, 2026-11-28; city-renderer.md 11 "A second fault of the same class"].** An in-game
+reload, then the strategic view within 0.5 s of the load screen's close, before the new load's field (render.log `terrain:
+state NO_FIELD -> HIDDEN`), 75 s idle, back to the map: the composite wrote `LOUD: lockstep: the server's HOLD is STUCK:
+server held frame 13432 for EXE inputs for 80.5 s while the EXE presented 21 frames (hold reasons 0x00000020 no-field)` and
+the proxy ended the game (`FATAL: the server hung in a D33 session ... exit code 3`). The same on the released 0.1b5 (job
+20261128-171607-a12a: 80.3 s, 27 frames). Fork issue #12's reporter's path.
+
+**Cause [C, `shell/composite/shell_composite.cpp` at main ce7ed93c5, `LkHeldSkip` / `LkHeldRunEnd`, ticket 0691].** A held
+run starts at the first held skip and ends at the first lockstep frame the server did not hold. The run's clock was the
+wall time since its first held frame. Frames without a lockstep UpdateViews are neither held nor drawn by the lockstep:
+`CompositeSource` sees `want = 0` (0866's notmap frames in the strategic view; noins frames of a leader screen) and calls
+neither function. So the clock ran on across the whole strategic stretch. The no-field hold itself is expected there: the
+composite's tap gives the server the new load's field only after 30 Presents with the camera OK (0691's reload gate), so the
+hold lasts until a few map frames after the return. The 21 held frames were the few before the strategic view and the few
+after it; the 80.5 s were almost all strategic time.
+
+**The fix [C, branch `task-0880-lockstep-held-run`].** The held run's clock counts only its lockstep frames; parity fix, no
+key (D255).
+- `LkOnPresent` calls `LkHeldRunNoLockstepFrame(now)` at the Present of every frame that was not a lockstep frame
+  (`!(g_lkUvF && g_lkUvWait)`: no world UpdateViews, or one the composite does not wait at because the camera status is not
+  OK). During a run it adds the time since the last held frame (that frame's own time), counts the frame, and pauses the
+  clock. The next held frame (`LkHeldSkip`) resumes it without adding the paused stretch. A lockstep frame not held still
+  ends the run (`LkHeldRunEnd`).
+- The fault compares the counted time with `lockstep_hung_ms`. A stuck hold in the map view counts every map frame and
+  is still fatal at the same bound. Its reason text (to the proxy's sink, 256 bytes) is 0691's, with the counted time in it.
+  The LOUD line adds `the run's clock counts its lockstep frames only (X s wall, N frames without UpdateViews not counted;
+  ticket 0880)`.
+- New lines: `lockstep: held run paused at frame F: a frame without a lockstep UpdateViews ...` and `lockstep: held run
+  resumed at frame F: its clock counts again (... ms counted, ... ms wall, N frames without UpdateViews not counted ...)`,
+  20 at most per process. The `held_skip` LOUD line ends `(held run: n frames, t ms counted, w ms wall)`. The end line is
+  `held run ended at frame F: n frames held, t ms counted, w ms wall, N frames without UpdateViews not counted`.
+- Also covered by the rule: an AI leader screen during a held run (its frames have no UpdateViews either, 16.12). A leader
+  screen right after a reload, before the field, left open for 30 s, would have taken the same fatal path [I: not run].
+- In a stretch where only some map frames have UpdateViews, the clock counts the frames that have it, so a stuck hold
+  there reaches the bound later than its wall time [C, not seen live; the game's map frames all have UpdateViews,
+  16.13.3].
+
+**Stand-in tests [L stand-in]** (`shell/tests/test_lockstep.py`; new test-only switches: `test_host.exe
+--fake-strategic-on PATH`, which while PATH exists sets view mode 2 and leaves out the fake UpdateViews, and
+`lockstep_server.exe --hold-until PATH`, which ends a hold when PATH exists):
+- `test_exact_held_run_paused_across_60s_of_strategic_view`: a hold started in the map view, 60 s of strategic view,
+  back to the map, the hold ended 0.5 s later. `lockstep_hung_ms` 3000. Expected: no HOLD is STUCK, held_faults 0, one
+  pause line and one resume line, an end line under 3 s counted and over 60 s wall.
+- `test_exact_stuck_hold_after_the_strategic_view_stays_fatal`: the same with 6 s of strategic view and a hold that never
+  clears. Expected: one HOLD is STUCK line after the resume line, at 3.0-4.5 s counted and over 7.5 s wall, and the proxy's
+  call once.
+- Results: see 16.14.1.
+
+#### 16.14.1 Results
+
+**Stand-in [L stand-in, workstation, 2026-11-28 17:50-18:03 EST].** The shell build of this branch is in
+`C:/c5-64bit-work/0880/shell-build` and the frame build in `C:/c5-64bit-work/0880/frame-build`. Each run went through
+`quietlock.py run` with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -X utf8 -m pytest -q -p no:cacheprovider
+shell/tests/test_lockstep.py -k "held_frames_are_not or unreported_hold or stuck_hold or held_run or
+frames_without_updateviews"`. Result: **6 passed in 151 s**.
+- The 60 s case, from the composite's own lines: paused at 402 ms counted; resumed after 60,506 ms wall with 384,460
+  frames without UpdateViews not counted (the stand-in runs at about 6,400 fps on the hidden desktop); ended with 553
+  frames held, 1,019 ms counted and 61,124 ms wall. No fault.
+- The stuck case: paused at 399 ms; resumed at 6,502 ms wall; `HOLD is STUCK ... for 3.0 s while the EXE presented
+  1663 frames ... (9.1 s wall, 45210 frames without UpdateViews not counted; ticket 0880)` 2.6 s after the resume; the
+  proxy's call once with the 0691 text.
+
+**Failing control [L stand-in].** The same two tests ran against a shell build whose `shell_composite.cpp` is main's
+ce7ed93c5 (the new stand-in programs, `C:/c5-64bit-work/0880/shell-build-before`). Both **failed** on the fault itself:
+- the 60 s case: `HOLD is STUCK: server held frame 460543 for EXE inputs for 60.5 s ...` at the first held map frame
+  after the return. This is the laptop's fault, reproduced on the stand-in.
+- the stuck case: `... for 6.5 s while the EXE presented 217 frames`, at the return instead of 3 s of map time later.
+
+**Stand-in fault found and fixed [C, L stand-in].** On the first rerun `test_exact_stuck_hold_takes_the_failure_route_once`
+(0691's test, unchanged) failed once: one exact frame (frame 2507, pub_f 2508, no wait) in the middle of a hold that never
+clears. Cause: `lockstep_server.cpp` took two camera snapshots per pass. When the first `SnapCamera` failed (the
+composite was writing the block), the hold was skipped, and the second snapshot drew the held frame. The server now takes
+one snapshot per pass for both decisions. It is a fault of the test program only; the product's server holds through
+`FowScene::admit`.
+
+**ASan [L stand-in]:** the same 6 cases on `shell\build.cmd asan` passed (2026-11-28 18:17-18:21), with no report.
+The whole `test_lockstep.py` + `test_leader_scene.py` gave 57 of 58. The one failure was
+`test_multisampled_scene_target_every_frame_with_updateviews_is_unchanged` (exact share 91 % against 95 %, no hold in
+it). Interleaved, it failed 1 of 5 runs on main's composite and 1 of 5 on this fix, with another owner's game running:
+the share is load-sensitive, and the failure is not this change.
+
+**Live [L, laptop tb1-55, 2026-11-28 18:38-18:45, job 20261128-183811-35fb].** The run used impl-0874's job unchanged
+(`server/evidence/0874/svjob_0874.py --seq reload --idle 75`, capture_job's product arm, VP 5.5 cp,vp,eui, a copy of
+the kit save HI-KIT-MEDIEVAL-LARGE-55-T200). server.exe, the x64 DLL and the proxy were built on main's pins 8459e414d
+(not h2's cut); the composite was this branch's.
+- The steps: the leader screen opened and closed, the strategic view, the in-game reload, and the strategic view again
+  at 18:42:44.4, before the field (`NO_FIELD -> HIDDEN`). Then 75 s idle and back to the map.
+- The run paused at frame 1107 with 1,560 ms counted, after 26 held no-field frames. It resumed at frame 3418: 1,560 ms
+  counted, 80,322 ms wall, 2,310 frames without UpdateViews not counted.
+- The field came at 18:44:05.9 (`NO_FIELD -> OK`). The run ended at frame 3459: 67 frames held, 4,549 ms counted,
+  83,311 ms wall.
+- **No HOLD is STUCK and no FATAL.** The job's 20 s in the map view after that ended with fatal=false. The same path
+  before the fix ended with "for 80.5 s" and exit code 3 (0874's jobs).
+- The 4.5 s of counted time are the no-field hold's own map frames: about 1.5 s before the strategic view, about 3 s
+  after it until the tap's reload gate gave the field. They are far under `lockstep_hung_ms` 30000.
+- The instance was restored and verified by hash. Details: `server/evidence/0880/acceptance.txt`.
+
+## 17. Linux and Proton: textures by handle, CPU sync, depth slots as render targets (2026-11-28)
+
+**Contributed by Alpakinator** (an upstream Vox Populi contributor) in fork PR #7
+(one commit 0dbc764fb against the exported `64bit/` tree), ported
+into this repository's source paths by ticket 0862 (account B, impl-0862, branch `task-0862-proton-handles`). The text
+from here to 17.1 is the contributor's as the PR wrote it (kept; checked by 0862 against the code, its one correction
+marked); 17.1 to 17.3 are 0862's port and Windows check.
+
+Three things stopped the product path under Proton (Proton 11.0, DXVK v2.7.1-504, Wine 10; the same in Experimental,
+Hotfix and DXVK master as of 2026-11-25) [L, the contributor's runs; not reproduced here: no Linux machine]:
+
+1. DXVK has no `OpenSharedResourceByName` (E_NOTIMPL, 0x80004001). The overlay and shadow readers refused every slot,
+   the fog never got its overlay pair, and the server ended the game (0.1b5 on VP 5.5: `FAILED: fog of war: no overlay
+   pair yet` after 10 s). Fixed: every creator publishes its own NT handle value next to the name (`VPFrameRing::slotHandle`,
+   `VPShellOverlaySlot::ntHandle`, `VPShellShadowSlot::ntHandle`, `VPShellFowMaskSlot::ntHandle`, all from reserved words,
+   no layout or version change), and the reader duplicates it from the creator (`shell/common/vp_shared_tex.h`) and opens
+   it with `OpenSharedResource1`. By name stays the fallback. The v3 hand-over and the bake tap (both off in the shipped
+   ini) still open by name.
+2. Wine cannot import a fence another process shared: `OpenSharedFence` ends the EXE inside
+   `vkImportSemaphoreWin32HandleKHR` (0xC0000028 with old WoW64, an access violation in win32u with new WoW64), so it
+   cannot be tried and caught. The ring source asks for `VPSYNC_CPU` when ntdll exports `wine_get_version`.
+3. DXVK copies the private D32 depth into the slot's R32_FLOAT texture with a draw, which needs the destination to be a
+   colour attachment, and a shared image cannot be re-created with that usage: the copy did nothing (`copyImageFb:
+   Unsupported images`, every frame; 648 to 2,290 lines a run on beta 4). The ring's depth textures are now also render
+   targets, the private depth also a shader resource. **(0862: under Wine only, 17.1; on Windows the bind flags are
+   unchanged.)**
+
+Checked 2026-11-28 on Proton 11.0 (RTX 3050 Laptop, NVIDIA 615.78.08), Steam build 26577625, VP 5.5 with EUI, windowed on a
+nested X server: a new Tiny Continents game, 10 turns with new WoW64 and 30 with old WoW64, server `result: passed`,
+the ring, overlay and shadow opened by handle, 0 `copyImageFb` lines [L, the contributor]. The ring stand-ins under
+Proton 11's DXVK: every frame once, resize, close and reopen, slot holds: 0 verify failures [L stand-in, the contributor].
+
+Not a patch fault, noted for stand-in runs: DXVK flushes a deferred clear of a shared image at submission only when
+the image is already in a non-default layout, so a frame that only clears the slot (`ring_producer --passes 0`) reads 0
+in the other process. With one draw pass every frame verifies. The server never publishes a clear-only frame (a frame
+without a field is held, not drawn) [C, the contributor].
+
+### 17.1 What the port changed against the PR, and what each change does on Windows [C, 0862]
+
+Read as untrusted code (no instruction in the PR followed); every hunk checked for its Windows effect:
+
+- **Handle publish** (`vp_frame.h`, `shell_shared.h`, `shell_shadow_tap.h`, `shell_fowmask.h`): each new field takes the
+  first reserved words; every old offset and size keeps its `static_assert` and a new one pins the field (ring
+  `slotHandle` at 72 of 136, overlay `ntHandle` at 308 of 336, shadow 348 of 368, fog mask 336 of 368). An older
+  producer leaves 0 there and its reader opens by name as before. Each creator keeps the NT handle open for as long as
+  it publishes the texture, and clears the value under the slot's seqlock before it closes the handle (overlay and shadow
+  `ReleaseAll`/`ReleaseSlots`, fog mask `dropSlots`); the ring sink publishes `slotCount = 0` under the ring's seqlock
+  before `releaseTextures()` closes them.
+- **The reader** (`vp_shared_tex.h` `VPOpenSharedTexture`): `OpenProcess(PROCESS_DUP_HANDLE, creator pid)` +
+  `DuplicateHandle` into the reader + `OpenSharedResource1`, then the copy closed; on any failure the old
+  `OpenSharedResourceByName`. On Windows this is the mechanism the fence already used the other way round (the server
+  duplicates its fence into the EXE, section 2 of `vp_frame.h`), the same user and integrity on both sides, so the
+  handle path is the one taken [L, 17.2]. A value can be stale (the creator closed it and the value names something else):
+  the ring source re-reads the ring's seq after the opens and drops the generation when it moved; the overlay, shadow and
+  fog-mask readers re-snap the slot and keep the bound pair when its epoch or handle changed; every reader still checks
+  the opened texture's description. A wrong object gives a failed `OpenSharedResource1` and the name path.
+- **The Wine check** (`ring_common.h` `ring::UnderWine`): `GetProcAddress(ntdll, "wine_get_version")`, never present on
+  Windows, so the ring keeps fence sync there.
+- **Depth slots as render targets: gated by 0862.** The PR made every ring depth texture `SHADER_RESOURCE |
+  RENDER_TARGET` and the private depth `DEPTH_STENCIL | SHADER_RESOURCE` on every system. The port sets the two extra
+  flags only when `ring::UnderWine()` is true in the server (which runs under the same Wine as the EXE), so under Proton
+  the textures are exactly the PR's and on Windows exactly as before: a depth buffer that is also a shader resource can
+  lose depth compression on some Windows drivers, and that is a performance claim this ticket would have had to measure
+  (D40). Not tested under Wine by 0862 [I: same flags as the contributor's run].
+- **Log lines**: the overlay and shadow readers' open line keeps its earlier form and appends the path, `opened (epoch N,
+  format 27, 2048 x 2048, 12 mips), by handle` (the PR put the path before the parenthesis, which broke 0858's
+  `test_overlay_detail_low_target_installs` regex, 17.2); the ring source's `generation G of pid P opened: ...` line ends
+  `, textures by handle|by name`; a failure line is `OpenSharedResourceByName('<name>') failed 0x...` as before, followed by
+  `; by handle 0x.. of pid P failed 0x...` when a handle was published.
+- Applied on top of 0858's overlay changes (the PR was written before them): the two hunks of `srv_overlay_tap.cpp` that
+  0858 moved were placed by hand; the rest applied as written.
+
+### 17.2 Windows check (2026-11-28, the workstation, branch `task-0862-proton-handles` from main 7c39ce15b) [L]
+
+Builds and suites, each through the quiet lock, beside other teams' work on a loaded workstation; driver scripts
+`server/evidence/0862/build_0862.sh`, `suites_0862.sh`, `allb_0862.sh` (outputs on `C:/c5-64bit-work/0862/`, not
+committed):
+
+| Check | Result |
+|---|---|
+| `shell/build.cmd` (composite, c5render), `shell/frame/build.cmd`, `server/build_server.py --config release` (server.exe + the proxy, pin a98c277ed; no LTO link) | all OK (11:39-12:3x) |
+| `shell/frame/tests/test_ring.py`, every variant | 34 passed (87 s). Kept logs of the every-frame, resize and unopened-names cases: every generation `opened: ... sync fence|cpu, textures by handle` (x86 consumer from the x64 producer); the fake server without handles: `OpenSharedResourceByName('...') failed 0x80070057`, once, as before |
+| `shell/tests/test_overlay_tap.py` | 24 passed (8 min) after the log-line change; the first run, with the PR's line form, failed only `test_overlay_detail_low_target_installs` on its regex (the line read `opened by handle (epoch 2, format 27, 1024 x 1024, 11 mips)`): fixed in the reader's line, 17.1 |
+| `shell/tests/test_shadow_tap.py` | 39 passed (14 min) |
+| `shell/tests/test_fow_models.py` | 32 passed (7 min); every slot open in the kept logs `opened, by handle` (31 lines). A first run beside heavy builds failed `test_patterns_match_in_an_image_of_each_build[4390913]` on its 10 s wait (hook commit took 5.2 s under load; the case reads no shared texture); passed in the rerun |
+| `run_all.py` render-host, overlay-reader, shadow-reader, fow-scene, overlay-scene, shadow-ice-scene (4390913 copy) | 283, 41, 40, 3, 3, 6 passed; `run_all: OK`; the two reader suites again with the final line form: 41 and 40 passed |
+| Rule A, `run_all.py --only offline-equals-live --sb-timeout-scale 2` (C: library checked, `mods548-vt`) | 18 passed, 0 failed, 0 skipped, 885 s (12:27-12:48, MC-B's grant #20613) |
+| Every other builder `tools/exebuild/compiled_by.py` names for the changed sources (`allb_0862.sh`): units, units extras, farm fields, forest, sceneshot, unitfeed, scene bundle, cities, cut tap, decal, ice, logwriter, unit shadow, water, liveterrain, liveterrain derived, extras (run), the proxy's effect_player, route_s and sound_exec tests (VS 2008 toolchain), plus render's `bakecompare` | `SUMMARY 20 linked, 0 failed`; bakecompare linked. The partner-only entries not run (the feed, trigger-emitter and combat-hold tests, the exe_field and pages liveterrain builders) compile none of the changed files |
+
+**Live product game (2026-11-28 13:02-13:22 EST, c5h-55-c, MC-B's grant #20726) [L].** Instance c5h-55-c (Goldberg,
+VP 5.5 in the mods form, EXE build 26577625), the branch's server build (proxy, server.exe) and shell build (composite)
+laid by `research/02-exe-internals/evidence/4967/lay.py` with the helper on (`VP64Options.ini`: `ServerRenderer = 1`, the
+other keys at the patch's defaults), `GraphicsSettingsDX11.ini` backed up by SHA-256 and only `OverlayLevel` changed
+(ShadowLevel 3, TextureQuality 1), the saves snapped by hash (`saves_snap.py`), save `REL55-TINY_0008`, hidden launch
+with a watcher, 120 s watched per arm, the harness's safe stop. Driver `server/evidence/0862/drv_0862.sh`.
+
+| Arm | OverlayLevel | Opens (composite and server logs) | LOUD | Outcome |
+|---|---|---|---|---|
+| M | 1 (Medium) | ring `generation 1 ... opened: 4 slots 2554x1411 sync fence, textures by handle`; overlay slots 0-2 `opened (... 2048 x 2048, 12 mips), by handle`; shadow slots 0-2 `opened (... format 56, quality 3), by handle`; fog mask slots 0-2 `opened, by handle`; `overlay_tap: INSTALLED`, `first pair bound`, `fow_models: first mask copied` | server and render logs 0; composite 2: `lockstep: held_skip` at frames 25-26 of the load (reasons `fog-no-pair fog-install`, 0 and 62 ms) | alive after 120 s, no box |
+| L | 0 (Low) | the same, overlay slots at 1024 x 1024, 11 mips | the same 2 held_skip lines (0 and 39 ms) | alive after 120 s, no box |
+
+The two held_skip lines are the server's hold while the fog installs at the load, logged by every product-path load
+(`../03-dll-engine-boundary/ui-lua-lock-holds.md` 6.5: "2 lockstep held_skip at the load, as in every product-path
+huge run"); no other LOUD line. Fence sync stayed on (no Wine). After the arms: the ini back by hash (f1d9cf01...),
+`lay.py restore ok` (`provision.py verify --quick` ok), the saves verified by hash (47 files, none moved or put back),
+the claim released 13:22. Logs on `C:/c5-64bit-work/0862/run/` (not committed).
+
+**Conclusion:** on Windows the port changes only the open path (every shared texture of the ring, the overlay, the shadow
+and the fog mask now opens by handle; by name stays the fallback, exercised by `test_ring.py`'s server without
+handles) and the readers' log lines; the textures, the sync and the pictures (rule A) are unchanged.
+
+### 17.3 Not verified
+
+- **Proton or Wine itself**: no Linux machine here; the Proton results above are the contributor's. The Wine-only bind
+  flags and the CPU-sync switch were not run by 0862.
+- The `fence` variants of `test_ring.py` report CPU sync under Wine by design (the contributor's note); not run under Wine.
+- The installer under Wine (the contributor did not test it either).

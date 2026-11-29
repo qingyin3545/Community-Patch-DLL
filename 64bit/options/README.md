@@ -42,14 +42,14 @@ python -I perf/quietlock/quietlock.py run --who <id> --what "options ASan" -- py
    MC reserved (an empty-key `[Extras]` row; ids 18-21 today) or takes a new one from the MC (K4). Section `Extras`;
    `category` `kCatBugfix` (key starts with `Fix`) or `kCatVisual` (key starts with neither `Fix` nor `Enable`); an
    `Experiment...` key is either, defaults to 0 and is renamed before the maintainer approves it; `needsKey` names the extra it
-   needs (an `[Extras]` bugfix or visual row, no cycle), or `NULL`. Default 0, and a range that holds 0 (0 = stock),
+   needs (an `[Extras]` bugfix, visual or gameplay row, no cycle), or `NULL`. Default 0, and a range that holds 0 (0 = stock),
    until the maintainer accepts it: only then its key goes into `kApprovedDefaults` in `tests/test_options.cpp` with the decision
    number (E4). Its consumer asks `Vp64Opt::Extra(o, id).on` (never the raw value) once, at start. The default file
    writes it in the `[Extras]` block, after the switches and by category; the start log names its state by itself.
    `TestExtra` pins the extra rows that exist (since epic 0455: `FixRoadLayout`, `VisibleAreaOutline`, `FixUnitPlacement`,
    `GarrisonVisible`, `ShipsMoored`, `FixAirBases` and `AirInterceptPatrol`; ids 23-26 by MC #7491 and #7901, 27 by
    MC #8114; 28 is `[Renderer] ServerCombat`, ticket 4783, MC #8627; 29 `GuardsWhenOff`; 30-31 `RoadJunction` and
-   `RoadJitter`; 32 `PerimeterGarrisons`, ticket 4983, MC #11877; the next free id 33): each new one changes that pin.
+   `RoadJitter`; 32 `PerimeterGarrisons`, ticket 4983, MC #11877; 33-40 as `vp64_options.h` lists them; 41 `DeferAIDiplomacy` (ticket 0787) and 42 `QuickCombatAnimations`, ticket 0797, MC #18618; 43 `EnableGameplayChanges`, the third category's switch (ticket 0787, MC #19072); 44-45 `RoadConnectionLook` and `RailConnectionLook`, ticket 0807, MC #19459; the next free id 46): each new one changes that pin.
    A test value that players are not offered sets `Def::testOnly` = 1 (ticket 4983, D243: `GarrisonVisible`): it is
    read and logged like any row but left out of the default file and the installer's page.
 3. Its section in `docs/OPTIONS.md`, with the line `Key = default` (the unit test checks it).

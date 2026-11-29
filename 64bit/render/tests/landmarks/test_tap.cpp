@@ -93,6 +93,21 @@ C5R_TEST(tap_round_trip) {
     CHECK_EQ(g.consts[0].uses, 3u);
     // the image is the frame image byte for byte: write(read(write(f))) == write(f)
     CHECK(image(g) == b);
+    // ticket 0792: the landmark cull box words (outside the hash), zero by default, carried both ways
+    CHECK_EQ(g.boxFlags, 0u);
+    TapFrame fb = sample();
+    fb.boxFlags = VPMTAP_BOX_VALID | VPMTAP_BOX_TWO_VIEWS;
+    fb.boxCalls = 1u | (3u << 16);
+    const int16_t bx[2][4] = {{-12, 34, 5600, 7800}, {-8200, 34, -2600, 7800}};
+    std::memcpy(fb.box, bx, sizeof bx);
+    std::vector<uint8_t> bb = image(fb);
+    CHECK_EQ(hdr(bb).boxFlags, fb.boxFlags);
+    CHECK_EQ(hdr(bb).fnv1a64, hdr(b).fnv1a64);   // the header is not hashed: the same frame body, the same hash
+    TapFrame gb;
+    CHECK_OK(readTap(bb.data(), bb.size(), gb));
+    CHECK_EQ(gb.boxCalls, fb.boxCalls);
+    CHECK(std::memcmp(gb.box, bx, sizeof bx) == 0);
+    CHECK(image(gb) == bb);
 }
 
 C5R_TEST(tap_negative_file_form) {

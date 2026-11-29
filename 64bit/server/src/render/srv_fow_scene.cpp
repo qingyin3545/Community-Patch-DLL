@@ -13,6 +13,10 @@
 namespace srvrender {
 
 namespace cf = c5r::fow;
+// ticket 0865: SrvFeed::kUiMirror's record kind of the proxy's whole-map fog event (proxy_ui_bridge.h UiBridge::kKindFowWhole)
+static const uint16_t kUiKindFowWhole = 9;
+// ticket 0865: the first per-plot HexFOWStateChanged of a plot after a whole-map one, in the EXE's raise order (kKindFowPlot)
+static const uint16_t kUiKindFowPlot = 10;
 
 namespace {
 
@@ -329,7 +333,12 @@ void FowScene::readTable(const char* why)
 	}
 	const bool sizeChanged = !m_haveTable || w != m_w || h != m_h;
 	if(sizeChanged)
+	{
 		m_states.assign((size_t)w * h, cf::PlotState::Unexplored);
+		// ticket 0865: an override taken before this table (or on another grid) covers every plot of this one
+		m_over.assign((size_t)w * h, m_overOn ? 1 : 0);
+		m_overCount = m_overOn ? w * h : 0;
+	}
 	bool changed = sizeChanged || gen != m_tableGen;
 	uint32_t revealed = 0, bad = 0, firstBad = 0;
 	for(size_t i = 0; i < m_rec.size(); ++i)
@@ -340,7 +349,9 @@ void FowScene::readTable(const char* why)
 			if(!bad++)
 				firstBad = (uint32_t)i;
 		}
-		const cf::PlotState s = cf::stateFromFowBits(bits);
+		cf::PlotState s = cf::stateFromFowBits(bits);
+		if(m_overOn && i < m_over.size() && m_over[i])   // ticket 0865: the EXE-side whole-map state until the plot's next DLL event
+			s = m_overState;
 		if(s != m_states[i])
 		{
 			m_states[i] = s;
@@ -375,6 +386,7 @@ bool FowScene::onBatch(const SrvFeed::Batch& b)
 	if(m_state == kOff)
 		return false;
 	const uint32_t genBefore = m_fogGen;
+	bool overChanged = false;   // ticket 0865: the override changed (the states are made again from the table)
 	bool reread = !m_haveTable || b.snapshotGen != m_tableGen;
 	const char* why = !m_haveTable ? "a feed batch before any table" : "a new snapshot";
 	for(const SrvFeed::Event& e : b.events)
@@ -411,6 +423,70 @@ bool FowScene::onBatch(const SrvFeed::Batch& b)
 				loud(m_lastOutside, t, "a fog event for plot (%d, %d) outside the %ux%u grid (mode %d; %lld so far): ignored", x, y, m_w,
 				     m_h, e.a[0], (long long)outsideEvents);
 			}
+			else if(m_overOn && e.a[1])   // ticket 0865: a DLL whole-map event (the DLL sends none today, 3.9) ends the override
+			{
+				overrideOff("a whole-map fog event of the DLL");
+				overChanged = true;
+			}
+			else if(m_overOn && m_haveTable && !e.a[1] && overrideClear((size_t)y * m_w + (size_t)x))
+				overChanged = true;   // ticket 0865: this plot follows the DLL's table again
+		}
+		else if(e.kind == SrvFeed::kUiMirror && e.flags == kUiKindFowPlot)   // ticket 0865: the EXE raised the plot's own event
+		{
+			exePlotRecords++;
+			const int32_t hy = e.a[3];
+			if(m_overOn && m_haveTable && m_w && hy >= 0 && (uint32_t)hy < m_h)
+			{
+				int32_t gx = (e.a[2] + hy / 2) % (int32_t)m_w;   // the EXE's grid x: hx + (hy >> 1) (3.2), wrapped
+				if(gx < 0)
+					gx += (int32_t)m_w;
+				if(overrideClear((size_t)hy * m_w + (size_t)gx))
+					overChanged = true;
+			}
+		}
+		else if(e.kind == SrvFeed::kLoadBegin)   // ticket 0865: stock's per-game FluidFOW init resets its grid
+		{
+			m_inLoad = true;   // ticket 0897: the load's own whole-map reset (below) is not an override
+			if(m_overOn)
+			{
+				exeOverrideResets++;
+				overrideOff("a load (kLoadBegin)");
+				overChanged = true;
+			}
+		}
+		else if(e.kind == SrvFeed::kUiMirror && e.flags == kUiKindFowWhole)   // ticket 0865
+		{
+			if(e.a[0] < 0 || e.a[0] > 2)
+			{
+				exeWholeBad++;
+				char t[64];
+				_snprintf_s(t, sizeof(t), _TRUNCATE, "fowtype %d", exeWholeBad <= 3 ? (int)exeWholeBad : 0);
+				loud(m_lastExeWhole, t, "an EXE whole-map fog record with fowType %d (not 0, 1 or 2; %lld so far): ignored", e.a[0],
+				     (long long)exeWholeBad);
+				continue;
+			}
+			exeWholeRecords++;
+			if(m_inLoad && e.a[0] == 0)
+			{
+				// ticket 0897 (fog-of-war.md 13.8): the load's FluidFOW reset (BlackFog) before the fog's first frame of the
+				// load; the DLL's table is the load's fog (as 0.1b5h1 drew it); a player's Cover map comes after the map is drawn
+				exeWholeLoadResets++;
+				if(exeWholeLoadResets <= 20)
+					RNote("fog: an EXE-side whole-map fog event (fowType 0, unexplored; record %lld) during a load, before the fog's "
+					      "first frame of it: the load's own fog reset, not an override; the DLL's table stands (ticket 0897; %lld "
+					      "so far)", (long long)exeWholeRecords, (long long)exeWholeLoadResets);
+				continue;
+			}
+			// the Lua event's fowType (stock's UnitFlagManager.lua: 0 BlackFog, 1 GreyFog, 2 WhiteFog)
+			m_overState = e.a[0] == 2 ? cf::PlotState::Visible : (e.a[0] == 1 ? cf::PlotState::Seen : cf::PlotState::Unexplored);
+			m_overOn = true;
+			m_over.assign(m_haveTable ? (size_t)m_w * m_h : 0, 1);
+			m_overCount = (uint32_t)m_over.size();
+			overChanged = true;
+			if(exeWholeRecords <= 20)
+				RNote("fog: an EXE-side whole-map fog event (fowType %d, %s; record %lld, ticket 0865): every plot drawn so until its "
+				      "next per-plot DLL event", e.a[0], e.a[0] == 2 ? "visible" : (e.a[0] == 1 ? "seen" : "unexplored"),
+				      (long long)exeWholeRecords);
 		}
 	}
 	if(b.dropped != m_lastDropped)
@@ -419,9 +495,35 @@ bool FowScene::onBatch(const SrvFeed::Batch& b)
 		reread = true;
 		why = "dropped events";
 	}
-	if(reread || !b.changedPlots.empty())
-		readTable(reread ? why : "changed plots");
+	if(reread || !b.changedPlots.empty() || overChanged)
+		readTable(reread ? why : (!b.changedPlots.empty() ? "changed plots" : "an EXE whole-map fog change"));
 	return m_fogGen != genBefore;
+}
+
+// ticket 0865: plot i follows the DLL's table again; true when it held the override
+bool FowScene::overrideClear(size_t i)
+{
+	if(i >= m_over.size() || !m_over[i])
+		return false;
+	m_over[i] = 0;
+	exeOverrideClears++;
+	if(--m_overCount == 0)
+		overrideOff("every plot had a per-plot event after it");
+	return true;
+}
+
+// ticket 0865: every plot follows the DLL's table again (the caller makes the states again)
+void FowScene::overrideOff(const char* why)
+{
+	if(!m_overOn)
+		return;
+	if(exeWholeRecords <= 20)
+		RNote("fog: the EXE-side whole-map fog state ends (%s; %u plot(s) still held it): the DLL's table again (ticket 0865: records "
+		      "%lld, bad %lld, plot records %lld, plot clears %lld, load clears %lld)", why, m_overCount, (long long)exeWholeRecords,
+		      (long long)exeWholeBad, (long long)exePlotRecords, (long long)exeOverrideClears, (long long)exeOverrideResets);
+	m_overOn = false;
+	m_overCount = 0;
+	std::fill(m_over.begin(), m_over.end(), (uint8_t)0);
 }
 
 void FowScene::fail(const std::string& why)
@@ -431,6 +533,25 @@ void FowScene::fail(const std::string& why)
 	m_state = kFailed;
 	m_failWhy = "fog of war: " + why + "; unrevealed plots cannot be hidden, no frame is drawn (design 5.5, D118, D125)";
 	RNote("LOUD: %s", m_failWhy.c_str());
+}
+
+// ticket 0813 (0804's reporters read "fog of war: no overlay pair yet" when the composite had never inserted the world)
+std::string NoInsertionText(int64_t published, const FowCompositeCounts& c, const std::string& waited)
+{
+	char b[1600];
+	_snprintf_s(b, sizeof(b), _TRUNCATE,
+	            "scene insertion: the 64-bit patch never found where the game draws its map, so the server's world was never put "
+	            "into the game's picture (the map stays grey). Known cause: anti-aliasing, MSAASamples above 1 together with "
+	            "AllowLeaderAA = 1 in GraphicsSettingsDX11.ini, on patch 0.1b4 and earlier (fixed after 0.1b4, ticket 0804). "
+	            "Workaround: set AllowLeaderAA = 0 or MSAASamples = 1 in Documents\\My Games\\Sid Meier's Civilization "
+	            "5\\GraphicsSettingsDX11.ini. Otherwise the game draws its frame in a way the patch does not know yet: please send "
+	            "this report. Seen: the composite published %lld map frame(s) at UpdateViews in the fog's install wait (newest "
+	            "frame id %lld) and its insertion took none of them (drawn %lld, exact %lld, held %lld, missed %lld, wait-off "
+	            "%lld: unchanged over the wait): no command list of the EXE's frame matched its insert rule; %s (D118, D125, "
+	            "ticket 0813)",
+	            (long long)published, (long long)c.frameId, (long long)c.framesDrawn, (long long)c.framesExact,
+	            (long long)c.heldSkips, (long long)c.misses, (long long)c.waitOffFrames, waited.c_str());
+	return b;
 }
 
 void FowScene::drawWithout()
@@ -566,6 +687,12 @@ bool FowScene::admit(const VPShellCamera& cam, uint32_t mapW, uint32_t mapH, con
 			m_firstWantGaps = m_gaps;
 			m_gapMaxMs = 0;
 		}
+		if(!m_haveCompBase && m_comp.known)
+		{
+			// ticket 0813: the composite's counters at the wait's start (or at their first read in it)
+			m_compBase = m_comp;
+			m_haveCompBase = true;
+		}
 		if(!m_modInit)
 		{
 			fail("the fog modules were not started (no device)");
@@ -625,6 +752,7 @@ bool FowScene::admit(const VPShellCamera& cam, uint32_t mapW, uint32_t mapH, con
 		if(m_holding && !installing)
 			RNote("fog: drawing again after %lld held frames", (long long)(framesHeld - m_holdFrom));
 		m_holding = false;
+		m_inLoad = false;   // ticket 0897: the load's map is drawn; whole-map events from here on are the player's
 		if(installing)
 		{
 			m_state = kActive;
@@ -650,8 +778,21 @@ bool FowScene::admit(const VPShellCamera& cam, uint32_t mapW, uint32_t mapH, con
 		            (long long)presents, m_opt.installWaitMs, (long long)kInstallPresents, slowMs);
 		if(presents >= kInstallPresents || own > slowMs)
 		{
-			fail(wait + " " + std::to_string((long long)own) + " ms of the fog's own wait after the first frame of the map (" + waitedText(nowMs) +
-			     "; " + pres + ")");
+			const std::string waited = std::to_string((long long)own) + " ms of the fog's own wait after the first frame of the map (" +
+			                           waitedText(nowMs) + "; " + pres + ")";
+			// ticket 0813: frames published at UpdateViews (kPubUpdateViews = vp_frame.h VPPUB_UPDATEVIEWS) and not one taken
+			// by the composite's insertion (FowCompositeCounts): the insertion was never found; the fog's own text otherwise
+			const uint32_t kPubUpdateViews = 1;
+			const int64_t published = m_haveCompBase ? m_comp.frameId - m_compBase.frameId : 0;
+			if(m_haveCompBase && m_comp.source == kPubUpdateViews && published > 0 && m_comp.insertions() == m_compBase.insertions())
+			{
+				m_state = kFailed;
+				m_noInsertion = true;
+				m_failWhy = NoInsertionText(published, m_comp, wait + "; " + waited);
+				RNote("LOUD: %s", m_failWhy.c_str());
+				return false;
+			}
+			fail(wait + " " + waited);
 			return false;
 		}
 		if(!m_holdLoud)
@@ -1407,6 +1548,11 @@ void FowScene::secondLine(char* out, size_t n)
 	{   // ticket 0674: frames of the second whose mask window was made from the camera (render_fow_mask_window=camera)
 		const size_t used = strlen(out);
 		_snprintf_s(out + used, n - used, _TRUNCATE, " camwin=%d viewcut=%d", m_camWinSec, m_viewCutSec);   // viewcut: ticket 0736
+	}
+	if(exeWholeLoadResets > 0)
+	{   // ticket 0897: the loads' own whole-map fog resets not taken as an override (only once there was one)
+		const size_t used = strlen(out);
+		_snprintf_s(out + used, n - used, _TRUNCATE, " loadresets=%lld", (long long)exeWholeLoadResets);
 	}
 	if(m_partOn)
 	{

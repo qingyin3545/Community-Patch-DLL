@@ -443,7 +443,8 @@ before the pack check and the server), `proxy/src/proxy_report.cpp` (the [exe] b
   shows the 0588 popup and plays the 32-bit game. Tests: `session_unit.cpp` (the gate with and without the switch, its
   wrong values), `evidence/0588/gate_loader.py` D (not ready: 32-bit DLL and the named report), D2 (the switch: the
   64-bit boot), D3 (a wrong value: no effect).
-- **Game EXE or test host.** The gate applies to a process whose file is `CivilizationV*.exe` (DX11, DX9, Tablet).
+- **Game EXE or test host.** The gate applies to a process whose file is `CivilizationV*.exe` (DX11, DX9, Tablet;
+  the DX9 and Tablet EXEs of a known build take their own path since 2026-11-28, ticket 0863, below).
   Test and development hosts (the rt_tests `loader.exe`, stand-ins) keep the old behaviour, so the existing proxy
   suites are unchanged. The test switch `VPPROXY_TEST_EXE_BUILD=<stamp>,<SizeOfImage>` makes any process a game EXE with
   those values (logged in the report); it is the only way to simulate an unknown build (no EXE is ever edited).
@@ -490,6 +491,73 @@ before the pack check and the server), `proxy/src/proxy_report.cpp` (the [exe] b
   `tools/harness/tests/test_installer.py`, `test_0588_*`) and `test_installer.py` 25/25. Exit lines and the build used: `evidence/0588/acceptance.txt`.
 - **Not verified:** no live run on a Goldberg instance (the switch on build 4390913); the windowed popups were not
   looked at (the helper's `--no-ui` form is what the suites see).
+
+#### The DX9 and Touch EXEs of a known build (ticket 0863, fork issue #11, 2026-11-28) [C, unit tests; not run live]
+
+**Cause [C].** A player started the patch from Steam's Touch choice (`CivilizationV_Tablet.exe`). The gate above
+applies to every `CivilizationV*.exe`, but the registry lists only the DX11 EXEs, so the Touch EXE of build 26577625
+(stamp 0x6AF385BA, SizeOfImage 0x063A5000) was "an unknown build". The popup said Civilization V was updated and
+named "a new build". With config.ini in the A'' form, `vp64helper failed` then switched the patch off (stage
+`exe-build` keeps the switch-off of before D240): config.ini put back, failed=1. Neither the text nor the
+switch-off was right for a player who only picked the wrong version.
+
+**Identity.** `exebuild/include/vp_exe_build.h` has a second list, `VPEXE_OTHER_EXES`, with the DX9 and Touch EXEs
+of both known builds. The values are the PE header fields from the install diff
+(`evidence/0582/install-diff-4390913-to-26577625.md`). The stamp and SizeOfImage must both match, as for the DX11 list:
+
+| EXE | build 4390913 | build 26577625 |
+|---|---|---|
+| `CivilizationV.exe` (DX9) | 0x546CCB59, 0x05A74000 | 0x6AF3818F, 0x058FF000 |
+| `CivilizationV_Tablet.exe` (Touch) | 0x546CD5F8, 0x0651B000 | 0x6AF385BA, 0x063A5000 |
+
+`VpExeOtherFromHeader(stamp, SizeOfImage, &steamBuild)` returns `kVpExeVariantDx9`, `kVpExeVariantTablet` or
+`kVpExeVariantNone`. These are not builds of the table: no address is read in these EXEs. `VPEXE_KNOWN_BUILDS`, its
+Python mirror `tools/exebuild/builds.py`, the installer's `KnownExeBuild` and the server are unchanged. The mirror
+tests read the `B(` rows only, and the new rows are `V(` rows. `ReadExeBuild` sets `ExeBuild.variant` and
+`variantBuild` when the id is unknown; the test switch `VPPROXY_TEST_EXE_BUILD` with these values simulates such a
+start. The log's build text reads, for example, "the Touch EXE (CivilizationV_Tablet.exe) of build 26577625 (stamp
+0x6AF385BA, SizeOfImage 0x063A5000)".
+
+**The decision (`DecideBoot`).** The actions are those of an unknown build: A'' or an unreadable config.ini gives no
+play and exit 3; a stock config.ini gives the 32-bit DLL, with the popup on the first start of that EXE only. The
+differences:
+- The report's stage is `exe-not-dx11` (new field `BootGate.stage`; `proxy_rt.cpp` passes it to `SetFail`), with code
+  `touch-exe` or `dx9-exe`. An unknown or unsupported build keeps stage `exe-build`.
+- `vp64helper` does not switch off on this stage. `failed` restores nothing and writes nothing (no failed=, the side
+  file kept) and shows no Remove button. Its first line is "The 64-bit patch runs only in the DirectX 11 version of
+  Civilization V, and this game was started in another version. This is not a failure of the patch, and nothing
+  was changed: the patch stays on." plus "The game was ended before the map appeared." `popup` uses the same first
+  line. The next DX11 start uses the patch.
+- The summary (`popup-summary.txt`) says: "This game was started with the Touch version of Civilization V
+  (CivilizationV_Tablet.exe). The 64-bit patch runs only with the DirectX 11 version (CivilizationV_DX11.exe). To play
+  with the patch, press Play in Steam and choose the DirectX 11 version when Steam asks which version to start, or
+  start CivilizationV_DX11.exe in the game's folder. The patch stays on: the next start of the DirectX 11 version uses
+  it." It then adds either "This start was ended before the map appeared ..." (A'') or "This game goes on as the
+  normal 32-bit Vox Populi game." (stock). The summary has no "Civilization V was updated", no "new build" and no
+  internal ids. The title notice reads "the 64-bit patch is off for this start: it runs only in the DirectX 11
+  version of Civilization V".
+- A truly unknown build (neither list) keeps the 0588 text and stage `exe-build`, unchanged.
+
+**report.txt** (`proxy_report.cpp`, added 2026-11-28 12:30) has its own opening paragraph for this stage, placed
+before the generic D33 ones. It says the game was started in its DirectX 9 or Touch version and the patch runs only
+in the DirectX 11 version. It is not a failure: nothing was changed and the patch stays on. It ends "There is nothing
+to send in." The A'' form adds that the start was ended before the map appeared; the stock form says the game went on
+as the normal 32-bit game. It has no "failed", no "Please send this folder in" and no internal ids. (Corrected 12:30:
+until then this entry said the paragraph was still the generic one.)
+
+**Tests (2026-11-28, worktree of branch `task-0863-tablet-exe`):** `test_proxy_session.py --only unit` passed
+session_unit 164/164, two of them the report.txt checks for the stock and A'' forms (162/162 before that paragraph). Ticket 0863's checks: all four EXEs read through the test switch; negatives (the Touch stamp
+with the DX11 SizeOfImage, both DX11 headers, an unknown header); the gate for the Touch EXE of 26577625 with A'' and
+an unreadable config.ini, notice shown or not; the DX9 EXE of 4390913, stock, first and later start; a really new
+build, A'' and stock (stage `exe-build`, "a new build"); a supported DX11 build is unaffected. `test_vp64helper.py`
+passed 267/267, adding the stage table cases for `popup` (exe-not-dx11 with and without the summary, exe-not-dx11x
+negative) and `failed` with the close and remove choices. `build_proxy.py` built the proxy on the a98c277ed pins
+(OK, 52 s). `test_proxy_rt.py --only-queue/--only-uidraw/--only-kbhook` passed 3/3 each. The header's other users
+also passed: `pytest tools/exebuild/tests/test_exebuild.py` 48 passed in 9 min 18 s (this includes the new-build value
+scan of `exebuild/` and the header compiles), and `pytest tools/harness/tests/test_installer.py -k KnownBuildList`
+5 passed.
+**Not verified:** no live start of a real DX9 or Touch EXE. The exact wording of Steam's version chooser was not
+checked [I]: "choose the DirectX 11 version" does not quote it. The windowed popup was not looked at.
 
 ### B.5 Showstoppers (question 5)
 

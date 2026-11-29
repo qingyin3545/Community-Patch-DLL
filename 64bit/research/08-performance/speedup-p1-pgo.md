@@ -634,3 +634,41 @@ loaded machine, against the pin's 15.65 s/turn an hour earlier; the grade A meas
   `test_ia_patch_4968_row_is_the_current_pin_and_runs_without_loadstring`, is main's since 0765 moved deps/i0.lock to
   i0-vp55 dc6b8ad48 (the 4968 row's base is i0-ship-batch5 5d18d3d6c; neither file is changed here) [I: it passes on a
   tree whose i0.lock is still f33fc46a4].
+
+## 13. Retrained on the combined pin x64-vp55-defer-render-events 8459e414d (ticket 0854, 2026-11-28)
+
+Ticket 0854, account B, impl-0854, branch `task-0854-pin-batch` (from main ae744736a), 2026-11-28 00:45-01:09 EST, on
+the workstation with other teams' suites running (times are indications, COMMON 23). The pin moved from a98c277ed
+(0835) to 8459e414d = deferred AI diplomacy + the render messages + the report fix
+([vp55-dll-branches.md](../03-dll-engine-boundary/vp55-dll-branches.md) section 9), so a release-pgo build at it recorded
+`pgo_retrain.needed` and the take stopped. Runbook 1.8 steps (1)-(6) as in section 12, the same windows and saves
+(copies of 0774's G and L saves in `F:/c5-64bit-work/0854/saves/`, SHA-256 as in 12.1), outputs on F:
+(`F:/c5-64bit-work/0854/`). The commands are section 12's with this ticket's paths. Marks: `[L]` workstation.
+
+| Step | When (EST) | Result |
+|---|---|---|
+| (1) pgo-instr (`build.py --config pgo-instr --shorten --jobs 8`; source a plain copy at 8459e414d whose fingerprint is the lock's; the stubs of 0854's build_all release) | 00:45-00:52 | DLL 39,094,784 B, `6499b6f8a920c9399264bab16cbaaf15e0dd6861cc7f7b4c63bfd55a006e07ca`; compile 53 s (178 TUs), link 340.2 s, peak private 12,145 MB; four marker defines + `VP64_RENDER_EVENTS`; narrowing 799 / 808, 0 new; repeatability OK (188 inputs) |
+| (2) template bin | 00:52-00:56 | `server/build_server.py --deps` of 0854's build_all release (230 s with the proxy): server.exe `86316e39...`, DLL `0976a1b7...` |
+| (3) training G, L, S (`train.py --release Release-5.5 --sets G,L,S`) | 00:56-00:58 | G passed, 43 s (7.94 s/turn instrumented); L passed, 49 s (4.50 s/turn); S passed, 17 s (0.229 s/turn); raw 11,582,296 / 11,578,792 / 11,549,000 B |
+| merge | 00:57 | **`vp64-8459e414d.profdata`, 11,241,344 B, SHA-256 `a5f425356443b3a2c560017aebd3e7b6954993584168f6fe0d97332954b9a6d5`**; 47,427 functions (a2627c8ac's: 47,410) |
+| (4) `check_profile.py` | 00:58 | OK: 407 names with a relative file prefix in 36 files, no path or user hit; the binary form's two e-mail false positives of 12.2 again (`_N@Z.d`, `_N@Z.p`), the text form 0 findings |
+| (5) kept | 00:58 | `C:/c5-64bit-work/keep/pgo/vp64-8459e414d.profdata` (a NEW file and a README line, MC-B #20327; a2627c8ac's file stays for the 0.1b5h1 hotfix); deps/dll.lock `profile`/`profile-file` replaced with train.py's lines; `tools/x64-dll/pgo/pgo.lock` rewritten by train.py |
+| (6) release-pgo (`build_all.py --config release-pgo --offline`, the take's form; the profile through `<pgo_dir>`) | 00:58-01:06 | DLL **19,133,952 B, `d4c00c84de9a6f173edab40bdec15045b81da0fcf952286343018546fb1a236f`**; dll step 374 s, link 318.5 s, peak private 10,887 MB; PGO diagnostics all 0; **the retrain rule says current** (0 of 47,427 unmatched; `pgo_retrain.needed: false`, profile pin = source commit); `render_events: on`; narrowing 0 new; repeatability OK (187 inputs); smoke "Supporting 22 major civilizations" |
+| the take's gates | 01:06 | `tools/release/stages/build.py` `pgo_plan` (before the build) and `pgo_check_built` (on the folder above) called on this lock: **no stop**. The same call with a2627c8ac's profile lines still in the lock stopped: "the locked profile was trained on a2627c8ac, this take builds 8459e414d" |
+
+The release-pgo DLL is +2,454,016 B (+14.7 %) over the pin's release DLL (16,679,936 B), the share of 12.2.
+
+**Identity** (`tools/x64-dll/pgo/identity.py --release Release-5.5 --sets G,L,S`, 01:06-01:09; arms pin = 0854's plain
+release DLL `0976a1b7...`, pgo = the release-pgo DLL above, instr = the pgo-instr DLL with its training runs reused):
+
+| Window | Rows | pin = pgo | pin = instr | pgo = instr |
+|---|---|---|---|---|
+| G 350-355 | 56,752 in 15 tables | **IDENTICAL** | IDENTICAL | IDENTICAL |
+| L 200-210 | 64,684 in 16 tables | **IDENTICAL** | IDENTICAL | IDENTICAL |
+| S 0-50 | 20,249 in 16 tables | **IDENTICAL** | IDENTICAL | IDENTICAL |
+
+The row counts equal 12.3's (a2627c8ac) on every window. Single runs on a shared machine: pin G 7.38 s/turn, pgo G
+4.61 s/turn, pin L 3.10, pgo L 2.75 s/turn; no timing claim (COMMON 23; grade A is the release candidate's).
+
+Not verified (0854): grade A timing; the 43-civ build from this profile; the D24 save test, the x64 = x86 parity of the
+release-pgo layout and the HI journeys (the beta 6 take's).

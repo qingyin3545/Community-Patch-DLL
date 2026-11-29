@@ -42,6 +42,11 @@ KeepOptions KeepOptionsOf(const ModelsOptions& o, bool& envSet)
 	envSet = n > 0 && n < sizeof(v);
 	if(envSet)
 		k.on = strcmp(v, "0") != 0;
+	// ticket 0792: the test switch of the exact landmark box ("0": the rebuilt box for every class, as before 0792)
+	char x[16] = {};
+	const DWORD nx = GetEnvironmentVariableA("C5_RENDER_MODELS_EXACT_BOX", x, (DWORD)sizeof(x));
+	if(nx > 0 && nx < sizeof(x))
+		k.exactBox = strcmp(x, "0") != 0;
 	return k;
 }
 
@@ -120,7 +125,8 @@ public:
 		m_reader->setWantBits(m_wantBits);
 		m_pub.reset(new ModelSetPublisher(pid));
 		// ticket 4879: the CPU-built meshes (walls, the Great Wall, bridges) are city art: their buffers only with cities on
-		m_geom.reset((m_wantBits & VPMODE_CITIES) ? new ModelGeomReader(pid) : nullptr);
+		// ticket 0791: buffers the section frees are kept up to geomKeepMb
+		m_geom.reset((m_wantBits & VPMODE_CITIES) ? new ModelGeomReader(pid, (uint64_t)m_opt.geomKeepMb << 20) : nullptr);
 		m_published.clear();
 		m_setAcked = false;
 		m_ackedBits = 0;
@@ -440,6 +446,30 @@ public:
 			_snprintf_s(out + used, n - used, _TRUNCATE, " missed checked=%llu inst=%llu known=%llu frames=%llu",
 			            (unsigned long long)m_c.missedChecked, (unsigned long long)m_c.missed,
 			            (unsigned long long)m_c.missedKnown, (unsigned long long)m_c.missedFrames);
+		// ticket 0792: the landmark cull box (the taps' headers; the scene store's exact box)
+		if(strlen(out) + 1 < n)
+		{
+			const size_t u = strlen(out);
+			_snprintf_s(out + u, n - u, _TRUNCATE,
+			            " box taps=%lld exact=%lld patched=%lld sweep=%lld incomplete=%lld multi=%lld used=%llu refused=%llu outside=%llu "
+			            "outside_max=%.1f removed_exact=%llu missed_lm=%llu no_evidence=%llu",
+			            (long long)m_c.boxTaps, (long long)m_c.boxExact, (long long)m_c.boxPatched, (long long)m_c.boxSweep,
+			            (long long)m_c.boxIncomplete, (long long)m_c.boxMulti, (unsigned long long)m_c.exactTaps,
+			            (unsigned long long)m_c.exactRefused, (unsigned long long)m_c.exactOutside, (double)m_c.exactOutsideMax,
+			            (unsigned long long)m_c.exactRemoved, (unsigned long long)m_c.missedLandmarks,
+			            (unsigned long long)m_c.exactNoEvidence);
+		}
+		// ticket 0791: the CPU-built buffers kept after the geometry section freed them (here: the models line is full)
+		if(m_geom && strlen(out) + 1 < n)
+		{
+			const GeomCounters& g = m_geom->counters();
+			const size_t u = strlen(out);
+			_snprintf_s(out + u, n - u, _TRUNCATE,
+			            " geomkeep bound_mb=%llu kept=%llu now=%u kb=%llu max_kb=%llu returned=%llu evicted=%llu",
+			            (unsigned long long)(m_geom->keepBytes() >> 20), (unsigned long long)g.kept, g.keptNow,
+			            (unsigned long long)(g.keptBytes / 1024), (unsigned long long)(g.keptBytesMax / 1024),
+			            (unsigned long long)g.returned, (unsigned long long)g.keptEvicted);
+		}
 	}
 	ModelsCounters counters() const override
 	{
@@ -645,6 +675,23 @@ private:
 		m_haveTapHdr = true;
 		m_lastTapGen = h.setGeneration;
 		m_lastTapLatch = h.latchedBits;
+		// ticket 0792: the landmark cull box words
+		if(h.boxFlags & VPMTAP_BOX_VALID)
+		{
+			m_c.boxTaps++;
+			KeepTap kt;
+			KeepTapBox(kt, h.boxFlags, h.boxCalls, h.box);
+			if(kt.boxExact)
+				m_c.boxExact++;
+			if(h.boxFlags & VPMTAP_BOX_PATCHED)
+				m_c.boxPatched++;
+			if(h.boxFlags & VPMTAP_BOX_SWEEP)
+				m_c.boxSweep++;
+			if(h.boxFlags & VPMTAP_BOX_INCOMPLETE)
+				m_c.boxIncomplete++;
+			if((h.boxCalls & 0xFFFFu) > 1u)
+				m_c.boxMulti++;
+		}
 		if(h.drawBytes != sizeof(VPModelTapDraw) || h.drawOffset > img.size() ||
 		   (uint64_t)h.drawCount * sizeof(VPModelTapDraw) > img.size() - h.drawOffset)
 			return;
@@ -928,6 +975,13 @@ private:
 			m_c.missed = (std::max)(m_c.missed, st.missed);
 			m_c.missedKnown = (std::max)(m_c.missedKnown, st.missedKnown);
 			m_c.missedFrames = (std::max)(m_c.missedFrames, st.missedFrames);
+			m_c.exactTaps = (std::max)(m_c.exactTaps, st.exactTaps);   // ticket 0792: the scene store's totals
+			m_c.exactRefused = (std::max)(m_c.exactRefused, st.exactRefused);
+			m_c.exactOutside = (std::max)(m_c.exactOutside, st.exactOutside);
+			m_c.exactRemoved = (std::max)(m_c.exactRemoved, st.exactRemoved);
+			m_c.exactOutsideMax = (std::max)(m_c.exactOutsideMax, st.exactOutsideMax);
+			m_c.missedLandmarks = (std::max)(m_c.missedLandmarks, st.missedLandmarks);
+			m_c.exactNoEvidence = (std::max)(m_c.exactNoEvidence, st.exactNoEvidence);
 		}
 		else
 		{

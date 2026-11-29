@@ -33,6 +33,7 @@
 #include "srv_dll_interface.h"        // ticket 4719: the interface version between the DLL and the server
 #include "srv_budget.h"               // ticket 4652: the turn budget (VP64_TURN_BUDGET=1)
 #include "../srv_hidden_embark.h"     // ticket 0573: [Performance] HiddenEmbarks into the DLL
+#include "../srv_defer_ai_diplomacy.h"   // ticket 0787: [Extras] DeferAIDiplomacy into the DLL
 #include "../feed/srv_render_events.h"   // ticket 4932: the DLL's render messages (export VP64RenderEvent)
 
 // srv_remote_db.cpp / srv_remote_lua.cpp (issue 2504)
@@ -293,6 +294,9 @@ static bool ReportHead()
 		const std::string he = SrvHiddenEmbark::Summary();   // ticket 0573 ("" without the export)
 		if(!he.empty())
 			Report("%s", he.c_str());
+		const std::string da = SrvDeferAIDiplomacy::Summary();   // ticket 0787 ("" without the export)
+		if(!da.empty())
+			Report("%s", da.c_str());
 		const std::string re = SrvRenderEvents::Summary();   // ticket 4932 ("" when the DLL sends nothing)
 		if(!re.empty())
 			Report("%s", re.c_str());
@@ -481,6 +485,7 @@ bool HandleRt(uint32_t method, vpipc::Reader& args, vpipc::Writer& ret, vpipc::C
 				else
 				{
 					Report("%s", SrvHiddenEmbark::Apply(s_hDll, true).c_str());   // ticket 0573
+					Report("%s", SrvDeferAIDiplomacy::Apply(s_hDll, true).c_str());   // ticket 0787
 					Report("%s", SrvRenderEvents::Apply(s_hDll).c_str());         // ticket 4932
 				}
 			}
@@ -810,6 +815,9 @@ bool ServerHook_ICvPlayer3_SetupGraphical(ICvPlayer3* self, vpipc::Reader& args,
 // Ticket 0488: a write FIFileSystem::Create that was refused or failed (in practice the save's embedded database, written
 // by CvGame::readSaveGameDB inside Game::Read) ends the server with its report before the DLL reads on misaligned; the
 // proxy's failed call takes the D118/D119 path (error report and popup), as the 4253 boot guard's exit 1 does.
+// Ticket 0864: srv_remote_human.cpp, the remote half of FIFileSystem::Exist (kRtH_FileExist).
+int VpRemoteFileExist(const char* sz, const wchar_t* wsz);
+
 static void FileCreateFail(const char* szWhy)
 {
 	SrvRemote::ReportAndExit(1, szWhy);
@@ -827,6 +835,9 @@ int RemoteMain(const char* szSection)
 	SrvDllFatal::SetContextText(&SrvRemote::ServedCallsText, &SrvRemote::LuaCallText);
 	SrvDllFatal::SetFailHook(&DllFatalFail);
 	SrvSetFileCreateFailHook(&FileCreateFail);
+	// Ticket 0864: FIFileSystem::Exist is the EXE's own answer (kRtH_FileExist), so the staging room's ready check sees the
+	// map script as stock does
+	SrvSetFileExistHook(&VpRemoteFileExist);
 	// Ticket 0744 (K31): the DLL's first deserialization error of a save's read ends the server (exit 6, the
 	// save-mod-mismatch record) before the misread damages memory; direct mode sets no hook and reads on
 	SrvSaveMods::SetEndHook(&SrvRemote::ReportAndExit);

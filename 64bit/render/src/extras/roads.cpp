@@ -113,6 +113,19 @@ const BandLook kLooks[kBandCount] = {
 };
 const BandLook& bandLook(Band b) { return kLooks[b < kBandCount ? b : 0]; }
 
+// Ticket 0807: [0] roads, [1] railroads; only the two connection bands (route states 6 and 7) are changed.
+float drawnHalfWidth(Band b, const LayoutOptions& o)
+{
+    const float hw = bandLook(b).halfWidth;
+    if (b == kBandRoadTrade) return hw * o.connectionWidth[0];
+    if (b == kBandRailTrade) return hw * o.connectionWidth[1];
+    return hw;
+}
+bool drawnLanes(Band b, const LayoutOptions& o)
+{
+    return (b == kBandRoadTrade && o.connectionLanes[0]) || (b == kBandRailTrade && o.connectionLanes[1]);
+}
+
 const char* const kRouteTextures[3] = {"RoadsandRails_new_D.dds", "RoadsandRails_new_H.dds", "RoadsandRails_new_SREF.dds"};
 
 const char* styleName(Style s)
@@ -1010,7 +1023,9 @@ void piecesOf(const Ctx& c, int x, int y, std::vector<Piece>& pieces)
 
 // The strip of one piece: three vertex rows (edge, centre, edge) in the band's v rows; u from u1 to u0 over each texture
 // repeat (the repeats share the piece's length evenly). Appends triangles (sample frame, absolute) to tri: x, y, u, v.
-void strip(const Piece& pc, const BandLook& lk, float subStep, std::vector<float>& tri)
+// Ticket 0807: halfWidth is the drawn half width (drawnHalfWidth); lanes: two strips of kLaneHalf x it, centred kLaneCentre
+// x it either side of the centre line (both in the piece's one decal), instead of the one strip.
+void strip(const Piece& pc, const BandLook& lk, float subStep, float halfWidth, bool lanes, std::vector<float>& tri)
 {
     std::vector<Pt> q;
     std::vector<float> arc;
@@ -1049,7 +1064,11 @@ void strip(const Piece& pc, const BandLook& lk, float subStep, std::vector<float
         tri.push_back(u);
         tri.push_back(v);
     };
+    const int laneCount = lanes ? 2 : 1;
+    const float laneHalf = lanes ? kLaneHalf * halfWidth : halfWidth;
+    for (int lane = 0; lane < laneCount; ++lane)
     for (size_t i = 0; i + 1 < n; ++i) {
+        const float centre = lanes ? (lane == 0 ? kLaneCentre : -kLaneCentre) * halfWidth : 0.0f;
         const float mid = 0.5f * (s[i] + s[i + 1]);
         const int k = (std::min)(reps - 1, static_cast<int>(std::floor(mid / rl)));
         const float fa = (s[i] - k * rl) / rl, fb = (s[i + 1] - k * rl) / rl;
@@ -1057,7 +1076,7 @@ void strip(const Piece& pc, const BandLook& lk, float subStep, std::vector<float
         const float ub = lk.u1 + (lk.u0 - lk.u1) * (std::max)(0.0f, (std::min)(1.0f, fb));
         Pt ra[3], rb[3];
         for (int r = 0; r < 3; ++r) {
-            const float off = (1 - r) * lk.halfWidth;   // row 0 left edge, 1 centre, 2 right edge
+            const float off = centre + (1 - r) * laneHalf;   // row 0 left edge, 1 centre, 2 right edge (of the lane)
             ra[r] = pts[i] + nrm[i] * off;
             rb[r] = pts[i + 1] + nrm[i + 1] * off;
         }
@@ -1074,11 +1093,11 @@ void strip(const Piece& pc, const BandLook& lk, float subStep, std::vector<float
 
 // One piece of plot `owner` as one decal of `r`: its strip, its centre line, its rectangle (clamped to the world as the
 // EXE clamps its rectangles, terrain-decals.md 1.1; the vertices keep their place) and its vertices normalised to it.
-Status emitPiece(const Piece& pc, const BandLook& lk, const LayoutOptions& o, uint32_t owner, float worldX1, float worldY1,
+Status emitPiece(const Piece& pc, Band band, const LayoutOptions& o, uint32_t owner, float worldX1, float worldY1,
                  std::vector<float>& tri, RoadDecals& r)
 {
     tri.clear();
-    strip(pc, lk, o.subStep, tri);
+    strip(pc, bandLook(band), o.subStep, drawnHalfWidth(band, o), drawnLanes(band, o), tri);
     const size_t nv = tri.size() / 4;
     if (!nv) return Status::Ok();
     if (nv > 0xFFFEu / 3 * 3)
@@ -1138,7 +1157,8 @@ Status layOut(const MapIn& m, const Network& n, const LayoutOptions& o, RoadDeca
         !(o.cityStop >= 0 && o.cityStop < 32) || !std::isfinite(o.priority) || !(o.mergeLength >= 0 && o.mergeLength <= 32) ||
         !(o.leafCurve >= 0 && o.leafCurve <= 32) || static_cast<int>(o.style) > static_cast<int>(Style::Line) ||
         static_cast<int>(o.junction) > static_cast<int>(Junction::Rosette) || o.junctionMin < 3 || o.junctionMin > 6 ||
-        !(o.ringRadius >= 4 && o.ringRadius <= 24) || !(o.lineJitter >= 0 && o.lineJitter <= 7) || static_cast<int>(o.connect) > static_cast<int>(Connect::All))
+        !(o.ringRadius >= 4 && o.ringRadius <= 24) || !(o.lineJitter >= 0 && o.lineJitter <= 7) || static_cast<int>(o.connect) > static_cast<int>(Connect::All) ||
+        !(o.connectionWidth[0] >= 1 && o.connectionWidth[0] <= 2) || !(o.connectionWidth[1] >= 1 && o.connectionWidth[1] <= 2))
         return Status::fail(Err::BadLayout, "layOut: an option outside its range");
     for (uint32_t i = 0; i < m.plots.size(); ++i) {
         const uint8_t e = n.edges[i];
@@ -1164,7 +1184,7 @@ Status layOut(const MapIn& m, const Network& n, const LayoutOptions& o, RoadDeca
             if (band == kBandNone) continue;
             piecesOf(c, static_cast<int>(x), static_cast<int>(y), pieces);
             // one decal per piece (as the recorded route curves: one per plot and direction of travel)
-            for (const Piece& pc : pieces) C5R_TRY(emitPiece(pc, bandLook(band), o, i, worldX1, worldY1, tri, r));
+            for (const Piece& pc : pieces) C5R_TRY(emitPiece(pc, band, o, i, worldX1, worldY1, tri, r));
         }
     r.lineStart.push_back(static_cast<uint32_t>(r.lines.size() / 2));
     for (decal::Decal& d : r.decals) d.hash = contentHash(d, r.textures, r.vertices);
@@ -1625,7 +1645,7 @@ LineCheck checkLines(const MapIn& m, const RoadDecals& r, float tol, const Netwo
 // ---------------------------------------------------------------------------------------------------------------------
 // the trees' cut mask
 
-Status RoadFootprint::build(const MapIn& m, const RoadDecals& r, const float worldRect[4], float margin)
+Status RoadFootprint::build(const MapIn& m, const RoadDecals& r, const float worldRect[4], float margin, const LayoutOptions* o)
 {
     width_ = height_ = wordsPerRow_ = 0;
     bits_.clear();
@@ -1641,7 +1661,8 @@ Status RoadFootprint::build(const MapIn& m, const RoadDecals& r, const float wor
     std::vector<uint64_t> bits(static_cast<size_t>(wpr) * h, 0);
     for (size_t k = 0; k < r.decals.size(); ++k) {
         if (r.owner[k] >= m.plots.size()) return Status::fail(Err::BadLayout, "RoadFootprint: an owner outside the map");
-        const float reach = bandLook(static_cast<Band>(m.plots[r.owner[k]].band)).halfWidth + margin;
+        const Band band = static_cast<Band>(m.plots[r.owner[k]].band);
+        const float reach = (o ? drawnHalfWidth(band, *o) : bandLook(band).halfWidth) + margin;   // 0807: the drawn width
         Pt prev{0, 0};
         bool have = false;
         for (uint32_t j = r.lineStart[k]; j < r.lineStart[k + 1]; ++j) {
@@ -1886,6 +1907,27 @@ BridgePlacement placeBridge(const MapIn& m, const Network& n, const LayoutOption
     const float ex = r[12] - wx, ey = r[13] - wy;   // row 3: the old origin about the old centre, turned, onto our crossing
     q[12] = ex * c - ey * s + tx;
     q[13] = ex * s + ey * c + ty;
+    // ticket 0807: a city connection drawn wider (or as two lanes, as wide together) gets a deck as much wider: the mesh
+    // scaled across our heading, about our crossing, by the larger of the two plots' drawn half width over the band's own
+    // (1 for every plain band and for the defaults: the rows as before, bit for bit)
+    float k = 1.0f;
+    const Band ba = static_cast<Band>(m.plots[static_cast<size_t>(by) * m.width + xw].band);
+    const Band bb = static_cast<Band>(m.plots[static_cast<size_t>(qy) * m.width + qx].band);
+    for (Band b : {ba, bb})
+        if (bandLook(b).halfWidth > 0) k = (std::max)(k, drawnHalfWidth(b, o) / bandLook(b).halfWidth);
+    if (k != 1.0f) {
+        const float nx = -dy, ny = dx, e = k - 1.0f;   // S = I + (k - 1) n n^T across the heading (n a unit vector)
+        const float s00 = 1.0f + e * nx * nx, s01 = e * nx * ny, s11 = 1.0f + e * ny * ny;
+        for (int i = 0; i < 3; ++i) {   // R'' = R' S (row vectors: the scale after the turn); z untouched
+            const float a = q[4 * i], b = q[4 * i + 1];
+            q[4 * i] = a * s00 + b * s01;
+            q[4 * i + 1] = a * s01 + b * s11;
+        }
+        const float ux = q[12] - tx, uy = q[13] - ty;   // the origin about our crossing, scaled likewise
+        q[12] = tx + ux * s00 + uy * s01;
+        q[13] = ty + ux * s01 + uy * s11;
+    }
+    p.deckScale = k;
     p.action = BridgeAction::Move;
     p.shift = len(Pt{tx - wx, ty - wy});
     p.turnDeg = static_cast<float>(turn * 180.0 / pi);

@@ -25,6 +25,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REL))
 import descriptor  # noqa: E402
 import pack  # noqa: E402
+import export_fixture as xf  # noqa: E402  (ticket 0857: skips in an export)
 from test_take_release_stages import FAKE, PY, StageFixture, git  # noqa: E402
 import test_take_release_new_tag as new_tag  # noqa: E402  (a module: its NewTag tests are not collected here again)
 
@@ -77,6 +78,8 @@ class TestThinUnchanged(I2Fixture):
     """A thin take (no shell_config, or "thin") writes what the build stage of before wrote, byte for byte."""
 
     def base_build(self):
+        if xf.IN_EXPORT:   # ticket 0857
+            self.skipTest("an export: compares with an older file of this repository's git history")
         f = self.tmp / 'basestages' / 'build.py'
         f.parent.mkdir()
         f.write_bytes(subprocess.run(['git', '-C', str(REPO), 'show', f'{BASE}:tools/release/stages/build.py'],

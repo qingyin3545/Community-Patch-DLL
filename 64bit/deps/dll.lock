@@ -78,14 +78,41 @@
 # Paths (ticket 0765, MC #15669: this file is exported): the MC's pins folder is written `<pins_dir>`, the pins_dir
 # setting of tools/release/settings.py (deps/local-settings.ini or C5_PINS_DIR); tools/d10/run_d10.py,
 # tools/drift/run_pair.py and perf/speedkit/defineoff.py resolve it (and %VAR% placeholders). No user path is written.
+# Re-pinned by ticket 0835, 2026-11-28 (the pin step of the extra DeferAIDiplomacy, tickets 0786/0787): x64 a98c277ed =
+# fork branch x64-vp55-defer-ai-diplomacy (ticket 0786, pushed 2026-11-26) = x64-vp55 a2627c8ac merged with fork branch
+# vp64-defer-ai-diplomacy 8d1455fe0 (one feature commit and its two fixes on i0-vp55 dc6b8ad48): 9 files, 486 lines
+# added, none removed, every hook behind VP64_DEFER_AI_DIPLOMACY, no #line. The define comes from the marker header
+# VP64DeferAIDiplomacy.h (tools/x64-dll/build.py MARKER_DEFINES, the row added by 0835); the export
+# VP64DeferAIDiplomacyControl is then in the DLL, and the server tells it the [Extras] DeferAIDiplomacy value (0 by
+# default) at boot. deps/i0.lock does not move: the 32-bit DLL has no define (0786: the branch's define-off 32-bit DLL
+# plays as i0-vp55). The build keys tools/epoch/verified/release below are still a2627c8ac's until this pin's take
+# writes them. The PGO profile lines are still a2627c8ac's too (MC #20272, 2026-11-27): a release-pgo build at this pin
+# records pgo_retrain.needed and the release take STOPS on it until ticket 0854 (one fork branch with this feature and
+# the render events, then one retrain) replaces them; the beta 6 take waits for 0854. 0835's checks at this pin
+# (build_all release 353 s, narrowing 799 / 808, 0 new; the export in the DLL; server and proxy, purity 98/98; headless
+# Tiny 0-100 IDENTICAL to the pin): research/07-architecture-decisions/deferred-ai-deals-spec.md section 9.
+# (Replaced: a2627c8ac, Release-5.5-28-ga2627c8ac1, fingerprint 94579acb...5562 488 files, branch x64-vp55.)
+# Re-pinned by ticket 0854, 2026-11-28 (the combined pin batch before the beta 6 take, MC #20272): x64 8459e414d = fork
+# branch x64-vp55-defer-render-events = a98c277ed (above) + a merge (--no-ff, automatic, no conflict) of fork branch
+# x64-render-events-vp55 0d17c53b8 (ticket 0656's VP 5.5 form: bbd106aea, the render messages 1000/1001, and 0d17c53b8,
+# kind 1002 plot changed; both cherry-picks -x on x64-vp55 a2627c8ac) + one commit 8459e414d (the DeferAIDiplomacy test
+# report is rewritten after an export set; test-only, one line; 0835's finding). With the defines off the 32-bit
+# preprocessed text of every changed unit equals a2627c8ac's except __LINE__ shifts (server/evidence/0854/pp32.txt).
+# The define VP64_RENDER_EVENTS comes from the header VP64RenderEvents.h (tools/x64-dll/build.py), so the product DLL now
+# exports DllGetRenderEventsVersion (version 2). deps/i0.lock does not move. The profile lines below are retrained on
+# this pin by 0854 (a release-pgo build here: pgo_retrain.needed false). The build keys tools/epoch/verified/release
+# below are still a2627c8ac's until this pin's take writes them. Evidence:
+# research/03-dll-engine-boundary/vp55-dll-branches.md section 9.
+# (Replaced: a98c277ed, Release-5.5-34-ga98c277ed6, fingerprint 93106581...5a1 490 files, branch
+# x64-vp55-defer-ai-diplomacy.)
 repository  = https://github.com/artemigkh/Community-Patch-DLL.git
-branch      = x64-vp55
-commit      = a2627c8ac15610499a45614d2c5a3242ddbb4ee1
-describe    = Release-5.5-28-ga2627c8ac1
+branch      = x64-vp55-defer-render-events
+commit      = 8459e414dd4d3c166ec89d16a27f299a910958c0
+describe    = Release-5.5-38-g8459e414dd
 base        = Release-5.5 (b0bce8c2f)
-fingerprint = v1 94579acb3ff2544dff973c875655d021cfb653b708a9da76d04d6fc7c3805562 488 files
-source      = either: git -C <fork clone> worktree add --detach <dir> a2627c8ac
-              or:     git -C <fork clone> archive -o <tmp>\src.tar a2627c8ac  then  tar -x -f <tmp>\src.tar -C <dir>
+fingerprint = v1 f1865e931e8dcb7ffdc92b01f38770f693e25288330928e426bae38a43765f47 492 files
+source      = either: git -C <fork clone> worktree add --detach <dir> 8459e414d
+              or:     git -C <fork clone> archive -o <tmp>\src.tar 8459e414d  then  tar -x -f <tmp>\src.tar -C <dir>
 build       = python tools/x64-dll/build_all.py --src <dir> --out <out> [--config debug|release]
               (its steps are listed by name in <out>/build_all.json and in tools/x64-dll/README.md; not repeated here)
 # The PGO profile of the configuration release-pgo (ticket 0513, decision D184): a build input like the source.
@@ -94,20 +121,22 @@ build       = python tools/x64-dll/build_all.py --src <dir> --out <out> [--confi
 # (tools/x64-dll/pgo/train.py writes these lines into <work>/dll-lock-profile.txt). The file is never committed.
 # `profile-file` names no machine folder (ticket 0774; this lock is exported): `<pgo_dir>` is the setting pgo_dir of
 # tools/release/settings.py (deps/local-settings.ini, or the environment variable C5_PGO_DIR), resolved by build.py.
-# Retrained by ticket 0774 (2026-11-26) on this pin, x64-vp55 a2627c8ac, with VP 5.5 saves of ticket 0771 (G, L) and the
-# new S game, on the Release-5.5 test database (research/08-performance/speedup-p1-pgo.md section 12; archive
-# F:/c5-64bit-work/0774/profile/). Retrain at every new pin (the retrain rule, build-summary.json pgo_retrain).
-# (Replaced: 0513's profile 718d3e58... of 1b87dd185, 5.4.8, trained on 0438's H and M saves; kept in its folder.)
+# Retrained by ticket 0854 (2026-11-28) on this pin, x64-vp55-defer-render-events 8459e414d, with the same windows as
+# 0774 (G, L of ticket 0771's VP 5.5 saves, the S game) on the Release-5.5 test database (research/08-performance/
+# speedup-p1-pgo.md section 13; archive F:/c5-64bit-work/0854/profile/). Retrain at every new pin (the retrain rule,
+# build-summary.json pgo_retrain).
+# (Replaced: 0774's profile 9aef3841... of a2627c8ac, 2026-11-26, the same windows; kept in its folder for the
+# 0.1b5h1 hotfix. Before it: 0513's 718d3e58... of 1b87dd185, 5.4.8, H and M saves.)
 # `release-config = release-pgo` (ticket 0774, D184): the release take builds the x64 DLL as release-pgo with this
 # profile (tools/release/stages/build.py x64_config); `release-config = release` takes a release without PGO.
-profile      = sha256 9aef3841017994de79ce55a266cc1072c65b45b9579f34a425528d25196d5b8b bytes 11237976 pin a2627c8ac15610499a45614d2c5a3242ddbb4ee1 name vp64-a2627c8ac.profdata
-             trained 2026-11-26 01:42 -0500 by tools/x64-dll/pgo/train.py on the pgo-instr build sha256 a925c9c0a552558a76ee8d21749466ad3372cd4a86d7c234d4b50aadf0a39752
-             training G: VP55-HUGE_0350-B.Civ5Save turns 350->355, raw 11578776 B sha256 7d486b0d1c969abda4bc5e8a594b2227215d32fa921c928e8ad27695481217c3
-             training L: HI-0771-LC21B55-T200.Civ5Save turns 200->210, raw 11575272 B sha256 e7f432851fdc317d768cd9ef6ea974d0724d2fb4f830ac99796a47b38c7e6678
-             training S: continents-standard-fixed-seed.json turns 0->50, raw 11545480 B sha256 4278fcc799de54dcfa05d4983210807323599113e6128cfcedb719c500b962eb
+profile      = sha256 a5f425356443b3a2c560017aebd3e7b6954993584168f6fe0d97332954b9a6d5 bytes 11241344 pin 8459e414dd4d3c166ec89d16a27f299a910958c0 name vp64-8459e414d.profdata
+             trained 2026-11-28 00:57 -0500 by tools/x64-dll/pgo/train.py on the pgo-instr build sha256 6499b6f8a920c9399264bab16cbaaf15e0dd6861cc7f7b4c63bfd55a006e07ca
+             training G: VP55-HUGE_0350-B.Civ5Save turns 350->355, raw 11582296 B sha256 d9b18976dd73daa1777c5e398c8232e2849862e365856e6a119ac93835c498c0
+             training L: HI-0771-LC21B55-T200.Civ5Save turns 200->210, raw 11578792 B sha256 14ae5f63393cab354413e3a2bf085f085cc8be06de77fd9f55c3ac5e15e6c525
+             training S: continents-standard-fixed-seed.json turns 0->50, raw 11549000 B sha256 1a091d6d74b4c70f2a046b51d7aaa724ff4234d2bb93f35ed06b6ded991a7f3b
              tools: llvm-profdata LLVM version 19.1.7; clang-cl clang version 19.1.7; profile runtime clang_rt.profile-x86_64.lib sha256 d9f409687af3dd21d13b68187fa2d5430de5c5f05cf348e1e0377334463b7f92
-             Total functions: 47410; Maximum function count: 1721268778
-profile-file = <pgo_dir>/vp64-a2627c8ac.profdata
+             Total functions: 47427; Maximum function count: 1721268829
+profile-file = <pgo_dir>/vp64-8459e414d.profdata
 release-config = release-pgo
 # `verified` is written by hand after a build_all.py (or build_server.py) run at this commit: the run's date and clock
 # times, config, source form, "every step in build_all.json rc 0" (the step NAMES as that file lists them, never a

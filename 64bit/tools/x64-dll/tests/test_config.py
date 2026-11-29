@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -22,6 +23,11 @@ import pytest
 HERE = Path(__file__).resolve().parent
 X64 = HERE.parent
 REPO = X64.parents[1]
+# Ticket 0857: the exported 64bit/ folder (no tracker/) carries no perf/quietlock/ (the project's machine lock); there
+# the tests of the real linkplace.py skip, naming it. In this repository a missing file still fails (COMMON rule 9).
+QUIETLOCK = REPO / "perf" / "quietlock"
+needs_quietlock = pytest.mark.skipif(not (REPO / "tracker").is_dir() and not (QUIETLOCK / "linkplace.py").is_file(),
+                                     reason="an export: perf/quietlock/ (the project's machine lock) is not exported")
 
 
 def _load(name, path):
@@ -366,6 +372,80 @@ def test_link_place_timeout_exits_4_with_a_clear_message(tmp_path):
     assert any("FAILED: gave up after 60 min" in x and "held by pid 7" in x and "objects kept" in x for x in log)
 
 
+def _helper_copy(tmp_path):
+    """Ticket 0848: perf/quietlock's linkplace.py and gate.py copied outside build.py's tree (the export's case)."""
+    d = tmp_path / "elsewhere" / "quietlock"
+    d.mkdir(parents=True)
+    for f in ("linkplace.py", "gate.py"):
+        shutil.copyfile(REPO / "perf" / "quietlock" / f, d / f)
+    return d
+
+
+def test_link_place_dir_unset_is_the_own_tree(monkeypatch):
+    monkeypatch.delenv(b.LINKPLACE_DIR_ENV, raising=False)
+    assert b.link_place_dir() == (b.REPO / "perf" / "quietlock", False)
+    monkeypatch.setenv(b.LINKPLACE_DIR_ENV, "  ")
+    assert b.link_place_dir() == (b.REPO / "perf" / "quietlock", False)
+
+
+@needs_quietlock
+def test_link_place_dir_from_the_environment(tmp_path, monkeypatch):
+    d = _helper_copy(tmp_path)
+    monkeypatch.setenv(b.LINKPLACE_DIR_ENV, str(d))
+    assert b.link_place_dir() == (d, True)
+    monkeypatch.setenv(b.LINKPLACE_DIR_ENV, str(tmp_path / "nowhere"))
+    with pytest.raises(ValueError, match="no linkplace.py there"):
+        b.link_place_dir()
+
+
+def test_a_wrong_link_place_dir_fails_the_link_not_silently(tmp_path, monkeypatch):
+    monkeypatch.setenv(b.LINKPLACE_DIR_ENV, str(tmp_path / "nowhere"))
+    log = _Log()
+    with pytest.raises(SystemExit) as ei:
+        b.take_link_place("release", tmp_path, log)
+    assert ei.value.code == 1 and any("no linkplace.py there" in x for x in log)
+    assert b.take_link_place("fast", tmp_path, log) is None   # not counted: the folder is not even looked at
+
+
+def test_a_wrong_link_place_dir_fails_before_the_compile(tmp_path):
+    """build.py's main checks the folder right after its arguments, before the source or the compile."""
+    env = dict(os.environ, **{b.LINKPLACE_DIR_ENV: str(tmp_path / "nowhere")})
+    cp = subprocess.run([sys.executable, "-I", str(X64 / "build.py"), "--config", "release", "--out",
+                         str(tmp_path / "out")], env=env, capture_output=True, text=True)
+    assert cp.returncode == 1 and "build.py: FAILED: C5_LINKPLACE_DIR=" in cp.stderr, cp.stdout + cp.stderr
+    assert not (tmp_path / "out").exists()
+
+
+@needs_quietlock
+def test_link_place_taken_from_the_named_folder(tmp_path, monkeypatch):
+    """Ticket 0848: with C5_LINKPLACE_DIR set, the real linkplace.py of that folder is imported and the place is
+    taken in the lock folder (a temporary one here) and given back."""
+    d = _helper_copy(tmp_path)
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    monkeypatch.setenv(b.LINKPLACE_DIR_ENV, str(d))
+    monkeypatch.setenv("C5_QUIETLOCK_DIR", str(locks))
+    monkeypatch.setenv("C5_HEAVY_MIN_FREE_COMMIT_GB", "0")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    saved = {k: sys.modules.pop(k) for k in ("linkplace", "gate") if k in sys.modules}
+    try:
+        log = _Log()
+        place = b.take_link_place("release", tmp_path, log, 1)
+        try:
+            assert place.taken
+            assert Path(sys.modules["linkplace"].__file__).resolve() == (d / "linkplace.py").resolve()
+            assert len(json.loads((locks / "lto-link.places.json").read_text())["holders"]) == 1
+        finally:
+            place.release()
+        assert json.loads((locks / "lto-link.places.json").read_text())["holders"] == []
+        assert any("link place helper from C5_LINKPLACE_DIR" in x for x in log)
+    finally:
+        for k in ("linkplace", "gate"):
+            sys.modules.pop(k, None)
+        sys.modules.update(saved)
+
+
+@needs_quietlock
 def test_the_real_linkplace_module_has_the_interface_build_uses():
     lp = _load("linkplace_0159", REPO / "perf" / "quietlock" / "linkplace.py")
     assert callable(lp.acquire) and callable(lp.default_places) and issubclass(lp.LinkPlaceTimeout, Exception)

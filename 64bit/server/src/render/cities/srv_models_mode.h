@@ -29,6 +29,17 @@
 //     bounded by its own failure (onOpenEnd(false): the D125 step naming the open), by no progress (onOpenProgress)
 //     within openStallMs (render_models_open_stall_ms, 0 = none), and by a ceiling openMaxMs from its begin
 //     (render_models_open_max_ms, 0 = none) for an open that keeps making "progress" forever.
+//     Ticket 0874 (2026-11-28, fork issue #12's second report: a reload straight into the strategic view ended the game
+//     30 s later with the install text): the bit can be set only at a drawn frame (onFrame), and the server draws only
+//     while the EXE asks for a world picture (the camera block OK; the strategic view, and any view that hides the world,
+//     has none: the server is HIDDEN and Scene::decide draws nothing, so the compositor applies no identity set and the
+//     tap has nothing to carry). So the install bound counts DRAWN-FRAME TIME, never wall time: each drawn frame adds
+//     the wall time since the previous drawn frame (or since the later start above, when that is later), at most
+//     kModelsInstallFrameGapMs (250 ms). While the server draws (16-250 ms per frame) it equals wall time, so a module
+//     that never gets ready in the map view still takes the fatal step 30 s later with the same text; a stretch with no
+//     drawn frame of any length (the strategic view, a minimised game, a stall of the server) costs at most 250 ms. The
+//     wall time not counted is kept (hiddenMs, gaps) for the log and the stats line. Before 0874 it was wall time from
+//     the later start.
 //   - Live: readiness lost (not ready) or no accepted frame within noFrameMs -> the bit cleared at once (the EXE draws
 //     that class again), phase lost. Back (ready and fresh) within holdMs of the loss -> set again, LOUD and counted. Not
 //     back within holdMs -> failed(): HostConfig::fatal(5, ...) (D118, D125).
@@ -58,6 +69,9 @@ const double kModelsNoFrameMsDefault = 500.0;     // render_models_no_frame_ms: 
 const double kModelsHoldMsDefault = 30000.0;
 const double kModelsStepGapMs = 250.0;            // ticket 0641: the most wall time one step adds (4730's kStepGapMs)
 const double kModelsInstallMsDefault = 30000.0;   // render_models_install_ms: the bit never set this long = install failure
+// ticket 0874: the most wall time one drawn frame adds to the install bound's clock (drawn-frame time); a longer gap between
+// drawn frames is a stretch with no world picture asked for (the strategic view) or a stall of the server
+const double kModelsInstallFrameGapMs = 250.0;
 // ticket 4885: the model layer's open (library, art catalogue, wire index, programs, inputs: 14-32 s measured live on
 // slow disks, city-renderer.md 11.13). No progress this long = the open hangs; the ceiling catches an open that never ends
 const double kModelsOpenStallMsDefault = 60000.0;    // render_models_open_stall_ms
@@ -85,6 +99,15 @@ struct ModelBitCounters
 	double lastLossMs = -1, maxLossMs = -1;           // recovered losses, step time (ticket 0641)
 	double lastLossWallMs = -1, maxLossWallMs = -1;   // the same losses in wall time (ticket 0641)
 	double lastTransitionMs = -1;  // the load's first drawn frame -> the bit set
+};
+
+// ticket 0874: the install bound's clock since the later start (the load's first drawn frame, the open's end)
+struct ModelInstallCounters
+{
+	double frameMs = 0;      // drawn-frame time counted toward render_models_install_ms
+	double hiddenMs = 0;     // wall time between drawn frames beyond kModelsInstallFrameGapMs, not counted
+	uint64_t gaps = 0;       // such gaps (each said for the first 20, then every 100th)
+	double maxGapMs = 0;     // the longest gap between drawn frames while a bit waited
 };
 
 class ModelModeWriter
@@ -132,6 +155,7 @@ public:
 	Phase phase(int i) const { return m_phase[i]; }
 	const ModelBitCounters& counters(int i) const { return m_c[i]; }
 	const ModelOpenCounters& openCounters() const { return m_open; }
+	const ModelInstallCounters& installCounters() const { return m_inst; }   // ticket 0874
 	uint64_t changes() const { return m_changes; }
 	// ticket 0641: the step clock (ms of frames that ran), the steps whose gap was capped (stalls of the server's own loop)
 	// and the longest gap seen
@@ -154,6 +178,9 @@ private:
 	void checkFilter(int64_t qpc);
 	void checkBounds(int64_t qpc);
 	bool checkOpen(int64_t qpc);         // ticket 4885: the open's bounds; true when it failed
+	int64_t installFrom() const;         // ticket 4885: the later of the load's first drawn frame and the open's end
+	bool waiting() const;                // ticket 0874: an option on and its bit not yet set (phase starting)
+	void installStep(int64_t qpc);       // ticket 0874: a drawn frame's share of the install bound's clock
 	int firstOn() const { return m_on[0] ? 0 : 1; }
 
 	VPShellMode* m_block = nullptr;
@@ -179,6 +206,8 @@ private:
 	double m_freshStepMs = 0;      // the step clock at that stamp
 	bool m_haveFirstFrame = false;
 	int64_t m_firstFrame = 0;
+	int64_t m_lastDrawnQpc = 0;    // ticket 0874: the previous drawn frame of this load
+	ModelInstallCounters m_inst;   // ticket 0874
 	bool m_failed = false;
 	std::string m_failWhy;
 	uint64_t m_changes = 0;

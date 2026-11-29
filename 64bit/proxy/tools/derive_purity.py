@@ -17,7 +17,9 @@ The derivation reads only the new DLL source (D83: nothing from the EXE or the g
   - every citation's text is found in the new source (at the same lines or moved, text compared after comments and
     whitespace are folded), and
   - every function name its cited lines call has the same definitions as at the audit (any overload's body or any
-    macro of that name changed, added or removed drops the row: the name-based callee check of issue 0111, stricter);
+    macro of that name changed or added drops the row: the name-based callee check of issue 0111, stricter), or a
+    hash-identical subset of them with at least one left (ticket 0828, MC-B #18887: definitions only removed, so a
+    call can resolve only to a definition the audit held; the report names such a kept row's callees);
 every other row is dropped with its reason. It then writes
   <out>/purity.tsv    "# vp64-purity 1", dll_sha256 of --dll, derived_from <audited commit> <--commit or the source's
                       git HEAD or "unknown">, the kept `method` and `lua` lines (sorted)
@@ -43,7 +45,22 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
-MODEL = os.path.join(REPO, 'proxy', 'model')
+
+
+def _release():
+    """(release, model folder): the VP release C5_VP_RELEASE names and its proxy model folder (one-off 9087,
+    tools/x64-dll/vp_release.py); ('5.5', proxy/model) when that file is absent."""
+    path = os.path.join(REPO, 'tools', 'x64-dll', 'vp_release.py')
+    if not os.path.isfile(path):
+        return '5.5', os.path.join(REPO, 'proxy', 'model')
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('vp_release', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.release(), str(mod.model_dir())
+
+
+VP_RELEASE, MODEL = _release()
 BASELINE = os.path.join(MODEL, 'purity-baseline.json')
 FORMAT_HEADER = '# vp64-purity 1'
 # The last audit (issue 0111, 2026-11-13, research proxy-design.md 17.5a: "no verdict changed" at 76992d235) and the
@@ -57,6 +74,12 @@ FORMAT_HEADER = '# vp64-purity 1'
 # whose cited text changed carry `[cited at a2627c8ac]` (research/03-dll-engine-boundary/vp55-patch-side.md section 7).
 # Was 1b87dd1857e2b4e4ba87c76c7b481161b33e1368.
 AUDITED_AT = 'a2627c8ac15610499a45614d2c5a3242ddbb4ee1'
+# One-off 9087 (D286): the lists of the VP 5.4.8 builds (proxy/model-vp-5.4.8, C5_VP_RELEASE=5.4.8) are audited at the
+# 5.4.8 pin (deps/vp-5.4.8/dll.lock); --make-baseline there uses this commit. Re-baselined 2026-11-27 at x64-548-backport
+# e11d5b9ef (1b87dd185 + 7 upstream crash fixes): the derivation keeps all 169 rows there, so beta 4's audit (1b87dd185,
+# ticket 0616) holds unchanged (research/06-tooling-and-workflows/release-builds.md 8.4). Was 1b87dd185.
+AUDITED_AT_BY_RELEASE = {'5.5': AUDITED_AT, '5.4.8': 'e11d5b9efc0794f64cd5f138665026dd47827e64'}
+AUDITED_AT = AUDITED_AT_BY_RELEASE.get(VP_RELEASE, AUDITED_AT)
 LISTS = [
     {'file': 'pure-methods.tsv', 'kind': 'method', 'key': 'key', 'verdict': 'verdict', 'evidence': 'evidence',
      'keep': ('pure', 'neutral'), 'cited_at': 'e9d0c4837a7012bcd66e8756ab32f3532e932031'},
@@ -523,8 +546,21 @@ def load_baseline(path):
     return doc
 
 
-def derive(doc, tree):
-    """[(entry, [reasons])]: no reason = kept."""
+def subset_of_audit(now, audited):
+    """Ticket 0828 (MC-B #18887): True when the definitions `now` (sorted SHA-1s) are a hash-identical subset of the
+    audited ones, with at least one left: definitions only removed, none added or changed. A call can then resolve
+    only to a definition the audit held."""
+    rest = list(audited)
+    for h in now:
+        if h not in rest:
+            return False
+        rest.remove(h)
+    return bool(now) or not audited
+
+
+def derive(doc, tree, notes=None):
+    """[(entry, [reasons])]: no reason = kept. notes (a dict, optional): (kind, key) -> [notes] of a kept row whose
+    callee definitions are a strict subset of the audit's (ticket 0828), for the report."""
     lines = Lines(tree)
     idx = index_definitions(tree)
     out = []
@@ -540,12 +576,27 @@ def derive(doc, tree):
             cands = ([at] if 0 <= at else []) + firsts.get(c['first_sha1'], [])
             if not any(sha1('\n'.join(ls[i:i + n])) == c['text_sha1'] for i in cands if len(ls[i:i + n]) == n):
                 why.append('%s (at %s:%d at the audit): the cited text changed' % (c['cite'], c['path'], c['line']))
+        kept_subset = []
         for n in e['callees']:
-            if idx.get(n, []) != doc['definitions'][n]:
-                was, now = len(doc['definitions'][n]), len(idx.get(n, []))
+            have, audited = idx.get(n, []), doc['definitions'][n]
+            if have == audited:
+                continue
+            was, now = len(audited), len(have)
+            if subset_of_audit(have, audited):
+                kept_subset.append('callee %s: %d of the audit\'s %d definition(s), all unchanged (subset)'
+                                   % (n, now, was))
+            elif was == now:
                 why.append('callee %s changed (%d definition(s) at the audit, %d now; a body or macro differs)'
-                           % (n, was, now) if was == now else 'callee %s: %d definition(s) at the audit, %d now'
                            % (n, was, now))
+            elif now and was > now:
+                why.append('callee %s: %d definition(s) at the audit, %d now, not all of them the audit\'s (a body or '
+                           'macro differs)' % (n, was, now))
+            elif not now:
+                why.append('callee %s: %d definition(s) at the audit, none now' % (n, was))
+            else:
+                why.append('callee %s: %d definition(s) at the audit, %d now' % (n, was, now))
+        if notes is not None and kept_subset and not why:
+            notes[(e['kind'], e['key'])] = kept_subset
         out.append((e, why))
     return out
 
@@ -568,7 +619,8 @@ def source_label(src, commit):
     return 'unknown'
 
 
-def write_outputs(out, doc, results, dll_sha, label):
+def write_outputs(out, doc, results, dll_sha, label, notes=None):
+    notes = notes or {}
     os.makedirs(out, exist_ok=True)
     kept = [e for e, why in results if not why]
     lines = [FORMAT_HEADER, 'dll_sha256\t%s' % dll_sha, 'derived_from\t%s\t%s' % (doc['audited_at'], label),
@@ -587,7 +639,8 @@ def write_outputs(out, doc, results, dll_sha, label):
         f.write('kind\tkey\tdecision\treason\n')
         for e, why in results:
             f.write('%s\t%s\t%s\t%s\n' % (e['kind'], e['key'], 'dropped' if why else 'kept',
-                                          ' | '.join(w.replace('\t', ' ') for w in why) or '-'))
+                                          ' | '.join(w.replace('\t', ' ') for w in
+                                                     (why or notes.get((e['kind'], e['key']), []))) or '-'))
     return len(kept)
 
 
@@ -629,12 +682,15 @@ def main(argv=None):
         tree = DirTree(src)
         if not tree.files:
             raise Refused('--src %s: no DLL sources under %s' % (src, ' or '.join(SOURCE_DIRS)))
-        results = derive(doc, tree)
-        n = write_outputs(os.path.abspath(a.out), doc, results, sha256_file(a.dll), source_label(src, a.commit))
+        notes = {}
+        results = derive(doc, tree, notes)
+        n = write_outputs(os.path.abspath(a.out), doc, results, sha256_file(a.dll), source_label(src, a.commit), notes)
     except Refused as ex:
         print('derive_purity: refused: %s' % ex)
         return 2
     dropped = len(results) - n
+    for (kind, key), why in sorted(notes.items()):
+        print('derive_purity: kept %s %s: %s' % (kind, key, ' | '.join(why)))
     for e, why in results:
         if why:
             print('derive_purity: dropped %s %s: %s' % (e['kind'], e['key'], ' | '.join(why)))
