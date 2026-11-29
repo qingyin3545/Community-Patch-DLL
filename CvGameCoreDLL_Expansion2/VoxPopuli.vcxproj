@@ -957,6 +957,7 @@
     <ClInclude Include="Lua\CvLuaGame.h" />
     <ClInclude Include="Lua\CvLuaGameInfo.h" />
     <ClInclude Include="Lua\CvLuaLeague.h" />
+    <ClInclude Include="Lua\CvLuaMajorCivIndex.h" />
     <ClInclude Include="Lua\CvLuaMap.h" />
     <ClInclude Include="Lua\CvLuaPlayer.h" />
     <ClInclude Include="Lua\CvLuaPlot.h" />

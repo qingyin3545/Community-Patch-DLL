@@ -15,6 +15,7 @@
 #include "CvGameCoreDLLPCH.h"
 #include "../CvGameCoreDLLPCH.h"
 #include "CvLuaPlot.h"
+#include "CvLuaMajorCivIndex.h"
 #include "../CvGameCoreUtils.h"
 #include "../CvDllNetMessageExt.h"
 
@@ -739,6 +740,11 @@ int CvLuaPlot::lGetBuildTurnsTotal(lua_State* L)
 int CvLuaPlot::lGetBuildTypeNeededToImproveResource(lua_State* L)
 {
 	CvPlot* pkPlot = GetInstance(L); CHECK_PLOT_VALID(pkPlot);
+	if (pkPlot->getOwner() != NO_PLAYER && !CvLuaIsMajorCivIndex(L, pkPlot->getOwner(), "Plot", "GetBuildTypeNeededToImproveResource"))
+	{
+		lua_pushinteger(L, -1);
+		return 1;
+	}
 	ImprovementTypes eImprovement = pkPlot->getImprovementTypeNeededToImproveResource(pkPlot->getOwner(),true,true);
 
 	for (int iBuildIndex = 0; iBuildIndex < GC.getNumBuildInfos(); iBuildIndex++)
