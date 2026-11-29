@@ -1024,6 +1024,9 @@
     <ClInclude Include="Lua\CvLuaLeague.h">
       <Filter>Lua</Filter>
     </ClInclude>
+    <ClInclude Include="Lua\CvLuaMajorCivIndex.h">
+      <Filter>Lua</Filter>
+    </ClInclude>
     <ClInclude Include="Lua\CvLuaMap.h">
       <Filter>Lua</Filter>
     </ClInclude>

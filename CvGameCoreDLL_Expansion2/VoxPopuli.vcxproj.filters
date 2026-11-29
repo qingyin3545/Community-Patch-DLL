@@ -655,6 +655,9 @@
     <ClInclude Include="Lua\CvLuaLeague.h">
       <Filter>interface</Filter>
     </ClInclude>
+    <ClInclude Include="Lua\CvLuaMajorCivIndex.h">
+      <Filter>interface</Filter>
+    </ClInclude>
     <ClInclude Include="Lua\CvLuaMap.h">
       <Filter>interface</Filter>
     </ClInclude>
