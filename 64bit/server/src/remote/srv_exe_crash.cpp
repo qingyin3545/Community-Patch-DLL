@@ -1354,12 +1354,14 @@ void OnAttach(uint32_t uPeerPid)
 }
 
 // Ticket 0877 (fork issue #14): the known overlays' hook modules in server.exe and in the EXE (by its pid), one line
-// each into server.log, LOUD when RivaTuner Statistics Server is hooked into either (with it the world stays grey).
+// each into server.log, and a plain note when RivaTuner Statistics Server's module is in either. Ticket 0895: the note
+// was a LOUD line keyed on the module being loaded, a false alarm (RTSS loads it into an excluded program too, and the
+// compositor's vtable route keeps the Present); the compositor's log has the LOUD line when the picture is really lost.
 static void LogOverlays()
 {
 	const std::vector<VpOverlays::Found> own = VpOverlays::LoadedModules();
 	SrvLog("overlay: in server.exe: %s (ticket 0877)", VpOverlays::Describe(own, "none of the known ones").c_str());
-	std::string loud = VpOverlays::LoudText(own, "server.exe");
+	std::string loud = VpOverlays::NoteText(own, "server.exe");
 	if(!loud.empty())
 		SrvLog("%s", loud.c_str());
 	if(!s_uPeerPid)
@@ -1368,7 +1370,7 @@ static void LogOverlays()
 	const std::vector<VpOverlays::Found> exe = VpOverlays::LoadedModulesOf(s_uPeerPid, &err);
 	SrvLog("overlay: in the EXE (pid %u): %s (ticket 0877)", s_uPeerPid,
 	       err.empty() ? VpOverlays::Describe(exe, "none of the known ones").c_str() : ("not readable: " + err).c_str());
-	loud = VpOverlays::LoudText(exe, "the EXE");
+	loud = VpOverlays::NoteText(exe, "the EXE");
 	if(!loud.empty())
 		SrvLog("%s", loud.c_str());
 }

@@ -43,6 +43,16 @@ bool g_bakeStaleBeforeDraw = false;
 // the behaviour before 0414, kept as the A/B arm). The slice's bakes are seen through the yield check (CameraWaiting), so
 // with render_bake_yield=0 the loop keeps the 2 ms wait. Parsed beside render_bake_yield, the same way. Last parse wins.
 bool g_bakeNoSleep = true;
+// ticket 0899: a redraw of the camera already published (the scene got dirty after its draw: a visible tile's idle bake,
+// a decal set, an animation) is left out while the publish block says lockstep = 1 and a new camera was drawn less than
+// kRedrawDeferMs ago: the composite has taken that frame (it waited for it) and never takes it again, and the next
+// camera, due within a frame, draws the dirty scene. Without lockstep, under the pacing fallback, with a recorder, or once
+// no new camera came for kRedrawDeferMs (a still EXE, the rigs' single camera), the redraw is drawn as before. On 0882's
+// laptop jobs these redraws were 3-11 a second in the post-load period, about 0.9 ms of every presented frame
+// (terrain-bake-residency.md 10.5). C5_RENDER_REDRAW_DRAWN=1 (TEST ONLY, environment, read once at Loop's start): every
+// redraw drawn, the behaviour before 0899 (the A/B arm). No server.cfg or options key.
+bool g_testRedrawDrawn = false;
+constexpr double kRedrawDeferMs = 50.0;
 // ticket 0435: render_prevent_driver_threading (0 | 1): 1 creates the device with
 // D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS, so the driver runs no worker threads of its own for this
 // device and the ocean draw is byte-stable from redraw to redraw (0336, water-system.md 15); 0 = flags 0, the device before
@@ -446,6 +456,15 @@ struct Host
 	int64_t feedEvents = 0, feedChanged = 0, feedDrains = 0;
 	uint32_t feedGen = 0;
 	int64_t lastDrawnFrameId = 0;
+	// ticket 0899: the last draw of a camera frame id not drawn before (QPC; 0 = none), and the redraws of the camera
+	// already published that were left out (lockstep, cameras coming) or drawn (as before), this second and the run
+	int64_t lastNewFrameQpc = 0;
+	int64_t redrawsSkipped = 0, redrawsDrawn = 0, redrawsSkippedSec = 0, redrawsDrawnSec = 0;
+	// ticket 0899: the first wake after a drawn frame's pass (tap or camera, whichever came first), in ms after that
+	// pass's end: this second's sums and counts per kind (the fit's gap is pass end to camera; the tap's comes first)
+	int64_t gapOpenQpc = 0;   // the end of the last drawn frame's pass (0 = the gap's first wake was taken)
+	double tapWakeSumMs = 0, camWakeSumMs = 0;
+	int64_t tapWakeN = 0, camWakeN = 0;
 	int64_t heldFrameId = 0, holdIds = 0;   // ticket 0691: the hold reported now (HoldReport), frame ids of its episode
 	uint32_t heldBits = 0;
 	uint32_t lastExePid = 0;
@@ -1522,6 +1541,53 @@ bool ReadPublish(Host& h, int64_t& frameId, int64_t& publishQpc, int64_t& deadli
 	return false;
 }
 
+// Ticket 0899: the publish block's lockstep flag under its seqlock (1: the composite waits for each frame id at its
+// insertion, so a frame it took is never taken again); false while the composite does not publish
+bool PublishLockstep(Host& h)
+{
+	if(!h.frame)
+		return false;
+	const VPFramePublish* p = VPFRAME_PUBLISH(h.frame);
+	for(int tries = 0; tries < 8; ++tries)
+	{
+		const uint32_t a = p->seq;
+		if(a == 0)
+			return false;
+		MemoryBarrier();
+		if(a & 1)
+		{
+			YieldProcessor();
+			continue;
+		}
+		const uint32_t ls = p->lockstep;
+		MemoryBarrier();
+		if(p->seq == a)
+			return ls == 1;
+	}
+	return false;
+}
+
+// Ticket 0899: true when this decided frame is a redraw of the camera already published that is left out (g_testRedrawDrawn
+// and kRedrawDeferMs above); counts the redraws either way
+bool SkipRedraw(Host& h, const SceneFrame& fr, int64_t now)
+{
+	if(!h.lastDrawnFrameId || fr.frameId != h.lastDrawnFrameId)
+		return false;   // a camera not drawn yet (a new one, or one the fog or the field held)
+	const bool skip = !g_testRedrawDrawn && !h.rec && !h.paceFallback && h.lastNewFrameQpc &&
+	                  QpcToMs(now - h.lastNewFrameQpc) < kRedrawDeferMs && PublishLockstep(h);
+	if(skip)
+	{
+		h.redrawsSkipped++;
+		h.redrawsSkippedSec++;
+	}
+	else
+	{
+		h.redrawsDrawn++;
+		h.redrawsDrawnSec++;
+	}
+	return skip;
+}
+
 // Ticket 0813: the composite's insertion counters for the fog's install text (FowScene::setComposite, srv_fow_scene.h
 // FowCompositeCounts). frameId and source under the publish block's seqlock; the counters are single aligned 64-bit stores.
 void CompositeToFow(Host& h)
@@ -1538,6 +1604,9 @@ void CompositeToFow(Host& h)
 		c.heldSkips = p->heldSkips;
 		c.misses = p->misses;
 		c.waitOffFrames = p->waitOffFrames;
+		c.sceneKnown = p->sceneFramesOn == 1;   // ticket 0915
+		c.sceneFrames = p->sceneFrames;
+		c.drawnFrames = p->drawnFrames;
 	}
 	h.scene.fow().setComposite(c);
 }
@@ -1694,6 +1763,8 @@ bool DrawFrame(Host& h, const SceneFrame& fr, int64_t wakeQpc)
 	if(st == SinkStatus::Ok)
 	{
 		h.published++;
+		if(fr.frameId != h.lastDrawnFrameId)
+			h.lastNewFrameQpc = Qpc();   // ticket 0899
 		h.lastDrawnFrameId = fr.frameId;
 		if(h.v3 && !h.dumped && !h.cfg.testDump.empty() && h.published >= h.cfg.testDumpAfter)
 		{
@@ -1904,6 +1975,21 @@ void PrepareSecondLine(Host& h)
 	     (long long)h.prepNothing, (long long)h.camHits, (long long)h.camPolls, (long long)h.holdRepolls, (long long)h.tapYields);
 }
 
+// Ticket 0899: "redraws 1s:" in a second with a redraw of a published camera or a timed first wake: the redraws left out
+// and drawn (this second, the run), and the mean time from a drawn frame's pass end to its gap's first wake by the tap or by
+// the camera (n = gaps whose first wake was that kind; a wake after an idle bake comes at the bake's end at the earliest)
+void RedrawSecondLine(Host& h)
+{
+	if(h.redrawsSkippedSec || h.redrawsDrawnSec || h.tapWakeN || h.camWakeN)
+		RLog("redraws 1s: skipped=%lld drawn=%lld | tot skipped=%lld drawn=%lld | first_wake tap_n=%lld tap_ms=%.2f cam_n=%lld cam_ms=%.2f",
+		     (long long)h.redrawsSkippedSec, (long long)h.redrawsDrawnSec, (long long)h.redrawsSkipped, (long long)h.redrawsDrawn,
+		     (long long)h.tapWakeN, h.tapWakeN ? h.tapWakeSumMs / h.tapWakeN : -1.0, (long long)h.camWakeN,
+		     h.camWakeN ? h.camWakeSumMs / h.camWakeN : -1.0);
+	h.redrawsSkippedSec = h.redrawsDrawnSec = 0;
+	h.tapWakeN = h.camWakeN = 0;
+	h.tapWakeSumMs = h.camWakeSumMs = 0;
+}
+
 void Loop(Host& h)
 {
 	SrvFeed::Batch batch;
@@ -1921,6 +2007,18 @@ void Loop(Host& h)
 	else
 		RNote("prepare: off (%s): the drain and the polls run at the camera (ticket 0713)",
 		      !h.cfg.prepare ? "render_prepare=0" : "a recorder runs");
+	{   // ticket 0899: C5_RENDER_REDRAW_DRAWN (TEST ONLY; g_testRedrawDrawn's comment)
+		char v[8] = {};
+		const DWORD n = GetEnvironmentVariableA("C5_RENDER_REDRAW_DRAWN", v, sizeof(v));
+		g_testRedrawDrawn = n == 1 && v[0] == '1';
+		if(n && !(n == 1 && (v[0] == '0' || v[0] == '1')))
+			RNote("LOUD: redraws: C5_RENDER_REDRAW_DRAWN is not 0 or 1: the default is used (ticket 0899)");
+		if(g_testRedrawDrawn)
+			RNote("redraws: every redraw of a camera already published is drawn (TEST ONLY C5_RENDER_REDRAW_DRAWN=1, ticket 0899)");
+		else
+			RNote("redraws: a redraw of a camera already published is left out under lockstep while a new camera came within %.0f ms "
+			      "(ticket 0899)", kRedrawDeferMs);
+	}
 	HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
 	if(!timer)
 		RNote("no high-resolution waitable timer (error %lu): legacy pacing sleeps 1 ms", GetLastError());
@@ -1967,6 +2065,7 @@ void Loop(Host& h)
 					RNote("composite pid %u -> %u: frame ids restart", h.lastExePid, pid);
 				h.lastExePid = pid;
 				h.lastDrawnFrameId = 0;
+				h.lastNewFrameQpc = 0;   // ticket 0899
 				h.scene.resetFrameIds();
 				HoldReport(h, 0, 0);   // ticket 0691
 				h.prepTap = -1;        // ticket 0713
@@ -2011,6 +2110,14 @@ void Loop(Host& h)
 			PassTo(h, vppacing::kStDecide);
 			drawIt = h.scene.decide(fr);
 		}
+		// ticket 0899: a redraw of the camera the composite already took, left out under lockstep while cameras come (the
+		// scene stays dirty, so the next camera's frame shows what changed); g_testRedrawDrawn's comment
+		const bool redrawSkipped = drawIt && SkipRedraw(h, fr, now);
+		if(redrawSkipped)
+		{
+			drawIt = false;
+			HoldReport(h, 0, 0);   // nothing held (as a drawn frame reports)
+		}
 		if(drawIt)
 		{
 			HoldReport(h, 0, 0);   // ticket 0691: drawn, no hold
@@ -2032,8 +2139,9 @@ void Loop(Host& h)
 					break;
 				continue;
 			}
+			h.gapOpenQpc = Qpc();   // ticket 0899: the gap to the first tap or camera wake opens
 		}
-		else if(!tapPass)   // ticket 0691: a frame the scene holds for EXE inputs: the field's (cand4) or the fog's (0 / 0 when nothing is held)
+		else if(!tapPass && !redrawSkipped)   // ticket 0691: a frame the scene holds for EXE inputs: the field's (cand4) or the fog's (0 / 0 when nothing is held)
 			HoldReport(h, h.scene.holdFrameId(), h.scene.holdReasons());
 		// issue 3308: the tile source's background work after the publish (its GPU work never delays a published frame);
 		// none while a newer camera already waits
@@ -2056,6 +2164,7 @@ void Loop(Host& h)
 			SecondLine(h);
 			PassSecondLine(h);   // ticket 0688: "pass 1s:"
 			PrepareSecondLine(h);   // ticket 0713: "prepare 1s:"
+			RedrawSecondLine(h);    // ticket 0899: "redraws 1s:"
 			secStart = t1;
 		}
 		if(QpcToMs(t1 - lastMem) >= 10000.0)
@@ -2111,6 +2220,21 @@ void Loop(Host& h)
 			const DWORD w = WaitForMultipleObjects(n, hs, FALSE, ms || noSleep ? ms : 1);
 			PassWoken(h, cam && w == WAIT_OBJECT_0 + 1);   // ticket 0688: the wake delay
 			h.wokeBy = cam && w == WAIT_OBJECT_0 + 1 ? kWokeCamera : n == 3 && w == WAIT_OBJECT_0 + 2 ? kWokeTap : kWokeOther;
+			if(h.gapOpenQpc && h.wokeBy != kWokeOther)   // ticket 0899: the drawn pass's end to its first tap or camera wake
+			{
+				const double ms = QpcToMs(Qpc() - h.gapOpenQpc);
+				if(h.wokeBy == kWokeTap)
+				{
+					h.tapWakeSumMs += ms;
+					h.tapWakeN++;
+				}
+				else
+				{
+					h.camWakeSumMs += ms;
+					h.camWakeN++;
+				}
+				h.gapOpenQpc = 0;
+			}
 			if(eventMode)
 			{
 				if(w == WAIT_TIMEOUT && !busySource)
@@ -3489,20 +3613,20 @@ std::string HostSummary()
 	Host* h = g_host;
 	if(!h)
 		return "";
-	char b[1024];
+	char b[1536];   // ticket 0899: the redraw counts made the line longer
 	const uint32_t st = (uint32_t)h->state;
 	_snprintf_s(b, sizeof(b), _TRUNCATE,
 	            "render: handover %s, state %s%s%s, draws %lld, published %lld, busy %lld, not ready %lld, sink errors %lld, draw errors %lld, "
 	            "lost devices %lld, rebuilds %lld, exceptions %lld, cameras skipped %lld, waits event %lld legacy %lld idle %lld, "
 	            "pace fallbacks %lld resumes %lld, feed drains %lld events %lld changed plots %lld, prepare passes %lld nothing %lld "
-	            "camera hits %lld camera polls %lld hold repolls %lld tap yields %lld%s%s",
+	            "camera hits %lld camera polls %lld hold repolls %lld tap yields %lld, redraws skipped %lld redraws drawn %lld%s%s",
 	            h->cfg.handover.c_str(), kStateNames[st < 6 ? st : 0], st == VPFS_FAILED ? " " : "",
 	            st == VPFS_FAILED ? kFailNames[(uint32_t)h->failReason < 7 ? h->failReason : 0] : "", (long long)h->draws,
 	            (long long)h->published, (long long)h->busy, (long long)h->notReady, (long long)h->sinkErrors, (long long)h->drawErrors,
 	            (long long)h->lost, (long long)h->rebuilds, (long long)h->exceptions, (long long)h->camerasSkipped, (long long)h->waitsEvent,
 	            (long long)h->waitsLegacy, (long long)h->waitsIdle, (long long)h->paceFallbacks, (long long)h->paceResumes, (long long)h->feedDrains, (long long)h->feedEvents, (long long)h->feedChanged,
 	            (long long)h->prepPasses, (long long)h->prepNothing, (long long)h->camHits, (long long)h->camPolls, (long long)h->holdRepolls,
-	            (long long)h->tapYields, h->failText.empty() ? "" : "; ", h->failText.c_str());
+	            (long long)h->tapYields, (long long)h->redrawsSkipped, (long long)h->redrawsDrawn, h->failText.empty() ? "" : "; ", h->failText.c_str());
 	return b;
 }
 

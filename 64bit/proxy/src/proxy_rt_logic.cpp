@@ -1,6 +1,7 @@
 // proxy_rt_logic.cpp - see proxy_rt_logic.h (issue 2502). Hand-written.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "proxy_rt_logic.h"
+#include "proxy_u8.h"  // ticket 0920: UTF-8 paths, wide file calls
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,7 +51,7 @@ std::string ResolvePath(const std::string& base, const std::string& p)
 std::string X64DllName(const std::string& x64Dir, const std::string& manifestFile)
 {
 	if (!manifestFile.empty()) return manifestFile;
-	const DWORD at = GetFileAttributesA((x64Dir + "\\" VP64_X64_DLL_FILE).c_str());
+	const DWORD at = U8::Attributes(x64Dir + "\\" VP64_X64_DLL_FILE);
 	if (at != INVALID_FILE_ATTRIBUTES && !(at & FILE_ATTRIBUTE_DIRECTORY)) return VP64_X64_DLL_FILE;
 	return VP64_X64_DLL_FILE_OLD;
 }
@@ -310,26 +311,23 @@ void ReadGameConfig(const std::string& text, std::string& language, int& logging
 // The game's config.ini: Documents\My Games\Sid Meier's Civilization 5\config.ini through SHGetFolderPathW, the call the
 // EXE itself uses (a test instance's shim redirects it, so a test game reads its own copy, never the owner's). Looked up with
 // GetProcAddress so the proxy and its unit test do not link shell32. VPPROXY_TEST_CONFIG_INI=<path> (tests only)
-// names another file. Returns "" when nothing can be read; `path` gets the file tried.
+// names another file. Returns "" when nothing can be read; `path` gets the file tried, in UTF-8 (ticket 0920: it was
+// converted to the system code page, so a Documents folder with other characters gave '?', and one with characters of
+// that code page reached the server's SQLite as bytes it reads as UTF-8: "cannot open the localization database").
 static std::string ReadPlayerConfigIni(std::string& path)
 {
 	path.clear();
-	char env[MAX_PATH];
-	DWORD n = GetEnvironmentVariableA("VPPROXY_TEST_CONFIG_INI", env, MAX_PATH);
-	if (n > 0 && n < MAX_PATH) path = env;
-	else
+	if (!U8::Env("VPPROXY_TEST_CONFIG_INI", path))
 	{
 		typedef HRESULT(WINAPI * PFN)(HWND, int, HANDLE, DWORD, LPWSTR);
 		HMODULE sh = LoadLibraryA("shell32.dll");
 		PFN f = sh ? (PFN)GetProcAddress(sh, "SHGetFolderPathW") : NULL;
 		wchar_t w[MAX_PATH];
 		if (!f || f(NULL, 0x0005 /* CSIDL_PERSONAL */, NULL, 0, w) != S_OK) return std::string();
-		char a[MAX_PATH * 2];
-		if (!WideCharToMultiByte(CP_ACP, 0, w, -1, a, sizeof(a), NULL, NULL)) return std::string();
-		path = std::string(a) + "\\My Games\\Sid Meier's Civilization 5\\config.ini";
+		path = U8::FromWide(w) + "\\My Games\\Sid Meier's Civilization 5\\config.ini";
 	}
 	FILE* fp = NULL;
-	if (fopen_s(&fp, path.c_str(), "rb") || !fp) return std::string();
+	if (U8::OpenFile(&fp, path, "rb") || !fp) return std::string();
 	std::string text;
 	char buf[4096];
 	size_t got;
@@ -366,7 +364,7 @@ std::string ServerConfigText(const Settings& s, const std::string& runDir)
 		const size_t slash = cfgPath.find_last_of("\\/");
 		const std::string cand =
 		    slash == std::string::npos ? std::string() : cfgPath.substr(0, slash) + "\\cache\\Localization-Merged.db";
-		const DWORD at = cand.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesA(cand.c_str());
+		const DWORD at = cand.empty() ? INVALID_FILE_ATTRIBUTES : U8::Attributes(cand);
 		if (at != INVALID_FILE_ATTRIBUTES && !(at & FILE_ATTRIBUTE_DIRECTORY))
 		{
 			locDb = cand;
@@ -422,7 +420,7 @@ bool LoadServerCfgExtra(const std::string& path, std::vector<std::string>& lines
 {
 	lines.clear();
 	FILE* fp = NULL;
-	if (fopen_s(&fp, path.c_str(), "rb") || !fp)
+	if (U8::OpenFile(&fp, path, "rb") || !fp)
 	{
 		why = "cannot be read (no such file?)";
 		return false;

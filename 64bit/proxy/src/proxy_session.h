@@ -254,6 +254,8 @@ bool NoticeShown(const std::wstring& file, uint32_t stamp, uint32_t sizeOfImage)
 bool RememberNotice(const std::wstring& file, uint32_t stamp, uint32_t sizeOfImage, std::string* line);
 
 // ================================================================================================ text
-std::wstring Widen(const std::string& s);   // CP_ACP
+// Ticket 0920: the proxy's strings are UTF-8 (proxy_u8.h); bytes that are not valid UTF-8 are read in the system code
+// page (was: always CP_ACP, so a UTF-8 path with non-ASCII letters reached the helper and the report garbled).
+std::wstring Widen(const std::string& s);
 std::string Utf8(const std::wstring& s);
 }  // namespace ProxySession

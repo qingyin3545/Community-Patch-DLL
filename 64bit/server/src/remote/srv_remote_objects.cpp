@@ -46,10 +46,31 @@ namespace
 	// Issue 2801: lock-count disagreements, each failing the run (LockSync).
 	volatile long s_lProxyLockErrorsSeen = 0, s_lWantOutOfRange = 0, s_lReleaseUnderflow = 0;
 
+	class RemoteEngineUtility;
+	RemoteEngineUtility* volatile s_pEngineUtility = NULL;   // ticket 0907: the relay's target (the last one made)
+	bool RelayLayout(ICvPlot1* pPlot, int iResource, int iImprovement, int iImprovementState, int iRoute, int iRouteState);
+
 	class RemoteEngineUtility : public RemoteGen_ICvEngineUtility4
 	{
 	public:
-		explicit RemoteEngineUtility(vpipc::Handle h) : RemoteGen_ICvEngineUtility4(h) {}
+		explicit RemoteEngineUtility(vpipc::Handle h) : RemoteGen_ICvEngineUtility4(h)
+		{
+			s_pEngineUtility = this;   // ticket 0907 (srv_remote_feed.h, SetLayoutRelay)
+			SrvRemoteFeed::SetLayoutRelay(&RelayLayout);
+		}
+		~RemoteEngineUtility()
+		{
+			if(s_pEngineUtility == this)
+				s_pEngineUtility = NULL;
+		}
+		// Ticket 0907: a plot's layout sent again, through the override below (so the reload's resource is given and the
+		// feed records it). Called by the feed on the DLL's thread inside ICvGame1::Update.
+		void RelayPlotLayout(ICvPlot1* pPlot, int iResource, int iImprovement, int iImprovementState, int iRoute,
+		                     int iRouteState)
+		{
+			GameplayPlotStateChange(pPlot, (ResourceTypes)iResource, (ImprovementTypes)iImprovement, iImprovementState,
+			                        (RouteTypes)iRoute, iRouteState);
+		}
 		void GetGameCoreLock() override
 		{
 			if(t_bSuppressLock)
@@ -157,14 +178,19 @@ namespace
 
 		// Issue 3303 (epic 3300): the renderer's event feed. Each override hands the notification to the feed
 		// (srv_remote_feed.cpp: pure getters only, nothing when the feed is off) and then forwards it unchanged, in the
-		// same order, through the generated crossing: what the EXE receives and when does not change.
+		// same order, through the generated crossing: what the EXE receives and when does not change. One exception,
+		// ticket 0907: GameplayPlotStateChange's resource on a mountain plot whose terrain is not mountain (a plot raised
+		// during play) is forwarded as none, the reload's state, while live terrain draws (SrvRemoteFeed::ReloadResource).
 		void GameplayPlotStateChange(const ICvPlot1* pThisPlot, const ResourceTypes eRevealedResource,
 		                             const ImprovementTypes eRevealedImprovement, const int iRevealedImprovementState,
 		                             const RouteTypes eRevealedRoute, const int iRouteState) override
 		{
-			SrvRemoteFeed::OnPlotStateChange(pThisPlot, eRevealedResource, eRevealedImprovement,
+			// ticket 0907: the resource the reload will have (CvPlot::Validate's rule on a raised mountain; unchanged
+			// otherwise and whenever the rule is off: srv_remote_feed.h, ReloadResource)
+			const ResourceTypes eResource = (ResourceTypes)SrvRemoteFeed::ReloadResource(pThisPlot, (int)eRevealedResource);
+			SrvRemoteFeed::OnPlotStateChange(pThisPlot, eResource, eRevealedImprovement,
 			                                 iRevealedImprovementState, eRevealedRoute, iRouteState);
-			RemoteGen_ICvEngineUtility4::GameplayPlotStateChange(pThisPlot, eRevealedResource, eRevealedImprovement,
+			RemoteGen_ICvEngineUtility4::GameplayPlotStateChange(pThisPlot, eResource, eRevealedImprovement,
 			                                                     iRevealedImprovementState, eRevealedRoute, iRouteState);
 		}
 		void GameplayFeatureChanged(ICvPlot1* pThisPlot, FeatureTypes newFeature) override
@@ -429,6 +455,16 @@ namespace
 		}
 	};
 	thread_local std::vector<IDInfo> RemoteUserInterface::t_cityNodes;
+
+	// ticket 0907: the feed's layout relay (srv_remote_feed.h, SetLayoutRelay); false when no engine utility exists yet
+	bool RelayLayout(ICvPlot1* pPlot, int iResource, int iImprovement, int iImprovementState, int iRoute, int iRouteState)
+	{
+		RemoteEngineUtility* pEu = s_pEngineUtility;
+		if(!pEu || !pPlot)
+			return false;
+		pEu->RelayPlotLayout(pPlot, iResource, iImprovement, iImprovementState, iRoute, iRouteState);
+		return true;
+	}
 
 	struct Entry
 	{

@@ -9,6 +9,7 @@
 #include "proxy_budget.h"
 #include "proxy_budget_core.h"
 #include "vp_ids.gen.h"
+#include "proxy_u8.h"  // ticket 0920
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -117,7 +118,7 @@ std::string Init(uint32_t uPid, const std::string& dir)
 		g_block->version = vpbudget::kVersion;
 	}
 	g_path = dir + "\\budget-proxy.tsv";
-	if (fopen_s(&g_file, g_path.c_str(), "wb") != 0) g_file = NULL;
+	if (U8::OpenFile(&g_file, g_path, "wb") != 0) g_file = NULL;  // ticket 0920: the run folder's path is UTF-8
 	if (g_file)
 	{
 		fprintf(g_file, "# qpc_hz %I64d; ticket 4652 turn budget, the proxy's side\n", (int64_t)g_freq.QuadPart);

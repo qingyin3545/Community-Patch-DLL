@@ -55,6 +55,11 @@
 //                              recreated again 0.5 s later, up to 8 rounds ("... no more rounds" after the last)
 //   --extra-chains N           (issue 3017) at 2 s, N more windows with swap chains made through the factory, presenting
 //                              after the main chain every frame (an overlay or second window; must not take the target)
+//   --fake-hooker PATH         (ticket 0877) after the swap chain is made, before the composite loads: the stand-in hooker
+//                              PATH (bin\fakehook\RTSSHooks.dll, shell\tests\fake_hooker.cpp) puts its jumps on dxgi's
+//                              Present, Present1 and ResizeBuffers, as RTSS does; ends with exit 1 when it cannot
+//   --fake-hooker-retake S     at S seconds the stand-in takes those functions back over the composite's jumps (fork #14)
+//   --fake-hooker-restore S    at S seconds (after the retake) it writes back what the retake overwrote
 //   --occluded-sleep MS        sleep after an occluded Present (default 16; 0 on a hidden desktop, where every
 //                              Present reports DXGI_STATUS_OCCLUDED, to run at full rate)
 // Issue 3007 (a fake EXE camera for shell_composite.dll's camera read; see FakeExeInit):
@@ -176,6 +181,9 @@ struct Opts
 	int extraChains = 0;        // issue 3017: N more windows + swap chains created through the factory at 2 s, all presenting
 	int occludedSleep = 16;
 	bool fatalSink = false;     // ticket 0697: the hung sink ends the process as the proxy's Fatal(3) does
+	wchar_t fakeHooker[MAX_PATH] = L"";   // ticket 0877: --fake-hooker PATH (shell\tests\fake_hooker.cpp, built as RTSSHooks.dll)
+	double fakeHookerRetake = 0;          // --fake-hooker-retake S
+	double fakeHookerRestore = 0;         // --fake-hooker-restore S
 	char label[64] = "run";
 	wchar_t summary[MAX_PATH] = L"";
 	wchar_t logPath[MAX_PATH] = L"";
@@ -297,6 +305,48 @@ static void __cdecl FatalSink(const char* reason)
 	Log("fatal-sink: the second VPShell_FlushTotals returned %d in %.1f ms; TerminateProcess(3)", r2, QpcToMs(Qpc() - t1));
 	if (g_log) fflush(g_log);
 	TerminateProcess(GetCurrentProcess(), 3);
+}
+
+// ---- ticket 0877: a stand-in for another graphics hooker (RTSS in fork issue #14), shell\tests\fake_hooker.cpp -------
+static HMODULE g_fakeHooker;
+
+// After the swap chain exists, before the composite loads: the hooker's jumps on dxgi's Present, Present1, ResizeBuffers
+// (IDXGISwapChain vtable slots 8 and 13, IDXGISwapChain1 slot 22: the public COM layout). false = the host ends (exit 1).
+static bool FakeHookerInstall()
+{
+	if (!O.fakeHooker[0]) return true;
+	g_fakeHooker = LoadLibraryW(O.fakeHooker);
+	typedef int(__cdecl * InstallFn)(void* const*);
+	InstallFn install = g_fakeHooker ? (InstallFn)GetProcAddress(g_fakeHooker, "FakeHook_Install") : nullptr;
+	if (!install) { Log("fake hooker: '%ls' not loaded or without FakeHook_Install (err %u)", O.fakeHooker, GetLastError()); return false; }
+	void* t[3] = { (*(void***)g_sc)[8], nullptr, (*(void***)g_sc)[13] };
+	IDXGISwapChain1* s1 = nullptr;
+	if (SUCCEEDED(g_sc->QueryInterface(__uuidof(IDXGISwapChain1), (void**)&s1))) { t[1] = (*(void***)s1)[22]; s1->Release(); }
+	const int n = install(t);
+	Log("fake hooker: '%ls' hooked %d of Present %p, Present1 %p, ResizeBuffers %p", O.fakeHooker, n, t[0], t[1], t[2]);
+	return n > 0;
+}
+
+// Each frame (render thread, between two Presents): the retake and the restore at their times.
+static void FakeHookerFrame(double el)
+{
+	static bool retaken, restored;
+	if (!g_fakeHooker) return;
+	typedef int(__cdecl * StepFn)();
+	typedef long(__cdecl * CallsFn)(int);
+	CallsFn calls = (CallsFn)GetProcAddress(g_fakeHooker, "FakeHook_Calls");
+	if (O.fakeHookerRetake > 0 && !retaken && el >= O.fakeHookerRetake)
+	{
+		retaken = true;
+		StepFn f = (StepFn)GetProcAddress(g_fakeHooker, "FakeHook_Retake");
+		Log("fake hooker: retake at %.2f s: %d functions taken back (its Present detour ran %ld times)", el, f ? f() : -1, calls ? calls(0) : -1);
+	}
+	if (O.fakeHookerRestore > 0 && retaken && !restored && el >= O.fakeHookerRestore)
+	{
+		restored = true;
+		StepFn f = (StepFn)GetProcAddress(g_fakeHooker, "FakeHook_Restore");
+		Log("fake hooker: restore at %.2f s: %d functions given back (its Present detour ran %ld times)", el, f ? f() : -1, calls ? calls(0) : -1);
+	}
 }
 
 static void LoadCompositeDll(const char* when)
@@ -931,6 +981,9 @@ static int ParseArgs()
 		else if (!wcscmp(a, L"--load")) O.load = !wcscmp(v, L"before") ? 0 : !wcscmp(v, L"none") ? 2 : 1;
 		else if (!wcscmp(a, L"--load-frames")) O.loadFrames = _wtoi(v);
 		else if (!wcscmp(a, L"--dll")) wcsncpy_s(O.dll, v, _TRUNCATE);
+		else if (!wcscmp(a, L"--fake-hooker")) wcsncpy_s(O.fakeHooker, v, _TRUNCATE);   // ticket 0877
+		else if (!wcscmp(a, L"--fake-hooker-retake")) O.fakeHookerRetake = _wtof(v);
+		else if (!wcscmp(a, L"--fake-hooker-restore")) O.fakeHookerRestore = _wtof(v);
 		else if (!wcscmp(a, L"--size")) swscanf_s(v, L"%ux%u", &O.w, &O.h);
 		else if (!wcscmp(a, L"--pos")) swscanf_s(v, L"%d,%d", &O.x, &O.y);
 		else if (!wcscmp(a, L"--bb")) swscanf_s(v, L"%ux%u", &O.bbW, &O.bbH);
@@ -1181,6 +1234,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
 	SafeRelease(ad); SafeRelease(xd);
 	if (FAILED(hr)) { Log("swap chain creation failed 0x%08X", hr); return 1; }
 	CreateRtv();
+	if (!FakeHookerInstall()) return 1;   // ticket 0877: --fake-hooker (nothing otherwise)
 
 	g_dev->CreateVertexShader(g_VSHostUi, sizeof(g_VSHostUi), nullptr, &g_vs);
 	g_dev->CreatePixelShader(g_PSHostUi, sizeof(g_PSHostUi), nullptr, &g_ps);
@@ -1220,6 +1274,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
 		double el = QpcToMs(now - start) / 1000.0;
 		if (O.seconds > 0 && el > O.seconds) break;
 		if (O.load == 1 && frame == O.loadFrames) LoadCompositeDll("after device creation (frame N)");
+		FakeHookerFrame(el);   // ticket 0877: --fake-hooker-retake / --fake-hooker-restore (nothing otherwise)
 
 		if (O.scenario)
 		{

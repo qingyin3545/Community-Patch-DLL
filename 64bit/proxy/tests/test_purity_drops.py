@@ -161,6 +161,20 @@ def test_the_lists_hold_and_the_reaudited_rows_are_kept():
         assert entries[k].get('cited_at') == ROW_CITED_AT[k] and not entries[k]['unresolved'], k
 
 
+@pytest.mark.skipif(bp.tc.vp_release.release() == '5.4.8', reason='the 5.4.8 lists are beta 4\'s, audited at 1b87dd185')
+def test_the_guarded_quest_row_is_cited_at_the_guard_pin():
+    """Ticket 0923 (2026-11-29): 0902's guard (IsLuaMajorCivIndex, x64-vp55 ac472986a) changed the body of
+    Player.IsMinorCivDisplayedQuestForPlayer, the one guarded binding with an audited row; re-audited by hand, it stays
+    pure, cited at the guard's pin and bound to the guard's definition (research proxy-design.md 17.5c).
+    Ticket 0939 (2026-11-29): 0926's sweep (x64-vp55-defer-render-events 79e4e8100) moved the guard's body into the
+    shared CvLuaIsMajorCivIndex; re-audited again, the row is cited at that pin and its citation now covers the shared
+    helper, so a later change to it drops the row (upstream-fix-batch-2.md 4.6)."""
+    e = {(x['kind'], x['key']): x for x in derive_purity.load_baseline(derive_purity.BASELINE)['entries']}[
+        ('lua', 'Player.IsMinorCivDisplayedQuestForPlayer')]
+    assert e['verdict'] == 'pure' and e.get('cited_at') == '79e4e8100' and not e['unresolved']
+    assert 'IsLuaMajorCivIndex' in e['callees'] and 'CvLuaIsMajorCivIndex' in e['callees']
+
+
 # Ticket 0628: a row's own citation commit, and file names with digits (VP64HiddenEmbark.inl).
 def test_row_cited_at_marker():
     assert derive_purity.row_cited_at('CvPlayer.cpp:10-12') is None

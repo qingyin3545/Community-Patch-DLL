@@ -123,6 +123,32 @@ namespace
 	LONG64 s_msgPrev = 0;
 	FILE* s_pPerTurn = NULL;
 	bool s_bPerTurnTried = false;
+	// Ticket 0907 (srv_remote_feed.h, ReloadResource and SetLayoutRelay): the EXE gets the resource the reload will have.
+	// s_relayOn is decided at each snapshot (core thread) and read on any DLL thread; s_pRelay is set once by
+	// srv_remote_objects.cpp. A refresh (the dirty plots, the rolling refresh, a turn change) that finds a plot's type changed
+	// into Validate's state (mountain plot, terrain not mountain) on a plot whose record carries a layout the EXE laid (known
+	// bit 1) with a resource names it in s_relayPlots (and the mirror state: mountain terrain, not a mountain plot); RelayLayouts sends them before the map is released. Counters: plots
+	// relayed, relays that could not be sent, resources ReloadResource withheld.
+	SrvRemoteFeed::LayoutRelayFn volatile s_pRelay = NULL;
+	volatile LONG s_relayOn = 0;
+	std::vector<uint32_t> s_relayPlots;         // core thread only
+	volatile LONG64 s_nRelays = 0, s_nRelayFails = 0, s_nWithheld = 0;
+
+	// ticket 0907: CvPlot::Validate's two rules (the DLL at 8459e414d, CvPlot.cpp 14801-14815): a mountain plot whose
+	// terrain is not mountain, and a plot of mountain terrain that is not a mountain plot, lose their resource at the next
+	// load
+	inline bool ReloadClearsResource(int iPlotType, int iTerrain)
+	{
+		return (iPlotType == (int)PLOT_MOUNTAIN) != (iTerrain == (int)TERRAIN_MOUNTAIN);
+	}
+
+	// ticket 0907: whether a refresh's change (old -> v) must be sent to the EXE: the type changed into Validate's state
+	// and the EXE was last given a resource for the plot
+	inline bool WantsRelay(const SrvFeed::PlotRecord& old, const SrvFeed::PlotRecord& v)
+	{
+		return s_relayOn && old.plotType != v.plotType && (old.known & 2) != 0 && old.resource >= 0 &&
+		       ReloadClearsResource(v.plotType, v.terrain);
+	}
 
 	inline int32_t Turn() { return (int32_t)s_turn; }
 
@@ -331,6 +357,69 @@ namespace
 			       (long long)n);
 	}
 
+	// Ticket 0907: whether this load gives the EXE the reload's resource (srv_remote_feed.h, ReloadResource): the server
+	// draws (render=1), live terrain is not switched off (C5_RENDER_LIVE_TERRAIN=0, its own switch,
+	// srv_liveterrain_scene.cpp) and server.cfg live_terrain_relay_layout is not 0. One plain line.
+	bool RelayWanted()
+	{
+		const int iCfg = SrvCfgInt("live_terrain_relay_layout", 1);
+		const bool bRender = SrvCfgInt("render", 0) != 0;
+		char env[8] = {};
+		size_t n = 0;
+		const bool bLiveOff = getenv_s(&n, env, sizeof(env), "C5_RENDER_LIVE_TERRAIN") == 0 && n > 0 && env[0] == '0';
+		const bool bOn = iCfg != 0 && bRender && !bLiveOff && s_pRelay != NULL;
+		SrvLog("feed: the EXE gets the reload's resource on a raised mountain (ticket 0907): %s (server.cfg "
+		       "live_terrain_relay_layout=%d, render=%d, C5_RENDER_LIVE_TERRAIN %s, relay %s); %lld withheld, %lld plots "
+		       "relayed so far",
+		       bOn ? "on" : "off", iCfg, bRender ? 1 : 0, bLiveOff ? "=0" : "not 0", s_pRelay ? "registered" : "none",
+		       (long long)s_nWithheld, (long long)s_nRelays);
+		return bOn;
+	}
+
+	// Ticket 0907: the plots of s_relayPlots, each with its layout as the table has it now (the fields of its last
+	// GameplayPlotStateChange), sent to the EXE once through the relay (the override: ReloadResource withholds the resource
+	// there). One plain line per plot for the first 20 of a session, then every 100th; a relay that could not be sent is
+	// LOUD (at most 5 lines).
+	void RelayLayouts(ICvMap1* pMap, uint32_t w, uint32_t h, int iTurn)
+	{
+		const SrvRemoteFeed::LayoutRelayFn fn = s_pRelay;
+		for(size_t k = 0; k < s_relayPlots.size(); ++k)
+		{
+			const uint32_t idx = s_relayPlots[k];
+			SrvFeed::PlotRecord rec;
+			if(!fn || !w || idx >= w * h || !SrvFeed::GetPlot(idx, rec))
+				continue;
+			ICvPlot1* p = pMap->GetPlot((int)(idx % w), (int)(idx / w));
+			if(!p)
+				continue;
+			bool bOk = false;
+			try
+			{
+				bOk = fn(p, rec.resource, rec.improvement, rec.improvementState < 0 ? 2 : rec.improvementState, rec.route,
+				         rec.routeState < 0 ? 8 : rec.routeState);
+			}
+			catch(...)
+			{
+				NoteException("the layout relay (ticket 0907)");
+			}
+			p->Destroy();
+			if(bOk)
+			{
+				const LONG64 n = InterlockedIncrement64(&s_nRelays);
+				if(n <= 20 || n % 100 == 0)
+					SrvLog("feed: plot %u,%u became a mountain or left one at turn %d (terrain %d): its layout sent to the EXE without "
+					       "resource %d, as the reload will have it (improvement %d state %d, route %d state %d; %lld so far; "
+					       "ticket 0907)",
+					       idx % w, idx / w, iTurn, (int)rec.terrain, (int)rec.resource, (int)rec.improvement,
+					       (int)rec.improvementState, (int)rec.route, (int)rec.routeState, (long long)n);
+			}
+			else if(InterlockedIncrement64(&s_nRelayFails) <= 5)
+				SrvLog("feed: LOUD: plot %u,%u became a mountain or left one at turn %d: its layout could not be sent to the EXE (no "
+				       "engine utility); the old resource's look stays until a reload (ticket 0907)", idx % w, idx / w, iTurn);
+		}
+		s_relayPlots.clear();
+	}
+
 	// Ticket 0529 (R2 of 0424's premise check; terrain-surface-verification.md 14.4): the plot snapshot under the load
 	// screen. s_bRefreshNext: the load's snapshot was taken, the next LeaveUpdate (the first Update after the click) re-reads
 	// every plot as a turn change does (no new generation; what changed in between is counted and named in one line).
@@ -465,6 +554,8 @@ namespace
 						InterlockedIncrement64(&s_nRefreshAllChanged);
 						if(bOld)
 							CountFieldChanges(old, v);
+						if(bOld && WantsRelay(old, v))   // ticket 0907
+							s_relayPlots.push_back(y * w + x);
 						if(nLoadChanged < 4)
 							loadFirst[nLoadChanged] = y * w + x;
 						++nLoadChanged;
@@ -518,6 +609,8 @@ namespace
 				s_h = h;
 				InterlockedIncrement64(&s_nSnapshots);
 				// the rolling refresh starts again at plot 0 of the new table, with K read again
+				InterlockedExchange(&s_relayOn, RelayWanted() ? 1 : 0);   // ticket 0907, one line per snapshot
+				s_relayPlots.clear();
 				const int k = SrvCfgInt("feed_rolling_plots", kRollDefault);
 				s_rollK = k < 0 ? 0 : k > kRollMax ? kRollMax : k;
 				s_rollCursor = 0;
@@ -544,8 +637,12 @@ namespace
 					continue;
 				ReadPlot(p, bFow, fc, v);
 				p->Destroy();
+				SrvFeed::PlotRecord old;   // ticket 0907: the record before, only while the relay is on
+				const bool bOld = s_relayOn && SrvFeed::GetPlot(idx, old);
 				if(SrvFeed::UpdatePlot(idx, SrvFeed::kFGetterAll, v))
 				{
+					if(bOld && WantsRelay(old, v))
+						s_relayPlots.push_back(idx);
 					InterlockedIncrement64(&s_nRefreshDirtyChanged);
 					if(byState[k] == 2)   // ticket 0656: a change the DLL's plot message found
 					{
@@ -595,8 +692,12 @@ namespace
 					ReadPlot(p, bFow, fc, v);
 					p->Destroy();
 					++nRead;
+					SrvFeed::PlotRecord old;   // ticket 0907, as the dirty plots above
+					const bool bOld = s_relayOn && SrvFeed::GetPlot(idx, old);
 					if(SrvFeed::UpdatePlot(idx, SrvFeed::kFGetterAll, v))
 					{
+						if(bOld && WantsRelay(old, v))
+							s_relayPlots.push_back(idx);
 						if(nFound < 4)
 							first[nFound] = idx;
 						++nFound;
@@ -640,6 +741,8 @@ namespace
 		QueryPerformanceCounter(&t1);
 		InterlockedExchangeAdd64(&s_qwReadTicks, t1.QuadPart - t0.QuadPart);
 		InterlockedExchangeAdd64(&s_nPlotReads, nReads);
+		if(!s_relayPlots.empty())   // ticket 0907: after every record of this call is in the table
+			RelayLayouts(pMap, w, h, iTurn);
 		pMap->Destroy();
 		if(bSnapshot)
 			SrvLog("feed: snapshot %u x %u at turn %d (%lld plots read, %.2f ms)", w, h, iTurn, (long long)nReads,
@@ -1007,6 +1110,33 @@ void OnPlotOnly(uint16_t uKind, ICvPlot1* pPlot)
 	}
 }
 
+void SetLayoutRelay(LayoutRelayFn fn)   // ticket 0907
+{
+	s_pRelay = fn;
+}
+
+int ReloadResource(const ICvPlot1* pPlot, int iResource)   // ticket 0907 (srv_remote_feed.h)
+{
+	if(iResource < 0 || !pPlot || !s_relayOn)
+		return iResource;
+	try
+	{
+		if(!ReloadClearsResource((int)pPlot->GetPlotType(), (int)pPlot->GetTerrainType()))
+			return iResource;
+	}
+	catch(...)
+	{
+		NoteException("ReloadResource (ticket 0907)");
+		return iResource;
+	}
+	const LONG64 n = InterlockedIncrement64(&s_nWithheld);
+	if(n <= 20 || n % 100 == 0)
+		SrvLog("feed: resource %d withheld from the EXE on plot %d: its plot type and terrain disagree on mountain, which the "
+		       "reload clears (CvPlot::Validate); %lld so far (ticket 0907)", iResource, (int)pPlot->GetPlotIndex(),
+		       (long long)n);
+	return -1;
+}
+
 void OnPlotChangedMessage(int iPlot)
 {
 	if(!SrvFeed::Enabled() || iPlot < 0)
@@ -1162,6 +1292,9 @@ void WriteTotals(FILE* f)
 	           "%lld; plot messages %lld taken, %lld found\n",
 	        (long long)s_nRollPasses, (long long)s_nRollReads, (long long)s_nRollFound, (long long)s_nStateFound,
 	        (long long)s_nMsgMarks, (long long)s_nMsgFound);
+	// ticket 0907: the reload's resource on a raised mountain
+	fprintf(f, "feed reload resource (0907): %s; resources withheld %lld, plots relayed %lld, relays not sent %lld\n",
+	        s_relayOn ? "on" : "off", (long long)s_nWithheld, (long long)s_nRelays, (long long)s_nRelayFails);
 	// issue 4452: the unit feed
 	const SrvFeed::Counters2 c2 = SrvFeed::GetCounters2();
 	fprintf(f, "feed units: %s; unit events %llu (dropped %llu, side table full %llu), loads %lld, table inserts %llu, "

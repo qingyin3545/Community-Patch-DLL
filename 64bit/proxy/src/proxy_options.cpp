@@ -14,6 +14,7 @@
 // options say ServerRenderer = 0 (proxy_options.h). Offline test: proxy/tests/options_boot/.
 #include "proxy_options.h"
 #include "vp64_options.h"
+#include "proxy_u8.h"  // ticket 0920: the release set's path is UTF-8
 #include <windows.h>
 #include <string.h>
 
@@ -185,7 +186,7 @@ int ReadSet(const std::string& dir, std::vector<SetRow>* rows, std::string* path
 	rows->clear();
 	why->clear();
 	*path = dir + "\\" VP64_RELEASE_SET_FILE;
-	HANDLE h = CreateFileA(path->c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	HANDLE h = U8::CreateFileU8(*path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (h == INVALID_HANDLE_VALUE)
 	{
 		const DWORD err = GetLastError();

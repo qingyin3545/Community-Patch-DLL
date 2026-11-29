@@ -166,9 +166,19 @@ NearFrameResult NearCaches::frame(const NearVisibleTile* vis, size_t n, bool set
         }
     }
     // 0x5E7010: requested ascending, current ascending, +0x1BC descending, +0x1A4 descending (ties: list order [I]).
+    // Ticket 0908 (our rule, not the EXE's; 0667's kind): a held pair whose content is behind (a live change reached the
+    // tile) goes ahead of every other request. In the EXE's order a held tile that asks for another size and cannot get it
+    // keeps request 2 every frame, sorts with the changed tiles and, farther from the camera, takes both up-res places:
+    // the changed tile then draws its pair of the plot before the change until the camera moves (the half-green raised
+    // mountain, live-terrain-mountain-partial.md 10.4). With no content change the order is the EXE's.
+    auto behind = [&](const T& x) {
+        return (x.state == kNearHeld || x.state == kNearRebake) && x.entry[0] >= 0 && x.bakedGen < x.gen;
+    };
     std::stable_sort(list.begin(), list.end(), [&](const E& a, const E& b) {
         const T& x = t_[a.tile];
         const T& y = t_[b.tile];
+        const bool bx = behind(x), by = behind(y);
+        if (bx != by) return bx;
         if (x.req != y.req) return x.req < y.req;
         if (x.state != y.state) return x.state < y.state;
         if (a.key != b.key) return a.key > b.key;

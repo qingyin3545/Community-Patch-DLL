@@ -29,6 +29,7 @@
 #define _HAS_ITERATOR_DEBUGGING 0
 #endif
 #include "proxy_purity.h"
+#include "proxy_u8.h"  // ticket 0920: UTF-8 paths, wide file calls
 #include <windows.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -201,7 +202,9 @@ std::string Parse(const std::string& text, const std::string& wantSha, std::set<
 
 bool ReadSmallFile(const char* path, std::string& text, std::string& why)
 {
-	HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	// ticket 0920: the path is UTF-8 (proxy_u8.h)
+	HANDLE h = U8::CreateFileU8(path ? path : "", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+	                            NULL);
 	if (h == INVALID_HANDLE_VALUE)
 	{
 		const DWORD e = GetLastError();
@@ -239,7 +242,8 @@ bool Sha256FileHex(const char* path, std::string& hex, std::string& why)
 	typedef LONG(WINAPI * FinishHashFn)(void*, unsigned char*, ULONG, ULONG);
 	typedef LONG(WINAPI * DestroyHashFn)(void*);
 	typedef LONG(WINAPI * CloseAlgFn)(void*, ULONG);
-	HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	HANDLE h = U8::CreateFileU8(path ? path : "", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+	                            NULL);
 	if (h == INVALID_HANDLE_VALUE)
 	{
 		why = Fmt("cannot open %s (error %lu)", path, GetLastError());
@@ -350,20 +354,18 @@ bool LoadAttempted() { return g_attempted; }
 // ProxyLocal::InitTables calls this only when LoadAttempted() is false.
 bool LoadFromTestEnvironment(std::string* why)
 {
-	char spec[2048];
-	const DWORD n = GetEnvironmentVariableA("VP_PROXY_PURITY", spec, sizeof(spec));
-	if (n == 0 || n >= sizeof(spec))
+	std::string s;  // ticket 0920: UTF-8 like every path of the proxy
+	if (!U8::Env("VP_PROXY_PURITY", s) || s.size() >= 2048)
 	{
 		if (why)
-			*why = n == 0 ? "purity: the boot loaded no purity file (VP_PROXY_PURITY not set); both purity lists empty, "
-			                "every call crosses"
-			              : "purity: VP_PROXY_PURITY longer than 2047 characters; both purity lists empty, every call crosses";
+			*why = s.empty() ? "purity: the boot loaded no purity file (VP_PROXY_PURITY not set); both purity lists empty, "
+			                   "every call crosses"
+			                 : "purity: VP_PROXY_PURITY longer than 2047 characters; both purity lists empty, every call crosses";
 		g_attempted = true;
 		g_methods.clear();
 		g_lua.clear();
 		return false;
 	}
-	const std::string s(spec);
 	const size_t bar = s.find('|');
 	if (bar == std::string::npos)
 	{
@@ -398,10 +400,10 @@ bool LoadBesideX64(const char* x64Dir, std::string* why)
 	g_lua.clear();
 	const std::string dir = x64Dir ? x64Dir : "";
 	const std::string file = dir + "\\purity.tsv", renamed = dir + "\\CvGameCore_Expansion2_x64.dll";
-	const DWORD at = GetFileAttributesA(renamed.c_str());
+	const DWORD at = U8::Attributes(renamed);
 	const std::string dll =
 	    at != INVALID_FILE_ATTRIBUTES && !(at & FILE_ATTRIBUTE_DIRECTORY) ? renamed : dir + "\\CvGameCore_Expansion2.dll";
-	if (dir.empty() || GetFileAttributesA(file.c_str()) == INVALID_FILE_ATTRIBUTES)
+	if (dir.empty() || U8::Attributes(file) == INVALID_FILE_ATTRIBUTES)
 	{
 		if (why)
 			*why = "purity: the boot loaded no purity file (VP_PROXY_PURITY not set, no " + (dir.empty() ? std::string("x64_dir")

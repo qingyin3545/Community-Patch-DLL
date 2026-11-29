@@ -8,7 +8,8 @@
 // Present, while the EXE went on executing command lists: RTSS's hook sat on dxgi's Present before ours and took the
 // Present back over our jump (research/05-graphics-composition/hooks-overlays-and-ceg.md section 7). This header lets
 // the four parts that write logs and reports name it:
-//   shell/composite/shell_composite.cpp  the EXE's process: one LOUD line in shell_composite.log, the hook lines
+//   shell/composite/shell_composite.cpp  the EXE's process: the note, the hook lines, and the only LOUD lines (a lost
+//                                        lead, ticket 0895) in shell_composite.log
 //   proxy/src/proxy_report.cpp           the error report's [system] lines (the EXE's process)
 //   proxy/helper/vp64helper.cpp          `vp64helper status` and the diagnostic report's [system] lines (programs)
 //   server/src/remote/srv_remote_main.cpp, srv_exe_crash.cpp   server.log / server-report.txt, the server's report
@@ -29,7 +30,7 @@
 
 namespace VpOverlays
 {
-// grave: 1 = known to break the 64-bit patch's picture (the LOUD line); 0 = named so a report shows it
+// grave: 1 = known to take the game's Present back (fork issue #14; the note line, NoteText); 0 = named so a report shows it
 struct Known
 {
 	const char* file;
@@ -110,7 +111,10 @@ inline bool AnyGrave(const std::vector<Found>& f)
 	return false;
 }
 
-// "RTSSHooks.dll (RivaTuner Statistics Server (RTSS); known to leave the patch's world grey), ..." or `none`. Pure.
+// "RTSSHooks.dll (RivaTuner Statistics Server (RTSS); known to take the game's Present back, fork issue #14), ..." or
+// `none`. Pure. (Ticket 0895, 2026-11-29: the mark said "known to leave the patch's world grey"; with the compositor's
+// vtable route RTSS's take-back no longer does, and with RTSS's detection level None for the game its module is loaded but
+// hooks nothing, research/05 hooks-overlays-and-ceg.md section 7.)
 inline std::string Describe(const std::vector<Found>& f, const char* none)
 {
 	if (f.empty()) return none;
@@ -118,16 +122,17 @@ inline std::string Describe(const std::vector<Found>& f, const char* none)
 	for (size_t i = 0; i < f.size(); ++i)
 	{
 		if (i) s += ", ";
-		s += f[i].file + " (" + f[i].product + (f[i].grave ? "; known to leave the patch's world grey" : "") + ")";
+		s += f[i].file + " (" + f[i].product + (f[i].grave ? "; known to take the game's Present back, fork issue #14" : "") +
+		     ")";
 	}
 	return s;
 }
 
-// The player-facing advice once a grave entry is found. Pure.
+// The player-facing advice when the picture is lost to RTSS. Pure. (Ticket 0895: server.exe needs no profile, 0877 (b).)
 inline std::string Advice()
 {
 	return "close RivaTuner Statistics Server (and MSI Afterburner, which starts it) before you start the game, or set "
-	       "RTSS's Application detection level to None for CivilizationV_DX11.exe and server.exe (fork issue #14)";
+	       "RTSS's Application detection level to None for CivilizationV_DX11.exe (fork issue #14)";
 }
 
 // ---- probes ----------------------------------------------------------------------------------------------------------
@@ -292,15 +297,22 @@ inline std::string ProgramsLine()
 	       "\n";
 }
 
-// The one LOUD line (no line end) for the modules `f` of process `who`, or "" when none is grave. Pure.
-inline std::string LoudText(const std::vector<Found>& f, const char* who)
+// The plain note (no line end, no "LOUD:") for the modules `f` of process `who`, or "" when none is grave. Pure.
+// Ticket 0895 (2026-11-29): this was LoudText, a "LOUD: overlay: ... is hooked into ... the world stays grey" line keyed on
+// the module being loaded. That was a false alarm twice over: with RTSS's detection level None for the game RTSS still
+// loads RTSSHooks.dll but hooks nothing (0877 (b) [L]), and with the compositor's vtable route RTSS's take-back of
+// dxgi's Present no longer removes the compositor. The one LOUD source is now the compositor (shell_composite.log), keyed
+// on a lost lead: Presents of the game's swap chain no longer reaching it, or its vtable copy replaced.
+inline std::string NoteText(const std::vector<Found>& f, const char* who)
 {
 	if (!AnyGrave(f)) return std::string();
 	std::string names;
 	for (size_t i = 0; i < f.size(); ++i)
 		if (f[i].grave) names += std::string(names.empty() ? "" : ", ") + f[i].file;
-	return std::string("LOUD: overlay: RivaTuner Statistics Server (RTSS) is hooked into ") + who + " (" + names +
-	       "): with it the 64-bit patch's world stays grey; " + Advice();
+	return std::string("overlay: note: RivaTuner Statistics Server (RTSS) is loaded in ") + who + " (" + names +
+	       "); not an error by itself: the compositor keeps the game's Present and writes an alarm line into "
+	       "shell_composite.log only if RTSS takes it; if the world stays grey, " + Advice();
+	// (no "LOUD" in this text: the tools count lines holding that word as alarms)
 }
 
 // ---- jumps -------------------------------------------------------------------------------------------------------

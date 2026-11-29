@@ -26,6 +26,7 @@
 #include "proxy_ui_bridge_rt.h"
 #include "proxy_leaderscene.h"
 #include "proxy_pacing.h"
+#include "proxy_u8.h"  // ticket 0920
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -61,7 +62,7 @@ namespace
 bool ReadFileText(const std::string& path, std::string& out)
 {
 	FILE* f = NULL;
-	if (fopen_s(&f, path.c_str(), "rb") != 0 || !f) return false;
+	if (U8::OpenFile(&f, path, "rb") != 0 || !f) return false;
 	char buf[4096];
 	size_t n;
 	out.clear();
@@ -70,12 +71,7 @@ bool ReadFileText(const std::string& path, std::string& out)
 	return true;
 }
 
-std::string ModuleFile(HMODULE h)
-{
-	char p[MAX_PATH * 2] = {};
-	GetModuleFileNameA(h, p, sizeof(p));
-	return p;
-}
+std::string ModuleFile(HMODULE h) { return U8::ModulePath(h); }  // ticket 0920: UTF-8 (was GetModuleFileNameA)
 }  // namespace
 
 const ProxyLogic::Settings& ProxyIniSettings()
@@ -89,11 +85,11 @@ const ProxyLogic::Settings& ProxyIniSettings()
 	                   reinterpret_cast<LPCSTR>(&ProxyIniSettings), &self);
 	const std::string proxyDir = ProxyLogic::DirOf(ModuleFile(self));
 	const std::string exePath = ModuleFile(NULL);
-	char env[MAX_PATH * 2];
-	const DWORD n = GetEnvironmentVariableA("VPPROXY_INI", env, sizeof(env));
-	const std::string iniPath = n > 0 && n < sizeof(env) ? std::string(env) : proxyDir + "\\vpproxy.ini";
+	std::string iniPath;
+	if (!U8::Env("VPPROXY_INI", iniPath)) iniPath = proxyDir + "\\vpproxy.ini";
 	std::string text;
 	const bool found = ReadFileText(iniPath, text);
+	if (found && !U8::IsUtf8(text)) text = U8::FromAcp(text);  // ticket 0920: as proxy_rt.cpp's ReadConfig
 	ProxyLogic::ParseSettings(text, found, iniPath, proxyDir, ProxyLogic::DirOf(exePath), s_settings);
 	return s_settings;
 }

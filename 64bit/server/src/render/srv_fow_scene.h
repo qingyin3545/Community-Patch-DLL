@@ -174,6 +174,11 @@ struct FowCompositeCounts
 	uint32_t source = 0;         // VPFramePublish::source (VPFramePubSource: 1 = UpdateViews, 2 = Present)
 	int64_t frameId = 0;         // the newest published frame id
 	int64_t framesDrawn = 0, framesExact = 0, heldSkips = 0, misses = 0, waitOffFrames = 0;
+	// ticket 0915: the EXE's Presents of frames it drew (at least one command list) and of map scenes (the scene-clear list),
+	// cumulative; sceneKnown = the composite keeps both (a composite before 0915 does not: the install then counts Presents
+	// with the camera OK, as 0491)
+	bool sceneKnown = false;
+	int64_t sceneFrames = 0, drawnFrames = 0;
 	int64_t insertions() const { return framesDrawn + framesExact + heldSkips + misses + waitOffFrames; }
 };
 // The install failure's text when the composite never inserted (the D125 reason; the leading words are not one of
@@ -425,6 +430,9 @@ private:
 	// ticket 0813: the composite's counters now and at the install's first wanted frame (taken when first known)
 	FowCompositeCounts m_comp, m_compBase;
 	bool m_haveCompBase = false, m_noInsertion = false;
+	// ticket 0915: the fog's own time at the load's first frame the EXE drew (-1: none yet) and the not-drawn note written
+	double m_firstDrawnOwnMs = -1;
+	bool m_notDrawnNoted = false;
 	double m_holdOwnMs = 0;                              // m_ownMs at the hold episode's start
 	void tickClock(double nowMs);
 	std::string waitedText(double nowMs) const;   // "... ms wall time, ... in N gaps ..." of the install's wait

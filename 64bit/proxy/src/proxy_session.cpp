@@ -2,6 +2,7 @@
 // D125): see proxy_session.h. Hand-written. SPDX-License-Identifier: GPL-3.0-or-later
 #include "proxy_session.h"
 #include "proxy_session_keys.h"
+#include "proxy_u8.h"  // ticket 0920
 #include "vp_exe_symbols.h"  // ticket 4963: VpExeBuildSupported, the symbols (exebuild/include + the emitted header)
 #include <stdio.h>
 #include <stdlib.h>
@@ -813,14 +814,7 @@ bool StartHelper(const std::wstring& proxyDir, const std::wstring& verb, const s
 }
 
 // ================================================================================================ text
-std::wstring Widen(const std::string& s)
-{
-	if (s.empty()) return std::wstring();
-	const int n = MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), NULL, 0);
-	std::wstring w(n > 0 ? n : 0, L'\0');
-	if (n > 0) MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), &w[0], n);
-	return w;
-}
+std::wstring Widen(const std::string& s) { return U8::Wide(s); }  // ticket 0920: UTF-8 (was CP_ACP)
 
 std::string Utf8(const std::wstring& s)
 {

@@ -54,10 +54,16 @@ void SetTurn(int) {}
 // ticket 4914 (epic 0615): server.cfg feed_rolling_plots for the rolling refresh (INT32_MIN: not in the config)
 static int g_cfgRoll = INT32_MIN;
 static int g_cfgLoadSnap = INT32_MIN;   // ticket 0529: server.cfg feed_load_snapshot
+static int g_cfgRender = INT32_MIN;    // ticket 0907: server.cfg render
+static int g_cfgRelay = INT32_MIN;     // ticket 0907: server.cfg live_terrain_relay_layout
 int SrvCfgInt(const char* szKey, int iDefault)
 {
 	if (strcmp(szKey, "feed_load_snapshot") == 0)
 		return g_cfgLoadSnap != INT32_MIN ? g_cfgLoadSnap : iDefault;
+	if (strcmp(szKey, "render") == 0)
+		return g_cfgRender != INT32_MIN ? g_cfgRender : iDefault;
+	if (strcmp(szKey, "live_terrain_relay_layout") == 0)
+		return g_cfgRelay != INT32_MIN ? g_cfgRelay : iDefault;
 	return strcmp(szKey, "feed_rolling_plots") == 0 && g_cfgRoll != INT32_MIN ? g_cfgRoll : iDefault;
 }
 static ICvGameContext1* g_ctx = nullptr;
@@ -1349,6 +1355,154 @@ static void TestStatePath()
 	g_cfgRoll = INT32_MIN;
 }
 
+static std::string TotalsText();
+
+// ---- ticket 0907: the reload's resource on a raised mountain (srv_remote_feed.h, ReloadResource, SetLayoutRelay) ----
+struct RelayCall
+{
+	int plot, res, imp, impState, route, routeState;
+};
+static std::vector<RelayCall> g_relays;
+static bool g_relayOk = true;
+// the relay as srv_remote_objects.cpp's override does it: the resource through ReloadResource, the feed told what is sent
+static bool FakeRelay(ICvPlot1* p, int iRes, int iImp, int iImpState, int iRoute, int iRouteState)
+{
+	g_relays.push_back({p ? p->GetPlotIndex() : -2, iRes, iImp, iImpState, iRoute, iRouteState});
+	if (g_relayOk)
+		SrvRemoteFeed::OnPlotStateChange(p, SrvRemoteFeed::ReloadResource(p, iRes), iImp, iImpState, iRoute, iRouteState);
+	return g_relayOk;
+}
+
+// ReloadResource: -1 for a mountain plot whose terrain is not mountain (CvPlot::Validate's rule), the resource otherwise,
+// one plain line per withheld resource. The relay: a plot whose layout (seen through GameplayPlotStateChange) carries a
+// resource and whose type changes into that state is sent once, with the layout's fields, at the LeaveUpdate that re-reads
+// it (by the plot message, the rolling refresh and a turn change alike); its record then holds no resource and nothing
+// more is sent; one plain line names it. Negatives: hills, a mountain on mountain terrain, no layout seen, an improvement
+// without a resource, the relay failing (LOUD, counted), the rule off by server.cfg, by render=0, by
+// C5_RENDER_LIVE_TERRAIN=0 and with no relay registered (ReloadResource then passes the resource through); the totals line.
+static void TestLayoutRelay()
+{
+	g_test = "layout-relay-0907";
+	g_relays.clear();
+	g_relayOk = true;
+	g_cfgRender = 1;
+	g_cfgRelay = INT32_MIN;   // the default: on
+	SrvRemoteFeed::SetLayoutRelay(&FakeRelay);
+	RollStart(7, 5, 0);
+	CHECK(LogCount("feed: the EXE gets the reload's resource on a raised mountain (ticket 0907): on (server.cfg "
+	               "live_terrain_relay_layout=1, render=1, C5_RENDER_LIVE_TERRAIN not 0, relay registered)") >= 1);
+	SrvFeed::PlotRecord r;
+	// ReloadResource on its own (plot 12: land, terrain 2)
+	CHECK(SrvRemoteFeed::ReloadResource(&g_map.plots[12], 5) == 5);
+	g_map.plots[12].plotType = (int)PLOT_MOUNTAIN;
+	CHECK(SrvRemoteFeed::ReloadResource(&g_map.plots[12], 5) == -1);
+	CHECK(LogCount("feed: resource 5 withheld from the EXE on plot 12: its plot type and terrain disagree on mountain") == 1);
+	CHECK(SrvRemoteFeed::ReloadResource(&g_map.plots[12], -1) == -1 && SrvRemoteFeed::ReloadResource(nullptr, 5) == 5);
+	g_map.plots[12].terrain = (int)TERRAIN_MOUNTAIN;
+	CHECK(SrvRemoteFeed::ReloadResource(&g_map.plots[12], 5) == 5);   // a mountain on mountain terrain keeps it
+	g_map.plots[12].plotType = 2;
+	CHECK(SrvRemoteFeed::ReloadResource(&g_map.plots[12], 5) == -1);  // Validate's mirror rule: mountain terrain, land plot
+	g_map.plots[12].terrain = 2;
+	// (5,1) wheat (resource 5), no improvement, a road (route 0, state 0): the EXE's layout pass for the plot
+	SrvRemoteFeed::OnPlotStateChange(&g_map.plots[12], 5, -1, 2, 0, 0);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	CHECK(g_relays.empty());   // read again, the type unchanged: nothing sent
+	g_map.plots[12].plotType = 0;   // raised to a mountain (IGE), found by the DLL's plot message
+	SrvRemoteFeed::OnPlotChangedMessage(12);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	CHECK(g_relays.size() == 1);
+	if (g_relays.size() == 1)
+	{
+		const RelayCall& c = g_relays[0];
+		CHECK(c.plot == 12 && c.res == 5 && c.imp == -1 && c.impState == 2 && c.route == 0 && c.routeState == 0);
+	}
+	char want[200];
+	// the record now holds what the EXE was sent: no resource
+	CHECK(SrvFeed::GetPlot(12, r) && r.plotType == 0 && r.resource == -1);
+	snprintf(want, sizeof(want), "feed: plot 5,1 became a mountain or left one at turn %d (terrain 2): its layout sent to the EXE without "
+	                             "resource 5, as the reload will have it (improvement -1 state 2, route 0 state 0;", g_rollTurn);
+	CHECK(LogCount(want) == 1);
+	// the same plot read again: nothing more
+	SrvRemoteFeed::OnPlotChangedMessage(12);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	CHECK(g_relays.size() == 1);
+	// negatives: hills with a resource (plot 20), a mountain on mountain terrain (plot 21), no layout seen (plot 13), an
+	// improvement without a resource (plot 14)
+	SrvRemoteFeed::OnPlotStateChange(&g_map.plots[20], 3, -1, 2, -1, 8);
+	SrvRemoteFeed::OnPlotStateChange(&g_map.plots[21], 3, -1, 2, -1, 8);
+	SrvRemoteFeed::OnPlotStateChange(&g_map.plots[14], -1, 3, 2, -1, 8);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	g_map.plots[20].plotType = 1;
+	g_map.plots[21].plotType = 0;
+	g_map.plots[21].terrain = (int)TERRAIN_MOUNTAIN;
+	g_map.plots[13].plotType = 0;
+	g_map.plots[14].plotType = 0;
+	for (int i : {20, 21, 13, 14})
+		SrvRemoteFeed::OnPlotChangedMessage(i);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	CHECK(SrvFeed::GetPlot(13, r) && r.plotType == 0 && SrvFeed::GetPlot(14, r) && r.plotType == 0 &&
+	      SrvFeed::GetPlot(20, r) && r.plotType == 1 && r.resource == 3 && SrvFeed::GetPlot(21, r) && r.resource == 3);
+	CHECK(g_relays.size() == 1);   // read, not sent
+	// the rolling refresh finds a type change no notification named: sent too
+	RollStart(7, 5, 35);
+	SrvRemoteFeed::OnPlotStateChange(&g_map.plots[6], 7, -1, 2, -1, 8);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	g_map.plots[6].plotType = 0;
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	CHECK(g_relays.size() == 2 && g_relays.back().plot == 6 && g_relays.back().res == 7);
+	// a turn change re-reads every plot: a change found there is sent too
+	SrvRemoteFeed::OnPlotStateChange(&g_map.plots[8], 9, -1, 2, -1, 8);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	g_map.plots[8].plotType = 0;
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, ++g_rollTurn);
+	CHECK(g_relays.size() == 3 && g_relays.back().plot == 8 && g_relays.back().res == 9);
+	// the relay fails: LOUD, nothing counted as relayed
+	g_relayOk = false;
+	SrvRemoteFeed::OnPlotStateChange(&g_map.plots[9], 9, -1, 2, -1, 8);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	g_map.plots[9].plotType = 0;
+	SrvRemoteFeed::OnPlotChangedMessage(9);
+	SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+	CHECK(g_relays.size() == 4);
+	snprintf(want, sizeof(want), "feed: LOUD: plot 2,1 became a mountain or left one at turn %d: its layout could not be sent to the EXE",
+	         g_rollTurn);
+	CHECK(LogCount(want) == 1);
+	g_relayOk = true;
+	Balanced("layout-relay-0907");
+	// off: server.cfg live_terrain_relay_layout=0, render=0, C5_RENDER_LIVE_TERRAIN=0, no relay registered
+	for (int arm = 0; arm < 4; ++arm)
+	{
+		g_cfgRelay = arm == 0 ? 0 : INT32_MIN;
+		g_cfgRender = arm == 1 ? 0 : 1;
+		if (arm == 2) _putenv_s("C5_RENDER_LIVE_TERRAIN", "0");
+		SrvRemoteFeed::SetLayoutRelay(arm == 3 ? nullptr : &FakeRelay);
+		RollStart(7, 5, 0);
+		CHECK(LogCount("feed: the EXE gets the reload's resource on a raised mountain (ticket 0907): off") >= 1);
+		static const char* const kWhy[4] = {"live_terrain_relay_layout=0", "render=0, C5_RENDER_LIVE_TERRAIN",
+		                                    "C5_RENDER_LIVE_TERRAIN =0", "relay none)"};
+		CHECK(LogCount(kWhy[arm]) >= 1);   // the snapshot's line names the reason (RollStart's Fresh cleared the log)
+		const size_t n0 = g_relays.size();
+		SrvRemoteFeed::OnPlotStateChange(&g_map.plots[12], 5, -1, 2, -1, 8);
+		SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+		g_map.plots[12].plotType = 0;
+		CHECK(SrvRemoteFeed::ReloadResource(&g_map.plots[12], 5) == 5);   // passed through
+		SrvRemoteFeed::OnPlotChangedMessage(12);
+		SrvRemoteFeed::AtLeaveUpdate(&g_context, &g_game, g_rollTurn);
+		CHECK(g_relays.size() == n0 && SrvFeed::GetPlot(12, r) && r.plotType == 0 && r.resource == 5);
+		if (arm == 2) _putenv_s("C5_RENDER_LIVE_TERRAIN", "");
+	}
+	const std::string t = TotalsText();
+	if (t.find("feed reload resource (0907)") != std::string::npos)
+		printf("info layout-relay-0907: %s", t.substr(t.find("feed reload resource (0907)")).substr(0, 120).c_str());
+	// withheld: the two direct calls above (both of Validate's rules) and the three relays sent; relayed 3; not sent 1
+	CHECK(t.find("feed reload resource (0907): off; resources withheld 5, plots relayed 3, relays not sent 1") !=
+	      std::string::npos);
+	Balanced("layout-relay-0907 off");
+	SrvRemoteFeed::SetLayoutRelay(nullptr);
+	g_cfgRender = g_cfgRelay = g_cfgRoll = INT32_MIN;
+	g_context.map = nullptr;
+}
+
 static std::string TotalsText()
 {
 	FILE* f = tmpfile();
@@ -1720,6 +1874,7 @@ int main()
 	TestRollingOffAndNegative();
 	TestStatePath();                // MC #9712: MarkDirty in OnPlotStateChange
 	TestMessagePath();              // ticket 0656: the DLL's plot message (render-event kind 1002)
+	TestLayoutRelay();              // ticket 0907: the EXE's landmark laid again after a plot-type change
 	TestLoadSnapshot();             // ticket 0529: the plot snapshot under the load screen
 	TestLoadSnapshotNotReached();
 	TestLoadSnapshotRefused();

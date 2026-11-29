@@ -19,6 +19,7 @@
 #include "proxy_ifaces.gen.h"
 #define VPDB_WITH_BINARYIO
 #include "vp_dbfp.h"
+#include "proxy_u8.h"  // ticket 0920
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,14 +76,13 @@ struct TestSqlInit
 long g_nBatches = 0;
 double g_applySeconds = 0.0;
 
-const char* TempSnapshotPath()
+// Ticket 0920: UTF-8, as the engine's database library takes a file name (SQLite's)
+std::string TempSnapshotPath()
 {
-	static char s_path[MAX_PATH + 64];
 	static int s_n = 0;
-	char dir[MAX_PATH];
-	if (!GetTempPathA(MAX_PATH, dir)) strcpy_s(dir, ".\\");
-	sprintf_s(s_path, "%svpproxy-%lu-engine-db-%d.db", dir, GetCurrentProcessId(), ++s_n);
-	return s_path;
+	char name[96];
+	sprintf_s(name, "vpproxy-%lu-engine-db-%d.db", GetCurrentProcessId(), ++s_n);
+	return U8::TempDir() + name;
 }
 
 bool ServeOps(vpipc::Reader& args0, vpipc::Writer& ret, vpipc::Channel& ch)
@@ -258,7 +258,9 @@ void ProxyHook_ICvGameContext3_SetGameDatabase(Proxy_ICvGameContext3& self, Data
 			path = ini;
 			how = "vpproxy.ini db= (explicit override)";
 		}
-		else if (!main.empty() && GetFileAttributesA(main.c_str()) != INVALID_FILE_ATTRIBUTES)
+		// ticket 0920: SQLite's database_list gives the file in UTF-8; GetFileAttributesA read it in the system code page,
+		// so a Documents folder with non-ASCII letters sent a temporary snapshot instead of the engine's file
+		else if (!main.empty() && U8::Attributes(main) != INVALID_FILE_ATTRIBUTES)
 		{
 			path = main;
 			how = "the engine's database file (PRAGMA database_list)";
@@ -279,7 +281,7 @@ void ProxyHook_ICvGameContext3_SetGameDatabase(Proxy_ICvGameContext3& self, Data
 		}
 		// A read-only database file (the 32-bit headless host copies the read-only pinned file and keeps the attribute):
 		// the DLL's writes fail on it in the EXE, so the server opens its copy read-only too and they fail there alike.
-		const DWORD attr = main.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesA(main.c_str());
+		const DWORD attr = main.empty() ? INVALID_FILE_ATTRIBUTES : U8::Attributes(main);
 		if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_READONLY))
 		{
 			flags |= 2u;
@@ -315,7 +317,7 @@ void ProxyHook_ICvGameContext3_SetGameDatabase(Proxy_ICvGameContext3& self, Data
 		ProxyRt::DecodeCheck(kM_ICvGameContext3_SetGameDatabase, r);
 		Log("SetGameDatabase(%p): server %s: %s", pGameDatabase, ok ? "ok" : "FAILED", m.c_str());
 	}
-	if (!snapshot.empty() && !DeleteFileA(snapshot.c_str()))
+	if (!snapshot.empty() && !U8::RemoveFile(snapshot))
 		Log("SetGameDatabase: could not delete the snapshot %s (error %lu)", snapshot.c_str(), GetLastError());
 	if (!pGameDatabase && g_nOps)
 		Log("database: %ld writes of the DLL applied to the engine's database, %ld could not be prepared", g_nOps, g_nOpFails);

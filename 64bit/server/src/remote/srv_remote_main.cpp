@@ -72,8 +72,11 @@ namespace
 
 	std::wstring Wide(const std::string& s)
 	{
+		// ticket 0920: the config's paths are UTF-8 (was CP_ACP: the EXE's code page, as the proxy wrote them then)
 		wchar_t wsz[MAX_PATH * 2];
-		MultiByteToWideChar(CP_ACP, 0, s.c_str(), -1, wsz, MAX_PATH * 2);
+		wsz[0] = 0;
+		if(!MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, wsz, MAX_PATH * 2))
+			wsz[0] = 0;
 		return wsz;
 	}
 
@@ -848,6 +851,18 @@ int RemoteMain(const char* szSection)
 	SrvRemote::Report("server: remote mode, section %s, run %s, game dir %s, fail_on_unexpected %d, pid %lu", szSection,
 	                  SrvRunDir(), SrvGameDir(), s_bFailOnUnexpected ? 1 : 0, GetCurrentProcessId());
 	SrvRemote::LoadAllowList();
+	// Ticket 0920: the paths of server.cfg and the command line are UTF-8; server.exe's manifest makes UTF-8 the process's
+	// code page, so the DLL's, the CRT's and SQLite's narrow calls read them alike. A Windows older than 10 1903 ignores the
+	// manifest: ASCII paths work as before, a path with other letters fails at its first narrow use and ends the server
+	// through the report (D118), as before this ticket.
+	{
+		const UINT acp = GetACP();
+		if(acp == CP_UTF8)
+			SrvLog("server: code page %u (UTF-8, server.exe's manifest; ticket 0920)", acp);
+		else
+			SrvLog("server: LOUD: code page %u, not UTF-8 (a Windows older than 10 1903 ignores server.exe's manifest): a path "
+			       "with non-ASCII letters cannot be used by the DLL's narrow calls (ticket 0920)", acp);
+	}
 
 	// Libraries, as the direct server: Lua (the DLL's and the scratch states' one copy), the database layer, and the
 	// localization before the DLL's Init (issue 1704).

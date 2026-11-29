@@ -1,3 +1,61 @@
+VP64, the 64-bit patch for Sid Meier's Civilization V with Vox Populi
+Copyright (C) 2026 VP64 contributors
+
+VP64 is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version, with the additional permission below. The full text of the GNU
+General Public License version 3 follows this notice, unchanged.
+
+Additional permission under GNU GPL version 3 section 7
+--------------------------------------------------------
+
+If you modify this Program, or any covered work, by linking or combining it
+with any of the following works (or a modified version of any of them),
+containing parts covered by the terms of their own licences or agreements,
+the licensors of this Program grant you additional permission to convey the
+resulting work, and to convey the covered work together with those works:
+
+  (a) Sid Meier's Civilization V by Firaxis Games and Take-Two Interactive,
+      with its expansions and updates: its executables, its DLLs and its
+      other files;
+
+  (b) the Civilization V SDK by Firaxis Games and Take-Two Interactive: its
+      source code, its headers and its binary libraries (among them
+      FireWorks, FLua, CvGameCoreDLLUtil, CvWorldBuilderMap, CvGameDatabase
+      and CvLocalization), and files built from them;
+
+  (c) the Community Patch DLL and the Vox Populi DLL
+      (CvGameCore_Expansion2.dll): their source code and every build made
+      from that source code, 32-bit or 64-bit, including the parts that come
+      from the Civilization V SDK.
+
+The works listed in (a) to (c) are not made subject to the GNU General Public
+License by such a combination; they stay under their own terms.
+Corresponding Source for a non-source form of such a combination shall
+include the source code of the parts covered by this License, but need not
+include the source code of the works listed in (a) to (c).
+
+This permission is given only for the copyright that VP64's contributors
+hold. It grants no right in the works listed in (a) to (c): they may be used
+and conveyed only as their own terms allow.
+
+When you convey a copy of a covered work, you may at your option remove this
+additional permission from that copy, or from any part of it (GNU GPL
+version 3, section 7). If you modify this Program, you may extend this
+permission to your version, but you are not obliged to do so; if you do not
+wish to, delete this section from your version. A contribution to VP64 is
+licensed under the same terms as VP64, this additional permission included.
+
+Code of Firaxis Games and Take-Two Interactive
+-----------------------------------------------
+
+Code from Firaxis Games and Take-Two Interactive, including the Civilization
+V SDK code contained in the Community Patch DLL, stays under the terms of
+Firaxis Games and Take-Two Interactive and is not licensed by VP64.
+
+================================================================================
+
                     GNU GENERAL PUBLIC LICENSE
                        Version 3, 29 June 2007
 

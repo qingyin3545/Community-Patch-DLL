@@ -28,6 +28,7 @@
 #include "proxy_luaexec.h"       // ticket 0805: the Lua values of this image made inert at the orderly shutdown
 #include "proxy_thread_stop.h"   // ticket 0820: the vpipc monitor's stop under the loader lock
 #include "vp64_options.h"   // the options file's path for the report
+#include "proxy_u8.h"       // ticket 0920: every path here is UTF-8 and opened with the wide call
 #include <tlhelp32.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -106,22 +107,15 @@ LARGE_INTEGER g_qpc0 = {};
 
 using ProxyLogic::DirOf;
 
-bool FileExists(const std::string& p)
-{
-	const DWORD a = GetFileAttributesA(p.c_str());
-	return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
-}
+// Ticket 0920: every path is UTF-8 and reaches Windows through the wide call (proxy_u8.h).
+bool FileExists(const std::string& p) { return U8::IsFile(p); }
 
-bool DirExists(const std::string& p)
-{
-	const DWORD a = GetFileAttributesA(p.c_str());
-	return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
-}
+bool DirExists(const std::string& p) { return U8::IsDir(p); }
 
 bool ReadTextFile(const std::string& path, std::string& out)
 {
 	FILE* f = NULL;
-	if (fopen_s(&f, path.c_str(), "rb") != 0 || !f) return false;
+	if (U8::OpenFile(&f, path, "rb") != 0 || !f) return false;
 	char buf[4096];
 	size_t n;
 	out.clear();
@@ -130,12 +124,7 @@ bool ReadTextFile(const std::string& path, std::string& out)
 	return true;
 }
 
-std::string ModulePath(HMODULE h)
-{
-	char mod[MAX_PATH * 2] = {};
-	GetModuleFileNameA(h, mod, sizeof(mod));
-	return mod;
-}
+std::string ModulePath(HMODULE h) { return U8::ModulePath(h); }
 
 // =============================================================================================== configuration
 // vpproxy.ini: keys, defaults and the D28 layout in proxy_rt_logic.h (Settings). Relative paths: the proxy's folder.
@@ -144,16 +133,14 @@ std::string g_logFallbackDir;  // issue 0148: where vpproxy.log goes without a r
 
 void ReadConfig()
 {
-	char buf[MAX_PATH * 2];
 	const std::string proxyDir = DirOf(ModulePath(g_hModule));
 	std::string iniPath;
-	const DWORD n = GetEnvironmentVariableA("VPPROXY_INI", buf, sizeof(buf));
-	if (n > 0 && n < sizeof(buf))
-		iniPath = buf;
-	else
-		iniPath = proxyDir + "\\vpproxy.ini";
+	if (!U8::Env("VPPROXY_INI", iniPath)) iniPath = proxyDir + "\\vpproxy.ini";
 	std::string text;
 	const bool found = ReadTextFile(iniPath, text);
+	// Ticket 0920: the ini's paths are UTF-8 like every other path here; an ini saved in the system code page (Notepad's
+	// ANSI) is converted once, here.
+	if (found && !U8::IsUtf8(text)) text = U8::FromAcp(text);
 	ProxyLogic::ParseSettings(text, found, iniPath, proxyDir, DirOf(ModulePath(NULL)), g_cfg);
 	// Issue 0148: nothing the patch writes at run time goes under the user's MODS folder. The EXE watches <user>\MODS with
 	// a change notification on the whole tree and answers every change with a ~150-ms stall of its main thread on a huge
@@ -164,9 +151,7 @@ void ReadConfig()
 	std::string cfgIni;
 	{
 		std::wstring w;
-		char a[MAX_PATH * 2];
-		if (ProxySession::ConfigIniPath(&w) && WideCharToMultiByte(CP_ACP, 0, w.c_str(), -1, a, sizeof(a), NULL, NULL))
-			cfgIni = a;
+		if (ProxySession::ConfigIniPath(&w)) cfgIni = U8::FromWide(w);  // ticket 0920: was CP_ACP
 	}
 	if (g_cfg.runRoot == g_cfg.x64Dir + "\\run")
 	{
@@ -185,28 +170,23 @@ std::vector<std::string> g_runPruned;
 // Deletes a folder tree. Reparse points (junctions, symlinks) are removed as links, never followed.
 void DeleteTree(const std::string& dir)
 {
-	WIN32_FIND_DATAA fd;
-	HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &fd);
-	if (h != INVALID_HANDLE_VALUE)
+	std::vector<U8::Entry> es;
+	U8::List(dir + "\\*", es);
+	for (size_t i = 0; i < es.size(); ++i)
 	{
-		do
+		const DWORD at = es[i].attributes;
+		const std::string p = dir + "\\" + es[i].name;
+		if ((at & FILE_ATTRIBUTE_DIRECTORY) && !(at & FILE_ATTRIBUTE_REPARSE_POINT))
+			DeleteTree(p);
+		else if (at & FILE_ATTRIBUTE_DIRECTORY)
+			U8::RemoveDir(p);
+		else
 		{
-			const std::string name = fd.cFileName;
-			if (name == "." || name == "..") continue;
-			const std::string p = dir + "\\" + name;
-			if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-				DeleteTree(p);
-			else if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-				RemoveDirectoryA(p.c_str());
-			else
-			{
-				if (fd.dwFileAttributes & FILE_ATTRIBUTE_READONLY) SetFileAttributesA(p.c_str(), FILE_ATTRIBUTE_NORMAL);
-				DeleteFileA(p.c_str());
-			}
-		} while (FindNextFileA(h, &fd));
-		FindClose(h);
+			if (at & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(U8::Wide(p).c_str(), FILE_ATTRIBUTE_NORMAL);
+			U8::RemoveFile(p);
+		}
 	}
-	RemoveDirectoryA(dir.c_str());
+	U8::RemoveDir(dir);
 }
 
 bool MakeDirs(const std::string& dir)
@@ -214,7 +194,7 @@ bool MakeDirs(const std::string& dir)
 	if (dir.empty() || DirExists(dir)) return true;
 	const std::string parent = DirOf(dir);
 	if (parent != dir && parent != "." && !MakeDirs(parent)) return false;
-	return CreateDirectoryA(dir.c_str(), NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
+	return U8::MakeDir(dir) || GetLastError() == ERROR_ALREADY_EXISTS;
 }
 
 // Creates <run_root>/<yyyymmdd-hhmmss>-<pid>-<n> and its db folder, after pruning the oldest run folders so that
@@ -229,15 +209,12 @@ std::string MakeRunFolder()
 		return std::string();
 	}
 	std::vector<std::string> names;
-	WIN32_FIND_DATAA fd;
-	HANDLE h = FindFirstFileA((g_cfg.runRoot + "\\*").c_str(), &fd);
-	if (h != INVALID_HANDLE_VALUE)
 	{
-		do
-			if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-				names.push_back(fd.cFileName);
-		while (FindNextFileA(h, &fd));
-		FindClose(h);
+		std::vector<U8::Entry> es;
+		U8::List(g_cfg.runRoot + "\\*", es);
+		for (size_t i = 0; i < es.size(); ++i)
+			if ((es[i].attributes & FILE_ATTRIBUTE_DIRECTORY) && !(es[i].attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+				names.push_back(es[i].name);
 	}
 	const std::vector<std::string> old = ProxyLogic::RunFoldersToPrune(names, g_cfg.keepRuns);
 	for (size_t i = 0; i < old.size(); ++i)
@@ -250,9 +227,9 @@ std::string MakeRunFolder()
 	for (uint32_t n = 1; n < 1000; ++n)
 	{
 		const std::string d = g_cfg.runRoot + "\\" + ProxyLogic::RunFolderName(t, (uint32_t)GetCurrentProcessId(), n);
-		if (CreateDirectoryA(d.c_str(), NULL))
+		if (U8::MakeDir(d))
 		{
-			CreateDirectoryA((d + "\\db").c_str(), NULL);
+			U8::MakeDir(d + "\\db");
 			return d;
 		}
 		if (GetLastError() != ERROR_ALREADY_EXISTS) break;
@@ -278,8 +255,8 @@ void OpenLog()
 		g_logPathUsed = g_logFallbackDir + "\\vpproxy.log";
 	else
 		g_logPathUsed = g_cfg.proxyDir + "\\vpproxy.log";
-	g_logFile = CreateFileA(g_logPathUsed.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-	                        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	g_logFile = U8::CreateFileU8(g_logPathUsed, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS,
+	                             FILE_ATTRIBUTE_NORMAL, NULL);
 	// Issue 2704: the build id is the log's first line (proxy_buildid.cpp, proxy/include/vp_buildid.h).
 	char id[1024];
 	ProxyBuildIdText(g_hModule, id, sizeof(id));
@@ -566,7 +543,7 @@ void WriteMethodSnapshot(const char* label)
 {
 	const std::string path = DirOf(g_logPathUsed) + "\\vpproxy-snapshot-methods.tsv";
 	FILE* f = NULL;
-	if (fopen_s(&f, path.c_str(), g_snapSeq == 1 ? "wb" : "ab") != 0 || !f) return;
+	if (U8::OpenFile(&f, path, g_snapSeq == 1 ? "wb" : "ab") != 0 || !f) return;
 	if (g_snapSeq == 1) fputs("snapshot\tlabel\tframes\tmethod\tout\tin\tlocal\tper_frame_out\tper_frame_local\n", f);
 	const uint64_t frames = g_frames.frames - g_mSnapFrames;
 	g_mSnapFrames = g_frames.frames;
@@ -616,7 +593,7 @@ void TakeSnapshot(const char* label)
 		g_snapTime = t;
 		path = DirOf(g_logPathUsed) + "\\vpproxy-snapshots.tsv";
 		FILE* f = NULL;
-		if (fopen_s(&f, path.c_str(), g_snapSeq == 1 ? "wb" : "ab") == 0 && f)
+		if (U8::OpenFile(&f, path, g_snapSeq == 1 ? "wb" : "ab") == 0 && f)
 		{
 			fputs(text.c_str(), f);
 			fclose(f);
@@ -639,7 +616,7 @@ void PollSnapshotEvent()
 	{
 		const size_t e = label.find_first_of("\r\n");
 		if (e != std::string::npos) label = label.substr(0, e);
-		DeleteFileA(labelFile.c_str());  // a label names one snapshot
+		U8::RemoveFile(labelFile);  // a label names one snapshot
 	}
 	TakeSnapshot(label.empty() ? "event" : label.c_str());
 }
@@ -879,7 +856,7 @@ bool CallFailed(vpipc::Channel& ch, uint32_t method, vpipc::Status st, vpipc::Re
 	if (g_cfg.pack && !g_runDir.empty())
 	{
 		FILE* f = NULL;
-		if (!fopen_s(&f, (g_runDir + "\\dll-fatal.txt").c_str(), "rb") && f)
+		if (!U8::OpenFile(&f, g_runDir + "\\dll-fatal.txt", "rb") && f)
 		{
 			char line[600] = "";
 			char rep[600] = "";
@@ -1196,7 +1173,7 @@ void WriteStats()
 	}
 	const std::string path = DirOf(g_logPathUsed) + "\\vpproxy-calls.tsv";
 	FILE* f = NULL;
-	if (fopen_s(&f, path.c_str(), "wb") != 0) f = NULL;
+	if (U8::OpenFile(&f, path, "wb") != 0) f = NULL;
 	if (f) fputs("method\tdirection\tcalls\tbytes_out\tbytes_in\tseconds\n", f);
 	const double freq = g_qpcFreq.QuadPart ? (double)g_qpcFreq.QuadPart : 1.0;
 	uint64_t tc[2] = {}, tb0[2] = {}, tb1[2] = {}, tt[2] = {}, tf = 0, tu = 0, td = 0, tfd[2] = {};
@@ -1446,14 +1423,11 @@ void DeleteRunDatabaseCopies(bool waited, DWORD code)
 	}
 	const std::string db = g_runDir + "\\db";
 	std::vector<std::string> names;
-	WIN32_FIND_DATAA fd;
-	HANDLE h = FindFirstFileA((db + "\\*").c_str(), &fd);
-	if (h != INVALID_HANDLE_VALUE)
 	{
-		do
-			if (!(fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) names.push_back(fd.cFileName);
-		while (FindNextFileA(h, &fd));
-		FindClose(h);
+		std::vector<U8::Entry> es;
+		U8::List(db + "\\*", es);
+		for (size_t i = 0; i < es.size(); ++i)
+			if (!(es[i].attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) names.push_back(es[i].name);
 	}
 	const std::vector<std::string> del = ProxyLogic::RunDatabasesToDelete(names);
 	unsigned n = 0, failed = 0;
@@ -1463,8 +1437,8 @@ void DeleteRunDatabaseCopies(bool waited, DWORD code)
 	{
 		const std::string p = db + "\\" + del[i];
 		WIN32_FILE_ATTRIBUTE_DATA fa;
-		const bool sized = GetFileAttributesExA(p.c_str(), GetFileExInfoStandard, &fa) != 0;
-		if (DeleteFileA(p.c_str()))
+		const bool sized = U8::AttributesEx(p, &fa);
+		if (U8::RemoveFile(p))
 		{
 			++n;
 			if (sized) bytes += ((unsigned long long)fa.nFileSizeHigh << 32) | fa.nFileSizeLow;
@@ -1558,7 +1532,7 @@ ICvGameContext1* BootOff(const char* fallbackWhy = NULL, const char* notice = NU
 		return NULL;
 	}
 	const double t0 = Now();
-	g_fallback = LoadLibraryExA(g_cfg.fallbackDll.c_str(), NULL, 0);
+	g_fallback = U8::LoadLibraryU8(g_cfg.fallbackDll, 0);
 	if (!g_fallback)
 	{
 		const DWORD err = GetLastError();
@@ -1851,17 +1825,13 @@ bool ReportFailure(ProxySession::Kind kind, const std::string& sessionWhy, bool 
 	if (!g_runDir.empty())
 	{
 		in.runDir = g_runDir;
-		WIN32_FIND_DATAA fd;
-		HANDLE h = FindFirstFileA((g_runDir + "\\*.log").c_str(), &fd);
-		if (h != INVALID_HANDLE_VALUE)
+		std::vector<U8::Entry> es;
+		U8::List(g_runDir + "\\*.log", es);
+		for (size_t i = 0; i < es.size(); ++i)
 		{
-			do
-			{
-				const std::string p = g_runDir + "\\" + fd.cFileName;
-				if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && _stricmp(p.c_str(), g_logPathUsed.c_str()) != 0)
-					in.tails.push_back(p);
-			} while (FindNextFileA(h, &fd));
-			FindClose(h);
+			const std::string p = g_runDir + "\\" + es[i].name;
+			if (!(es[i].attributes & FILE_ATTRIBUTE_DIRECTORY) && _stricmp(p.c_str(), g_logPathUsed.c_str()) != 0)
+				in.tails.push_back(p);
 		}
 	}
 	{
@@ -2065,7 +2035,7 @@ ICvGameContext1* Boot()
 		const std::string text = ProxyLogic::ServerConfigFile(ProxyLogic::ServerConfigText(g_cfg, g_runDir), optionsFile,
 		                                                      shellCfg, g_cfg.serverCfgExtra, extra);
 		FILE* f = NULL;
-		if (fopen_s(&f, serverCfg.c_str(), "wb") != 0 || !f)
+		if (U8::OpenFile(&f, serverCfg, "wb") != 0 || !f)
 		{
 			SetFail("server-start", "server-cfg", "cannot write " + serverCfg);
 			LogErr("boot FAILED: cannot write %s; DllGetGameContext returns NULL", serverCfg.c_str());
@@ -2149,9 +2119,13 @@ ICvGameContext1* Boot()
 	std::string cmd = "\"" + g_cfg.serverExe + "\" --remote --section \"" + ep->section_name() + "\" --config \"" +
 	                  serverCfg + "\"";
 	if (!g_cfg.serverArgs.empty()) cmd += " " + g_cfg.serverArgs;
-	std::vector<char> cmdBuf(cmd.begin(), cmd.end());
+	// Ticket 0920: the wide call with the UTF-8 command line made wide (CreateProcessA read it in the system code page).
+	// server.exe runs in the UTF-8 code page (its manifest), so its narrow command line and every path in server.cfg
+	// are this same UTF-8 text.
+	std::wstring cmdW = U8::Wide(cmd);
+	std::vector<wchar_t> cmdBuf(cmdW.begin(), cmdW.end());
 	cmdBuf.push_back(0);
-	STARTUPINFOA si;
+	STARTUPINFOW si;
 	memset(&si, 0, sizeof(si));
 	si.cb = sizeof(si);
 	PROCESS_INFORMATION pi;
@@ -2159,7 +2133,7 @@ ICvGameContext1* Boot()
 	const std::string cwd = DirOf(g_cfg.serverExe);
 	// The server's working directory is its own folder (never the EXE's); no console window; no handle inherited.
 	Log("boot: starting %s (cwd %s; CREATE_NO_WINDOW; handles not inherited)", cmd.c_str(), cwd.c_str());
-	if (!CreateProcessA(NULL, &cmdBuf[0], NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, cwd.c_str(), &si, &pi))
+	if (!CreateProcessW(NULL, &cmdBuf[0], NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, U8::Wide(cwd).c_str(), &si, &pi))
 	{
 		const DWORD err = GetLastError();
 		char d[1024];
@@ -2170,7 +2144,8 @@ ICvGameContext1* Boot()
 			FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, err, 0, text, sizeof(text), NULL);
 		for (char* c = text; *c; ++c)
 			if (*c == '\r' || *c == '\n') *c = ' ';
-		_snprintf_s(d, sizeof(d), _TRUNCATE, "CreateProcess(%s): Win32 error %lu: %s", g_cfg.serverExe.c_str(), err, text);
+		_snprintf_s(d, sizeof(d), _TRUNCATE, "CreateProcess(%s): Win32 error %lu: %s", g_cfg.serverExe.c_str(), err,
+		            U8::FromAcp(text).c_str());
 		SetFail("server-start", "create-process", d);
 		SetLastError(err);
 		LogErr("boot FAILED: CreateProcess: error %u", (unsigned)GetLastError());

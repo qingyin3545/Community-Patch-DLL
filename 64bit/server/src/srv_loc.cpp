@@ -222,8 +222,11 @@ end })
 
 bool LocStartup(const char* szLocDll, const char* szLocDb, const char* szIcuDat, const char* szLanguage, std::string& why)
 {
+	// Ticket 0920: every path here is UTF-8 (server.cfg as the proxy writes it; server.exe's manifest makes UTF-8 its code
+	// page, so szLocDb reaches SQLite, which takes UTF-8, unchanged). Before, the proxy wrote them in the EXE's code page:
+	// a Documents folder with non-ASCII letters ended the server here ("cannot open the localization database").
 	wchar_t wsz[MAX_PATH];
-	MultiByteToWideChar(CP_ACP, 0, szLocDll, -1, wsz, MAX_PATH);
+	MultiByteToWideChar(CP_UTF8, 0, szLocDll, -1, wsz, MAX_PATH);
 	if(!LoadLibraryExW(wsz, NULL, LOAD_WITH_ALTERED_SEARCH_PATH))
 	{
 		why = std::string("cannot load ") + szLocDll;
@@ -239,7 +242,7 @@ bool LocStartup(const char* szLocDll, const char* szLocDb, const char* szIcuDat,
 	sprintf_s(szLog, "%s\\Logs\\Localization.log", SrvRunDir());
 	FILE* f = _fsopen(szLog, "w", _SH_DENYWR);
 	Localization::SetLogger(new SrvLocLogger(f));	// the library owns it from here (deleted by SetLogger/Shutdown)
-	MultiByteToWideChar(CP_ACP, 0, szIcuDat, -1, wsz, MAX_PATH);
+	MultiByteToWideChar(CP_UTF8, 0, szIcuDat, -1, wsz, MAX_PATH);  // ticket 0920: UTF-8
 	if(!Localization::Initialize(wsz, *s_pLocDb, "Languages", szLanguage, false))
 	{
 		why = std::string("Localization::Initialize failed (ICU data ") + szIcuDat + ", language " + szLanguage + ")";

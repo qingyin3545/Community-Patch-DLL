@@ -15,6 +15,7 @@
 #include "proxy_local.h"        // ProxyIniSettings (proxy_update.cpp)
 #include "proxy_report.h"
 #include "proxy_session.h"
+#include "proxy_u8.h"           // ticket 0920
 #include "vp64_options.h"
 #include <string>
 #include <vector>
@@ -1742,14 +1743,7 @@ DWORD FindMainThread()
 	return best;
 }
 
-std::string Narrow(const std::wstring& w)
-{
-	if (w.empty()) return std::string();
-	const int n = WideCharToMultiByte(CP_ACP, 0, w.c_str(), (int)w.size(), NULL, 0, NULL, NULL);
-	std::string s(n > 0 ? n : 0, '\0');
-	if (n > 0) WideCharToMultiByte(CP_ACP, 0, w.c_str(), (int)w.size(), &s[0], n, NULL, NULL);
-	return s;
-}
+std::string Narrow(const std::wstring& w) { return U8::FromWide(w); }  // ticket 0920: UTF-8 (was CP_ACP)
 
 // The newest vpproxy.log among the places the proxy writes it (log=, the run folders under Logs\VP64\run and under
 // run_root, beside the proxy): the one this load has just written to.
@@ -1769,23 +1763,21 @@ std::string FindLogFile()
 	ULONGLONG bestTime = 0;
 	for (size_t i = 0; i < dirs.size(); ++i)
 	{
-		WIN32_FIND_DATAA fd;
-		HANDLE h = FindFirstFileA((dirs[i] + "\\*").c_str(), &fd);
-		if (h == INVALID_HANDLE_VALUE) continue;
-		do
+		std::vector<U8::Entry> es;
+		if (!U8::List(dirs[i] + "\\*", es)) continue;
+		for (size_t k = 0; k < es.size(); ++k)
 		{
-			if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.') continue;
-			const std::string f = dirs[i] + "\\" + fd.cFileName + "\\vpproxy.log";
+			if (!(es[k].attributes & FILE_ATTRIBUTE_DIRECTORY) || es[k].name[0] == '.') continue;
+			const std::string f = dirs[i] + "\\" + es[k].name + "\\vpproxy.log";
 			WIN32_FILE_ATTRIBUTE_DATA a;
-			if (!GetFileAttributesExA(f.c_str(), GetFileExInfoStandard, &a)) continue;
+			if (!U8::AttributesEx(f, &a)) continue;
 			const ULONGLONG t = ((ULONGLONG)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
 			if (t > bestTime)
 			{
 				bestTime = t;
 				best = f;
 			}
-		} while (FindNextFileA(h, &fd));
-		FindClose(h);
+		}
 	}
 	if (best.empty()) best = s.proxyDir + "\\vpproxy.log";
 	return best;
@@ -1838,9 +1830,7 @@ void GlueReport(bool boot, const char* check, const char* line)
 	{
 		ProxyReport::Hashed h;
 		h.label = "proxy";
-		char p[MAX_PATH * 2] = {};
-		GetModuleFileNameA(self, p, sizeof(p));
-		h.path = p;
+		h.path = U8::ModulePath(self);  // ticket 0920: UTF-8 (was GetModuleFileNameA)
 		in.hashes.push_back(h);
 	}
 	if (s.iniFound) in.copies.push_back(s.iniPath);
