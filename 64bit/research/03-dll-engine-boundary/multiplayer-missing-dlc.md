@@ -1,7 +1,9 @@
 # Multiplayer: "a DLC that is not installed" in the staging room with the patch (ticket 0864, fork issue #10)
 
 Written 2026-11-28 from 14:49 EST by impl-0864 (account B, branch `task-0864-mp-missing-dlc` from main 25873407f).
-**Current state (2026-11-28 16:5x):** cause found [C] and confirmed [L]; fixed on this branch (section 6), proved on one instance (section 5); the two-instance join was not reached in Goldberg (section 5).
+**Current state (2026-11-28 16:5x):** cause found [C] and confirmed [L]; fixed on this branch (section 6), proved on one instance (section 5); the two-instance join was not reached in Goldberg (section 5). Section 8 (ticket
+0879, 2026-11-29): the Modpack Maker built nothing with the patch [L]; fixed on branch `task-0879-modpack-maker-cwd`, live
+for WriteMPMP.
 
 ## 1. The report and what it shows
 
@@ -90,8 +92,9 @@ to the game folder [L]); `server.log` has no unserved `FIFileSystem::Exist` line
 GAMES list shows the host's game (name, Continents, Small, 1/6, DLC Yes), so the announce through the custom broadcast
 list works; Join Game ends in "Error joining multiplayer session." twice. The joiner's `Logs/net_connection_debug.log`:
 `JoinRoomFailed: Failed to join game after joining lobby. Error Code: 0`; the host's logs show no join attempt (kept:
-`C:/c5-64bit-work/0864/evidence/`). So two Goldberg clients on one machine do not complete a Steam-lobby join as set up
-here [L]; why (gbe's TCP between the two peers, a firewall rule for a new program, or the game's own session port on one
+`C:/c5-64bit-work/0864/evidence/`). So two Goldberg clients on one machine do not complete a LOCAL NETWORK join as set up
+here [L] (corrected 2026-11-29 by 0915: an INTERNET game joins between the same pair on one machine, same Goldberg
+settings, `multiplayer-host-fog.md` 4a; this sentence said "a Steam-lobby join"); why the LOCAL NETWORK join fails (gbe's TCP between the two peers, a firewall rule for a new program, or the game's own session port on one
 machine) is not established [I]. Not pursued past the 1 h reproduction timebox: the one-instance arms already show the
 check is local to each player (a lone host fails it) and that the fix answers it. A real two-PC test (or the laptop
 plus the workstation) would close it. Every Goldberg file was put back by hash, the installer removed from both,
@@ -158,5 +161,94 @@ The force-resync button (section 4) is a separate decision (an EXE data write, D
   `AddUIAddinToMPMP`, `WriteMPMP`) works with paths relative to the process's working folder
   (`Assets\DLC\VP_MODPACK...`, `CopyFile` from `Assets\DLC\Expansion2\UI\...`, `GetCurrentDirectoryA`). In stock that is
   the game folder; the server's working folder is its run folder (`server.log`: `cwd ...\Logs\VP64\run\<run>`), so with
-  the patch on, Ctrl-Shift-M would build the modpack inside the run folder (pruned later by `keep_runs`) and find no
-  Expansion2 UI files to copy [C source + log; I: not run]. Proposed as a low-priority ticket in 0864's hand-back.
+  the patch on, Ctrl-Shift-M builds **nothing** and reports success: its paths resolve in the run folder, which has no
+  `Assets\DLC`, and `CreateDirectory` is not recursive, so every write fails silently [L 2026-11-29, section 8.1].
+  (Corrected 2026-11-29 by 0879; was "would build the modpack inside the run folder (pruned later by `keep_runs`)".)
+  Ticket 0879; fixed there (section 8).
+
+## 8. The Modpack Maker with the patch: confirmed, and fixed (ticket 0879, 2026-11-29)
+
+Written 2026-11-29 from 21:43 EST by impl-0879 (account A, branch `task-0879-modpack-maker-cwd`).
+
+**What the DLL does** [C, the fork at Release-5.5 and at the pins, `CvGame.cpp` "Modpack making functions"]: VP's
+optional mod `(5) Modpack Maker for VP` (`ModpackMaker.lua`, Ctrl-Shift-M or `CreateMP()` from FireTuner) calls
+`Game.DeleteMPMP`, `Game.CreateMPMP`, then per activated mod `Game.CopyModDataToMPMP` and `Game.AddUIAddinToMPMP`, then
+`Game.WriteMPMP` for its two database files (one call per table and row block). In the DLL every path is relative to the
+process's working folder: `DeleteDirectory("Assets\DLC\VP_MODPACK")`, `CreateDirectory`, an `ofstream` on
+`Assets\DLC\VP_MODPACK\MPModsPack.Civ5Pkg`, `CopyFile` of three UI files from `Assets\DLC\Expansion2\UI\...`,
+`OverrideGamePlayFiles("Assets")` (walks the whole game `Assets` tree and makes an empty `Override\<name>` for every
+`<GameData>` XML, with `GetCurrentDirectoryA` in the `\\?\` path), `GetFileAttributesA` + `ofstream` on `UI\<name>`.
+`CopyModDataToMPMP` finds the mods by the registry's `Shell Folders\Personal` (the real user's Documents, also in stock;
+`make_modpack55.py` notes the harness shim does not redirect it). Its log is the DLL log `ModpackMaker.log` (with the
+patch written into `<run>\Logs\` only with `dll_logs=1`, i.e. `LoggingEnabled = 1`).
+
+**Cause** [C, L]: `server.exe` sets its working folder to its run folder (`srv_main.cpp`, `SetCurrentDirectoryA(run_dir)`;
+`server.log` `cwd ...\Logs\VP64\run\<run>`), and the DLL runs inside it, so every one of those paths resolves in the run
+folder; stock's working folder is the game folder. The run folder has no `Assets\DLC`, and `CreateDirectory` makes one
+level only, so `CreateDirectory("Assets\DLC\VP_MODPACK")` fails and every later write fails with it; the DLL checks none
+of them, so `DeleteMPMP`, `CreateMPMP` and `WriteMPMP` return true and `ModpackMaker.log` reads as a success, while
+`AddUIAddinToMPMP` returns false ("UI file does not exist") [L, ARM P below]. The player gets a "Modpack generation
+complete" message and no modpack.
+
+**Fix** (`server/src/remote/srv_remote_lua.cpp`, block "0879 GAME FOLDER CALLS" + `GameFolderPCall`; parity, no options
+key, D255): after the DLL's first `RegisterScriptLibraries` the server takes the function ids of the Lua names
+`Game.DeleteMPMP`, `Game.CreateMPMP`, `Game.WriteMPMP`, `Game.CopyModDataToMPMP`, `Game.AddUIAddinToMPMP` from the
+names it records for the per-function counters (issue 2805; `server.log`: `remote: ticket 0879: 5 of the Modpack
+Maker's 5 Lua functions found (...)`). A `kRt_LuaCall` of one of them runs inside `gamefolder::CwdScope`: one process
+lock (re-entrant), the working folder saved, set to `game_dir` (the proxy's `game_dir=`, default the EXE's folder,
+UTF-8 under the server's UTF-8 code page), the call, the saved folder set again. First call logged once (`remote:
+ticket 0879: Game.<name> (VP's Modpack Maker) runs with the working folder <game>, as in stock ...`); a failure to set
+it is a LOUD line once and the call runs in the run folder as before; a failure to set the run folder back is LOUD every
+time. The report (`server-report.txt`, `Lua:` lines) counts the calls. Every other path is unchanged: the server's own
+relative files, the DLL's `crashlogs\` and `CvAssert.log` stay in the run folder.
+- **Why not the whole process in the game folder:** the DLL's crash handler (`crashlogs\crashes.log`, dumps), its
+  `CvAssert.log`, `EngineQueueGuard`'s log and the server's relative files (`server.log`, `proxy-calls.tsv`,
+  `budget.tsv`, the per-turn tables, `cache\...`) would all move into the game folder. Why not an import hook on the
+  DLL's file functions: the x64 DLL is `/MD`, so its `ofstream` opens through `msvcp140`/`ucrtbase`, not its own
+  import table.
+- **Limit** [I]: the working folder belongs to the process. While one of these calls runs (the UI's Lua call waits for
+  it; CreateMPMP took 4 s in 0779's stock run, WriteMPMP is short), another server thread that resolves a relative path
+  resolves it against the game folder. The server's own threads open their relative files at start or at the first
+  turn, and the DLL's relative files are its crash and assert logs (which then go where stock puts them).
+- **Tests:** `python -I server/tests/gamefolder/run_gamefolder_test.py --out <dir outside the repo> [--asan]`: the block
+  extracted and compiled on its own (clang-cl x64 /W3 /WX; MSVC ASan x64 after a canary), 49 cases: the five names taken,
+  ten look-alikes and NULL refused; inside the scope the working folder is a game folder whose name has a space and
+  non-ASCII letters and the DLL's kind of relative writes (`CreateDirectoryA`, an `ofstream` on a char path) land there;
+  the run folder again after `Restore` or the destructor; nested scopes; two threads (the second waits); refused: a NULL,
+  empty or missing game folder (nothing set, nothing written outside the run folder). 2026-11-29 21:5x: 108/108 checks
+  (clang 49/49, ASan 49/49, canary caught, no report).
+- **Live:** section 8.1.
+
+### 8.1 Live arms [L]
+
+Workstation, 2026-11-29 22:02-22:17 EST, Goldberg c5h-55-mpk2 (F:, VP 5.5 **modpack form**, EXE build 26577625; MC-B's
+grant #23552: the mods55 copies were taken by 0944), the 0.1b5h2 installer laid (`drv_0860.sh install`, x64 DLL pin
+8459e414d, dll_logs=1 by the installer's `LoggingEnabled`), save copy `T0879-MPK55-T0019` (of keep
+`MPK55-STD-T0019`), hidden; the calls made through the harness Lua channel in the InGame state, which is what
+`ModpackMaker.lua`'s `CreateMP()` calls (the Ctrl-Shift-M key itself not pressed; the mod is not in the instance).
+Driver `server/evidence/0879/drv_0879.sh`; output and logs kept in `C:/c5-64bit-work/0879/run/inst-c5h-55-mpk2/`.
+- **ARM P, the release as shipped** (server.exe `3f53537c...`; 22:10-22:11): `Game.DeleteMPMP()` true, `CreateMPMP()`
+  true, `WriteMPMP("T0879.xml", ...)` true, `AddUIAddinToMPMP("InGame.lua", ...)` **false**, `DeleteMPMP()` true. Nothing
+  appeared in the run folder (`<run>\Assets` absent after the calls) nor in the game folder (UI and Override listings
+  identical, 587 Override files). `<run>\Logs\modpackmaker.log`: "Create MPMP Folder... Create MPModsPack.Civ5Pkg...
+  Create Subdirs... Copy UI files from base game... Base Folder created...", "Write Data in file... File updated...",
+  "Add UIAddin... UI file does not exist, aborting..." -> the bug confirmed: with the patch the Modpack Maker builds
+  nothing and reports success [L]. (Why not "in the run folder" as section 7 first said: section 8's cause.)
+- **ARM F, this branch's server.exe swapped in by SHA-256** (`e508532f...`, build of 3a236034e at the x64 pin 8459e414d,
+  `--unlocked` shared clone, runbook 1.2; 22:13-22:15): `server.log` at 13.3 s `remote: ticket 0879: 5 of the Modpack
+  Maker's 5 Lua functions found (Game.AddUIAddinToMPMP, Game.CopyModDataToMPMP, Game.CreateMPMP, Game.DeleteMPMP,
+  Game.WriteMPMP): they run with the game folder F:\c5-instances\c5h-55-mpk2\install as the working folder`; at 71.8 s
+  `Game.WriteMPMP (VP's Modpack Maker) runs with the working folder F:\...\install, as in stock; the run folder is set
+  again after each such call (first call)`. `WriteMPMP("T0879.xml", "<GameData><!-- 0879 --></GameData>", true)` true:
+  the file appeared as `install\Assets\DLC\VP_MODPACK\Override\T0879.xml` with that content (588 files), nothing in the
+  run folder; the test removed it by its content (587 again, listings identical to before). The game answered Lua
+  afterwards (turn 20); `server-report.txt`: `Lua: 1 calls of the Modpack Maker's functions ran with the game folder as
+  the working folder (ticket 0879; 5 of its functions found)`; the server's `cwd` line names the run folder; no file of
+  the server appeared in the game folder -> fixed [L] for WriteMPMP.
+- **Not run live with the fix:** CreateMPMP, DeleteMPMP, AddUIAddinToMPMP and CopyModDataToMPMP. On a modpack-form
+  instance they would overwrite (CreateMPMP: UI files, every `<GameData>` file in `Override` emptied) or delete
+  (DeleteMPMP) the instance's own VP; they run through the same `kRt_LuaCall` path and scope (the unit test covers the
+  scope; the five ids were found by name live) [I]. A mods-form instance (`drv_0879.sh checkf F2 "<arm>" full`) would
+  run the whole sequence; none was free until about 02:30 (0944's take).
+- Clean-up: server.exe back by hash, the save copy removed by hash, the installer removed (exit 0; My Games differs only
+  in Logs, cache and Saves), `provision.py verify c5h-55-mpk2 --quick` ok, claim released 22:17.

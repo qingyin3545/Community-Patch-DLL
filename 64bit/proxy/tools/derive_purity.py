@@ -82,7 +82,12 @@ FORMAT_HEADER = '# vp64-purity 1'
 # (shared by six classes; the log line's class name became a parameter); re-audited by hand, still pure, it carries
 # `[cited at 79e4e8100]` (research/03-dll-engine-boundary/upstream-fix-batch-2.md 4.6). Was
 # ac472986a8b424605d62ba420bfcbfdc687a5f79.
-AUDITED_AT = '79e4e810066d7a0c12007f0427eb7b93e28e54f0'
+# Re-baselined 2026-11-30 at the beta 6 pin x64-vp55-defer-render-events 126d6de1a (0918's Game.CanHandleActions,
+# c41c088bd, and the two CvTeam reset fixes af7e1a681 and 126d6de1a, save-determinism.md U5 and 2a; ticket 0981's pin
+# move): the derivation keeps all 169 rows and drops none at each of the three commits (they change CvGame.cpp/.h,
+# CvLuaGame.cpp/.h and CvTeam.cpp, no audited row's cited text); nothing to re-audit by hand. Was
+# 79e4e810066d7a0c12007f0427eb7b93e28e54f0.
+AUDITED_AT = '126d6de1a5a19f3cd556a7045314a57be31c8ffa'
 # One-off 9087 (D286): the lists of the VP 5.4.8 builds (proxy/model-vp-5.4.8, C5_VP_RELEASE=5.4.8) are audited at the
 # 5.4.8 pin (deps/vp-5.4.8/dll.lock); --make-baseline there uses this commit. Re-baselined 2026-11-27 at x64-548-backport
 # e11d5b9ef (1b87dd185 + 7 upstream crash fixes): the derivation keeps all 169 rows there, so beta 4's audit (1b87dd185,

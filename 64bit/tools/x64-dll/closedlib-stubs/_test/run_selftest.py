@@ -32,7 +32,7 @@ def main():
     out = a.out.resolve()
     libs = out / 'libs'
     rc = subprocess.call([sys.executable, str(HERE.parent / 'build_stubs.py'), '--out', str(libs), '--config', a.config,
-                          '--src', str(a.src), '--groups', 'lua51']
+                          '--src', str(a.src), '--groups', 'lua51,FLua,FireWorks']
                          + (['--unlocked'] if a.unlocked else []))
     if rc != 0:
         sys.exit('build_stubs failed')
@@ -46,12 +46,13 @@ def main():
         sys.exit('compile failed')
     exe = out / 'stub_selftest.exe'
     cmd = [str(bs.LLD_LINK), '/nologo', '/machine:x64', '/subsystem:console', '/debug', f'/out:{exe}', str(obj)]
-    cmd += [str(libs / f'{g}.lib') for g in ('lua51',)]
+    # FLua.lib: the FLua members (ticket 0933, clean-room); FireWorks.lib: the FCriticalSection they use.
+    cmd += [str(libs / f'{g}.lib') for g in ('FLua', 'FireWorks', 'lua51')]
     # Lua is the shared lua51_x64.dll since issue 1009: link its import library, run with the DLL beside the exe.
     if (libs / 'lua51_x64.lib').exists():
         cmd.append(str(libs / 'lua51_x64.lib'))
         shutil.copy2(libs / 'lua51_x64.dll', out / 'lua51_x64.dll')
-    cmd += ['kernel32.lib']
+    cmd += ['kernel32.lib', 'user32.lib', 'winmm.lib', 'advapi32.lib']
     r = subprocess.run(cmd, env=env, capture_output=True, text=True)
     print((r.stdout + r.stderr).strip())
     if r.returncode != 0:

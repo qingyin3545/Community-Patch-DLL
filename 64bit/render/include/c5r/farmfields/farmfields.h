@@ -27,6 +27,7 @@
 //
 // Errors: every call returns a c5r::Status; nothing throws; a failed call leaves its output empty.
 #pragma once
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -56,7 +57,8 @@ const char* categoryName(uint32_t c);
 bool categoryOf(const std::string& name, uint32_t& c);
 
 extern const char* const kDefaultSpec;   // "blank_texture.dds": the farm system's default spec (+0x454), by name
-const float kFieldPriority = 0.5f;       // Crops' priority (terrain-decals.md 2.2, 4.2 register 6.x)
+const float kFieldPriority = 0.5f;       // Crops' usual priority (terrain-decals.md 2.2, 4.2 register 6.x); a field takes
+                                         // its variant's own (FarmTypes::priorityOf, 0891), this when the XML gives none
 const float kTrackPriority = 0.6f;       // Detail_Road's
 const uint32_t kFarmPass = 0;            // the blend's three targets
 const uint32_t kMaxDecalVertices = 0xFFFE / 3 * 3;   // AddDecal: 3 x triangles <= 0xFFFE (terrain-decals.md 1.2)
@@ -68,22 +70,51 @@ std::string farmTypesRef(uint32_t category, uint32_t child, const char* attribut
 bool parseFarmTypesRef(const std::string& name, uint32_t& category, uint32_t& child, std::string& attribute);
 
 // The shape of the farm_types.xml the game reads, what the producer needs of it: per category how many children it has,
-// and per child whether it carries a `spec` attribute (else the default spec). The server fills it from the parsed file
-// (srvrender::FarmTypesFromMap); tests by hand.
+// per child whether it carries a `spec` attribute (else the default spec), and per child its decal priority. The EXE's
+// farm manager hands each variant's own `priority` to AddDecal (farm-fields-layout.md 4.2 step 6); VP's file gives
+// Crops_Damage 0.51 (so a pillaged farm's damage copy draws over its field) and Crops_Asia 0.8, the rest 0.5 (ticket
+// 0891: a fixed 0.5 for every field let the field cover its damage copy). The server fills it from the parsed file
+// (srvrender::FarmTypesFromXml); tests by hand.
 struct FarmTypes {
     std::vector<uint8_t> hasSpec[kCategoryCount];   // size = the category's children; 1 = the child has `spec`
+    std::vector<float> priority[kCategoryCount];    // the child's `priority`; a child past the end or a value that is
+                                                    // not finite: kFieldPriority (tests that set only hasSpec get 0.5)
     uint32_t children(uint32_t c) const { return c < kCategoryCount ? static_cast<uint32_t>(hasSpec[c].size()) : 0; }
+    float priorityOf(uint32_t c, uint32_t child) const
+    {
+        if (c >= kCategoryCount || child >= priority[c].size()) return kFieldPriority;
+        const float p = priority[c][child];
+        return std::isfinite(p) ? p : kFieldPriority;   // NaN and infinities: the default
+    }
 };
 
 // ---- the producer's input: the farm plots of one load ----
 enum class FarmState : uint8_t { HalfBuilt = 1, Built = 2, Pillaged = 3 };   // PlotRecord::improvementState's values
+
+// Ticket 0891: whether a farm's fields carry the Crops_Damage copies. Stock makes a farm's fields once, when the farm
+// first appears in a load, with the pillaged state it has then, and keeps them until the next load: a pillage or a repair
+// in play does not change them (farm-fields-layout.md 17). The server keeps that look per plot ([Extras]
+// FixPillageAtOnce = 0) or follows the state at once (= 1); the farm building follows the state either way.
+enum class FieldLook : uint8_t {
+    kFollowState = 0,   // damaged when state == Pillaged (the default: every caller that sets only `state`)
+    kIntact = 1,        // no damage copies whatever the state
+    kDamaged = 2,       // damage copies whatever the state
+};
 
 struct FarmPlot {
     int32_t x = 0, y = 0;            // the DLL's plot coordinates
     FarmState state = FarmState::Built;
     uint8_t artType = 0;             // PlotRecord::artType: 0 none, 1 America, 2 Asia, 3 Africa, 4 Europe
     bool wheat = false;              // the plot's resource draws as ART_DEF_RESOURCE_WHEAT (Crops_Wheat, 4852)
+    FieldLook fieldLook = FieldLook::kFollowState;   // 0891: the fields' damage look (not in spanText: a restored input
+                                                     // follows the state, as at a load)
 };
+
+// The fields of `p` carry the Crops_Damage copies (0891).
+inline bool fieldsDamaged(const FarmPlot& p)
+{
+    return p.fieldLook == FieldLook::kFollowState ? p.state == FarmState::Pillaged : p.fieldLook == FieldLook::kDamaged;
+}
 
 struct LayoutInput {
     uint32_t gameSeed = 0;           // a value of the game that a save keeps (the server passes the field's PreGame map
@@ -200,7 +231,7 @@ uint64_t contentHash(const decal::Decal& d, const std::vector<std::string>& name
 Status makeDecals(const LayoutInput& in, const FarmLayout& layout, FarmDecals& out);
 
 // The ticket's invariants on records: kTables, kVertexRun, kFinite, kEmptyRect, kInsideWorld (finite rectangles inside
-// the world), kPriority (0.5 fields / 0.6 tracks, pass 0), kTexture (a field: albedo / heightmap the references of one
+// the world), kPriority (a field its child's in.types.priorityOf, 0891 / 0.6 tracks, pass 0), kTexture (a field: albedo / heightmap the references of one
 // child that `in.types` has, spec that child's spec reference when it has one, else kDefaultSpec; a track: albedo and
 // heightmap kNoTexture, spec kDefaultSpec), kVertexInRect (every vertex position 0..1 in binary16), kOwner (every decal
 // owned by a farm plot of the input), kHash, kListOrder. BadLayout on the first broken one.
@@ -211,8 +242,8 @@ Status checkDecals(const LayoutInput& in, const FarmDecals& d, Invariant* which 
 Status produce(const LayoutInput& in, FarmLayout& layout, FarmDecals& out, Invariant* which = nullptr, BlockCache* cache = nullptr);
 
 // ---- the tap's set ----
-// The farm records of a tap set (the EXE's farm builder still running): a field = priority 0.5, pass 0, albedo an
-// @farm_types.xml reference; a track = priority 0.6, pass 0, albedo and heightmap kNoTexture. Everything else is not farm.
+// The farm records of a tap set (the EXE's farm builder still running): a field = pass 0, albedo an @farm_types.xml
+// reference, at any priority (each variant has its own: Crops_Damage 0.51, Crops_Asia 0.8; 0891); a track = priority 0.6, pass 0, albedo and heightmap kNoTexture. Everything else is not farm.
 enum class TapClass : uint8_t { kOther = 0, kField = 1, kTrack = 2 };
 TapClass tapClass(const decal::DecalSet& set, size_t decalIndex);
 struct TapFarmCount { size_t fields = 0, tracks = 0; };
@@ -263,7 +294,9 @@ Status farmChange(const FarmDecals& before, const FarmDecals& after, const float
 // ---- the inputs from the server's tables (plain fields, so that the server's types stay out of render/) ----
 // farm_types.xml's shape from its parsed attributes (srvrender::ParseFarmTypes' map: key "<category>/<child>/<attribute>"
 // in lower case -> value): per category, children = 1 + the largest child index that has an attribute; a child has a
-// spec when its "spec" attribute is there and not empty. Categories outside the eight are ignored.
+// spec when its "spec" attribute is there and not empty; its priority is its "priority" attribute read as a decimal
+// float in the C locale (missing, empty, trailing text or not finite: kFieldPriority). Categories outside the eight are
+// ignored.
 FarmTypes farmTypesFromAttributes(const std::vector<std::pair<std::string, std::string>>& attributes);
 
 // One plot record (srvrender's SrvFeed::PlotRecord fields): a farm when farmId >= 0 and improvement == farmId (and, with

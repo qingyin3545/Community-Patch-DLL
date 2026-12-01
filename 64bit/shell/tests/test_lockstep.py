@@ -60,6 +60,9 @@ HOOK_COMMIT_WAIT_S = 18
 # ... and the servers (lockstep_server, ring_producer, shell_server) live SERVER_S on their own clocks, ended by the
 # fixture after the test: a ring_producer of 25 s ran out while an 18-s host freeze under load lasted (0494's series9)
 SERVER_S = 120
+# Ticket 0756: lockstep_server.exe opts out of power throttling and calls timeBeginPeriod(1) (as shell_server.exe). For an
+# A/B run only, C5_LOCKSTEP_NO_POWER_OPTOUT=1 starts every stand-in with --no-power-optout (the stand-in before 0756).
+NO_POWER_OPTOUT = os.environ.get("C5_LOCKSTEP_NO_POWER_OPTOUT") == "1"
 
 
 class LsRun(shellrun.Run):
@@ -115,6 +118,8 @@ class LsRun(shellrun.Run):
     def start_lockstep_server(self, *extra, seconds=30, wait_ready=True):
         args = [str(shellrun.bin_dir() / "lockstep_server.exe"), "--section", self.section, "--name", self.texname,
                 "--seconds", str(seconds), "--log", str(self.server_log), *[str(a) for a in extra]]
+        if NO_POWER_OPTOUT:
+            args.append("--no-power-optout")
         self.server = shellrun.launch(args, self.desktop, console=True)
         t_end = time.time() + 15
         while wait_ready:
@@ -685,9 +690,16 @@ def test_exact_hung_server_takes_the_failure_route_once(lrun, heartbeat):
         assert m and 2.9 <= float(m.group(1)) <= 5.0 and float(m.group(2)) < 1.0, loud[0]
     sink = [ln for ln in lines if "hung_sink_test: ServerHung(" in ln]
     assert len(sink) == 1 and m.group(0) in sink[0], (sink, loud)
+    # ticket 0756: the recovery needs a frame ready at an insertion while the host runs without waiting (~1.75 ms a
+    # frame), so the stand-in must draw at full rate after the stall. Before 0756 it had no timeBeginPeriod and no
+    # power-throttling opt-out, and in 0729's series 1 it drew one frame per 15.6-ms tick after the stall (no recovery).
+    srv = lrun.server_log.read_text(errors="replace")
+    power = "power: none" if NO_POWER_OPTOUT else "power: timeBeginPeriod(1) set"
+    assert power in srv, (power, [ln for ln in srv.splitlines() if "power" in ln][:2])
     rec = [i for i, ln in enumerate(lines) if "lockstep: exact: recovered" in ln]
     hung_at = lines.index(loud[0])
-    assert rec and rec[0] > hung_at, rec
+    after_stall = srv[srv.find("stall over at"):].splitlines()[:4] if "stall over at" in srv else []
+    assert rec and rec[0] > hung_at, (rec, "stand-in after the stall:", after_stall)
     ls, n = exact_counts(lrun)
     assert n["hung_ends"] == 1 and n["dead_ends"] == 0, n
     uv = uv_rows(lrun.rows())
@@ -695,6 +707,58 @@ def test_exact_hung_server_takes_the_failure_route_once(lrun, heartbeat):
     assert off and all(not x["wait0_qpc"] for x in off)   # the frames after the hung end did not wait
     after = uv[max(i for i, x in enumerate(uv) if x["wait_off"]) + 1:]
     assert len(after) > 50 and all(x["kind"] == EXACT for x in after), (len(after), [x for x in after if x["kind"] != EXACT][:2])
+
+
+def test_exact_busy_server_with_progress_is_waited_for(lrun):
+    """Ticket 0922: a 40-s stall at lockstep_hung_ms=3000 while the server says BUSY and its progress word moves (the
+    busy watch's view of a first frame paging its code in): no hung end, no failure route, one "the wait goes on" line,
+    one "delivered after" line, and the frames after it EXACT."""
+    lrun.set_ini(**dict(INI_EXACT, lockstep_hung_ms="3000", hung_sink_test="1"))
+    stall_run(lrun, 40.0, "--stall-busy-progress", seconds=52)
+    lines = lrun.finish(timeout=120)   # the host's 52 s count from its start; the 40-s frame ends past finish's default
+    assert not hung_lines(lines), hung_lines(lines)
+    assert not any("hung_sink_test: ServerHung(" in ln for ln in lines)
+    goes_on = [ln for ln in lines if "the server says BUSY and its progress word moves: the wait goes on" in ln]
+    assert len(goes_on) == 1, goes_on
+    done = [ln for ln in lines if "lockstep: exact: the busy server delivered after" in ln]
+    assert len(done) == 1, done
+    m = re.search(r"delivered after ([\d.]+) s", done[0])
+    assert m and 38.0 <= float(m.group(1)) <= 46.0, done[0]
+    ls, n = exact_counts(lrun)
+    assert n["hung_ends"] == 0 and n["dead_ends"] == 0, n
+    uv = uv_rows(lrun.rows())
+    long_i = max(range(len(uv)), key=lambda i: uv[i]["wait1_qpc"] - uv[i]["wait0_qpc"] if uv[i]["wait0_qpc"] else 0)
+    after = uv[long_i + 1:]
+    assert len(after) > 50 and all(x["kind"] == EXACT for x in after), (len(after), [x for x in after if x["kind"] != EXACT][:2])
+
+
+def test_exact_busy_server_frozen_is_hung(lrun):
+    """Ticket 0922, NEGATIVE CONTROL: busy but the progress word frozen (and so no heartbeat): one hung end at about
+    3 s by the heartbeat's age, the failure route asked once, as before the busy rule."""
+    lrun.set_ini(**dict(INI_EXACT, lockstep_hung_ms="3000", hung_sink_test="1"))
+    stall_run(lrun, 6.0, "--stall-busy-frozen", seconds=14)
+    lines = lrun.finish()
+    loud = hung_lines(lines)
+    assert len(loud) == 1, loud
+    m = re.search(r"server drew no frame for ([\d.]+) s \(heartbeat age ([\d.]+) s\)", loud[0])
+    assert m and 2.9 <= float(m.group(2)) <= 5.0, loud[0]
+    assert not any("the wait goes on" in ln for ln in lines)
+    ls, n = exact_counts(lrun)
+    assert n["hung_ends"] == 1, n
+
+
+def test_exact_busy_cap_ends_a_busy_wait(lrun):
+    """Ticket 0922: the cap. lockstep_busy_cap_ms=8000, a 20-s busy stall with progress: one hung end of the cap's kind at
+    about 8 s from the wait's start, the failure route asked once."""
+    lrun.set_ini(**dict(INI_EXACT, lockstep_hung_ms="3000", lockstep_busy_cap_ms="8000", hung_sink_test="1"))
+    stall_run(lrun, 20.0, "--stall-busy-progress", seconds=30)
+    lines = lrun.finish()
+    loud = hung_lines(lines)
+    assert len(loud) == 1 and "past lockstep_busy_cap_ms=8000" in loud[0], loud
+    m = re.search(r"no frame for ([\d.]+) s, past", loud[0])
+    assert m and 7.5 <= float(m.group(1)) <= 11.0, loud[0]
+    ls, n = exact_counts(lrun)
+    assert n["hung_ends"] == 1, n
 
 
 def test_exact_hung_server_fatal_end_writes_the_totals(lrun):
@@ -1130,7 +1194,15 @@ def test_no_hook_publishes_at_present(lrun):
     ls = lrun.ls_lines()
     assert ls and sum(d["pub_uv"] for d in ls) == 0 and sum(d["waits"] for d in ls) == 0 and all(d["hook"] == "refused" for d in ls)
     rows = lrun.rows()[50:]
-    assert rows and all(x["pub_src"] == 2 and x["kind"] == NOPUB for x in rows)
+    # ticket 0756: the swap chain grows to 1280x720 about 0.25 s in (row 300-330 at this host's rate), and the composite's
+    # local copy is re-made at the new texture; when the stand-in's first frame of the new size comes after the next
+    # Present (under load: series run 3, 2026-11-30), that one frame has no picture to take (kind none). Allowed only once
+    # per texture re-open; every row is still published at Present and no frame waits (above).
+    assert rows and all(x["pub_src"] == 2 and x["kind"] in (NOPUB, NONE) for x in rows), \
+        sorted({(x["pub_src"], x["kind"]) for x in rows})
+    reopens = sum("opened shared texture" in ln for ln in lines) - 1
+    nones = [x["frame"] for x in rows if x["kind"] == NONE]
+    assert len(nones) <= max(0, reopens), (nones, reopens)
 
 
 def test_updateviews_on_another_thread_not_published(lrun):
@@ -1311,6 +1383,45 @@ def test_ring_handover_lockstep(lrun, frame_bin, sync):
         # exact again after the last resize: the last 100 lockstep rows
         tail = uv[-100:]
         check_misses_justified(tail)
+        # ticket 0875: a configured mode writes no "LOUD: ring sync" line, and the run-long line names it
+        assert not [ln for ln in lines if "LOUD: ring sync" in ln]
+        # ... and the server's regeneration after the EXE ended (its fence completed to UINT64_MAX, the duplicate into the
+        # ended EXE refused) is no fallback either [L 2026-11-28: it wrote a LOUD line here before the ProcessAlive check]
+        time.sleep(1.0)
+        assert "LOUD" not in log.read_text(errors="replace"), log.read_text(errors="replace")[-1500:]
+        tot = [ln for ln in lines if "pacing totals: " in ln]
+        assert tot and (" ring_sync=%s ring_sync_why=%s ring_cpu_fallbacks=0 " % (sync, "none" if sync == "fence" else "config")) in tot[-1], tot[-1:]
+    finally:
+        sec.close()
+
+
+def test_ring_refused_fence_is_loud_in_the_composite(lrun, frame_bin):
+    """Ticket 0875 (epic 0686 F1): the server refuses the shared fence (ring_producer's test switch: CreateFence answers
+    DXGI_ERROR_UNSUPPORTED): the composite's frames still come (CPU sync), its log has ONE "LOUD: ring sync:" line with
+    the step and the HRESULT across a resize (a new generation, the same reason), and "pacing totals:" names the
+    fallback; the producer's (the server's) log has its own LOUD line."""
+    sec = camblock.Section(lrun.section)
+    try:
+        lrun.set_ini(**dict(INI, handover="ring", ring_sync="fence"))
+        log = lrun.dir / "producer.log"
+        prod = shellrun.launch([str(frame_bin / "ring_producer.exe"), "--base", lrun.section, "--sync", "fence", "--seconds",
+                                str(SERVER_S), "--test-refuse-fence", "887A0004", "--log", str(log)], lrun.desktop, console=True)
+        lrun.server = prod
+        lrun.start_host(*HOST, "--churn", "3", seconds=8)
+        lines = lrun.finish()
+        uv = uv_rows(lrun.rows())
+        assert len([x for x in uv if x["taken_f"] > 0]) > 100, len(uv)
+        step = "the server's CreateFence(D3D11_FENCE_FLAG_SHARED) refused (hr 0x887A0004; the server's step, from its answer)"
+        loud = [ln for ln in lines if "LOUD: ring sync: cpu, not the fence" in ln]
+        assert len(loud) == 1 and step in loud[0], loud
+        assert len([ln for ln in lines if "LOUD: ring sync" in ln]) == 1
+        ls = lrun.ls_lines()
+        assert max(d.get("ring_gen", 0) for d in ls) >= 2 and ls[-1].get("ring_sync") == 2, ls[-1:]
+        tot = [ln for ln in lines if "pacing totals: " in ln]
+        m = re.search(r" ring_sync=cpu ring_sync_why=srv_create_fence ring_cpu_fallbacks=(\d+) ", tot[-1]) if tot else None
+        assert m and int(m.group(1)) >= 2, tot[-1:]
+        pl = log.read_text(errors="replace")
+        assert pl.count("LOUD: ring sync: generation") == 1 and "(hr 0x887A0004; the server's own step)" in pl, pl[-2000:]
     finally:
         sec.close()
 

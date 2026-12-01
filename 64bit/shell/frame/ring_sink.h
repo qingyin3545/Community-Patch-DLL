@@ -11,6 +11,9 @@ struct ID3D11Device5;
 struct ID3D11DeviceContext4;
 struct ID3D11Fence;
 struct ID3D11Query;
+struct ID3D11VertexShader;
+struct ID3D11PixelShader;
+struct ID3D11ShaderResourceView;
 
 namespace vpframe {
 
@@ -48,9 +51,28 @@ public:
 	// Test switch: the CPU mode publishes READY without waiting for the GPU (to show the consumer would see stale
 	// pictures; never used outside tests).
 	void testSkipCpuWait(bool on) { m_testSkipCpuWait = on; }
+	// Ticket 0875: why the generation in force runs CPU sync (VPFrameSyncWhy, 0 under the fence) and the failing call's
+	// HRESULT / GetLastError; generations made with CPU sync by a fallback (not by configuration) since open.
+	uint32_t syncWhy() const { return m_why; }
+	uint32_t syncWhyCode() const { return m_whyCode; }
+	int64_t cpuFallbacks() const { return m_cpuFallbacks; }
+	// Test switches (stand-in only, before open()): CreateFence answers hr (a driver that refuses the shared fence);
+	// the device answers hr to the ID3D11Device5 / ID3D11DeviceContext4 query.
+	void testRefuseFence(uint32_t hr) { m_testRefuseFence = hr; }
+	void testNoCtx4(uint32_t hr) { m_testNoCtx4 = hr; }
+	// Ticket 0809: the generation's draw sample count (1: the host draws into the slot itself) and the GPU time of the
+	// resolve pass (mean over the frames timed since the last call; -1 when none was timed).
+	uint32_t drawSamples() const { return m_samples; }
+	double takeResolveGpuMs(int64_t* frames = nullptr);
 
 private:
-	bool regenerate(uint32_t slots, uint32_t w, uint32_t h, uint32_t sync, uint32_t exePid, uint32_t reqSeq);
+	bool regenerate(uint32_t slots, uint32_t w, uint32_t h, uint32_t sync, uint32_t exePid, uint32_t reqSeq, uint32_t reqWhy,
+		uint32_t reqCode, uint32_t reqSamples);
+	uint32_t pickSamples(uint32_t want);       // ticket 0809: the count the device supports for both formats, <= want
+	bool makeMsTargets(uint32_t w, uint32_t h, uint32_t n);
+	bool resolveProgram();
+	void resolveInto(int s);
+	void releaseResolve();
 	void releaseTextures();
 	bool newFence();
 	void resetSlotRecords();
@@ -76,12 +98,31 @@ private:
 		ID3D11Texture2D* colour = nullptr;
 		ID3D11Texture2D* depth = nullptr;
 		ID3D11RenderTargetView* rtv = nullptr;
+		ID3D11RenderTargetView* depthRtv = nullptr;   // ticket 0809: the resolve's second target (only with samples > 1)
 		HANDLE hColour = nullptr, hDepth = nullptr;   // the named NT handles (keep the names alive)
 	};
 	Slot m_slots[VPFRAME_MAX_SLOTS];
 	ID3D11Texture2D* m_privDepth = nullptr;      // R32_TYPELESS, DSV D32_FLOAT; copied into the slot's R32_FLOAT
 	ID3D11DepthStencilView* m_dsv = nullptr;
 	uint32_t m_slotCount = 0, m_w = 0, m_h = 0, m_sync = 0, m_gen = 0;
+	// ticket 0809: with samples > 1 the host draws into these and end() resolves them into the slot (colour weighted by
+	// each sample's alpha, depth the nearest sample)
+	uint32_t m_samples = 1;
+	uint32_t m_askSamples = 1;                   // the request's count (kept for a regeneration of the same request)
+	ID3D11Texture2D* m_msColour = nullptr;
+	ID3D11RenderTargetView* m_msRtv = nullptr;
+	ID3D11ShaderResourceView* m_msColourSrv = nullptr;
+	ID3D11Texture2D* m_msDepth = nullptr;
+	ID3D11DepthStencilView* m_msDsv = nullptr;
+	ID3D11ShaderResourceView* m_msDepthSrv = nullptr;
+	ID3D11VertexShader* m_rvs = nullptr;
+	ID3D11PixelShader* m_rps = nullptr;
+	bool m_resolveTried = false;
+	uint32_t m_loggedSamples = 0;
+	struct ResolveTimer { ID3D11Query* dis = nullptr; ID3D11Query* t0 = nullptr; ID3D11Query* t1 = nullptr; bool pending = false; };
+	ResolveTimer m_rt[4];
+	uint32_t m_rtNext = 0;
+	double m_rtSumMs = 0; int64_t m_rtN = 0;
 	uint32_t m_ackReqSeq = 0;
 	bool m_haveRing = false;
 	int m_begun = -1;                            // slot between begin() and end()/abandon()
@@ -89,6 +130,12 @@ private:
 	int32_t m_latestSlot = -1;
 	int64_t m_regenFailQpc = 0;
 	bool m_testSkipCpuWait = false;
+	// ticket 0875
+	uint32_t m_fenceWhy = 0, m_fenceCode = 0;    // newFence()'s / open()'s failing step (VPFrameSyncWhy) and its HRESULT
+	uint32_t m_why = 0, m_whyCode = 0;           // the generation in force
+	uint32_t m_loudWhy = 0, m_loudCode = 0;      // the reason last written as a LOUD line (0: none, or the fence came back)
+	int64_t m_cpuFallbacks = 0;
+	uint32_t m_testRefuseFence = 0, m_testNoCtx4 = 0;
 };
 
 }  // namespace vpframe

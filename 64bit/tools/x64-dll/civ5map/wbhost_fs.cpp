@@ -5,7 +5,7 @@
 #ifndef MIN
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #endif
-#include "fw_prelude.h"
+#include "sdk_prelude.h"
 #include <FireWorks/FIFile.h>
 
 namespace

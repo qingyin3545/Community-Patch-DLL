@@ -2,7 +2,7 @@
 
 Task 1308, W6 of team 1300, 2026-11-10. This file covers why two headless runs of the same DLL on the same
 fixed-seed game write different saves, and how that fits with epic 1000's "byte-identical" x86 saves. It is research
-only; nothing here is fixed.
+only; nothing here is fixed. (Corrected 2026-11-30, ticket 0981: U5 is fixed in the beta 6 pins, and it covered 18 arrays, not 3: section 2a.)
 
 ## Result
 
@@ -123,6 +123,40 @@ The other 3,398,713 statements are byte-identical, including:
 - The preDB difference runs grow from 1 to 2 at turn 30 and to 16 by turn 200.
 - Great-person names first diverge at turn 62 in the trace runs (section 4).
 - Aligned runs per save: 9 at turn 0, 23 at turn 100, 42 at turn 200.
+
+## 2a. U5 fixed in the pins (ticket 0981, the MC's option (b), 2026-11-30) [C: the commit; L: D24 runs]
+
+Why it mattered: D24 part 1 (writer identity, `tools/d10/run_d10.py`) compares the x86 and the x64 resave of one input
+save. A `bool` entry of U5's arrays that holds a byte other than 0 or 1 is kept as that byte by the 32-bit build and
+read back as `true` (written `01`) by the 64-bit build, so part 1 fails whenever the writer of the input left such a
+byte there. With 0918's Game.CanHandleActions on the pins (c41c088bd / 02447ba3a: one more Lua function registered, so
+another heap history before `FNEW(CvTeam[REALLY_MAX_TEAMS])`) the x64 direct play's saves held freed text there
+(`zeitalte`, ` her lif`) and part 1 failed in 3 of 3 runs, tiny body 2.541-2.560 MB and standard 5.207-5.316 MB, while
+the old pins passed 3 of 3 on the same bin (research/06-tooling-and-workflows/release-builds.md section 14). Earlier
+passes were the heap's luck, not the code's.
+
+The fix, two commits on both pin branches, `CvTeam.cpp` only (patch-ids `f9efe10b0124` and `f49a65ef3b5a`):
+- fork `x64-0981-canhandleactions` **af7e1a681** (on c41c088bd) / `i0-0981-canhandleactions` **cba2f9054** (on
+  02447ba3a): the reset loops of `CvTeam::uninit` (`m_aiTechShareCount`, `m_paiTurnMadePeaceTreatyWithTeam`,
+  `m_aiIgnoreWarningCount`, the ten `m_ab*` team arrays, `m_aiNumTurnsSinceVassalEnded`) and of `CvTeam::reset`
+  (`m_aiTurnTeamMet`, `m_aiTurnWarStarted`, `m_aiNumTurnsLockedIntoWar`) run to `REALLY_MAX_TEAMS` instead of
+  `MAX_TEAMS`. D24 on these heads: part 1 still failed, but on one run per input instead of 8-19 (3 of 3 runs);
+- **126d6de1a** (x64) / **77812123a** (i0), the shipped pins: `m_abHasFoundPlayersTerritory`
+  (`Firaxis::Array<bool, REALLY_MAX_PLAYERS>`, saved between `m_abHasMet` and `m_abAtWar`) is reset to
+  `REALLY_MAX_PLAYERS` instead of `MAX_PLAYERS`. U5 above named three of these arrays; there were 18.
+
+The sweep [C, 2026-11-30, the source at 126d6de1a]: `CvTeam.h` has 20 `Firaxis::Array` members: 18 sized
+`REALLY_MAX_TEAMS` or `REALLY_MAX_PLAYERS` (80, `CvGameCoreDLLUtil/include/CvDLLUtilDefines.h:21-22`), each now reset by
+a loop to its own size, `m_aiExtraMoves` (`NUM_DOMAIN_TYPES`, its own loop) and `m_aiNumTurnsSinceVassalTaxSet` /
+`m_aiVassalTax` (`MAX_MAJOR_CIVS`, their own loop). No other class has a fixed array sized `REALLY_MAX_*`: the only
+other uses are `std::vector` `resize`/`assign` to `REALLY_MAX_PLAYERS` in `CvCity.cpp` and `CvUnit.cpp`
+(value-initialised) and preconditions; `CvPlayer`'s `Firaxis::Array` members are all `NUM_YIELD_TYPES` rows. Not swept:
+arrays sized `MAX_*` whose reset loops stop at a smaller bound (another class of fault, none seen in D24).
+
+Entries 64-79 are never read by the game, so play is unchanged (identity G/L/S IDENTICAL against the old pin on both
+fixed heads); saves stay compatible both ways (an old save's garbage there loads and is never used; D239). The other
+causes of this file (G1-G2, U1-U4, N1-N5) are not touched. Results of the D24 runs on the fixed pins: release-builds.md
+section 14.
 
 ## 3. The 43 A/A difference runs of 1301 (`1301-aa-std200` A1 vs A2, final saves, turn 200)
 

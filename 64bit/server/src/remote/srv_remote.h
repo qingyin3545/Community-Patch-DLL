@@ -68,6 +68,8 @@ void ObjectsReport(FILE* f);
 bool LockOpen(uint32_t uProxyPid);               // maps Local\VPProxyLock_<pid> (at kRt_Boot)
 void LockSync(uint32_t uChannel);                // the prologue of every served call on ui/core
 bool Canon(uint32_t uGen, uint32_t uCode, int32_t iIndex, vpipc::Handle& h, std::string& strErr);  // kRt_Canon
+bool PlotBatch(uint32_t uPlotGen, int32_t iX, int32_t iY, int32_t iDX, int32_t iDY, int32_t iCount, int32_t iTeam,
+               vpipc::Writer& ret, std::string& strErr);  // kRt_PlotBatch (ticket 0951)
 void CanonReport(FILE* f);
 void CanonInit();                                // from LockInit
 bool LocalOn();                                  // the proxy's local answers are on (want word 3, bit 0)

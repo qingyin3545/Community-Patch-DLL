@@ -477,6 +477,7 @@ void TriggerEmitter::fightStarted(const srvunits::Fight& f)
 	{
 		units_[UnitKey(r.ap, r.au)] = r;
 		tails_.erase(UnitKey(r.ap, r.au));
+		stopTails_.erase(UnitKey(r.ap, r.au));   // 5077
 		if(!thin_.empty())
 			dropThin(r.ap, r.au);   // 0798: a new fight starts with fresh credits
 	}
@@ -484,6 +485,7 @@ void TriggerEmitter::fightStarted(const srvunits::Fight& f)
 	{
 		units_[UnitKey(r.dp, r.du)] = r;
 		tails_.erase(UnitKey(r.dp, r.du));
+		stopTails_.erase(UnitKey(r.dp, r.du));   // 5077
 		if(!thin_.empty())
 			dropThin(r.dp, r.du);
 	}
@@ -618,6 +620,16 @@ void TriggerEmitter::triggers(const std::vector<TriggerIn>& in)
 			   t.type != TrigType::StopSound)
 			{
 				FightRef unitOwned;   // R7's second owner form: player and unit, no fight
+				if(t.type == TrigType::Sound)
+					sound(t, unitOwned);
+				else
+					effect(t, unitOwned);
+				continue;
+			}
+			if(runStopTail(t))   // 5077: the last rider's run stop after the end (stock's teardown)
+			{
+				++c_.runStopTail;
+				FightRef unitOwned;
 				if(t.type == TrigType::Sound)
 					sound(t, unitOwned);
 				else
@@ -812,7 +824,7 @@ void TriggerEmitter::sound(const TriggerIn& t, const FightRef& f)
 	r.clipTime = t.clipTime;
 	r.late = (float)late;
 	push(at, 0, r);
-	if(tail)
+	if(tail && classOfCode(t.ec) == ClipClass::Victory)   // 5077: a run-stop tail counts as runStopTail
 		++c_.victoryTail;
 }
 
@@ -880,7 +892,7 @@ void TriggerEmitter::effect(const TriggerIn& t, const FightRef& f)
 	r.clipTime = t.clipTime;
 	r.late = (float)late;
 	push(t.offset, 0, r);
-	if(tail)
+	if(tail && classOfCode(t.ec) == ClipClass::Victory)   // 5077: a run-stop tail counts as runStopTail
 		++c_.victoryTail;
 	if(d > 0)
 	{
@@ -994,6 +1006,8 @@ void TriggerEmitter::endOwner(const srvunits::OwnerEnd& e)
 		{
 			if(e.why == srvunits::FightEnd::Natural && p_.victoryTail > 0)
 				tails_[it->first] = now_ + p_.victoryTail;
+			if(e.why == srvunits::FightEnd::Natural && p_.runStopTail > 0)
+				stopTails_[it->first] = now_;   // 5077: the run-stop tail counts from the end
 			for(auto k = endedInst_.begin(); k != endedInst_.end();)
 				k = (std::get<0>(*k) == it->first.first && std::get<1>(*k) == it->first.second) ? endedInst_.erase(k) : std::next(k);
 			if(!thin_.empty())
@@ -1112,6 +1126,8 @@ size_t TriggerEmitter::endFrame()
 	ageEffects();
 	for(auto it = tails_.begin(); it != tails_.end();)
 		it = now_ > it->second + 1e-9 ? tails_.erase(it) : std::next(it);
+	for(auto it = stopTails_.begin(); it != stopTails_.end();)   // 5077
+		it = now_ > it->second + p_.runStopTail + 1e-9 ? stopTails_.erase(it) : std::next(it);
 	std::stable_sort(pending_.begin(), pending_.end(), [](const Pending& a, const Pending& b) {
 		return a.order != b.order ? a.order < b.order : a.t < b.t;
 	});
@@ -1141,6 +1157,22 @@ bool TriggerEmitter::takesClip(int32_t player, int32_t unit, int32_t ec) const
 		return !(ownerOfCode(ec) == ClipOwner::Exe && !(p_.movementInFight && classOfCode(ec) == ClipClass::Movement));
 	auto tail = tails_.find(UnitKey(player, unit));
 	return tail != tails_.end() && now_ <= tail->second + 1e-9 && classOfCode(ec) == ClipClass::Victory;
+}
+
+// 5077 (EmitterParams::runStopTail, the comment there): a one-shot trigger of a run-stop clip (1440 / 2440) of a unit whose
+// fight ended Naturally at most runStopTail ago, the clip having started (the crossing less its clip time, at the unit's
+// clock rate) no later than runStopTailStart after that end. The prop route (takesClip) is not widened.
+bool TriggerEmitter::runStopTail(const TriggerIn& t) const
+{
+	if(p_.runStopTail <= 0 || (t.ec != 1440 && t.ec != 2440) || t.type == TrigType::StopSound)
+		return false;
+	auto it = stopTails_.find(UnitKey(t.player, t.unit));
+	if(it == stopTails_.end() || now_ > it->second + p_.runStopTail + 1e-9)
+		return false;
+	const double rate = (t.rate > 0 && std::isfinite(t.rate)) ? (double)t.rate : 1.0;
+	const double crossing = now_ - dt_ + (double)t.offset / rate;
+	const double start = crossing - (double)t.clipTime / rate;
+	return start <= it->second + p_.runStopTailStart + 1e-6;
 }
 
 static bool finite3(const float v[3])

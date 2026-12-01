@@ -25,7 +25,8 @@ apart in x and 55.43 (64 x 0.866) apart between rows.
   it lays out a 128 x 110.85 rectangle centred on the plot, then extracts the faces on the plot and its six neighbours,
   posts the polygons to the 4 MB queue (types 4, 3, 6, 5), and re-lays the farm tracks of the touched graph cells.
 - **Per field** [C, L offline]: the landmark sim's farm manager turns each polygon into one decal: ear-clipped
-  triangles (a fan for convex fields), priority from `farm_types.xml` (Crops 0.5), uv = R(a) x ((p - centroid) / 25.6
+  triangles (a fan for convex fields), priority from `farm_types.xml` per variant (Crops 0.5, but Crops_Asia 0.8 and
+  Crops_Damage 0.51 in VP's file: section 17, 0891), uv = R(a) x ((p - centroid) / 25.6
   + 0.5) with a = -(field angle at the centroid) and, for one field in three (`rand() % 3 == 0`), a + pi/2; the
   texture a random variant of the farm's continent category (Crops_Africa, _America, _Asia, _Europe), or of
   Crops_Half_Built / Crops_Wheat / Crops_Wheat_HB by the farm record's state and wheat flag; a second Crops_Damage decal
@@ -409,10 +410,17 @@ recorded loads have tracks along nearly every field, 2,449-2,454 track decals fo
 
 - **Half-built** [C, L]: farm record state (+4) 2 -> Crops_Half_Built (Crops_Wheat_HB for a wheat farm). Seen: 144 and
   148 Crops_Half_Built fields on the two huge recordings; no Crops_Wheat_HB.
-- **Pillaged** [C; L for the absence]: state 8 adds the Crops_Damage overlay. **No Crops_Damage decal is in either huge
+- **Pillaged** [C; L for the absence]: state 8 adds the Crops_Damage overlay, at Crops_Damage's own priority (0.51 in
+  VP's `farm_types.xml`, over the field's 0.5: section 17). **No Crops_Damage decal is in either huge
   recording**, although the save has 26 pillaged farms (`terrain-decals.md` 3.2): at the time the fields were made the
   records were not in state 8 [I: the fields of a load are made from the reveal event before the pillage state arrives,
-  and a later state change does not re-make them]. So stock draws pillaged farms with their normal fields on this pin.
+  and a later state change does not re-make them]. ~~So stock draws pillaged farms with their normal fields on this
+  pin.~~ Corrected 2026-11-29 (0891): stock shows the Crops_Damage look on pillaged farms **after a load** (16.1's
+  pictures of 2026-11-21, c5h-a, 4390913; and 0891's stock arm, section 17: the fields turn dark brown after a save and
+  its reload) [L]; **in play a pillage does not change the fields' colour in stock**, only the smoke appears, also one
+  AI turn later (0891's stock arm, 26577625, VP 5.5) [L]. The two huge recordings' absence stays unexplained [I: the
+  census of `terrain-decals.md` 3.2 lists a 0.51-priority key it took for a model-ground decal; it may be these
+  overlays].
 - **Wheat** [C, L]: record flag 0x200 -> Crops_Wheat (196 and 205 fields in the recordings). Where the flag is set was
   not read [I: farms on a wheat resource; the farm manager resolves `ART_DEF_RESOURCE_WHEAT`, `cities-and-landmarks.md`
   2.5].
@@ -651,7 +659,9 @@ fixture), `server/src/render/srv_farm_ids.h` and a few lines in `server/src/remo
   map (blocks at x = 0 and x = W - 1 are laid out apart), the overlapping-polygon drop of 4.1 (faces of one planar graph
   do not overlap), the re-cut of neighbours (type 6) and the "already laid out" re-post (a new production replaces the
   set). The track's cell is the cell of the edge's first point [I]. A pillaged farm (the feed's state 3) adds a
-  Crops_Damage copy after each field [I: the EXE's state 8; stock shows none at load, 6]. `fieldCategory`: art type 0 gives
+  Crops_Damage copy after each field [I: the EXE's state 8; stock shows none at load, 6] (until 0891 every field and copy
+  at priority 0.5, so the copy drew under its field and did not show; since 0891 each variant's own priority, section
+  17). `fieldCategory`: art type 0 gives
   no field (the continent nibble outside 1-4).
 - **Against stock** (`compare_huge.txt`, the 425 farms of the huge save; their art type, half-built and wheat inferred
   from the stock fields centred on them, an input of the comparison only) [L offline]:
@@ -1416,3 +1426,236 @@ of 2026-11-21), in the input's order (ascending by y, then x):
   12 before any frame and C2BWONDER after its 8 frames had compared EQUAL. Of the 8 frames compared, 8 were equal in
   colour and depth; none differed. A full replay needs free instances or `sceneshot --asset-root`; part B's rule-A replay
   covers it. Nothing in this part reaches a draw (the records have no reader yet) [C].
+
+## 17. A pillaged farm keeps its field colour: the decal priority per variant (ticket 0891, impl-0891, 2026-11-29 from 01:10 EST) [C for the code and the file, L offline for the tests, live where cited]
+
+Players' reports of 0.1b5h1 (relayed by the owner): a pillaged farm shows only the pillage smoke, where stock also turns
+its fields to the pillaged look.
+
+- **The stock rule** [C, 4.2 step 6]: the farm manager hands each field's variant its own `priority` attribute from
+  `farm_types.xml` to AddDecal, and the state-8 overlay (Crops_Damage) its own. VP's file (`(2) Vox Populi/Core
+  Files/Core Changes/farm_types.xml`, SHA-256 `ccef55f7fcae5fa7...`, the same on the 4390913, 26577625 and VP 5.5
+  instances, read 2026-11-29): 29 variants, 27 at 0.5, **`Crops_Damage_01` 0.51**, **`Crops_Asia`'s one child 0.8**
+  (`python -I -X utf8 server/evidence/0891/priority_check.py <farm_types.xml>` lists them; exit 1 when any is not 0.5).
+  So in stock the overlay sorts strictly after its field and draws over it.
+- **The server before 0891** [C]: `makeDecals` gave every field decal `kFieldPriority` 0.5, the Crops_Damage copy too.
+  The copy ties its field, and both draw orders of `c5r::decal` put it first: `DrawLess` (no walk) draws small decals
+  of equal priority newest first, and the copy is the newer; on the EXE-order path (a set with the EXE's walk, 0366)
+  the farm decals of a cell are walked newest first and a tile of 32 decals or fewer is insertion-sorted (stable), so
+  the copy again comes first; above 32 the introsort's partition makes it arbitrary. The field (an opaque crop texture)
+  then covers the copy: only the EXE's smoke (`ART_DEF_VEFFECT_FARM_PILLAGED_SMOKE_01`) shows. The feed and the
+  producer were sound: the pillage bit and `improvementState` 3 reach `farmPlotOf`, a new production follows within the
+  turn and holds the copies (14.7 item 5: 16 Crops_Damage copies after a pillage, 2026-11-18). The earlier live note
+  "the farm turns from green to the pillaged brown" (`live-terrain.md`, W11, 2026-11-21, Tiny) is not explained by this
+  [I: which renderer drew that farm, and in which order, was not recorded].
+- **The fix** [C]: `FarmTypes` carries each child's priority (`priority[cat][child]`, `priorityOf`, kFieldPriority when
+  missing or not finite), filled by `farmTypesFromAttributes` from the `priority` attribute (a C-locale decimal; empty,
+  trailing text or out of range: the default). `makeDecals` gives a field its variant's priority, `checkDecals`'
+  kPriority wants that value, `tapClass` takes a farm field by its `@farm_types.xml/` albedo at any priority (before: only
+  0.5, so a stock tap's Crops_Damage and Crops_Asia fields read as "other" and would not have been dropped by the
+  compose), and `sameInput` compares the priorities (a changed file makes a new production). Files:
+  `render/include/c5r/farmfields/farmfields.h`, `render/src/farmfields/farmfields.cpp`.
+- **What the player sees change** [C]: pillaged farms show the Crops_Damage overlay over their fields as stock; farms of
+  the Asian art style draw at 0.8 as stock, over the farm tracks (0.6) and the route curves (0.7) that cross them
+  (before: under both).
+- **Tests** [L offline, workstation, 2026-11-29]: `render/tests/farmfields/farmfields_test.cpp`
+  `pillaged_damage_copy_draws_over_its_field` (VP's priorities through `farmTypesFromAttributes`; the records carry
+  them; a damage copy at 0.5 refused as kPriority; on both draw paths, the plain set and a set with the EXE's walk, the
+  copy draws after its field; the control with every field at 0.5 draws it before, on both paths; `sameInput` sees a
+  priority change) and `farm_types_from_attributes` (the attribute's parsing and defaults).
+- **Live** [L, 2026-11-29 02:32-03:12 EST, workstation, c5h-55-c (mods55, EXE 26577625, VP 5.5), a copy of
+  `keep/vp55-saves/HI-KIT-MEDIEVAL-LARGE-55-T200` (sha256 699e9bde...) under 0891's name; DIAGNOSTIC pictures in the
+  Visual Checks feed (issue 0891) and in `F:/c5-64bit-work/0891/live/<arm>/`, crop strips `<arm>-strip.png`]. Driver
+  `server/evidence/0891/live_0891.sh` (one arm = load, camera on the farm cluster at (18,6) by `look_0891.lua`, the
+  Lua pillage of the 4 farms (18,5) (18,6) (19,6) (19,7) by `pillage_0891.lua`, pictures before / 8 s after / after
+  one AI turn / after a save and its reload in the same process). Arms: **stock** (the instance's own layout, the
+  vp55-ia DLL, config.ini's six disabled systems set to 0 and put back by hash), **old** (main's server without 0891,
+  server.exe 0f3be85f..., laid by `lay.py` with the beta's [Renderer] set, ServerFarmFields = 1), **fix** (this
+  branch, server.exe e57a94fd...; the same shell build, composite 5e6584c9...).
+  - stock: after the pillage and one turn later the fields keep their colour and only the smoke shows; **after the
+    reload the four farms' fields are dark brown** (the Crops_Damage look).
+  - old: the fields keep their colour after the pillage, after the turn **and after the reload** (the players'
+    report reproduced). The producer saw the pillage at once (`farm buildings generation 10: 94 records, 5 pillaged`,
+    the new production 7 s after the Lua call; after the reload 1,333 fields with the copies).
+  - fix: the fields turn dark brown 8 s after the pillage, stay so after the turn and after the reload, the look of
+    stock after its reload; the same producer lines as old.
+  - The parity point (MC-B #22205): in play the fix shows the damage look at once, where stock shows it only after a
+    load (its farm manager does not re-make a farm's fields on the pillage, 6). **Ruled** (the MC #22209, #22224;
+    the owner's **D328**, #22228): stock's rule is the server's when the new `[Extras] FixPillageAtOnce` (id 46, a
+    bugfix, default **1** by D328) is 0; at 1 the fields follow the state at once.
+- **`[Extras] FixPillageAtOnce`** [C; tests L offline] (docs/OPTIONS.md; `options/include/vp64_options.h` id 46). The
+  server's stock rule (key 0): `FarmFieldsProducer::farmsFromRecords` keeps, per farm plot of the load (y x width + x),
+  whether its fields were made damaged: the pillaged state at the first plot-table read that held the farm. Later reads
+  set `FarmPlot::fieldLook` to kIntact or kDamaged where the state has moved since (`c5r::farmfields::fieldsDamaged`
+  decides the Crops_Damage copies in `layoutFarms`); a farm that leaves the list (removed, or not revealed) is made
+  afresh when it comes back; a new load (`setWorld` with another load number) clears the table. The farm building (the
+  `PL_` model) and the EXE's smoke follow the state at once either way. With the key at 1 (the default) every plot
+  follows its state (kFollowState), the behaviour of the fix above. `FarmFieldsOptions::pillageAtOnce` (-1 = the key,
+  read once per process with one `farmfields: FixPillageAtOnce: ...` line; 0/1 for tests). Not carried: a restored
+  span input (`spanText`, the scene bundle's `render_farmfields_state`) has no field look and follows the state, as a
+  load does. 0893's pillaged roads read the same id.
+  - Tests: `server/tests/render/farmfields/test_farmfields_producer.cpp` `field_look_latch` (key 0: a farm pillaged
+    before the load's production has copies; one pillaged in play has none while its building is pillaged; a repaired
+    one keeps them; a farm removed and built again pillaged has them; a new load makes every farm with its state then;
+    key 1: the copies follow a pillage and a repair at once); the cases before it run with `pillageAtOnce = 1`.
+    `render/tests/farmfields/farmfields_test.cpp` `field_look_decides_the_damage_copies` (the real layout: kIntact
+    drops a pillaged farm's copies, kDamaged gives a built farm copies). `options/tests/test_options.cpp`
+    `TestFixPillageAtOnce`, `tools/installer/tests/test_options_schema.py` `test_pillage_at_once_row`.
+  - Live [L, 2026-11-29 03:53-04:19 EST, c5h-55-c, the same save and driver, the final code]: key 1 (default): the
+    damage look 8 s after the pillage, after a turn and after a reload; key 0: the colour kept after the pillage and the
+    turn, the damage look after the reload, as the stock arm. Each run's render.log names the state in force
+    (`farmfields: FixPillageAtOnce: in effect ...` / `... off: FixPillageAtOnce = 0 (from the file) ...`).
+
+## 18. A farm drawn only partly (ticket 0889, impl-0889, account B, 2026-11-29 from 01:15 EST) [L offline, L live where cited, I where marked]
+
+(Renumbered from 17 to 18 by the MC at the merge, 2026-11-29: 0891 merged its own section 17 first.)
+
+The owner's report on 0.1b5h1 (2026-11-28): a farm is sometimes drawn only partly, part of the plot shows the field and
+part plain ground; zooming does not fix it. The owner's picture (read only, MC #21939; not copied): a farm under
+construction next to Memphis (a worker on it, maize resource icon): the server's fields (grey-brown, with tracks) cover
+the left and upper part of the hex; the lower-right part, facing a pasture plot, is plain ground, its border one
+straight line.
+
+### 18.1 How much of its own hex the server leaves bare (offline) [L offline, workstation, 2026-11-29 01:25-01:40]
+
+`server/evidence/0889/farm_coverage.py` (own code, D83: synthetic inputs only) runs the producer
+(`c5r_farmfields_layout.exe --produce`, impl-0808's render build of 2026-11-26; the layout source is unchanged since
+2026-11-24) on a 32 x 24 map in three arrangements and three game seeds (0, 12345, 987654321), state built, Europe, no
+wheat, and samples each farm's own hex on a 2 L grid. "Rim" = within 6 L of the hex's edge (a point 6 L away in x or y
+lies on another plot), split by whether that other plot is in another 4 x 4 layout block (13.1). Output:
+`C:/c5-64bit-work/impl-0889/cov/coverage_v2.txt` (scratch); the ranges over the three seeds:
+
+| Arrangement | Farms | Bare share of a farm's hex p50 / p90 / max | Rim facing another block: bare | Rim facing the same block: bare |
+|---|---|---|---|---|
+| isolated (farms 3 plots apart, no farm neighbour) | 80 | 11.3-12.5 / 18.7-19.6 / 24.3-27.5 % | 29.6-34.5 % | 30.9-35.9 % |
+| ring (six farms around a non-farm centre, a city) | 144 | 8.6-9.3 / 14.9-16.8 / 25.7-30.0 % | 28.0-29.9 % | 21.3-23.2 % |
+| dense (every plot a farm) | 660 | 2.8-3.5 / 9.7-10.8 / 26.2-32.8 % | 20.5-22.1 % | 3.2-3.3 % |
+
+What this says:
+- **The rim of a farm whose neighbours are not farms is about a third bare, by design** [L offline; C for the rule, 4.1
+  and 13.1]: a field belongs to the plot under its centroid, and a field centred on a plot that is not a farm is dropped.
+  The cut is a field edge, which is a streamline of the direction field (3.4, 7): straight or nearly so over one field's
+  length (about 16-22 L). An isolated farm loses 11-12 % of its hex at the median and up to 24-28 %; a ring farm up to
+  26-30 %. Stock follows the same rule (4.1) and was barer still on the huge save (13.1's coverage table: 37.9 % of farm
+  samples away from block borders without a field, against the server's 7.6 %).
+- **The block seam adds bare strips only between farms** [L offline]: in dense farmland the rim facing another block is
+  6-7 times barer (20.5-22.1 %) than the rim facing the same block (3.2-3.3 %); for isolated farms the two rims are
+  equally bare (the seam does not matter where no neighbour is a farm). This is 13.1's seam measure (26.8 % against 7.6
+  %) with the hex-rim bias taken out.
+
+### 18.2 Stock's own farm on a river plot, watched through its build and a load [L, c5h-new-b, EXE 26577625, 2026-11-29 01:31-01:53]
+
+Stock (the instance at rest: no proxy, no composite), VP 5.4.8 mods form (cp, vp, eui), a copy of the HI kit's
+`HI-KIT-ANCIENT-TINY-T8` (Polynesia, Honolulu at 51,14) put in as `C5H-0889-FARM-T8` and moved out by hash after
+(`saves_snap.py`). Driver `server/evidence/0889/drv_0889.sh`, chunks `pick.lua`, `build.lua`, `state.lua`, `endturn.lua`.
+Plot 52,15: plains, river, two from the capital, unowned at turn 9 (given to Honolulu by `SetOwner`: a farm is not built
+outside the borders). A worker ordered MISSION_BUILD / BUILD_FARM at turn 9; the farm stood at turn 18 (improvement 3,
+the revealed one too); saved at turn 19 as `C5H-0889-FARM-T19` and loaded in a new process. Six DIAGNOSTIC pictures in the
+Visual Checks feed (issue 0889; files `C:/c5-64bit-work/impl-0889/live/shots/`, scratch, never in git):
+- **Under construction** (turn 9, build progress 90, 90 a turn): stock draws its fields at once, all Crops_Half_Built
+  (brown, with tracks) and the half-built model; they cover the whole hex and run past it on three sides.
+- **Built** (turn 19): the same field shapes **and the same half-built textures**: stock did not re-make the fields when the
+  state changed during the session (section 6 says a later B59 re-posts the plot's faces; the texture stayed the half-built
+  one here) [L for the picture; I for why].
+- **After the load** (turn 19): a new layout (random per session, P6) in the continent textures (green); this time the
+  part of the hex towards the river, lower left, is **plain ground** beside the fields, bounded by a field edge. So stock
+  too draws a farm only partly, now and then, with a straight cut [L].
+
+### 18.3 The cause, and what would change it [C for the rule; L offline and live as cited; I where marked]
+
+- **The owner's picture is the centroid rule, not a stale bake.** The fields are the faces of the layout graph; a face
+  belongs to the plot under its centroid and is dropped when that plot is not a farm (4.1; the server's `layoutFarms`,
+  `render/src/farmfields/farmfields.cpp`, the `farmAt[...] < 0` test of the candidate loop). A face that straddles the
+  farm's hex edge with its centroid outside leaves that part of the hex bare, cut along the face's edge (a streamline).
+  Zooming cannot change it: the decal set itself has no field there (it is not a bake or residency fault; ticket 0888's
+  stale bake is a different mechanism) [C; L offline 18.1].
+- **Stock does the same** (18.2's loaded picture) and on the huge save leaves more of its farms bare than the server
+  (13.1: 37.9 % of farm samples away from block borders without a field, server 7.6 %; stock's figure includes farms the
+  EXE does not show, 2.1, so the like-for-like gap is smaller [I]). So the report is stock behaviour that the server
+  keeps, not a regression; the server's own extra is the block seam in dense farmland (18.1: a rim facing another 4 x 4
+  block 6-7 times barer than one facing the same block), which stock does not have.
+- **Under construction**: the server draws Crops_Half_Built from the plot's state 1 and re-makes the fields when the state
+  turns to built (13.1: a production per input change); stock kept the half-built look until the next load (18.2).
+- **Fix options** (none made; the code is outside 0889's touches; `farmfields.cpp` is shared with 0891, MC #21994):
+  (a) keep stock parity and close as stock behaviour; (b) **a fuller farm**: in `layoutFarms`' candidate loop, a face whose
+  centroid lies on a plot that is not a farm is given to the farm plot that holds the largest share of its area when that
+  share is at least a set fraction (for example 40 %) [I: the share; offline-measurable with `farm_coverage.py` against the
+  current rule]; (c) the block seam: in the seam passes, let a non-primary face fill a gap when it overlaps kept faces by
+  less than a quarter **of the gap's side** rather than of its own area, or lay the graph out per block with a margin wide
+  enough that neighbouring blocks' faces agree [I]. (b) and (c) change the server's picture: rule A (the scene library's
+  `render_farmfields=1` bundles replayed, `server/tests/render/run_all.py --only offline-equals-live`) and a D237 look check.
+  (b) is a departure from stock's rule (pixel-faithful goal, D-level choice for the MC/owner).
+- **Not done**: the product arm on a VP 5.5 copy (the 04:00 slot given back, MC-B #22009): the owner's picture is the
+  product case, and 18.1 runs the server's own producer code.
+
+### 18.4 The MC's choice and the seam's mechanism (MC #22015, 2026-11-29 02:0x) [C for the code read; I for the fix until built]
+
+The MC's order: the goal is the stock picture, so the centroid rule stays; the product arm confirms that an isolated
+farm's bare part is stock's; only the server's own difference, the 4 x 4 block seam in dense farmland, is fixed (the
+widening to `layoutFarms` follows the confirmation); "fuller farms by area share" becomes an Extras idea (the MC numbers
+it; the owner decides whether it becomes an option).
+
+Why the seam leaves gaps [C, `farmfields.cpp` `layoutFarms` and `SeamIndex`]: two blocks' graphs share no lines. Pass 1
+keeps the faces centred on each block's own farms, blocks by y then x; a later block's face is dropped whole when more
+than a quarter (`kSeamOverlapShare`) of its area lies under kept faces of other graphs. Faces of the earlier block run
+over the border, so the later block loses its border faces, and the part of each such face that the earlier block's
+faces do not cover stays bare. Pass 2 offers the earlier block's faces centred on the later block's farms: they tile
+with the earlier block's kept faces (one graph never overlaps itself, and `overlaps` skips its own graph) but overlap the
+later block's kept faces by more than a quarter, so most are refused too. Result: a bare band on the later block's side
+of the border (18.1: 20.5-22.1 % of the rim samples there).
+
+Fix design to be measured (after the widening): in the seam passes, **cut instead of drop**: a face that overlaps kept
+faces of other graphs keeps only the part outside them (its triangles minus the kept faces' triangles: a convex-convex
+difference per triangle pair, the code already clips convex triangles for `triIntersectionArea`), kept when the rest is
+not a sliver (for example at least a tenth of the face and 20 L^2) [I: thresholds]. The two graphs then tile along the
+border with no gap and no double cover; the cut follows the earlier block's field edges (streamlines), so the border looks
+like any other field edge. Check: `farm_coverage.py` dense rim facing another block from 20.5-22.1 % to about the
+same-block 3.2-3.3 %, isolated and ring arrangements unchanged (they have no seam to fill), the render farmfields tests,
+and rule A.
+
+### 18.5 The product arm (0.1b5h1 installed, c5h-55-c, VP 5.5 mods form, EXE 26577625, 2026-11-29 03:24-03:43) [L]
+
+MC-B's grant #22227. `server/evidence/0889/prod_0889.sh` (`aside`, `install`, `collect`, `remove`, `back`) around
+`drv_0889.sh` with `KIT0889` = `REL55-TINY_0008` (put in as `C5H-0889-TINY55`, out by hash). Traps met: the installer
+refuses the instance's -ia DLL (exit 7, "not one of a Vox Populi release"): `provision.py set-dll <inst> --dll
+C:/c5-64bit-work/keep/vp-release/vp-Release-5.5/user/MODS/(1) Community Patch/CvGameCore_Expansion2.dll` (fd2fc01f)
+before `install` and `set-dll --previous` (63e997c1) after `remove`; `set-dll` refuses a source inside the instances root
+(the instance's own `run/dll-original`). The installed product answers the Lua channel. A tech popup at turn 15 hides the
+map: `TechAwardPopup` state, `UIManager:DequeuePopup(ContextPtr)`.
+- render.log: `terrain scene: render_farmfields=1: the server lays out the farm fields (the tap's farm records dropped)`,
+  the farm id 3, game seed 0x8BC5B4BF (`mapSeed` 0, the plots' static seed), one building record at a field's centroid.
+- Plot 48,11 (plains, next to Honolulu, no river on this map), worker from turn 8, farm at turn 15, saved, loaded in a
+  new process. Pictures (DIAGNOSTIC, Visual Checks issue 0889, files `F:/c5-64bit-work/impl-0889/live55/shots/`):
+  under construction the server draws the half-built fields at once, as stock; built, it switches to the continent
+  textures at once (stock kept the half-built look in the session, 18.2); after the load the same layout (deterministic,
+  13.1) shows the hex's upper-right part, towards a non-farm plot of the same 4 x 4 block, as plain ground beside a
+  straight field edge: the owner's picture, from the centroid rule alone.
+- So the report is confirmed as stock behaviour on the product; only the dense-farmland block seam (18.1) is the server's
+  own difference.
+
+### 18.6 The seam fix as built: cut instead of drop (MC #22285: no key, a server-only artefact) [C for the code; L offline as cited]
+
+Code (`render/src/farmfields/farmfields.cpp`, `layoutFarms` and its own helpers; 0891's functions untouched): the seam
+passes keep the same order (pass 1 a block's own faces, pass 2 faces centred on another block's farm; blocks by y then
+x). The index (`SeamIndex`) now holds the kept coverage as **convex pieces** (a whole face's ear-clip triangles, or the
+pieces of a cut face) with their graph. Each candidate's triangles are cut by every kept piece of another graph that
+overlaps them (`convexOverlap`, a separating-axis test; `subtractConvex`: the triangle clipped by each edge of the piece in
+turn, the part right of an edge kept as a convex piece). Then: no overlap (or less than 0.05 L^2) -> the whole face as
+before; what is left below max(20 L^2, a tenth of the face) -> dropped; else the pieces of at least 0.5 L^2 are kept,
+each drawn as its own field polygon with the face's turn, variant and uv frame (one `CrtRand` draw per face, as before),
+so they read as one field; a piece whose float corners do not ear-clip is left out (`checkLayout` would refuse the set).
+A cut face lays no track strip along its edges (they partly lie under the other graph's fields) [I: the cost, a few
+missing tracks at seams]. Removed with the old rule: `kSeamOverlapShare` (the 25 % share), `facesOverlapArea`,
+`triIntersectionArea`, `triOverlap`. Farms of one block (one graph) are laid out exactly as before; elsewhere only faces
+near another block's kept fields change, and the per-plot order of fields (and so the turn and variant draws of later
+fields on that plot) moves where a face is added or cut.
+
+Tests (`render/tests/farmfields/farmfields_test.cpp`, render Release build on F:, 2026-11-29 04:0x) [L offline]:
+`dense_farmland_has_no_bare_block_seam` (14 x 10 farms on a 16 x 12 map, seeds 12345, 0, 987654321): rim facing another
+block bare **1.2 / 1.2 / 1.9 %** against the same-block rim's 4.3 / 4.0 / 3.9 %, doubly covered 0.00 %, `checkLayout`
+passes; `one_block_farms_are_not_cut` (a single block: no double cover, every field a whole face of at least 10 L^2).
+The farmfields, layout, footprint and buildings tests 4/4 passed (ctest).
+
+Rule A: every bundle of the scene library (17, C: copy, 2026-11-29) carries `render_farmfields` "0", so no recorded scene
+runs the server's farm layout and the library's pictures cannot change [C, the manifests]; the change shows only with
+`ServerFarmFields = 1` live.

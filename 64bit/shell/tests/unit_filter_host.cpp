@@ -644,11 +644,12 @@ static void MCheckBuffers(int f)
 	std::vector<uint8_t> inst(g_instData.size() * 4 + g_instPad.size());
 	memcpy(inst.data(), g_instData.data(), g_instData.size() * 4);
 	if (!g_instPad.empty()) memcpy(inst.data() + g_instData.size() * 4, g_instPad.data(), g_instPad.size());
-	char a[32], b[32], c[32];
+	char a[32], b[32], c[32], d[32];
 	MCheckOne(g_mInst, inst.data(), (UINT)inst.size(), a, sizeof(a));
 	MCheckOne(g_mIds, g_idsData, (UINT)sizeof(g_idsData), b, sizeof(b));
 	MCheckOne(g_mPal, g_palData.data(), (UINT)(g_palData.size() * 4), c, sizeof(c));
-	Log("B %d inst=%s ids=%s pal=%s", f, a, b, c);
+	MCheckOne(g_mCb1, g_cb1Data, (UINT)sizeof(g_cb1Data), d, sizeof(d));   // ticket 0925: a constant buffer written whole each frame
+	Log("B %d inst=%s ids=%s pal=%s cb1=%s", f, a, b, c, d);
 }
 
 // the immediate context's once-per-frame writes (as the EXE's streams 850, 857, 860 and the cb1s)
@@ -998,9 +999,14 @@ static int CHeld(uint32_t& gen, char* why, size_t whyN)
 
 // read this frame's tap (copy, then check), check the records against what was drawn; the result goes to the M line
 static uint32_t g_mHeldRecs;   // ticket 0788: HELD records of the last tap read (the "H" line)
+// ticket 0876 step 2: the last tap frame's image hash (header excluded: the bytes after it), its size and counts (the "K"
+// line), so two runs of the same scene under different composite keys can be compared frame by frame
+static uint64_t g_mFnv;
+static uint32_t g_mBytes, g_mRows, g_mConsts, g_mTargets;
 static void MReadTap(int f, const char* imm, const char* def, char* res, size_t resN, uint64_t& seqOut, uint32_t& ndOut, uint32_t& ndropOut)
 {
 	seqOut = 0; ndOut = ndropOut = 0; g_mHeldRecs = 0;
+	g_mFnv = 0; g_mBytes = g_mRows = g_mConsts = g_mTargets = 0;
 	_snprintf_s(res, resN, _TRUNCATE, "noctl");
 	if (!g_mctl) return;
 	const uint32_t s0 = g_mctl->seq;
@@ -1023,6 +1029,7 @@ static void MReadTap(int f, const char* imm, const char* def, char* res, size_t 
 	const VPModelTapFrame* fr = (const VPModelTapFrame*)img.data();
 	if (fr->magic != VPSHELL_MODELTAP_MAGIC || fr->version != VPSHELL_MODELTAP_VERSION || fr->frameSeq != seq || fr->imageBytes != bytes) { _snprintf_s(res, resN, _TRUNCATE, "header"); return; }
 	if (VPModelHash64(img.data() + fr->headerBytes, bytes - fr->headerBytes) != fnv || fr->fnv1a64 != fnv) { _snprintf_s(res, resN, _TRUNCATE, "hash"); return; }
+	g_mFnv = fnv; g_mBytes = bytes; g_mRows = fr->rowCount; g_mConsts = fr->constCount; g_mTargets = fr->targetCount;   // ticket 0876 step 2
 	if ((uint64_t)fr->drawOffset + (uint64_t)fr->drawCount * sizeof(VPModelTapDraw) > bytes || (uint64_t)fr->rowOffset + (uint64_t)fr->rowCount * 16 > bytes ||
 	    (uint64_t)fr->constOffset + (uint64_t)fr->constCount * 16 > bytes || (uint64_t)fr->targetOffset + (uint64_t)fr->targetCount * 32 > bytes)
 		{ _snprintf_s(res, resN, _TRUNCATE, "bounds"); return; }
@@ -1158,6 +1165,11 @@ static int Run()
 	HMODULE dll = LoadLibraryW(O.dll);
 	if (!dll) { Log("LoadLibrary(%ls) failed %u", O.dll, GetLastError()); return 6; }
 	Log("loaded %ls", O.dll);
+	// ticket 0876: the composite's model publication may run on its worker; the EXE's next camera publish waits for it, this
+	// host (which reads the tap right after its Present) waits here instead (absent from a composite before 0876: no wait)
+	typedef int(__cdecl* PFN_PubWait)(void);
+	const PFN_PubWait pubWait = (PFN_PubWait)GetProcAddress(dll, "VPShell_ModelPublishWait");
+	Log("publish wait export %s", pubWait ? "found" : "absent");
 	const int64_t t0 = Qpc();
 	while (!AllHooked())
 	{
@@ -1181,6 +1193,7 @@ static int Run()
 		// it before frame 0's Present latches the first word (a server sets its bits only after its set is applied)
 		Heartbeat(0);
 		g_sc->Present(0, 0);
+		if (pubWait) pubWait();
 		MControl(0);
 	}
 
@@ -1227,6 +1240,7 @@ static int Run()
 		if (O.models) g_imm->CopyResource(g_mStage, g_mRt);
 		if (O.models && O.cpu) g_imm->CopyResource(g_cStage, g_cRt);
 		g_sc->Present(0, 0);
+		if (pubWait) pubWait();   // ticket 0876
 		if (O.models && O.cpu) CClassify();
 		D3D11_MAPPED_SUBRESOURCE m;
 		if (FAILED(g_imm->Map(g_stage, 0, D3D11_MAP_READ, 0, &m))) { Log("Map failed"); return 4; }
@@ -1253,6 +1267,7 @@ static int Run()
 				md ? VPMODE_DROPPED_CITIES(md) : 0, md ? VPMODE_DROPPED_LANDMARKS(md) : 0, md ? VPMODE_PASSEDSET_CITIES(md) : 0, md ? VPMODE_PASSEDSET_LANDMARKS(md) : 0,
 				(unsigned long long)seq, nd, ndrop, res);
 			Log("H %d nheld=%u", f, g_mHeldRecs);   // ticket 0788
+			Log("K %d fnv=%016llx bytes=%u rows=%u consts=%u targets=%u", f, (unsigned long long)g_mFnv, g_mBytes, g_mRows, g_mConsts, g_mTargets);   // ticket 0876 step 2
 			if (O.cpu)   // ticket 4879: the server's part for the CPU-built cells
 			{
 				uint32_t ggen = 0; char why[96] = "ok";

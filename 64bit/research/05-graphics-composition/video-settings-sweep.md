@@ -22,9 +22,9 @@ ground around the settler. Nobody had run the patch at the lowest settings. **Cu
    modpack's, does) while config.ini keeps the patch's settings gives flat dark red ground on the revealed plots, grey
    elsewhere with faint white swirls, the settler, resource icons and the interface: the player's description. The
    player's likely set with the patch running draws normally at turn 0 and turn 19.
-5. **Fidelity differences, not failures** [C, L]: at FOWLevel 0 the server draws the cloud fog of level 1, where stock
-   draws a black field with FOW_System's grey hex cells (`fog-of-war.md` 3.7; the server says so in render.log:
-   "level 0 is drawn as level 1"; stock arm 4.1); at TerrainDetailLevel 0 stock's terrain is coarser while the server
+5. **Fidelity differences, not failures** [C, L]: (corrected 2026-11-29 by 0870: FOWLevel 0 now draws stock's black
+   field with FOW_System's grey hex cells, `fog-of-war.md` 14; was "the server draws the cloud fog of level 1") at
+   TerrainDetailLevel 0 stock's terrain is coarser while the server
    draws full detail; at ShadowLevel 0 stock may keep some ground darkening under units [I]. TextureQuality 0 and the
    player's set look like stock (4.1).
 
@@ -70,7 +70,7 @@ ground around the settler. Nobody had run the patch at the lowest settings. **Cu
 | ovl0 | OverlayLevel 0 | **yes, at the load** (exit 5 `render-overlay`, the patch's popup, report) | - | - | 0858 on beta 5 (known, fixed on main) |
 | ovl0-main | OverlayLevel 0, main's server + composite | no | all, selection ring at Low | normal | 0858's fix holds in the modpack form (13.7.4 had it not run) |
 | shd0 | ShadowLevel 0 (Off) | no | all; no unit or terrain shadows | normal | the tap installs at quality 0 (`strength 0`) |
-| fow0 | FOWLevel 0 (Minimum) | no | all; fog drawn as clouds (level 1) | normal | **unlike stock**: stock draws black with grey hex cells at 0 (4.1) |
+| fow0 | FOWLevel 0 (Minimum) | no | all; fog drawn as clouds (level 1) until 0870 | normal | **unlike stock** until 0870 (2026-11-29): since then the server draws stock's grey hex cells (fog-of-war.md 14) |
 | tdet0 | TerrainDetailLevel 0 (Minimum) | no | all, at full detail (stock coarser) | **broken: icons black/pale squares, wrong icons, garbage portrait; the same in stock** | twice (tdet0, tdet0-r2), from the first frame; section 4 |
 | tess0 | TerrainTessLevel 0 (Low) | no | all | normal | |
 | tshd0 | TerrainShadowQuality 0 (Off) | no | all | normal | |
@@ -86,7 +86,9 @@ ground around the settler. Nobody had run the patch at the lowest settings. **Cu
 | base-T0 | none, turn-0 copy | no | all | normal | |
 | k15-player-T0 | the player's set, the proxy replaced by a plain 32-bit VP DLL (K15) | no (a test-DLL assert box at a forced turn end, harness) | **no: flat dark red ground, grey around** | normal | the player's picture (1.4) |
 
-## 4. Terrain Detail Level Minimum and the interface (stock's own; cause open)
+## 4. Terrain Detail Level Minimum and the interface (stock's own; cause found 2026-11-30, see below)
+
+**Superseded for the cause (2026-11-30, ticket 0871):** the cause is the EXE's texture handle table running out (12,287 handles; level 0 keeps the ini's 4,096 small terrain textures uncapped), not a texture budget or size reduction of the icon atlases as guessed below; plain Civilization V stays just under the limit. Current: [terrain-detail-0-interface-icons.md](../02-exe-internals/terrain-detail-0-interface-icons.md).
 
 What is seen [L]: with `TerrainDetailLevel = 0` and every other key at the defaults, from the first in-game frame the
 EXE's interface draws unit flags and resource icons as black squares, the top bar's icons as copies of one icon (the gold
@@ -124,7 +126,7 @@ scale) differing by more than 15 grey levels from the patch's arm with the same 
 | base-stock | none | base | 118,984 | like stock (the floor) |
 | tdet0-stock | TerrainDetailLevel 0 | tdet0 | 209,713 | the interface breaks the same way in stock; stock's terrain coarser than the server's |
 | tex0-stock | TextureQuality 0 | tex0 | 129,421 | like stock at the floor; no difference seen at half scale |
-| fow0-stock | FOWLevel 0 | fow0 | 428,273 | **unlike**: stock draws no clouds, a black field with grey hex cells (FOW_System's FOWCell) over the unexplored plots; the server draws the clouds of level 1 |
+| fow0-stock | FOWLevel 0 | fow0 | 428,273 | **unlike** (at this run): stock draws no clouds, a black field with grey hex cells (FOW_System's FOWCell) over the unexplored plots; the server drew the clouds of level 1. Since 0870 (2026-11-29) it draws the cells: median 0, 99.5 % within 16 (fog-of-war.md 14) |
 | shd0-stock | ShadowLevel 0 | shd0 | 125,681 | at the floor; by eye, stock keeps darker ground under the units' feet and trees that the server's picture lacks [I, half scale] |
 | player-stockT0 | the player's set, turn 0 | player-T0 | 87,428 | like stock |
 

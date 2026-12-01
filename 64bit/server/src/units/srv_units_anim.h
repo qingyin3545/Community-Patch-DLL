@@ -86,6 +86,11 @@ struct MotionCounters
 	uint64_t othersWith = 0;     // taken with their figures (the controller holds them)
 	uint64_t othersWithout = 0;  // the controller does not hold them (culled before, not created, refused): no figures
 	uint64_t othersUnplaced = 0; // with figures but not placed the frame before: they fight in their slots (no motion)
+	// ticket 5079: unit sides not placed the frame before (culled, so the hold had no view of them) whose start positions
+	// came from the controller's input of the unit (unplaced_from_table), and those for which that input could not be made
+	uint64_t sidesFromTable = 0;
+	uint64_t sidesFromTableFailed = 0;   // sides and other participants
+	uint64_t othersFromTable = 0;        // the other participants (interceptor, unit damage members) the same way
 };
 
 struct AnimCounters
@@ -616,6 +621,24 @@ public:
 	// (absent: false).
 	void setWalkHomeNearest(bool v) { m_walkHomeNearest = v; }
 	bool walkHomeNearest() const { return m_walkHomeNearest; }
+	// Ticket 0849 (rule A, W192): CombatParams::type2_foot_end_after_dying for the fights this runner starts (true, the
+	// default: a type 2 fight's foot attackers wait for the last dying figure, unit-combat-server.md 18.52; false: they
+	// walk home after the last landing, the rule before 0849). The host's render_units_type2_foot_end_after_dying; the
+	// player's from a bundle's render_config (absent: false).
+	void setType2FootEndAfterDying(bool v) { m_type2FootEndAfterDying = v; }
+	bool type2FootEndAfterDying() const { return m_type2FootEndAfterDying; }
+	// Ticket 5073 (rule A, W197): CombatParams::rush_defender_makes_way for the fights this runner starts (true, the
+	// default: a mounted attack's defender makes way in phase 3, ticket 5073 Design; false: it waits for the first
+	// landing, the rule before 5073). The host's render_units_rush_defender_makes_way; the player's from a bundle's
+	// render_config (absent: false).
+	void setRushDefenderMakesWay(bool v) { m_rushDefenderMakesWay = v; }
+	bool rushDefenderMakesWay() const { return m_rushDefenderMakesWay; }
+	// Ticket 5077 (rule A, W207): CombatParams::rider_stand_by_shuffle for the fights this runner starts (true, the default:
+	// a type 2 rider leaves its run by the shuffle, research unit-combat-server.md 18.59; false: the stand straight from the
+	// run, the rule before 5077). The host's render_units_rider_stand_by_shuffle; the player's from a bundle's
+	// render_config (absent: false).
+	void setRiderStandByShuffle(bool v) { m_riderStandByShuffle = v; }
+	bool riderStandByShuffle() const { return m_riderStandByShuffle; }
 	// Ticket 5062 (rule A, W98): a city's own ranged strike names CombatParams::city_effect, the era's projectile VisEffect
 	// as stock (Eras.CityBombardEffectTag of the city owner's current era, the DLL's CvCity::GetCityBombardEffectTag; read
 	// at open, the era from the core's player record): the effect routes then fly it as a CityVolley and start its
@@ -649,6 +672,27 @@ public:
 	// render_units_attacker_step; the player's from a bundle's render_config (absent: false).
 	void setAttackerStep(bool v) { m_attackerStep = v; }
 	bool attackerStep() const { return m_attackerStep; }
+	// Ticket 0883 (rule A): CombatParams::attacker_step_hold for the fights this runner starts (true, the default: after
+	// the first landing a type 2 attacking figure with an own figure close in front keeps a rank behind, stock's;
+	// unit-combat-server.md 18.57; false: every such figure closes in to the reach, the rule before 0883). The host's
+	// render_units_attacker_step_hold; the player's from a bundle's render_config (absent: false).
+	void setAttackerStepHold(bool v) { m_attackerStepHold = v; }
+	bool attackerStepHold() const { return m_attackerStepHold; }
+	// Ticket 0886 step 2 (rule A, W202): CombatParams::answerer_holds for the fights this runner starts (true, the
+	// default: an attacker that can answer, stock's types 1 and 4, strikes from where it stands and a type 4 defender's
+	// figures come to it, unit-combat-server.md 18.54; false: such an attacker runs up under melee_reach, the rule before
+	// 0886). The host's render_units_answerer_holds; the player's from a bundle's render_config (absent: false).
+	void setAnswererHolds(bool v) { m_answererHolds = v; }
+	bool answererHolds() const { return m_answererHolds; }
+	// Ticket 5079 (rule A): a unit side of a fight that was not placed in the frame before its fight starts (culled by the
+	// camera in the frame the hold named it, so the hold took no view of it and the renderer never placed it: an attacker
+	// that comes from off screen) takes its start positions from the controller's input of the unit (plot, facing, seed,
+	// damage) and its art (formation and ZOffsets), as a placement of it would have recorded them (research
+	// unit-combat-server.md 18.56). True, the default: such a fight has figure motion as one that was on screen; false:
+	// both sides without positions (the core's fixed approach, no motion), the rule before 5079. The host's
+	// render_units_unplaced_from_table; the player's from a bundle's render_config (absent: false).
+	void setUnplacedFromTable(bool v) { m_unplacedFromTable = v; }
+	bool unplacedFromTable() const { return m_unplacedFromTable; }
 	// Ticket 5063 (rule A, W187): a city DEFENDER answers a melee attack with its own volley, as stock (unit-combat-
 	// server.md 18.38, 18.51): the fight names CombatParams::city_effect by the defending owner's era (the 5062 tag and
 	// era look-up) and takes CombatParams::city_answer; the routes fly the volley as the city's own strike (CityVolley,
@@ -713,6 +757,21 @@ private:
 		bool art = false;                                        // the request carried its art
 	};
 	std::map<int64_t, PlaceTrace> m_placeTrace;                  // ticket 5063 (W191): per unit key
+	// Ticket 5079 (diagnostic, C5_RENDER_UNITS_LIST_TRACE=1, read at open; off: nothing kept, nothing said): each unit's
+	// place in the frames' drawn sets (the build's lists after the cull and the fog filter), added to 5063's line of a
+	// named answer without start positions, to tell why its attacker was not placed (research 18.51.4's open item)
+	struct ListTrace
+	{
+		uint64_t drawnSeq = 0;   // the last frame whose drawn set held it (0: none seen)
+		uint64_t lostSeq = 0;    // the last frame in which it left the drawn set (0: never)
+		std::string lostWhy;     // the table's word on it in that frame (listState)
+		uint64_t namedSeq = 0;   // the frame the hold last named it (0: not named)
+	};
+	bool m_listTraceOn = false;
+	std::map<int64_t, ListTrace> m_listTrace;
+	std::set<int64_t> m_lastDrawn;
+	const UnitsCore* m_listCore = nullptr;                       // the core of the last apply (the line's table read)
+	std::string listState(int64_t key) const;                    // the table's word on a unit now (ticket 5079)
 	std::unique_ptr<c5r::units::PlacementSource> m_modulePlace;  // issue 4724
 	std::unique_ptr<c5r::unitanim::FightPlacement> m_fightPlace; // issue 4724
 	std::unique_ptr<c5r::units::PlacementSource> m_motionPlace;  // issue 4724: the source the renderer calls
@@ -752,6 +811,9 @@ private:
 	bool m_type2Phase2 = true;                                // ticket 5067 S1 (setType2Phase2; on, MC #12907)
 	bool m_cityShot = true;                                   // ticket 5062 (setCityShot)
 	bool m_walkHomeNearest = true;                            // ticket 5069 (setWalkHomeNearest; on)
+	bool m_type2FootEndAfterDying = true;                     // ticket 0849 (setType2FootEndAfterDying; on)
+	bool m_rushDefenderMakesWay = true;                       // ticket 5073 (setRushDefenderMakesWay; on)
+	bool m_riderStandByShuffle = true;                        // ticket 5077 (setRiderStandByShuffle; on)
 	const UnitsCore* m_eraCore = nullptr;                     // ticket 5062 (useCore): the city owner's era
 	std::vector<std::string> m_cityTags;                      // ticket 5062: Eras.CityBombardEffectTag by ID ("" = NULL)
 	uint64_t m_cityShotsNamed = 0, m_cityShotsUnnamed = 0;    // ticket 5062
@@ -761,6 +823,12 @@ private:
 	bool m_walkLog = false;                                   // 0685 (diagnostic): C5_RENDER_UNITS_WALK_LOG=1
 	std::vector<std::string> m_walkLines;                     // 0685 (diagnostic): the scene says them
 	bool m_attackerStep = true;                               // ticket 5068 (setAttackerStep; on)
+	bool m_attackerStepHold = true;                           // ticket 0883 (setAttackerStepHold; on)
+	bool m_answererHolds = true;                              // ticket 0886 (setAnswererHolds; on)
+	bool m_unplacedFromTable = true;                          // ticket 5079 (setUnplacedFromTable; on)
+	std::vector<c5r::units::PlayerInput> m_lastPlayers;       // ticket 5079: the last apply's player rows (art resolve)
+	// ticket 5079: a unit's placement input from the controller's input and its art, as MotionPlacement records a drawn one
+	bool tableInput(int32_t owner, int32_t id, c5r::units::PlacementInput& in, std::string& why);
 	bool m_cityAnswer = true;                                 // ticket 5063 (setCityAnswer; on)
 	uint64_t m_cityAnswersNamed = 0, m_cityAnswersUnnamed = 0;   // ticket 5063
 	uint64_t m_cityAnswersNoPositions = 0;                       // ticket 5063 (W190): named answers without start positions, not aimed

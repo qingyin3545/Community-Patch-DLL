@@ -147,15 +147,33 @@ struct UnitsOptions
 	bool props = false;                  // ticket 0795 (fallback B of 0784): TriggerStreamConfig::props, the units'
 	                                     // model-effect props drawn at the server's figures (srv_walk_effects.h);
 	                                     // render_units_props (internal, default 0 until the owner's D237 check, lead-0673
-	                                     // #18177) with VP64Options.ini [Renderer] HideTreadEffect = 1. The EXE's effects
+	                                     // #18177) alone since D316 (ticket 0896: it also needed [Renderer] HideTreadEffect
+	                                     // = 1, a key that is gone; the tread filter is always on). The EXE's effects
 	                                     // either way: no server pixel (the shell draws them), so no bundle key
 	bool walkHomeNearest = true;         // ticket 5069 (rule A): CombatParams::walk_home_nearest (AnimRunner::
 	                                     // setWalkHomeNearest; render_units_walk_home_nearest; sceneshot: absent = false)
+	bool type2FootEndAfterDying = true;  // ticket 0849 (rule A): CombatParams::type2_foot_end_after_dying (AnimRunner::
+	                                     // setType2FootEndAfterDying; render_units_type2_foot_end_after_dying; sceneshot:
+	                                     // absent = false)
+	bool rushDefenderMakesWay = true;    // ticket 5073 (rule A): CombatParams::rush_defender_makes_way (AnimRunner::
+	                                     // setRushDefenderMakesWay; render_units_rush_defender_makes_way; sceneshot:
+	                                     // absent = false)
 	bool attackerStep = true;            // ticket 5068 (rule A): CombatParams::attacker_step (AnimRunner::setAttackerStep;
 	                                     // render_units_attacker_step; sceneshot: absent = false)
+	bool attackerStepHold = true;        // ticket 0883 (rule A): CombatParams::attacker_step_hold (AnimRunner::
+	                                     // setAttackerStepHold; render_units_attacker_step_hold; sceneshot: absent =
+	                                     // false)
+	bool answererHolds = true;           // ticket 0886 (rule A): CombatParams::answerer_holds (AnimRunner::setAnswererHolds;
+	                                     // render_units_answerer_holds; sceneshot: absent = false)
+	bool unplacedFromTable = true;       // ticket 5079 (rule A): a fight side culled in the frame before its start takes its
+	                                     // start positions from its table input (AnimRunner::setUnplacedFromTable;
+	                                     // render_units_unplaced_from_table; sceneshot: absent = false)
 	bool triggerCityAnswer = true;       // ticket 5063 (rule A): AnimRunner::setCityAnswer (a city defender answers a
 	                                     // melee attack with its owner era's volley, as stock; render_units_trigger_city_
 	                                     // answer, default 1; sceneshot: the bundle's key, absent = false)
+	bool riderStandByShuffle = true;     // ticket 5077 (rule A): CombatParams::rider_stand_by_shuffle (AnimRunner::
+	                                     // setRiderStandByShuffle; render_units_rider_stand_by_shuffle; sceneshot:
+	                                     // absent = false)
 
 	bool openAsync = false;             // ticket 0704: the drawing renderer opened, and the art rows of the table's units loaded
 	                                     // and uploaded, on a worker thread after the pre-check passed (server.exe's factory

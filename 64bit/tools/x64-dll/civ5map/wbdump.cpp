@@ -1,6 +1,6 @@
 // wbdump.cpp - loads .Civ5Map files through CvWorldBuilderMap::Load and prints everything the load produced, in an
-// architecture-independent text form (ticket 0343). Linked three ways by run_ab.py: x86 with the 32-bit closed
-// library (the reference), x86 with this repository's reader, x64 with this repository's reader.
+// architecture-independent text form (ticket 0343). Linked two ways by run_ab.py: x86 with the 32-bit closed
+// library (the reference) and x64 with this repository's reader (since ticket 0933 the clean-room sources, x64 only).
 //
 //   wbdump TYPES.txt [--full] [--noscenario] [--resave DIR [--keep]] MAP.Civ5Map...
 //
@@ -17,7 +17,7 @@
 #ifndef MIN
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #endif
-#include "fw_prelude.h"
+#include "sdk_prelude.h"
 #include <bitset>
 #include <FireWorks/FFastVector.h>
 #include <FireWorks/FString.h>

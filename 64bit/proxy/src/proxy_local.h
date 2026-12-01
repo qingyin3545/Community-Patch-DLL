@@ -84,6 +84,18 @@ void VerifyResult(uint32_t method, int32_t local, int32_t server);
 // The canonical game handle (fetching it if needed); false if unavailable.
 bool GameHandle(vpipc::Handle& h);
 
+// ---- the plot block (ticket 0951; proxy-design 16.1) --------------------------------------------------------------
+// The EXE's per-plot reads of the soundscape (GetPlot and the render getters), answered from one kRt_PlotBatch per run
+// of plots under the epoch rule (proxy_local.cpp, the section of that ticket). Off with local_answers=0.
+enum { kPlotTerrain = 0, kPlotFeature, kPlotImprovement, kPlotFog, kPlotRiver, kPlotRevealed };
+// The plot generation: the calls that can free or reallocate the map's plot array (ProxyRt::Begin / End).
+bool PlotGenBefore(uint32_t method);  // true: pass to PlotGenAfter
+void PlotGenAfter(bool changed);
+// ICvMap1::GetPlot(x, y) on the canonical map: a new wrapper over the plot's permanent object, or kCross.
+void* PlotAnswer(uint32_t method, vpipc::Handle mapH, int x, int y);
+// A plot getter's value (field: kPlot*; arg: IsRevealed's team * 2 + debug, else 0) from the block; false: cross.
+bool PlotRead(uint32_t method, vpipc::Handle h, int field, int32_t arg, int32_t& value);
+
 // ---- the UI-Lua mirror (issue 2805; proxy-design 17) ----------------------------------------------------------------
 // kRt_LuaCall of a DLL Lua function that is `pure` in proxy/model/lua-pure-bindings.tsv, with scalar or instance
 // arguments and an all-scalar result (nil, boolean, number, string), is kept with the epoch it was read in, keyed by

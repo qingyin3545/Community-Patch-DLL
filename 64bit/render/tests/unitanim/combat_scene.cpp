@@ -23,9 +23,21 @@
 //       [--no-victory-word]   (5059: CombatParams::victory_needs_word off, the rule before 5059: victory by the
 //       machine's 1800 alone)
 //       [--no-walk-home-nearest]   (5069: CombatParams::walk_home_nearest off, rank i of the survivors -> place i, 4742)
+//       [--no-type2-foot-end-after-dying]   (0849: CombatParams::type2_foot_end_after_dying off, the type 2 foot
+//       attacker finished at the last landing, the rule before 0849)
+//       [--no-rush-defender-makes-way]   (5073: CombatParams::rush_defender_makes_way off, a mounted attack's defender
+//       waits for the first landing, the rule before 5073)
+//       [--no-rider-stand-by-shuffle]   (5077: CombatParams::rider_stand_by_shuffle off, a type 2 rider stands straight
+//       from its run, the rule before 5077)
 //       [--no-attacker-step] [--attacker-step-rank U] [--attacker-step-close-wait S]   (5068: CombatParams::
 //       attacker_step off, only the type 2 attacker's figures holding a strike move, the rule before 5068;
 //       attacker_step_rank in world units; attacker_step_close_wait in seconds)
+//       [--no-attacker-step-hold] [--attacker-step-hold-ahead U] [--attacker-step-hold-cone DEG]   (0883:
+//       CombatParams::attacker_step_hold off, every
+//       figure without a strike closes in to the reach after the first landing, the rule before 0883; the distance in
+//       world units within which an own figure in front holds it a rank back)
+//       [--no-answerer-holds]   (0886: CombatParams::answerer_holds off, an attacker that can answer runs up under
+//       melee_reach and a type 4 defender strikes where it stands, the rule before 0886)
 //   4777 (the special fights, unit-combat-server.md "Special cases (4777)"):
 //       --attacker PLAYER:city:CITY_ID:X:Y:-:0:MAX_HP     a city's ranged strike (with --ranged --no-retaliate)
 //       --defender PLAYER:plot:0:X:Y:-:0:100             the nuke's plot target (with --nuclear N)
@@ -146,9 +158,16 @@ int main(int argc, char** argv) {
     bool noStep = false;    // 5061: --no-defender-step (CombatParams::defender_step off, the rule before 5061)
     bool noVictoryWord = false;   // 5059: --no-victory-word (CombatParams::victory_needs_word off, the rule before 5059)
     bool noNearest = false;   // 5069: --no-walk-home-nearest (CombatParams::walk_home_nearest off, the rule before 5069)
+    bool noFoot = false;      // 0849: --no-type2-foot-end-after-dying (type2_foot_end_after_dying off, the rule before 0849)
+    bool noMakeWay = false;   // 5073: --no-rush-defender-makes-way (rush_defender_makes_way off, the rule before 5073)
     bool noAttStep = false;       // 5068: --no-attacker-step (CombatParams::attacker_step off, the rule before 5068)
+    bool noHolds = false;   // 0886: --no-answerer-holds (CombatParams::answerer_holds off, the rule before 0886)
     float attStepRank = CombatParams().attacker_step_rank;   // 5068: --attacker-step-rank
     float attStepWait = CombatParams().attacker_step_close_wait;   // 5068: --attacker-step-close-wait
+    bool noAttHold = false;   // 0883: --no-attacker-step-hold (CombatParams::attacker_step_hold off, the rule before 0883)
+    bool noStandShuffle = false;   // 5077: --no-rider-stand-by-shuffle (rider_stand_by_shuffle off, the rule before 5077)
+    float attHoldAhead = CombatParams().attacker_step_hold_ahead;   // 0883: --attacker-step-hold-ahead
+    float attHoldCone = CombatParams().attacker_step_hold_cone;     // 0883: --attacker-step-hold-cone
     float cityReach = CombatParams().city_reach;
     int nuclear = 0, attackerDamage = -1, interceptorDamage = -1;
     double effectWait = CombatParams().effect_wait;
@@ -222,9 +241,16 @@ int main(int argc, char** argv) {
         if (a == "--no-defender-step") { noStep = true; continue; }   // 5061: the type 2 defender stands
         if (a == "--no-victory-word") { noVictoryWord = true; continue; }   // 5059: victory by the machine's 1800 alone
         if (a == "--no-walk-home-nearest") { noNearest = true; continue; }   // 5069: rank i -> place i (4742)
+        if (a == "--no-type2-foot-end-after-dying") { noFoot = true; continue; }   // 0849: foot released at the last landing
+        if (a == "--no-rush-defender-makes-way") { noMakeWay = true; continue; }   // 5073: the defender waits
         if (a == "--no-attacker-step") { noAttStep = true; continue; }   // 5068: only the strikers move
+        if (a == "--no-answerer-holds") { noHolds = true; continue; }   // 0886: an answering attacker runs up again
+        if (a == "--no-rider-stand-by-shuffle") { noStandShuffle = true; continue; }   // 5077: stands straight from the run
         if (a == "--attacker-step-rank" && next(v)) { attStepRank = static_cast<float>(std::atof(v.c_str())); continue; }   // 5068
         if (a == "--attacker-step-close-wait" && next(v)) { attStepWait = static_cast<float>(std::atof(v.c_str())); continue; }
+        if (a == "--no-attacker-step-hold") { noAttHold = true; continue; }   // 0883: every figure closes in to the reach
+        if (a == "--attacker-step-hold-ahead" && next(v)) { attHoldAhead = static_cast<float>(std::atof(v.c_str())); continue; }
+        if (a == "--attacker-step-hold-cone" && next(v)) { attHoldCone = static_cast<float>(std::atof(v.c_str())); continue; }
         // 4733: a side drawn with another art row (an embarked unit's ART_DEF_UNIT_TRANSPORT, as the server picks it)
         if (a == "--attacker-art" && next(v)) { A.art = v; continue; }
         if (a == "--defender-art" && next(v)) { D.art = v; continue; }
@@ -434,9 +460,16 @@ int main(int argc, char** argv) {
     params.defender_step = !noStep;                     // 5061: --no-defender-step
     params.victory_needs_word = !noVictoryWord;          // 5059
     params.walk_home_nearest = !noNearest;               // 5069: --no-walk-home-nearest
+    params.type2_foot_end_after_dying = !noFoot;         // 0849: --no-type2-foot-end-after-dying
+    params.rush_defender_makes_way = !noMakeWay;         // 5073: --no-rush-defender-makes-way
+    params.rider_stand_by_shuffle = !noStandShuffle;     // 5077: --no-rider-stand-by-shuffle
     params.attacker_step = !noAttStep;                   // 5068: --no-attacker-step
     params.attacker_step_rank = attStepRank;             // 5068: --attacker-step-rank
     params.attacker_step_close_wait = attStepWait;       // 5068: --attacker-step-close-wait
+    params.attacker_step_hold = !noAttHold;              // 0883: --no-attacker-step-hold
+    params.attacker_step_hold_ahead = attHoldAhead;      // 0883: --attacker-step-hold-ahead
+    params.attacker_step_hold_cone = attHoldCone;        // 0883: --attacker-step-hold-cone
+    params.answerer_holds = !noHolds;                    // 0886: --no-answerer-holds
     CombatResult r;
     std::vector<TimelineFrame> liveFrames;
     // 4776 (--positions): the figures' start positions from the unit placement over the stand-in field; 4777: every unit

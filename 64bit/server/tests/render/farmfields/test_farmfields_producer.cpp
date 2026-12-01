@@ -129,6 +129,7 @@ std::unique_ptr<FarmFieldsProducer> Make(FakeTable** table, bool threaded = true
 	std::unique_ptr<FarmFieldsProducer> p(new FarmFieldsProducer(std::unique_ptr<FowPlotTable>(t)));
 	FarmFieldsOptions o;
 	o.useFeedIds = false;
+	o.pillageAtOnce = 1;   // 0891: the cases before 0891 test the fields following the state; CaseFieldLookLatch the stock rule
 	o.threaded = threaded;
 	p->setOptions(o);
 	p->setFarmImprovementId(kFarm);
@@ -230,6 +231,7 @@ bool CaseIdsWaitLoud(std::string& why)
 	p->setFarmImprovementId(-1);
 	FarmFieldsOptions o;
 	o.useFeedIds = false;
+	o.pillageAtOnce = 1;   // 0891: the cases before 0891 test the fields following the state; CaseFieldLookLatch the stock rule
 	o.threaded = false;
 	o.idsWaitMs = 50;
 	p->setOptions(o);
@@ -401,6 +403,7 @@ bool CaseComposeThroughScene(std::string& why)
 	// keep_tap: a tap set with farm records is handed on as it is (the forest's rule)
 	FarmFieldsOptions o;
 	o.useFeedIds = false;
+	o.pillageAtOnce = 1;   // 0891: the cases before 0891 test the fields following the state; CaseFieldLookLatch the stock rule
 	o.threaded = false;
 	o.removeTapFarm = false;
 	scene.farm()->setOptions(o);
@@ -612,9 +615,25 @@ bool CaseNegatives(std::string& why)
 	// farm_types.xml that does not parse, or no install
 	cff::FarmTypes ft;
 	CHECK(!FarmTypesFromXml("<farm_types><Crops_Africa>", ft, w) && !w.empty(), "an unclosed farm_types.xml parsed");
+	// 0891: the variants' priority attributes reach the types through the server's own parser (a file of VP's form,
+	// written here: two Africa children at 0.5, one Asia at 0.8, the damage overlay at 0.51, a half-built without one)
+	w.clear();
+	CHECK(FarmTypesFromXml("<FarmTypes>\n <Crops_Africa>\n  <Crop_01 albedo=\"a1.dds\" heightmap=\"h1.dds\" priority=\"0.5\"/>\n"
+	                       "  <Crop_02 albedo=\"a2.dds\" heightmap=\"h2.dds\" priority=\"0.5\"/>\n </Crops_Africa>\n"
+	                       " <Crops_Asia>\n  <Crop_01 albedo=\"s.dds\" heightmap=\"sh.dds\" priority=\"0.8\"/>\n </Crops_Asia>\n"
+	                       " <Crops_Damage>\n  <Crops_Damage_01 albedo=\"d.dds\" heightmap=\"dh.dds\" priority=\"0.51\"/>\n </Crops_Damage>\n"
+	                       " <Crops_Half_Built>\n  <Crop_01 albedo=\"hb.dds\" heightmap=\"hbh.dds\"/>\n </Crops_Half_Built>\n</FarmTypes>\n",
+	                       ft, w),
+	      "the priority farm_types.xml did not parse: " + w);
+	CHECK(ft.children(cff::kAfrica) == 2 && ft.children(cff::kAsia) == 1 && ft.children(cff::kDamage) == 1, "children of the priority file");
+	CHECK(ft.priorityOf(cff::kDamage, 0) == 0.51f, "Crops_Damage's priority is not 0.51");
+	CHECK(ft.priorityOf(cff::kAsia, 0) == 0.8f, "Crops_Asia's priority is not 0.8");
+	CHECK(ft.priorityOf(cff::kAfrica, 1) == 0.5f && ft.priorityOf(cff::kHalfBuilt, 0) == cff::kFieldPriority,
+	      "the 0.5 and the default priorities");
 	g_log.clear();
 	FarmFieldsOptions o;
 	o.useFeedIds = false;
+	o.pillageAtOnce = 1;   // 0891: the cases before 0891 test the fields following the state; CaseFieldLookLatch the stock rule
 	o.threaded = true;
 	p.setOptions(o);
 	p.loadFarmTypesFrom(L"Z:\\no\\such\\install", std::vector<std::wstring>());
@@ -765,6 +784,7 @@ bool CaseBuildingsFollowTheFields(std::string& why)
 	auto p = Make(&t, false, OwnedFarmland());
 	FarmFieldsOptions o;
 	o.useFeedIds = false;
+	o.pillageAtOnce = 1;   // 0891: the cases before 0891 test the fields following the state; CaseFieldLookLatch the stock rule
 	o.threaded = false;
 	o.useFeedPlayers = false;
 	p->setOptions(o);
@@ -858,6 +878,7 @@ bool CaseBuildingsThreaded(std::string& why)
 	auto p = Make(&t, true, OwnedFarmland());
 	FarmFieldsOptions o;
 	o.useFeedIds = false;
+	o.pillageAtOnce = 1;   // 0891: the cases before 0891 test the fields following the state; CaseFieldLookLatch the stock rule
 	o.useFeedPlayers = false;
 	p->setOptions(o);
 	p->setGameSeed(4242);
@@ -892,6 +913,7 @@ bool CaseBuildingsRowsAndHeight(std::string& why)
 	auto p = Make(&t, false, OwnedFarmland());
 	FarmFieldsOptions o;
 	o.useFeedIds = false;
+	o.pillageAtOnce = 1;   // 0891: the cases before 0891 test the fields following the state; CaseFieldLookLatch the stock rule
 	o.threaded = false;
 	o.useFeedPlayers = true;   // the batch's player rows (the feed itself is empty here)
 	p->setOptions(o);
@@ -961,6 +983,7 @@ bool CaseBuildingsRestoredSpan(std::string& why)
 	auto p = Make(&t, false, OwnedFarmland());
 	FarmFieldsOptions o;
 	o.useFeedIds = false;
+	o.pillageAtOnce = 1;   // 0891: the cases before 0891 test the fields following the state; CaseFieldLookLatch the stock rule
 	o.threaded = false;
 	o.useFeedPlayers = false;
 	p->setOptions(o);
@@ -1016,6 +1039,7 @@ bool CaseBuildingPoints(std::string& why)
 	auto p = Make(&t, false, OwnedFarmland());
 	FarmFieldsOptions o;
 	o.useFeedIds = false;
+	o.pillageAtOnce = 1;   // 0891: the cases before 0891 test the fields following the state; CaseFieldLookLatch the stock rule
 	o.threaded = false;
 	o.useFeedPlayers = false;
 	p->setOptions(o);
@@ -1106,6 +1130,101 @@ bool CaseBuildingPoints(std::string& why)
 	return true;
 }
 
+// The Crops_Damage records of the production in force, and of them those whose owner is plot (x, y).
+size_t DamageDecals(const FarmFieldsProducer& p, int32_t x = -1, int32_t y = -1)
+{
+	const cff::FarmDecals& d = p.producer().decals();
+	const cff::LayoutInput& in = p.producer().input();
+	size_t n = 0;
+	for(size_t i = 0; i < d.decals.size(); ++i)
+	{
+		if(d.track[i] || d.decals[i].texture[0] >= d.textures.size())
+			continue;
+		if(d.textures[d.decals[i].texture[0]].find("Crops_Damage") == std::string::npos)
+			continue;
+		if(x >= 0 && !(d.owner[i] < in.plots.size() && in.plots[d.owner[i]].x == x && in.plots[d.owner[i]].y == y))
+			continue;
+		++n;
+	}
+	return n;
+}
+
+// Ticket 0891 ([Extras] FixPillageAtOnce): with it off (as stock) a farm's fields keep the damage look of the first
+// production that held the farm in this load: a farm pillaged before the load's production shows the copies, one
+// pillaged later does not (its building does), a repaired one keeps them, a new load makes every farm afresh. With it on
+// the fields follow the state at once.
+bool CaseFieldLookLatch(std::string& why)
+{
+	FakeTable* t = nullptr;
+	auto p = Make(&t, false);
+	FarmFieldsOptions o;
+	o.useFeedIds = false;
+	o.threaded = false;
+	o.useFeedPlayers = false;
+	o.pillageAtOnce = 0;
+	p->setOptions(o);
+	const uint32_t mid = 6 * kW + 6;   // (6, 6): a farm of Farmland() away from the edges
+	const uint32_t early = 3 * kW + 3; // (3, 3): another farm, pillaged before the load's first production
+	CHECK(t->rec[mid].improvement == kFarm && t->rec[early].improvement == kFarm, "the two plots are not farms");
+	t->rec[early].improvementState = 3;
+	p->setGameSeed(4242);
+	p->setWorld(kWorld, 1);
+	p->refresh();
+	const size_t dEarly = DamageDecals(*p, 3, 3), d0 = DamageDecals(*p);
+	CHECK(dEarly > 0 && d0 == dEarly, "the farm pillaged before the load's production has no damage copies (" +
+	                                      std::to_string(dEarly) + " of " + std::to_string(d0) + ")");
+	// pillaged in play: the building follows, the fields keep their look
+	t->rec[mid].improvementState = 3;
+	CHECK(p->onBatch(ChangedBatch(mid)), "the pillage not seen");
+	p->refresh();
+	CHECK(Rec(*p, 6, 6) && Rec(*p, 6, 6)->pillaged, "the building of the farm pillaged in play is not pillaged");
+	CHECK(DamageDecals(*p, 6, 6) == 0 && DamageDecals(*p) == d0, "the farm pillaged in play got damage copies (" +
+	                                                                 std::to_string(DamageDecals(*p, 6, 6)) + ")");
+	// repaired in play: the building follows, the fields keep the damage look of the load
+	t->rec[early].improvementState = 2;
+	CHECK(p->onBatch(ChangedBatch(early)), "the repair not seen");
+	p->refresh();
+	CHECK(Rec(*p, 3, 3) && !Rec(*p, 3, 3)->pillaged, "the repaired farm's building is still pillaged");
+	CHECK(DamageDecals(*p, 3, 3) == dEarly, "the repaired farm's fields lost their damage look in play");
+	// a farm removed and built again in play (pillaged meanwhile) is made afresh, with its state then
+	t->rec[early].improvement = -1;
+	CHECK(p->onBatch(ChangedBatch(early)), "the removal not seen");
+	p->refresh();
+	t->rec[early].improvement = kFarm;
+	t->rec[early].improvementState = 3;
+	CHECK(p->onBatch(ChangedBatch(early)), "the rebuild not seen");
+	p->refresh();
+	CHECK(DamageDecals(*p, 3, 3) > 0, "the farm made afresh in play lacks the damage look of its state");
+	t->rec[early].improvementState = 2;
+	CHECK(p->onBatch(ChangedBatch(early)), "the second repair not seen");
+	p->refresh();
+	// a new load: every farm's fields with its state now (mid pillaged: copies; early repaired: none)
+	p->setWorld(kWorld, 2);
+	p->refresh();
+	const size_t dMid = DamageDecals(*p, 6, 6);
+	CHECK(dMid > 0 && DamageDecals(*p, 3, 3) == 0 && DamageDecals(*p) == dMid,
+	      "after a new load: (6, 6) " + std::to_string(dMid) + ", (3, 3) " + std::to_string(DamageDecals(*p, 3, 3)));
+	// on (FixPillageAtOnce = 1): the fields follow the state at once
+	FakeTable* t2 = nullptr;
+	auto q = Make(&t2, false);   // Make: pillageAtOnce = 1
+	q->setGameSeed(4242);
+	q->setWorld(kWorld, 1);
+	q->refresh();
+	CHECK(DamageDecals(*q) == 0, "damage copies before any pillage");
+	t2->rec[mid].improvementState = 3;
+	CHECK(q->onBatch(ChangedBatch(mid)), "on: the pillage not seen");
+	q->refresh();
+	CHECK(DamageDecals(*q, 6, 6) == dMid, "on: the pillaged farm's fields do not follow at once (" +
+	                                          std::to_string(DamageDecals(*q, 6, 6)) + " of " + std::to_string(dMid) + ")");
+	t2->rec[mid].improvementState = 2;
+	CHECK(q->onBatch(ChangedBatch(mid)), "on: the repair not seen");
+	q->refresh();
+	CHECK(DamageDecals(*q) == 0, "on: the repaired farm keeps damage copies");
+	why = "load-time pillage " + std::to_string(dEarly) + " copies kept through the repair; in-play pillage 0 copies until the "
+	      "next load (" + std::to_string(dMid) + "); at once with the key on";
+	return true;
+}
+
 struct Case
 {
 	const char* name;
@@ -1122,7 +1241,8 @@ const Case kCases[] = {{"settle_busy", CaseSettleBusy},       {"not_threaded", C
                        {"buildings_threaded", CaseBuildingsThreaded},
                        {"buildings_rows_and_height", CaseBuildingsRowsAndHeight},
                        {"buildings_restored_span", CaseBuildingsRestoredSpan},
-                       {"building_points", CaseBuildingPoints}};
+                       {"building_points", CaseBuildingPoints},
+                       {"field_look_latch", CaseFieldLookLatch}};
 
 }  // namespace
 

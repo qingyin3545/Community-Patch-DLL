@@ -195,6 +195,9 @@ file offset = VA - 0x400C00); live counts in 3.5.2. States as terrain-bake-recor
   (0x716010, with eviction rounds) and request 3; 1 -> request 3; 2 and 3 -> nothing; 4 -> request 5; **5 -> if the content
   generation +0x1CC is ahead of +0x1D0, rebuild the layer list and request 2; then, if the near size +0x178 differs from
   the wanted +0x180 and the free list of the wanted size holds more than one entry, request 2.**
+  *Ticket 0908 (2026-11-29, `live-terrain-mountain-partial.md` 10.4) [C]: nothing sets request 2 back when the take
+  fails and the content did not change, so tiles whose size request cannot be met keep it and, sorted with the changed
+  tiles (the farthest first), can take both up-res places every frame; a live change's tiles then never get their turn.*
   *Server deviation (ticket 0667, 2026-11-22, `live-terrain.md` 11.11) [C, L]: with this rule a state-5 tile whose
   content changed keeps drawing its old pair while the wanted pool is empty (array mode; the 512 pool is full at a close
   camera), which showed live land/water changes with their old colours. The server's `NearCaches::frame` bakes such a

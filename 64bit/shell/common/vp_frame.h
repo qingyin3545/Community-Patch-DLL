@@ -106,6 +106,23 @@
 #define VPFRAME_HUNG_MS_DEFAULT 30000u      /* the measured render-thread stalls: up to 30 s (5054), 10.97 s, 7.4 s */
 #define VPFRAME_HUNG_MS_MIN 2000u
 #define VPFRAME_HUNG_MS_MAX 120000u
+/* Ticket 0922 (2026-11-29): a server still working is not hung. A first launch after an install paged the server's code in
+   from a slow disk and one frame took 48 s; the 30 s rule ended a game whose server drew again 8 s later
+   (research/05-graphics-composition/renderer-in-server-design.md 3.2.3). The server's busy watch
+   (server/src/render/srv_frame_jobs.h BusyWatch, owned by srv_render_host.cpp, either sink) publishes in VPFrameServer: busyAbi =
+   VPFRAME_BUSY_ABI (the field set's version check: an older server leaves it 0 and the composite keeps the 0691 rule),
+   busy = 1 once the render loop has not ticked for VPFRAME_BUSY_AFTER_MS, busyProgress = a word that moves while the
+   server's render and frame-job threads execute or a job reports progress (a thread blocked for good adds nothing; one
+   running between page-in waits adds at each), sampled every VPFRAME_BUSY_EVERY_MS; and a heartbeat only at a sample whose
+   word moved (a frozen server's heartbeat ages as before). Writer order at a sample: busyProgress, busyMovedQpc (when it
+   moved), busySinceQpc (the episode's first sample), busy, then heartbeatQpc (when it moved); at the episode's end busy = 0
+   first, then busySinceQpc = 0. The composite's rule (lockstep_busy_cap_ms): while busy = 1 and busyProgress changed within
+   lockstep_hung_ms, the no-frame limit does not end the wait, up to the cap from the wait's start; then HUNG as before. */
+#define VPFRAME_BUSY_ABI 1u
+#define VPFRAME_BUSY_AFTER_MS 500u
+#define VPFRAME_BUSY_EVERY_MS 100u
+#define VPFRAME_BUSY_CAP_MS_DEFAULT 300000u   /* the composite's lockstep_busy_cap_ms; 0 = the busy rule off */
+#define VPFRAME_BUSY_CAP_MS_MAX 1800000u
 /* Ticket 0691 (MC #11169, 2026-11-23): the server HOLDS a frame (draws nothing for that camera) only where it waits for
    inputs that later EXE frames bring (a live load deadlocked on it: research/05-graphics-composition/
    renderer-in-server-design.md 3.2). It reports the hold per frame id: VPFrameServer::heldFrameId = the camera's frame id,
@@ -160,6 +177,25 @@ enum VPFrameSync
 	VPSYNC_CPU = 2,       // the server publishes READY only after its GPU finished (event query); the composite never waits on the GPU
 };
 
+// Ticket 0875 (epic 0686 F1): why a ring generation runs VPSYNC_CPU. The composite writes its own reason with every request
+// (VPFramePublish::reqSyncWhy), the server its answer's (VPFrameRing::syncWhy); each with the failing call's HRESULT or
+// GetLastError value beside it. Only the reasons from VPSYNCW_EXE_NO_CTX4 on are fallbacks (fence wanted, CPU in force).
+// Text: vpframe::ring::SyncWhyText (shell/frame/ring_common.h).
+enum VPFrameSyncWhy
+{
+	VPSYNCW_NONE = 0,              // fence in force, or nothing known (a side before 0875 leaves 0)
+	VPSYNCW_CONFIG = 1,            // CPU sync was configured (shell_composite.ini ring_sync=cpu, server.cfg render_sync=cpu)
+	VPSYNCW_EXE_NO_CTX4 = 2,       // the EXE's device has no ID3D11Device5 / ID3D11DeviceContext4 (code: the QueryInterface HRESULT)
+	VPSYNCW_EXE_WINE = 3,          // the EXE runs under Wine/Proton, which cannot open a fence another process shared (ticket 0862)
+	VPSYNCW_EXE_OPEN_FENCE = 4,    // the EXE's OpenSharedFence refused the server's fence handle (code: its HRESULT)
+	VPSYNCW_SRV_NO_CTX4 = 5,       // the server's device has no ID3D11Device5 / ID3D11DeviceContext4 (code: the QueryInterface HRESULT)
+	VPSYNCW_SRV_CREATE_FENCE = 6,  // the server's CreateFence(D3D11_FENCE_FLAG_SHARED) refused (code: its HRESULT)
+	VPSYNCW_SRV_SHARED_HANDLE = 7, // the server's ID3D11Fence::CreateSharedHandle refused (code: its HRESULT)
+	VPSYNCW_SRV_DUPLICATE = 8,     // the server could not put the fence handle into the EXE (OpenProcess / DuplicateHandle; code: GetLastError)
+	VPSYNCW_SRV_NO_EXE_PID = 9,    // the request named no EXE process to put the fence handle into
+	VPSYNCW_COUNT = 10
+};
+
 enum VPFramePubSource
 {
 	VPPUB_NONE = 0,
@@ -208,7 +244,14 @@ struct VPFrameServer
 	volatile uint32_t holdReasons;      // VPFrameHoldReason bits of heldFrameId's hold (0: none)
 	volatile int64_t heldFrameId;       // the camera frame id held now (0: none)
 	volatile int64_t heldFramesTotal;   // frame ids held since the server started (each counted once)
-	uint32_t reserved[26];
+	// ticket 0922 (2026-11-29: from reserved[0..7]; layout and VPFRAME_VERSION unchanged, a server before it leaves them 0
+	// = the 0691 rule): the busy watch (VPFRAME_BUSY_ABI's note above)
+	volatile uint32_t busyAbi;          // VPFRAME_BUSY_ABI when this server writes the busy fields (0: an older server)
+	volatile uint32_t busy;             // 1 while the render loop has been away for VPFRAME_BUSY_AFTER_MS or more
+	volatile int64_t busyProgress;      // the progress word (compare for change only; no unit)
+	volatile int64_t busySinceQpc;      // the render loop's last tick before the current episode (0: not busy)
+	volatile int64_t busyMovedQpc;      // the sample at which busyProgress last moved
+	uint32_t reserved[18];
 };
 
 // ---- publish block (writer: composite) --------------------------------------------------------------------------------
@@ -255,7 +298,12 @@ struct VPFramePublish
 	volatile int64_t sceneFrames;
 	volatile int64_t drawnFrames;
 	volatile uint32_t sceneFramesOn;   // 1 = this composite keeps both counters (set when it opens the section)
-	uint32_t reserved[11];
+	// ticket 0809 (from reserved[0]; layout and VPFRAME_VERSION unchanged, a composite before it leaves 0 = 1): the sample
+	// count of the EXE's scene target (the back buffer's, or the multisampled scene texture's with AllowLeaderAA = 1),
+	// written with reqWidth/reqHeight before reqSeq. The server draws its world with that many samples (render_msaa_max
+	// caps it) and resolves it into the single-sampled slots, so the slots and the composite's draw are unchanged.
+	volatile uint32_t reqSamples;
+	uint32_t reserved[10];
 };
 
 // ---- ring block (writer: server) --------------------------------------------------------------------------------------
@@ -280,7 +328,16 @@ struct VPFrameRing
 	// ---- under seq again, written with generation .. srvFenceHandleInExe (from reserved[0..7]; layout and VPFRAME_VERSION
 	// unchanged: a server before it leaves 0, and the composite opens by name) ----
 	uint32_t slotHandle[VPFRAME_MAX_SLOTS][2];   // per slot: the 'C' and 'D' textures' NT handle values in the server
-	uint32_t reserved[8];
+	// ticket 0875 (from reserved[0..1], under seq with generation; layout and VPFRAME_VERSION unchanged, a server before it
+	// leaves 0): why this generation's sync is VPSYNC_CPU (VPFrameSyncWhy: the server's own failure, or the reason the
+	// request carried), and the failing call's HRESULT / GetLastError
+	uint32_t syncWhy;
+	uint32_t syncWhyCode;
+	// ticket 0809 (from reserved[0], under seq with generation; layout and VPFRAME_VERSION unchanged, a server before it
+	// leaves 0 = 1): the sample count this generation's world is drawn with before its resolve into the slots (the
+	// request's reqSamples, capped by render_msaa_max and by what the device supports); the slots stay single-sampled
+	uint32_t drawSamples;
+	uint32_t reserved[5];
 };
 
 // ---- slot records (writer: server), VPFRAME_MAX_SLOTS of them at VPFRAME_SLOTS_OFFSET ---------------------------------
@@ -322,6 +379,11 @@ static_assert(offsetof(VPFrameServer, pacing) == 88, "layout");
 static_assert(offsetof(VPFrameServer, holdReasons) == 92, "layout");
 static_assert(offsetof(VPFrameServer, heldFrameId) == 96, "layout");
 static_assert(offsetof(VPFrameServer, heldFramesTotal) == 104, "layout");
+static_assert(offsetof(VPFrameServer, busyAbi) == 112, "layout");
+static_assert(offsetof(VPFrameServer, busy) == 116, "layout");
+static_assert(offsetof(VPFrameServer, busyProgress) == 120, "layout");
+static_assert(offsetof(VPFrameServer, busySinceQpc) == 128, "layout");
+static_assert(offsetof(VPFrameServer, busyMovedQpc) == 136, "layout");
 static_assert(sizeof(VPFrameServer) == 216, "layout");
 static_assert(offsetof(VPFramePublish, frameId) == 8, "layout");
 static_assert(offsetof(VPFramePublish, publishQpc) == 16, "layout");
@@ -340,12 +402,16 @@ static_assert(offsetof(VPFramePublish, reqSyncCode) == 188, "layout");
 static_assert(offsetof(VPFramePublish, sceneFrames) == 192, "layout");
 static_assert(offsetof(VPFramePublish, drawnFrames) == 200, "layout");
 static_assert(offsetof(VPFramePublish, sceneFramesOn) == 208, "layout");
+static_assert(offsetof(VPFramePublish, reqSamples) == 212, "layout");
 static_assert(sizeof(VPFramePublish) == 256, "layout");
 static_assert(offsetof(VPFrameRing, adapterLuid) == 40, "layout");
 static_assert(offsetof(VPFrameRing, srvFenceHandleInExe) == 48, "layout");
 static_assert(offsetof(VPFrameRing, latestFrameId) == 56, "layout");
 static_assert(offsetof(VPFrameRing, latestSlot) == 64, "layout");
 static_assert(offsetof(VPFrameRing, slotHandle) == 72, "layout");
+static_assert(offsetof(VPFrameRing, syncWhy) == 104, "layout");
+static_assert(offsetof(VPFrameRing, syncWhyCode) == 108, "layout");
+static_assert(offsetof(VPFrameRing, drawSamples) == 112, "layout");
 static_assert(sizeof(VPFrameRing) == 136, "layout");
 static_assert(offsetof(VPFrameSlot, frameId) == 8, "layout");
 static_assert(offsetof(VPFrameSlot, fenceValue) == 16, "layout");

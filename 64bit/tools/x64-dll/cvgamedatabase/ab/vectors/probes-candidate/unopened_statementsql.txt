@@ -1,0 +1,4 @@
+# Provenance: the output the new library must print for probe unopened_statementsql; written by hand by the spec writer, 2026-11-29, from SPEC.md D3 (the reference crashes on this probe). run_ab.py ignores lines starting with #.
+== probe unopened_statementsql
+ StatementSQL(0)=<NULL>
+== end

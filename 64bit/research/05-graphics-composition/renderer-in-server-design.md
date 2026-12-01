@@ -772,6 +772,92 @@ journeys after the merge); EXE 4390913 live; a reload of a bigger save (a held r
 session started before is refused, exit 2), takes the trace's ticket unless `--ticket` names the claim's, and checks the
 trace's checkpoints from `--from` on (exit 6 when the save is not the journey's).
 
+#### 3.2.3 A first launch after an installer lay on a slow disk: server-hung on a server that was still working (ticket 0922, 2026-11-29) [L live, C logs]
+
+**The failure [C logs].** 0916's sweeper product arm, c5h-55-a (F:, VP 5.5 mods form, EXE 26577625), the 0.1b5h2 TEST
+installer (`b49967c1...`, server.exe `3f53537c...`) laid at 09:23; the FIRST launch after it (EXE pid 38876, server
+54188): the composite ended the game at 09:31:40, `server-hung` / `no-frame`, "server drew no frame for 30.0 s (heartbeat
+age 30.0 s)". Report and logs: `F:/c5-64bit-work/0916/product-fault-20261129-0931` (read only).
+
+**Late, not never: a stall, not a deadlock [C logs].** The server's frame 385 (the units controller's first frame, right
+after the units' drawing renderer opened and route S was TAKEN at 09:31:01) ran 48.4 s: `pass long: busy_ms=48384.6
+top=units`, `units: slow frame 385 (drawn frame 1): 47611.7 ms = build and fog 5115.0 + the controller 41696.4 (30 drawn,
+950 not drawn) + prepare 800.0`, `host: frame 385's submission took 47616.8 ms ... thread CPU 0.0 ms`. The server drew
+again at 09:31:48.7, 8 s after the proxy had ended the game; vpipc saw the EXE's exit at 09:31:51. No dump exists (the
+server wrote none; it was not hung when looked at). Thread states from the logs: the render thread used no CPU in the 47.6 s
+(it waited in the frame-job join, `srv_frame_jobs.cpp`); the units job ran server-only code (`UnitsCore::build`, the fog
+filter, `AnimFeed::close`, `Controller::create` x 980) and made no call to the EXE; every one of its four parts was 100 to
+10,000 times slower than in the next two launches of the same lay on the same instance and save (09:35, 09:51: build and
+fog 0.3-0.4 ms, the feed's close 1.5-1.8 ms, the controller 240-246 ms). The same run had stalled before, during the
+load (13.6 s at 09:30:24; frame 44, the first map frame, 15.0 s with 78 ms of render-thread CPU). Its disk was slow: 27 slow
+log writes up to 1,135 ms, the proxy's report took 18.5 s to write. On F: at that time, besides the lay and the game: two
+builds writing there (0876s2's frame-build at 09:28, impl-0889's render-build-a). An earlier run on c5h-55-a (01:43,
+server `4ad7b0d9`) had a 14.0 s controller first frame with 263 slow log writes (slowest 3.5 s): the same shape, under 30 s.
+Ruled out [C]: no disk, USB or display event in the System log 06:59-10:59; no Process Lasso restraint since 11-27.
+
+**The mechanism, reproduced [L, c5h-55-mpk2, F:, modpack55, EXE 26577625, the same installer, a copy of MPK55-STD-T0019
+(66 units), 2026-11-29].** `server/evidence/0922/threadwait.py` sampled every server thread every 100 ms (state, wait
+reason, CPU; the process's hard page-fault count) through `NtQuerySystemInformation`, read only. "Cold" = the first launch
+after the installer wrote the binaries; "warm" = the next launch of the same lay. F: had other work on it throughout
+(0916's game on c5h-55-a, builds); its load varied from launch to launch.
+
+| launch | units' first frame | its parts | hard faults of the server | the frame job's thread in the frame |
+|---|---|---|---|---|
+| cold1 (lay 10:27:56) | 45.7 ms controller, no slow frame | - | 634 in the 2 s of the units' open and first frame; 3,727 by 10:38:58 (sampler late) | - |
+| warm1 (same lay) | 45.9 ms controller | - | **78 over the whole server run**, 0 in the frame | - |
+| cold2 (re-laid 11:02) | **17,109 ms** (11:09:06.4-23.5) | build and fog 901.6, feed close 300.4, controller 14,180.9, prepare 2,026.4; render thread CPU 0.0 ms | 5,331 over the run; +78 in the frame, about 4 a second, steady | `vp-frame-job-0`: Waiting/Executive in 170 of 173 samples, 140.6 ms CPU in 17.1 s |
+| cold3 (re-laid 11:19) | 57.5 ms controller, no slow frame (F: faster: 18 slow log writes) | - | 3,221 over the run; +148 in the frame's 0.25 s | - |
+
+cold2 is the 0916 failure in small: one first units frame of 17 s on a 66-unit save, every part slow, the render thread
+idle in the join, the job's thread blocked (not running, not ready for a CPU) while the server's hard faults rise by about
+four a second: 17.1 s / 78 faults = about 220 ms per fault. warm1 shows that once the binaries' pages are in memory the
+launch takes almost no hard faults at all. Root cause [L]: **the first launch after a lay executes freshly written
+server code (and reads freshly written module data) through page faults on the disk the patch is installed on; the
+units' first frame is the first execution of a large body of code on the render path; when that disk's reads are slow
+(here F:, a USB SSD shared with builds and other games) each fault costs hundreds of milliseconds and the frame takes
+tens of seconds; the composite's 30 s rule then ends a game whose server is still working.** [I] for the 48 s of 0916's
+run: 980 units touch more code and data than 66, under a disk at least as slow. A player's machine meets the same after
+an install or an update whenever the disk is busy (a Steam download, an antivirus scan) or slow (a hard disk).
+
+**Main and beta 6 [C, `git grep` at main 67e19719c].** Neither prefetches the server's modules nor has a progress-aware
+hung rule; the units' first frame is unchanged: both have the fault.
+
+**Fix (step 2, for the MC's widening).**
+1. *Main fix: a progress-aware hung rule* (a server still making progress is never ended; a true stall still is, with the
+   D118 popup). Server: the render thread's wait in the frame-job join (`server/src/render/srv_frame_jobs.cpp` `join`,
+   `srv_frame_jobs.h`) waits in slices and, each slice, ticks the heartbeat with a "busy in a frame" mark and a progress
+   word (`server/src/render/srv_v3_sink.cpp` `tick`; the ring's `VPFrameServer` in `shell/common/vp_frame.h`, a new field
+   and its version check). The progress word moves when the server's own threads do work: the job's progress (the
+   units body adds per create/part), and the process's CPU time plus hard-fault count (`GetProcessTimes`, the
+   `SYSTEM_PROCESS_INFORMATION` count or `QueryProcessCycleTime`), so page-in waits count as progress. Composite:
+   `shell/composite/shell_composite.cpp` (the `LKX_HUNG_HB` / `LKX_HUNG_NOPROG` decision, about line 3517): while the
+   server reports busy and its progress word moved within `lockstep_hung_ms`, the wait goes on, up to a hard cap
+   (a new key, e.g. `lockstep_busy_cap_ms`, default about 300 s) after which it is HUNG as today; no movement for
+   `lockstep_hung_ms` is HUNG as today. The EXE is held meanwhile (the player sees the frozen map; a "loading" overlay
+   is a later choice). Proxy: no change (`proxy/src/proxy_rt.cpp` 0691's route stays the end).
+   Tests offline: `shell/tests/test_lockstep.py` with the stand-in server (as `test_exact_hung_server_takes_the_failure_route_once`):
+   a new stand-in switch `--stall-busy-progress` (the heartbeat ticks busy and the progress word moves for a 40 s stall at
+   `lockstep_hung_ms=3000`: no hung end, the frames resume EXACT) against `--stall-busy-frozen` (busy, progress word frozen:
+   one hung end at about 3 s) and the existing two; server side `server/tests/units/test_scene_units.cpp` (or the host
+   tests) with a TEST ONLY key that sleeps inside the units' first frame in slices that add to the job's progress
+   (`render_test_units_first_frame_sleep_ms` with `..._progress=1|0`), checking the published busy mark and the
+   progress word.
+2. *Complement: prefetch the server's own modules at start.* At server start, before the first load, a low-priority
+   thread calls `PrefetchVirtualMemory` over the images of server.exe, `CvGameCore_Expansion2_x64.dll`, `lua51_x64.dll`,
+   `CvGameDatabase_x64.dll` and `CvLocalization_x64.dll` (their `SizeOfImage` ranges; large sequential reads instead
+   of thousands of 4-32 KB random faults) and logs the time it took. Files: `server/src/srv_main.cpp` (the call), a
+   new `server/src/srv_prefetch.cpp` / `.h`, the server's build lists. Test: a cold launch after a lay (this section's
+   `drv_0922.sh arm`) shows the hard faults moved to the start and none in the units' first frame. It does not cover
+   a slow disk at any other time (the game's own files, the FPK mappings `render/src/gamefs/fpk.cpp`), which is why the
+   rule (1) is the main fix.
+3. Not a fix by itself: moving the controller's creates off the render path (0704 step 2) shortens the frame but the
+   same page-ins then hold another frame (0916's run also stalled 15 s at its first map frame).
+
+**Not verified.** The 48 s of 0916's run itself was not re-run with the 980-unit save on c5h-55-a (claimed by 0916 until
+13:49); no dump of a stalled server was taken (the cold2 stall's thread states come from the sampler); the read latency
+of F: was not measured directly (220 ms per fault is the quotient of the span and the count); main's own server.exe was
+not launched (the code path is unchanged, `git grep`).
+
 ## 4. The hand-over: a ring of shared textures, no keyed mutex, no copy in the EXE
 
 Today (version 3) the server copies its target into one shared texture under a keyed mutex, waits for its GPU, and

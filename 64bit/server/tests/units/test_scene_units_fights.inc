@@ -367,7 +367,11 @@ bool CaseFightLateResult()
 // by itself before the 12 s limit.
 // 5066 (W117): rush = the warriors as a VP mounted unit's combat row (RushAttackFormation 1, ShortMoveRadius 24, RunCharge
 // without AttackCharge: the knight's shape of 5057), so the core plays its rush and ride-through path on the warrior models.
-EnvOpener TestEnvCombat(bool visKill = false, bool eras = false, bool geometry = false, bool rush = false)
+// 0972 (W204): shape >= 0 = the warriors as one of VP's three city-melee classes' combat rows (research in the ticket 0972),
+// each with Walk (the 1450 shuffle of stock's phase 2): 0 the Swordsman's (TurnRate and ReformBeforeCombat NULL), 1 the
+// Horseman's (TurnRateMin / Max 0.5 / 0.75, ReformBeforeCombat 2: the defender only), 2 the Spearman's
+// (ReformBeforeCombat 1: the attacker reforms). -1: the rows as before 0972.
+EnvOpener TestEnvCombat(bool visKill = false, bool eras = false, bool geometry = false, bool rush = false, int shape = -1)
 {
 	return [=](const std::wstring&, Env& out, std::string& why) {
 		const c5r::Status s = out.gf.open(c5r::gamefs::fromUtf8(g_game));
@@ -378,18 +382,22 @@ EnvOpener TestEnvCombat(bool visKill = false, bool eras = false, bool geometry =
 		}
 		std::unique_ptr<c5m::TsvTables> db = TestDb(false);
 		c5m::Error e;
-		const char* enable = "Idle Attack RunCharge AttackCity Death BombardDefend Run Fortify CombatReady";
+		const char* enable = shape >= 0 ? "Idle Attack RunCharge AttackCity Death BombardDefend Run Fortify CombatReady Walk"
+		                                : "Idle Attack RunCharge AttackCity Death BombardDefend Run Fortify CombatReady";
 		// 4776's motion columns NULL: the EXE's defaults (CombatMotion)
 		const char* n = "\\N";
 		const char* rf = rush ? "1" : n;    // 5066: RushAttackFormation
 		const char* sr = rush ? "24" : n;   // 5066: ShortMoveRadius
+		const char* tmin = shape == 1 ? "0.5" : n;    // 0972: TurnRateMin
+		const char* tmax = shape == 1 ? "0.75" : n;   // 0972: TurnRateMax
+		const char* rfb = shape == 1 ? "2" : (shape == 2 ? "1" : n);   // 0972: ReformBeforeCombat
 		db->add("ArtDefine_UnitMemberCombats",
 		        Tsv({{"UnitMemberType", "EnableActions", "RushAttackFormation", "LastToDie", "HasShortRangedAttack", "HasLongRangedAttack",
 		              "MoveRadius", "ShortMoveRadius", "MoveRate", "ShortMoveRate", "TurnRateMin", "TurnRateMax", "ReformBeforeCombat",
 		              "HasCollisionAttack", "AttackAltitude"},   // 4777's columns (4724 and 4777 together)
-		             {"ART_DEF_UNIT_MEMBER_WARRIOR_V2", enable, rf, "0", "0", "0", n, sr, n, n, n, n, n, "0", n},
-		             {"ART_DEF_UNIT_MEMBER_WARRIOR", enable, rf, "0", "0", "0", n, sr, n, n, n, n, n, "0", n},
-		             {"ART_DEF_UNIT_MEMBER_WARRIOR_V4", enable, rf, "0", "0", "0", n, sr, n, n, n, n, n, "0", n},
+		             {"ART_DEF_UNIT_MEMBER_WARRIOR_V2", enable, rf, "0", "0", "0", n, sr, n, n, tmin, tmax, rfb, "0", n},
+		             {"ART_DEF_UNIT_MEMBER_WARRIOR", enable, rf, "0", "0", "0", n, sr, n, n, tmin, tmax, rfb, "0", n},
+		             {"ART_DEF_UNIT_MEMBER_WARRIOR_V4", enable, rf, "0", "0", "0", n, sr, n, n, tmin, tmax, rfb, "0", n},
 		             {"ART_DEF_UNIT_MEMBER_TRIREME", "Idle Attack AttackCity Death BombardDefend Run Fortify CombatReady", n, "0", "0", "0", n, n,
 		              n, n, n, n, n, "0", n}}),
 		        &e);
@@ -424,9 +432,9 @@ EnvOpener TestEnvCombat(bool visKill = false, bool eras = false, bool geometry =
 			        Tsv({{"UnitMemberType", "EnableActions", "RushAttackFormation", "LastToDie", "HasShortRangedAttack", "HasLongRangedAttack",
 			              "MoveRadius", "ShortMoveRadius", "MoveRate", "ShortMoveRate", "TurnRateMin", "TurnRateMax", "ReformBeforeCombat",
 			              "HasCollisionAttack", "AttackAltitude", "TargetRadius", "TargetHeight"},
-			             {"ART_DEF_UNIT_MEMBER_WARRIOR_V2", enable, rf, "0", "0", "0", n, sr, n, n, n, n, n, "0", n, n, n},
-			             {"ART_DEF_UNIT_MEMBER_WARRIOR", enable, rf, "0", "0", "0", n, sr, n, n, n, n, n, "0", n, n, n},
-			             {"ART_DEF_UNIT_MEMBER_WARRIOR_V4", enable, rf, "0", "0", "0", n, sr, n, n, n, n, n, "0", n, n, n},
+			             {"ART_DEF_UNIT_MEMBER_WARRIOR_V2", enable, rf, "0", "0", "0", n, sr, n, n, tmin, tmax, rfb, "0", n, n, n},
+			             {"ART_DEF_UNIT_MEMBER_WARRIOR", enable, rf, "0", "0", "0", n, sr, n, n, tmin, tmax, rfb, "0", n, n, n},
+			             {"ART_DEF_UNIT_MEMBER_WARRIOR_V4", enable, rf, "0", "0", "0", n, sr, n, n, tmin, tmax, rfb, "0", n, n, n},
 			             {"ART_DEF_UNIT_MEMBER_TRIREME", "Idle Attack AttackCity Death BombardDefend Run Fortify CombatReady", n, "0", "0", "0",
 			              n, n, n, n, n, n, n, "0", n, n, n}}),
 			        &e);
@@ -675,6 +683,8 @@ bool CaseFightCityShot()
 // flown from the city's centre, its landings CityVolley hits, no CityDefence hit; render_units_trigger_city_answer 0
 // (the rule before 5063): nothing named, no launch, no city flight, the deaths unnamed (they route None). Run inside fight_city_flight
 // (its registration in test_scene_units.cpp is outside 5063's files); prints its own fight_city_answer lines.
+bool CaseFightCityClassTiming();   // ticket 0972, below
+
 bool CaseFightCityAnswer()
 {
 	struct Out
@@ -683,14 +693,19 @@ bool CaseFightCityAnswer()
 		uint64_t named = 0, unnamed = 0, volleys = 0, defence = 0, none = 0, flights = 0, hits = 0;
 		uint64_t launches = 0, launchFlights = 0, flown = 0;
 		size_t lines = 0, say = 0;
+		// ticket 5079: the camera away from the first frame (the attacker never drawn before its fight, as live when it
+		// comes from off screen): answers aimed at centres (no positions), sides from the table, the lines
+		uint64_t aimed = 0, fromTable = 0, positioned = 0, noPositions = 0;
+		size_t notPlaced = 0, tableLines = 0;
 	};
 	char tmp[MAX_PATH];
 	GetTempPathA(MAX_PATH, tmp);
-	auto run = [&tmp](int era, bool on, const char* tag) {
+	auto run = [&tmp](int era, bool on, const char* tag, bool away = false, bool fromTable = true) {
 		Out o;
 		g_log.clear();
 		UnitsOptions uo;
 		uo.triggerCityAnswer = on;
+		uo.unplacedFromTable = fromTable;   // ticket 5079 (rule A)
 		uo.triggerLog = std::string(tmp) + "c5_5063_w187_" + tag + "_" + std::to_string(GetCurrentProcessId()) + ".log";
 		uo.install = c5r::gamefs::fromUtf8(g_game);
 		{
@@ -710,7 +725,10 @@ bool CaseFightCityAnswer()
 			const c5r::heightfield::HeightGrid g = Grid();
 			float cx = 0, cy = 0;
 			cu::plotCentre(g, 2, 2, cx, cy);
-			UnitsCamera cam = LookAt(cx, cy);
+			// ticket 5079: away = the camera 2000 units off from the FIRST frame, so the attacker is culled in every frame
+			// before its fight and HoldView never lists it (W190's try (a) moved the camera after three drawn frames, and
+			// HoldView kept that list: a frame that lists nothing keeps the last frame's, so it still froze a view)
+			UnitsCamera cam = LookAt(away ? cx + 2000.0f : cx, cy);
 			auto draw = [&]() {
 				t.clear();
 				h.u->drawScene(g_ctx, t.rtv, t.dsv, t.w, t.h, cam, &g);
@@ -730,6 +748,7 @@ bool CaseFightCityAnswer()
 				return o;
 			}
 			o.say = LogCount("units: city answer (5063): on, 8 era tags");
+			const MotionCounters mc0 = r->motionCounters();
 			// 2001 (owner 1, on plot 23) attacks the city (owner 0, id 5, on plot 22: x 2, y 2) in melee, as the DLL's
 			// GenerateMeleeCombatInfo makes it for a city: kind 28 with a[0], a[1] = the defending city, the record's plot
 			// the city's; the city retaliates; the attacker takes 60 (deaths planned), the city 30
@@ -769,11 +788,38 @@ bool CaseFightCityAnswer()
 			o.flown = rc.hitCityVolleyFlown;
 			o.lines = LogCount(std::string("units: city answer (5063): fight seq 3: city 0/5 era ") + std::to_string(era) + ": " +
 			                   (era <= 1 ? "CITY_BOMBARD_EARLY" : "CITY_BOMBARD_MID"));
+			const MotionCounters& mc = r->motionCounters();   // ticket 5079
+			o.aimed = r->cityAnswersAimed();
+			o.fromTable = mc.sidesFromTable - mc0.sidesFromTable;
+			o.positioned = mc.positioned - mc0.positioned;
+			o.noPositions = mc.noPositions - mc0.noPositions;
+			o.notPlaced = LogCount("(1, 2001) was not placed in the frame before");
+			o.tableLines = LogCount("units: ticket 5079: fight seq 3: the attacker (1, 2001) was not placed in the frame before");
 		}
 		DeleteFileA(uo.triggerLog.c_str());
 		return o;
 	};
 	const Out e1 = run(1, true, "era1"), e3 = run(3, true, "era3"), off = run(1, false, "off");
+	// ticket 5079 (unit-combat-server.md 18.56): the attacker culled in every frame before its fight (live: it comes from
+	// off screen, or the camera reaches the fight only with the order). unplaced_from_table on (the default): its start
+	// positions from its table input, the fight positioned, the answer flown as on screen; off (the rule before 5079, main
+	// before the fix): no positions, 5063's line names the unplaced attacker and the answer is aimed at the centres
+	const Out aw = run(1, true, "away", true, true), aw0 = run(1, true, "away0", true, false);
+	printf("fight_city_answer (5079): away: positioned %llu, no positions %llu, from table %llu, aimed %llu, lines not placed "
+	       "%zu / 5079 %zu, launches %llu flown %llu | rule before: positioned %llu, no positions %llu, from table %llu, aimed "
+	       "%llu, lines not placed %zu / 5079 %zu, launches %llu flown %llu\n",
+	       (unsigned long long)aw.positioned, (unsigned long long)aw.noPositions, (unsigned long long)aw.fromTable,
+	       (unsigned long long)aw.aimed, aw.notPlaced, aw.tableLines, (unsigned long long)aw.launches,
+	       (unsigned long long)aw.launchFlights, (unsigned long long)aw0.positioned, (unsigned long long)aw0.noPositions,
+	       (unsigned long long)aw0.fromTable, (unsigned long long)aw0.aimed, aw0.notPlaced, aw0.tableLines,
+	       (unsigned long long)aw0.launches, (unsigned long long)aw0.launchFlights);
+	EXPECT(aw.open && aw.routes && aw0.open && aw0.routes);
+	EXPECT(aw.positioned == 1 && aw.noPositions == 0 && aw.fromTable == 1 && aw.aimed == 0);
+	EXPECT(aw.tableLines == 1 && aw.notPlaced == 1);   // the 5079 line only (it names the unplaced attacker too)
+	EXPECT(aw.named == 1 && aw.launches >= 1 && aw.launchFlights == aw.launches && aw.flown == aw.volleys);
+	EXPECT(aw0.positioned == 0 && aw0.noPositions == 1 && aw0.fromTable == 0 && aw0.aimed == 1);
+	EXPECT(aw0.tableLines == 0 && aw0.notPlaced == 1);   // 5063's line: the attacker was not placed in the frame before
+	EXPECT(e1.fromTable == 0 && e3.fromTable == 0 && off.fromTable == 0);   // on screen: placed, nothing from the table
 	auto say = [](const char* tag, const Out& o) {
 		printf("fight_city_answer: %s: named %llu, unnamed %llu (lines %zu, say %zu); routes: hits %llu, city volleys %llu, "
 		       "city defence %llu, none %llu, flights %llu; launches %llu flown %llu, landings flown %llu\n",
@@ -798,6 +844,157 @@ bool CaseFightCityAnswer()
 	// they route None (CityDefence takes a named city death only)
 	EXPECT(off.named == 0 && off.unnamed == 0 && off.lines == 0 && off.say == 0);
 	EXPECT(off.launches == 0 && off.volleys == 0 && off.defence == 0 && off.none == off.hits);
+	return CaseFightCityClassTiming();   // ticket 0972: the class timing on the same path
+}
+
+// Ticket 0972 (W204; research in the ticket 0972, stock measured by W91's sampler, laptop job 20261130-052707-ee0d): a
+// melee attack on a city per class shape (TestEnvCombat's shape: the Swordsman's, the Horseman's and the Spearman's combat
+// rows on the warrior models), the attacker facing away from the city (Rec facing 1, east; the city stands west), through
+// the product's path as CaseFightCityAnswer. Read from the trigger log (frames F, 1/30 s): the city answer's first launch
+// (the first CITY_BOMBARD EffectStart), the attacker's attack clip start (its first 1160 record: F - t x 30), its throw
+// (the first THROW SoundStart) and the answer's first landing (the first IMPACT EffectStart). Stock: the volley leaves
+// at phase 4's strike entry, about 0.17 s before the Swordsman's and the Horseman's attack clip starts, its first
+// landing comes before the throw, and the Horseman's phase 2 is 0.23 s longer than the Swordsman's. On main (5adedcf3a)
+// the answer leaves one step after the strike's request (with its clip), and every class strikes at one time.
+bool CaseFightCityClassTiming()
+{
+	struct Out
+	{
+		bool ok = false;
+		int answer = -1, clip = -1, torch = -1, impact = -1;
+	};
+	char tmp[MAX_PATH];
+	GetTempPathA(MAX_PATH, tmp);
+	auto run = [&tmp](int shape, const char* tag) {
+		Out o;
+		g_log.clear();
+		UnitsOptions uo;
+		uo.triggerCityAnswer = true;
+		uo.triggerLog = std::string(tmp) + "c5_0972_w204_" + tag + "_" + std::to_string(GetCurrentProcessId()) + ".log";
+		uo.install = c5r::gamefs::fromUtf8(g_game);
+		{
+			Host h(TestEnvCombat(false, true, true, false, shape), uo);
+			h.port.players = {Player(0, 3, 5, 1), Player(1, 3, 5, 0)};
+			h.u->poll();
+			h.probe->waitPrecheck();
+			if(!h.probe->precheckPassed())
+			{
+				printf("fight_city_class (0972): %s: the pre-check did not pass\n", tag);
+				return o;
+			}
+			h.port.units = {Rec(1, 2001, 7, 23, 1, cu::kFlagVisible, 0, 100, 2)};
+			h.u->feed(BatchOf({Ev(1, SrvFeed::kUnitCreated, 1, 2001, 7, 0, 23)}));
+			h.u->setDevice(g_dev);
+			Target t;
+			const c5r::heightfield::HeightGrid g = Grid();
+			float cx = 0, cy = 0;
+			cu::plotCentre(g, 2, 2, cx, cy);
+			UnitsCamera cam = LookAt(cx, cy);
+			auto draw = [&]() {
+				t.clear();
+				h.u->drawScene(g_ctx, t.rtv, t.dsv, t.w, t.h, cam, &g);
+				h.t += 1000.0 / 30.0;
+				cam.frameId++;
+			};
+			for(int k = 0; k < 3; ++k)
+				draw();
+			if(!h.probe->animRunner() || !h.probe->triggerStream() || !h.probe->triggerStream()->routes())
+			{
+				printf("fight_city_class (0972): %s: no runner or routes\n", tag);
+				return o;
+			}
+			// as CaseFightCityAnswer: 2001 attacks the city (owner 0, id 5, plot 22) in melee; 60 damage, deaths planned
+			h.port.units = {Rec(1, 2001, 7, 23, 1, cu::kFlagVisible, 60, 100, 4)};
+			SrvFeed::Batch b = BatchOf({});
+			SrvFeed::CombatRecord c;
+			memset(&c, 0, sizeof(c));
+			c.seq = 3;
+			c.kind = SrvFeed::kCityCombat;
+			c.flags = (uint16_t)((kFightFlags & ~SrvFeed::kCombatAttackerAdvances) | SrvFeed::kCombatDefenderRetaliates);
+			c.plot = 22;
+			c.attackerOwner = 1;
+			c.attackerUnit = 2001;
+			c.attackerCity = -1;
+			c.defenderOwner = 0;
+			c.defenderUnit = -1;
+			c.defenderCity = 5;
+			c.finalDamage[0] = 60;
+			c.finalDamage[1] = 30;
+			c.returned = 4246;
+			b.events.push_back(Ev(3, SrvFeed::kCityCombat, 0, 5, (int)b.combats.size(), 0, 22));
+			b.combats.push_back(c);
+			b.events.push_back(Ev(4, SrvFeed::kUnitSetDamage, 1, 2001, 60, 0, 23));
+			h.u->feed(b);
+			for(int k = 0; k < 30 * 8; ++k)
+				draw();
+		}
+		// the trigger log (written by the stream, closed with the host): N <id> <kind> <name>; R ... F=<frame> kind=<k> ...
+		// unit=<u> ... name=<id> ... ec=<code> trig=<i> t=<s> ...
+		std::map<std::string, std::string> names;
+		FILE* fp = fopen(uo.triggerLog.c_str(), "rb");
+		if(fp)
+		{
+			char line[2048];
+			auto field = [](const std::string& s, const char* key) {
+				const std::string k = std::string(" ") + key + "=";
+				const size_t p = s.find(k);
+				if(p == std::string::npos)
+					return std::string();
+				const size_t q = s.find(' ', p + k.size());
+				return s.substr(p + k.size(), q == std::string::npos ? std::string::npos : q - p - k.size());
+			};
+			while(fgets(line, sizeof(line), fp))
+			{
+				std::string s(line);
+				while(!s.empty() && (s.back() == '\n' || s.back() == '\r'))
+					s.pop_back();
+				if(s.size() > 2 && s[0] == 'N' && s[1] == ' ')
+				{
+					char id[64] = {0}, kind[64] = {0}, nm[512] = {0};
+					if(sscanf(s.c_str() + 2, "%63s %63s %511s", id, kind, nm) == 3)
+						names[id] = nm;
+					continue;
+				}
+				if(s.size() < 2 || s[0] != 'R')
+					continue;
+				const int f = atoi(field(s, "F").c_str());
+				const std::string kind = field(s, "kind"), nm = names[field(s, "name")];
+				if(field(s, "unit") == "2001" && field(s, "ec") == "1160" && o.clip < 0)
+					o.clip = f - (int)std::lround(atof(field(s, "t").c_str()) * 30.0);
+				if(o.torch < 0 && kind == "SoundStart" && nm.find("THROW") != std::string::npos)
+					o.torch = f;   // the throw's sound (the warrior's attack-city clip at t 0.47 s), as stock's tables read it
+				if(kind != "EffectStart")
+					continue;
+				if(o.answer < 0 && nm.find("CITY_BOMBARD") != std::string::npos)
+					o.answer = f;
+				if(o.impact < 0 && nm.find("IMPACT") != std::string::npos)
+					o.impact = f;
+			}
+			fclose(fp);
+		}
+		if(!getenv("C5_0972_KEEP_LOG"))   // set: the log stays in %TEMP% for a look
+			DeleteFileA(uo.triggerLog.c_str());
+		o.ok = o.answer >= 0 && o.clip >= 0 && o.torch >= 0 && o.impact >= 0;
+		printf("fight_city_class (0972): %s: answer F%d, attack clip start F%d (answer leads it by %d frames), throw F%d, "
+		       "first answer landing F%d (%s the throw)\n", tag, o.answer, o.clip, o.clip - o.answer, o.torch, o.impact,
+		       o.impact < o.torch ? "before" : "not before");
+		return o;
+	};
+	const Out sw = run(0, "sword"), ho = run(1, "horse"), sp = run(2, "spear");
+	printf("fight_city_class (0972): the Horseman's answer %d frames after the Swordsman's (stock +7: 0.23 s), the Spearman's %d\n",
+	       ho.answer - sw.answer, sp.answer - sw.answer);
+	EXPECT(sw.ok && ho.ok && sp.ok);
+	for(const Out* o : {&sw, &ho})
+	{
+		EXPECT(o->clip - o->answer >= 3);   // stock: the volley at the strike entry, about 0.17 s (5 frames) before the clip
+		EXPECT(o->impact < o->torch);       // stock: the answer's first landing before the attacker's throw
+	}
+	// 0985 (CombatParams::city_reform_strike): stock's reformed figures attack about 0.02 s after the strike entry (the
+	// volley 0.10 s after it), so the reformer's clip starts about with the volley, not 5 frames after it. The stand-in's
+	// throw (0.47 s into its clip; the Spearman's 0.815 s) then comes before the first landing: no landing-order check.
+	EXPECT(sp.answer <= sp.clip && sp.clip - sp.answer <= 3);
+	EXPECT(ho.answer - sw.answer >= 5);     // stock: the Horseman's phase 2 0.86-0.90 s against the Swordsman's 0.63-0.67
+	EXPECT(sp.answer > sw.answer);          // the Spearman reforms first (phase 1), facing away
 	return true;
 }
 

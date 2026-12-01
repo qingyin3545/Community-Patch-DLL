@@ -52,6 +52,92 @@
 
 void SrvDbFlush();	// srv_remote_db.cpp (2504 follow-up: batched database writes)
 
+// BEGIN 0879 GAME FOLDER CALLS
+// Ticket 0879: VP's Modpack Maker in the DLL (CvGame::DeleteMPMP, CreateMPMP, WriteMPMP, CopyModDataToMPMP and
+// AddUIAddinToMPMP, called from Lua as Game.<name>) works with paths relative to the process's working folder
+// ("Assets\DLC\VP_MODPACK\...", CopyFile from "Assets\DLC\Expansion2\UI\...", OverrideGamePlayFiles("Assets"),
+// GetCurrentDirectoryA). In stock that folder is the game's (the EXE's); the server's is its run folder, so with the
+// patch the modpack was built inside the run folder. These five calls, and only these, run with the working folder set
+// to the game folder, and the previous folder is set again after each call: every other file path of the server and of
+// the DLL stays as it was (the DLL's crashlogs\ and the server's own relative files stay in the run folder). The working
+// folder belongs to the process: the calls hold one lock (re-entrant), and another thread that resolves a relative path
+// while such a call runs resolves it against the game folder (research multiplayer-missing-dlc.md 8).
+namespace gamefolder
+{
+	const char* const kFuncs[] = {"DeleteMPMP", "CreateMPMP", "WriteMPMP", "CopyModDataToMPMP", "AddUIAddinToMPMP"};
+	const size_t kNumFuncs = sizeof(kFuncs) / sizeof(kFuncs[0]);
+	const DWORD kPathChars = 1024;
+
+	// True for "Game.<one of kFuncs>", the Lua path the DLL registers the function under.
+	inline bool IsGameFolderFunc(const char* szName)
+	{
+		if(!szName || strncmp(szName, "Game.", 5) != 0)
+			return false;
+		for(size_t i = 0; i < kNumFuncs; ++i)
+			if(!strcmp(szName + 5, kFuncs[i]))
+				return true;
+		return false;
+	}
+
+	struct CwdLock
+	{
+		CRITICAL_SECTION cs;
+		CwdLock() { InitializeCriticalSection(&cs); }
+	};
+	inline CRITICAL_SECTION* Lock()
+	{
+		static CwdLock s_lock;
+		return &s_lock.cs;
+	}
+
+	// While it lives (or until Restore) the process's working folder is wszGameDir. Set() is false when it could not be
+	// set (no folder given, the folder missing, the previous one too long to keep): the folder is then left as it was and
+	// Error() says why. Restore() sets the previous folder again (true when that worked or nothing was changed).
+	class CwdScope
+	{
+	public:
+		explicit CwdScope(const wchar_t* wszGameDir) : m_bSet(false), m_bDone(false), m_bRestored(true), m_dwError(0)
+		{
+			m_wszPrev[0] = 0;
+			EnterCriticalSection(Lock());
+			const DWORD n = GetCurrentDirectoryW(kPathChars, m_wszPrev);
+			if(!wszGameDir || !*wszGameDir)
+				m_dwError = ERROR_INVALID_PARAMETER;
+			else if(!n || n >= kPathChars)
+				m_dwError = n ? ERROR_BUFFER_OVERFLOW : GetLastError();
+			else if(!SetCurrentDirectoryW(wszGameDir))
+				m_dwError = GetLastError();
+			else
+				m_bSet = true;
+		}
+		~CwdScope()
+		{
+			Restore();
+			LeaveCriticalSection(Lock());
+		}
+		bool Set() const { return m_bSet; }
+		DWORD Error() const { return m_dwError; }
+		bool Restore()
+		{
+			if(!m_bDone)
+			{
+				m_bDone = true;
+				if(m_bSet)
+					m_bRestored = SetCurrentDirectoryW(m_wszPrev) != FALSE;
+			}
+			return m_bRestored;
+		}
+
+	private:
+		CwdScope(const CwdScope&);
+		CwdScope& operator=(const CwdScope&);
+		bool m_bSet, m_bDone, m_bRestored;
+		DWORD m_dwError;
+		wchar_t m_wszPrev[kPathChars];
+	};
+}
+// END 0879 GAME FOLDER CALLS
+
 namespace
 {
 	// ---- counters and the error list ----
@@ -258,6 +344,25 @@ namespace
 		InterlockedExchangeAdd64(&s.bytesOut, bytesOut);
 		if(would)
 			InterlockedIncrement64(&s.would);
+	}
+
+	// ---- ticket 0879: the Modpack Maker's calls, run with the game folder as the working folder ----
+	// Their function ids, taken from the names once NameFuncs has recorded them (written before the count).
+	const long kGameFolderMax = 8;
+	uint32_t s_gameFolderFid[kGameFolderMax] = {};
+	volatile long s_lGameFolderN = 0;
+	volatile long s_lGameFolderCalls = 0, s_lGameFolderLogged = 0, s_lGameFolderFailLogged = 0;
+
+	bool IsGameFolderFid(uint32_t fid)
+	{
+		if(!fid)
+			return false;
+		const long n = s_lGameFolderN;
+		MemoryBarrier();
+		for(long i = 0; i < n; ++i)
+			if(s_gameFolderFid[i] == fid)
+				return true;
+		return false;
 	}
 
 	void NameFunc(uint32_t id, const std::string& name)
@@ -571,6 +676,58 @@ namespace
 		ReleaseSRWLockShared(&s_lockF);
 		SrvLog("remote: Lua function names recorded for the per-function counters (issue 2805): ids up to %zu, %zu named",
 		       n, named);
+		// Ticket 0879: the Modpack Maker's functions by their names (every name a function was registered under).
+		std::string found;
+		long nFound = 0;
+		AcquireSRWLockShared(&s_lockF);
+		for(std::map<std::string, uint32_t>::const_iterator it = s_funcAllNames.begin(); it != s_funcAllNames.end(); ++it)
+		{
+			if(!gamefolder::IsGameFolderFunc(it->first.c_str()) || nFound >= kGameFolderMax)
+				continue;
+			bool bDup = false;
+			for(long i = 0; i < nFound; ++i)
+				bDup = bDup || s_gameFolderFid[i] == it->second;
+			if(bDup)
+				continue;
+			s_gameFolderFid[nFound++] = it->second;
+			found += (found.empty() ? "" : ", ") + it->first;
+		}
+		ReleaseSRWLockShared(&s_lockF);
+		MemoryBarrier();
+		InterlockedExchange(&s_lGameFolderN, nFound);
+		SrvLog("remote: ticket 0879: %ld of the Modpack Maker's %zu Lua functions found (%s): they run with the game "
+		       "folder %s as the working folder, as in stock", nFound, gamefolder::kNumFuncs,
+		       found.empty() ? "none: this DLL has no Modpack Maker" : found.c_str(), SrvGameDir() ? SrvGameDir() : "(none)");
+	}
+
+	// Ticket 0879: a kRt_LuaCall of one of the Modpack Maker's functions (the arguments are on L above the callee).
+	int GameFolderPCall(lua_State* L, int nArgs, uint32_t fid)
+	{
+		std::string name;
+		AcquireSRWLockShared(&s_lockF);
+		if(fid < s_funcNames.size())
+			name = s_funcNames[fid];
+		ReleaseSRWLockShared(&s_lockF);
+		wchar_t wszGame[gamefolder::kPathChars] = L"";
+		if(SrvGameDir() && *SrvGameDir() &&
+		   !MultiByteToWideChar(CP_ACP, 0, SrvGameDir(), -1, wszGame, (int)gamefolder::kPathChars))
+			wszGame[0] = 0;
+		InterlockedIncrement(&s_lGameFolderCalls);
+		gamefolder::CwdScope scope(wszGame);
+		if(scope.Set())
+		{
+			if(!InterlockedExchange(&s_lGameFolderLogged, 1))
+				SrvLog("remote: ticket 0879: %s (VP's Modpack Maker) runs with the working folder %s, as in stock; the run "
+				       "folder is set again after each such call (first call)", name.c_str(), SrvGameDir());
+		}
+		else if(!InterlockedExchange(&s_lGameFolderFailLogged, 1))
+			SrvLog("remote: LOUD: ticket 0879: the working folder could not be set to the game folder \"%s\" (error %lu): %s "
+			       "runs in the run folder (logged once)", SrvGameDir() ? SrvGameDir() : "", scope.Error(), name.c_str());
+		const int rc = LuaPCall(L, nArgs, LUA_MULTRET);
+		if(!scope.Restore())
+			SrvLog("remote: LOUD: ticket 0879: after %s the run folder could not be set again as the working folder "
+			       "(error %lu): the server's relative files now go to the game folder", name.c_str(), GetLastError());
+		return rc;
 	}
 
 	// Issue 0313: learns master's protectedWrapperAux from what RegisterScriptLibraries registered: among the C closures
@@ -2632,6 +2789,8 @@ void LuaReport(FILE* f)
 	           "luaL_loadstring hook %s\n", s_lChunks, s_lChunkErrors, o_loadstring ? "installed" : "NOT installed");
 	fprintf(f, "Lua: %ld RegisterScriptLibraries calls on a scratch state registered no global and were repeated "
 	           "(issue 0308)\n", s_lEmptyRegistrations);
+	fprintf(f, "Lua: %ld calls of the Modpack Maker's functions ran with the game folder as the working folder (ticket 0879; "
+	           "%ld of its functions found)\n", s_lGameFolderCalls, s_lGameFolderN);
 	fprintf(f, "Lua: master-form instances (issue 0314): sent %ld (statics %ld), not confirmed by the DLL's cache %ld; "
 	           "received %ld from the cache, %ld not live in it: %ld found again by identity, %ld passed invalidated, %ld "
 	           "nil\n", s_lMasterEnc, s_lMasterStaticEnc, s_lMasterNotCached, s_lMasterDec, s_lMasterMiss,
@@ -3088,7 +3247,8 @@ bool HandleLuaRt(uint32_t method, vpipc::Reader& args, vpipc::Writer& ret, vpipc
 			LuaStatAdd(statId, ctx->chan, phase, qs.QuadPart - q0.QuadPart, bytesIn, ret.size(), would);
 			return true;
 		}
-		const int rc = LuaPCall(L, (int)n, LUA_MULTRET);
+		// Ticket 0879: the Modpack Maker's calls run with the game folder as the working folder (GameFolderPCall).
+		const int rc = IsGameFolderFid(calleeFid) ? GameFolderPCall(L, (int)n, calleeFid) : LuaPCall(L, (int)n, LUA_MULTRET);
 		FlushReleases();
 		if(rc != 0)
 		{

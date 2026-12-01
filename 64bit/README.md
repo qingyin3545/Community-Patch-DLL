@@ -128,10 +128,19 @@ continue that way.
 ## Rules the code keeps
 
 - **The EXE is never modified on disk.** The patch changes the EXE's behaviour only in memory, at run time, and only
-  on EXE builds it recognises (`exebuild/`); on an unknown build it touches nothing.
-- **Nothing from the EXE or the game's files is in this folder.** Behaviour re-implemented from the EXE is written
-  from the notes' descriptions of it, and no decompiler output is committed. Shaders and assets are read from the
-  player's own install at run time.
+  on EXE builds it recognises (`exebuild/`); on an unknown build it touches nothing. It does so by data writes (values
+  in the EXE's data, entries of its import and object tables); the base patch does not write the EXE's instruction
+  bytes. An optional `[Extras] FullExeOptimizations`, if it ships, is off by default and changes code bytes only in
+  memory.
+- **No file of the game is in this folder.** No EXE, game DLL, shader, texture, model, sound or text of the game, and
+  no decompiler output. Behaviour re-implemented from the EXE is written from the notes' descriptions of it. Shaders
+  and assets are read from the player's own install at run time. The source does carry short byte patterns and an
+  address catalogue that let the patch recognise the EXE locations it uses.
+- **The replacements for the game's closed libraries are being rewritten clean-room.** The x64 replacements for the
+  game's database and localization DLLs and for the SDK's binary libraries (`tools/x64-dll/cvgamedatabase/`,
+  `cvlocalization/`, `closedlib-stubs/`) were written from a study of decompiles and disassembly of those binaries;
+  they are being replaced by code written from the published SDK headers, a behavioural specification and black-box
+  tests by a writer who never saw the old code.
 - **The 32-bit DLL stays unchanged.** Every 64-bit-only change to the DLL is behind the compiler's own macros or a
   `VP_OUT_OF_PROCESS` / `VP64_*` define.
 - **Same game, same saves.** The server runs the same game rules as the 32-bit DLL, and its saves load in either.
@@ -183,4 +192,7 @@ Third-party components keep their own licences: the archives the x64 build compi
 licence), and MinHook in [`shell/third_party/minhook`](shell/third_party/minhook/LICENSE.txt) keeps its BSD licence.
 Code taken from another GPL-compatible project names its origin (repository, path, commit) in a comment at the top of
 the file or block. Civilization V itself, its EXE and its assets are not part of this folder and are not covered:
-the patch reads the game's shaders and assets from the player's own install at run time.
+the patch reads the game's shaders and assets from the player's own install at run time. Code from Firaxis and
+Take-Two, including the SDK code inside the Community Patch DLL, stays under Firaxis's and Take-Two's terms and is not
+licensed by this folder; [`LICENSE`](LICENSE) adds a permission under GPLv3 section 7 to link and convey this code
+together with Civilization V, the SDK's code and libraries and the Community Patch DLL.

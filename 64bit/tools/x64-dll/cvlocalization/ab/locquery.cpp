@@ -1,12 +1,13 @@
-// A/B query program for the CvLocalization library (issue 1702).
+// A/B query program for the CvLocalization library (the kit's black-box harness).
 //
 // Compiled once per architecture and linked against either the closed CvLocalizationWin32.lib (x86, VC9 STL inside
-// the DLL, with the closed CvGameDatabaseWin32.lib) or our CvLocalization_<arch>.lib (with our CvGameDatabase).
-// Layout-agnostic: Localization::String and Database::Connection are built with placement new into large aligned
-// buffers, so only the library's exported constructors touch their members; only exported members are called;
-// destruction is the explicit (virtual) destructor; sizeof of those classes is never used. Functions that return a
-// String by value are called through a function pointer that passes the hidden return pointer explicitly, so the
-// caller never needs sizeof(String) either. ParameterTransforms members are never called (the header is out of date).
+// the DLL, with the closed CvGameDatabaseWin32.lib) or the new CvLocalization_<arch>.lib (with the kit's prebuilt
+// CvGameDatabase). Layout-agnostic: Localization::String and Database::Connection are built with placement new into
+// large aligned buffers, so only the library's exported constructors touch their members; only exported members are
+// called; destruction is the explicit (virtual) destructor; sizeof of those classes is never used. Functions that
+// return a String by value are called through a function pointer that passes the hidden return pointer explicitly,
+// so the caller never needs sizeof(String) either. ParameterTransforms members are never called (the closed DLL's
+// exported names for them take one more parameter than the header declares).
 //
 // Usage: locquery <icu .dat> <localization database> <corpus file> <output file>
 // The database is opened read-write (the library only reads); pass a fresh copy. The corpus is written by
@@ -88,7 +89,7 @@ static void FlushOut()
 	g_buf.clear();
 }
 
-// Invalid-parameter reports of the CRTs (MSVCR90 for the closed library, the UCRT for ours): an output line, and
+// Invalid-parameter reports of the CRTs (MSVCR90 for the closed library, the UCRT for the new one): an output line, and
 // the CRT function returns its error instead of terminating the process.
 static void __cdecl InvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t)
 {

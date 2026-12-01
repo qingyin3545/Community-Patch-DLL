@@ -10,6 +10,10 @@ on thread 0042, and the fight lengths per kind with the walk on and off (the ref
     python -I server/tests/effects/run_walk_home_scenes.py --nearest --exe ... --game ... --db ... --work DIR
         [--seeds 1,2,3] [--csv OUT.csv]   (5069: walk_home_nearest off and on over W91's type 2 cases; see nearest())
     --no-5069 (with --exe-base): every run of EXE gets --no-walk-home-nearest (5069's knob, on by default since W177)
+    python -I server/tests/effects/run_walk_home_scenes.py --foot-release --exe ... --game ... --db ... --work DIR
+        [--seeds 1,2,3] [--csv OUT.csv]   (0849: type2_foot_end_after_dying off and on over W91's foot type 2 cases and
+        its two knight cases; see foot_release())
+    --no-0849 (with --exe-base): every run of EXE gets --no-type2-foot-end-after-dying (0849's knob, on by default)
 
 Cases (plots and damage are stand-ins on trigger_scene's flat field; --attacker-turn K: the attacker stands K facings away
 from its opponent, so that a unit whose ReformBeforeCombat names it re-lays its figures first). Each runs twice: `before`
@@ -17,7 +21,9 @@ with --no-walk-home (the rule before 4742) and `after` (the default):
   h1   ranged: an Archer turned away attacks a Warrior: it reforms, shoots and walks back from its re-laid slots.
   h2   siege: a Cannon turned away attacks a Musketman: its crew reforms, fires and walks back.
   h3a  melee: a Swordsman attacks a Warrior: the attackers run to contact and the survivors walk home.
-  h3b  melee: a Great War Infantry attacks a Machine Gun (stock type 1): the same.
+  h3b  melee: a Great War Infantry turned away attacks a Machine Gun (stock type 1): it reforms and, since 0886
+       (CombatParams::answerer_holds), strikes from its re-laid slots without an approach, then walks back (stock's type 1,
+       unit-combat-server.md 18.15.1, 18.54); before 0886 it ran to contact and walked home from there.
   h4   the 12 s limit: a Knight kills a Barbarian Warrior (a cavalry kill of a 10-figure unit, 18.2's class): whatever
        walk the limit leaves, no loop outlives the fight's OwnerEnd.
 `after` passes (h1-h3) when some survivor walks (a Done step with 1400), every walker refaces (Reface steps = walkers),
@@ -50,7 +56,9 @@ CASES = {
     'h2': ('0:4203:UNIT_CANNON:49:15:0:0:100', '63:4204:UNIT_MUSKETMAN:51:15:0:35:100', ['--ranged', '--attacker-turn', '2'],
            'walk'),
     'h3a': ('0:4205:UNIT_SWORDSMAN:50:15:0:20:100', '63:4206:UNIT_WARRIOR:51:15:0:40:100', [], 'walk'),
-    'h3b': ('0:4207:UNIT_GREAT_WAR_INFANTRY:50:15:0:20:100', '63:4208:UNIT_MACHINE_GUN:51:15:0:45:100', [], 'walk'),
+    # 0886 (W202): turned away, so that it has a walk back under answerer_holds (it no longer runs to contact)
+    'h3b': ('0:4207:UNIT_GREAT_WAR_INFANTRY:50:15:0:20:100', '63:4208:UNIT_MACHINE_GUN:51:15:0:45:100',
+            ['--attacker-turn', '3'], 'walk'),
     'h4': ('0:4209:UNIT_KNIGHT:10:10:0:30:100', '63:4210:UNIT_BARBARIAN_WARRIOR:11:10:0:100:100', [], 'limit'),
 }
 # --lengths: kind -> cases (attacker, defender, extra); each over --turns (the attacker K facings away) and --seeds
@@ -109,7 +117,7 @@ NO_4743_HELP = ('4743 off on EXE only (charge_any on by default again since 4743
                 'against a base built before W81')
 
 
-def run_one(a, exe, out, att, dfn, extra, off, seed=None, nearest_off=False):
+def run_one(a, exe, out, att, dfn, extra, off, seed=None, nearest_off=False, foot_off=False):
     out = pathlib.Path(out)
     out.mkdir(parents=True, exist_ok=True)
     cmd = [exe, '--game', a.game, '--db', a.db, '--out', str(out), '--attacker', att, '--defender', dfn,
@@ -128,10 +136,12 @@ def run_one(a, exe, out, att, dfn, extra, off, seed=None, nearest_off=False):
         cmd.append('--no-walk-home-nearest')
     if a.no_5068 and pathlib.Path(exe) == pathlib.Path(a.exe):   # 5068 W176: on by default; off on EXE only
         cmd.append('--no-attacker-step')
+    if (a.no_0849 and pathlib.Path(exe) == pathlib.Path(a.exe)) or foot_off:   # 0849 W192: on by default
+        cmd.append('--no-type2-foot-end-after-dying')
     p = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
     text = (p.stdout + p.stderr).strip()
     d = {}
-    for pre in ('trigger_scene:', 'walk:', 'reform:', 'home:', 'tail:'):
+    for pre in ('trigger_scene:', 'walk:', 'reform:', 'home:', 'tail:', 'foot:'):
         line = next((l for l in text.splitlines() if l.startswith(pre)), '')
         d['line_' + pre[:-1]] = line
         for k, v in re.findall(r'(\w+)=(\S+)', line):
@@ -277,6 +287,74 @@ def nearest(a):
     return 0 if ok else 1
 
 
+# 0849 (--foot-release): NEAREST's foot cases (the attacker without RushAttackFormation) and its knight cases (5072's riders)
+FOOT = ('melee', 'sp_warrior', 'wh_warrior', 'wh_sword', 'rf_lancer')
+KNIGHTS = ('wh_knight', 'wh_knight_pike')
+STOCK_FOOT_WINDOW = 0.667   # s, stock's release -> removal in W91's foot type 2 fights [L 18.45 (2); 0849 stock192.txt]
+
+
+def foot_release(a):
+    """0849: each FOOT and KNIGHTS case and seed twice, CombatParams::type2_foot_end_after_dying off
+    (--no-type2-foot-end-after-dying: the foot attacker walks home after the last landing) and on (the default). A foot
+    row passes when both arms ran, the knob-on arm prints the `foot:` line, no attacker figure is finished before the
+    fight's last removal (foot.attRelease >= foot.lastRemoved), the arms' deaths are equal (tail:) and D210 holds. A
+    knight row passes when its two arms are the same fight (trigger_scene line, tail: line and triggers.log equal: the
+    riders are 5072's). The run passes when every row does and some foot row's knob-off arm released the attacker before
+    the last removal (the knob acts). It prints the median walk window of the foot rows (the `foot:` window) beside
+    stock's 0.667 s; acceptance (1) itself is measured on route_w139's cases (the ticket). A build before 0849 prints
+    no `foot:` line: FAIL."""
+    rows = []
+    seeds = [s for s in a.seeds.split(',') if s]
+    for label in FOOT + KNIGHTS:
+        att, dfn, extra = NEAREST[label]
+        for seed in seeds:
+            arms = {}
+            for arm in ('off', 'on'):
+                out = pathlib.Path(a.work) / 'foot' / arm / ('%s-s%s' % (label, seed))
+                arms[arm] = run_one(a, a.exe, out, att, dfn, extra, False, seed, foot_off=arm == 'off')
+            on, off = arms['on'], arms['off']
+            deaths = all(on.get('tail.' + k) == off.get('tail.' + k) and on.get('tail.' + k) is not None
+                         for k in ('attDeaths', 'defDeaths'))
+            early_off = num(off, 'tail.attRelease') >= 0 and num(off, 'tail.attRelease') + 1e-6 < num(off, 'tail.lastRemoved')
+            if label in FOOT:
+                have = 'foot.attRelease' in on
+                rel, rem = num(on, 'foot.attRelease'), num(on, 'foot.lastRemoved')
+                ok = (on['ok'] and off['ok'] and have and deaths and d210(on) and
+                      (rem < 0 or rel < 0 or rel + 1e-6 >= rem))
+            else:
+                ok = (on['ok'] and off['ok'] and deaths and on['line_trigger_scene'] == off['line_trigger_scene'] and
+                      on['line_tail'] == off['line_tail'] and on['log'] == off['log'])
+            rows.append({'case': label, 'seed': seed, 'kind': 'foot' if label in FOOT else 'knight',
+                         'result': 'pass' if ok else 'FAIL', 'early_off': int(early_off),
+                         'release_off': num(off, 'tail.attRelease'), 'release_on': num(on, 'tail.attRelease'),
+                         'lastRemoved_on': num(on, 'tail.lastRemoved'), 'heldMoving_on': on.get('foot.heldMoving', ''),
+                         'window_off': num(off, 'home.window'), 'window_on': num(on, 'home.window'),
+                         'end_off': num(off, 'tail.end'), 'end_on': num(on, 'tail.end')})
+            r = rows[-1]
+            print('%-14s s%s %-6s %-4s release %.3f -> %.3f lastRemoved %.3f heldMoving %s window %.3f -> %.3f end %.3f -> '
+                  '%.3f' % (label, seed, r['kind'], r['result'], r['release_off'], r['release_on'], r['lastRemoved_on'],
+                            r['heldMoving_on'], r['window_off'], r['window_on'], r['end_off'], r['end_on']), flush=True)
+            for d in (off, on):
+                if not d['ok'] or (label in FOOT and d is on and 'foot.attRelease' not in on):
+                    print('      ' + d['text'].replace('\n', '\n      ')[-1500:])
+    if a.csv:
+        with open(a.csv, 'w', newline='', encoding='utf-8') as f:
+            w = csv.DictWriter(f, fieldnames=list(rows[0].keys()) if rows else ['case'])
+            w.writeheader()
+            w.writerows(rows)
+    foot = [r for r in rows if r['kind'] == 'foot']
+    acts = any(r['early_off'] for r in foot)
+    passed = sum(1 for r in rows if r['result'] == 'pass')
+    ok = passed == len(rows) and acts
+    won = [r['window_on'] for r in foot if r['window_on'] > 0]
+    woff = [r['window_off'] for r in foot if r['window_off'] > 0]
+    print('foot window median %.3f -> %.3f (stock %.3f)' % (statistics.median(woff) if woff else -1.0,
+                                                            statistics.median(won) if won else -1.0, STOCK_FOOT_WINDOW))
+    print('RESULT %s %d/%d (knob-off arm released early in %d of %d foot rows)' % (
+        'PASS' if ok else 'FAIL', passed, len(rows), sum(r['early_off'] for r in foot), len(foot)))
+    return 0 if ok else 1
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--exe', required=True)
@@ -297,6 +375,12 @@ def main():
                          'the identity against a base built before 5069')
     ap.add_argument('--nearest', action='store_true',
                     help='5069: the NEAREST cases over --seeds, walk_home_nearest off and on (see nearest())')
+    ap.add_argument('--no-0849', action='store_true',
+                    help='0849 off on EXE only (--no-type2-foot-end-after-dying; on by default since 0849 W192): with '
+                         '--exe-base, the identity against a base built before 0849')
+    ap.add_argument('--foot-release', action='store_true',
+                    help='0849: the FOOT and KNIGHTS cases over --seeds, type2_foot_end_after_dying off and on (see '
+                         'foot_release())')
     ap.add_argument('--no-5068', action='store_true',
                     help='5068 off on EXE only (--no-attacker-step; on by default since 5068 W176): with --exe-base, the '
                          'identity against a base built before 5068')
@@ -319,6 +403,8 @@ def main():
         return lengths(a)
     if a.nearest:   # 5069
         return nearest(a)
+    if a.foot_release:   # 0849
+        return foot_release(a)
     want = [c for c in a.cases.split(',') if c]
     for c in want:
         if c not in CASES:

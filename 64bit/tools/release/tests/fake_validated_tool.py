@@ -11,11 +11,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I leaves this folder off sys.path
+from fake_append import append_line  # noqa: E402
+
 name, args = sys.argv[1], sys.argv[2:]
 calls = os.environ.get('FAKE_CALLS')
 if calls:
-    with open(calls, 'a', encoding='utf-8') as f:
-        f.write(name + ' ' + ' '.join(args) + '\n')
+    # ticket 0954: an atomic append; wholegames' local jobs run two of these at once (open('a') lost a line)
+    append_line(calls, name + ' ' + ' '.join(args))
 FD = Path(os.environ.get('FAKE_DIR', '.'))
 
 
@@ -146,8 +149,7 @@ def job_out(out, run_specs, host, job):
 if name == 'longgames':   # a `local` wholegames job (issue 0372): longgames.py's arguments, the runner's environment
     keys = ('TESTBED_OUT', 'TESTBED_WORK', 'TESTBED_DB', 'TESTBED_LOC_DB', 'TESTBED_GAME_TOOLKIT', 'TESTBED_C5H',
             'TESTBED_C5H_EXE', 'TESTBED_HOST', 'C5H_PYTHON')
-    with open(FD / 'longgames-env.jsonl', 'a', encoding='utf-8') as f:
-        f.write(json.dumps({k: os.environ.get(k) for k in keys}) + '\n')
+    append_line(FD / 'longgames-env.jsonl', json.dumps({k: os.environ.get(k) for k in keys}))
     if env('FAKE_LOCAL_CRASH'):
         sys.exit(3)
     runs = [args[i + 1] for i, a in enumerate(args) if a == '--run']

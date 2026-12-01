@@ -108,6 +108,8 @@ def test_stall_while_panning_is_one_freeze(lrun):
     assert t["freezes50"] >= 1 and t["freeze_max"] >= f["ms"] - 0.2 and t["ft_n"] > 300 and t["wui_max"] >= 800, t
     assert t["age_n"] > 300 and 0 <= t["age_p50"] < f["ms"] / 2 and t["freeze_ms_per_min"] > 0, t
     assert t["ft_bins"].count("/") == 8
+    # ticket 0875: the ring keys (this host runs handover=v3: no ring, no fallback)
+    assert t["ring_sync"] == "none" and t["ring_sync_why"] == "none" and t["ring_cpu_fallbacks"] == 0, t
     vid = lines_of(lines, "vidmem 10s: ")
     assert vid and vid[0]["process"] == "exe" and vid[0]["private_mb"] > 0, vid[:1]
     assert vid[0]["adapter"] == 1 and vid[0]["local_budget_mb"] > 0, vid[:1]

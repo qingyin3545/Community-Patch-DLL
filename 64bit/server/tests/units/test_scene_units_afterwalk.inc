@@ -76,19 +76,28 @@ bool CaseAfterWalkFeed()
 		SrvFeed::Batch tp = BatchOf({Ev(17, SrvFeed::kUnitTeleported, 0, 1001, 29)});
 		EXPECT(r.step(&tp) == "place:1001");
 		EXPECT(r.step() == "action:1001");
-		// F9's rule ends a walk with no position (an arrive): the work comes back after it
+		// F9's rule ends a walk with no position (an arrive): the work comes back after it. Ticket 0974: before the first
+		// position the bound counts game turns, so frames alone keep the walk; a unit event of turn 3 (kHoldTeleportTurns
+		// after the kind 12's turn 1) ends it
 		SrvFeed::Batch m5 = MoveBatch(18, 0, 1001, 29, {Ev(19, SrvFeed::kUnitWork, 0, 1001, 0)});
 		EXPECT(r.step(&m5) == "move:1001");
 		std::string seen;
-		for(int k = 0; k < kWalkStartQuietFrames + 3 && seen.find("action") == std::string::npos; ++k)
+		for(int k = 0; k < kWalkStartQuietFrames + 3; ++k)
+			seen += r.step() + ";";
+		EXPECT(seen.find("arrive") == std::string::npos && r.af.walkOpen(0, 1001));
+		SrvFeed::Event t3 = Ev(20, SrvFeed::kUnitShouldDimFlag, 0, 1001, 0);
+		t3.turn = 3;
+		SrvFeed::Batch tb = BatchOf({t3});
+		seen = r.step(&tb) + ";";
+		for(int k = 0; k < 3 && seen.find("action") == std::string::npos; ++k)
 			seen += r.step() + ";";
 		EXPECT(seen.find("arrive:1001;action:1001;") != std::string::npos);
 		// the unit removed while it walks: its waiting work is given back and dropped (the unit is gone)
-		SrvFeed::Batch m6 = MoveBatch(20, 0, 1001, 30, {Ev(21, SrvFeed::kUnitWork, 0, 1001, 0)});
+		SrvFeed::Batch m6 = MoveBatch(21, 0, 1001, 30, {Ev(22, SrvFeed::kUnitWork, 0, 1001, 0)});
 		EXPECT(r.step(&m6) == "move:1001");
 		const uint64_t dropped = r.af.counters().droppedNotHeld;
 		r.port.units.clear();
-		SrvFeed::Batch rm = BatchOf({Ev(22, SrvFeed::kUnitDestroyed, 0, 1001)});
+		SrvFeed::Batch rm = BatchOf({Ev(23, SrvFeed::kUnitDestroyed, 0, 1001)});
 		EXPECT(r.step(&rm) == "remove:1001");
 		EXPECT(r.step().empty() && r.af.counters().droppedNotHeld == dropped + 1 && r.af.afterWalkWaiting() == 0);
 		EXPECT(r.af.counters().afterWalkHeld == 6 && r.af.counters().afterWalkReleased == 6);

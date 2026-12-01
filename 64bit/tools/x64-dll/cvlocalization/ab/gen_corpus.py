@@ -1,11 +1,12 @@
-"""Corpus generator for the CvLocalization A/B (issue 1702).
+"""Corpus generator for the CvLocalization A/B (the kit's black-box harness).
 
     python gen_corpus.py --locdb MASTER --out DIR [--lua-root DIR] [--stats-x64 DB ...] [--stats-x86 DB ...]
 
 Writes, from read-only inputs, everything every arm of the A/B uses (so all arms see the same bytes):
   DIR/Localization-AB.db   copy of the localization database plus: the 9 other languages enabled in `Languages`
                            (with LanguagePriorities rows), 18 plural-rule probe languages zz_R00..zz_R17 (PluralRule
-                           0..17), and the TXT_KEY_AB_EDGE_* keys (en_US) used by the edge cases;
+                           0..17), one probe language with a 34-character type, and the TXT_KEY_AB_EDGE_* keys
+                           (en_US) used by the edge cases;
   DIR/corpus-<name>.txt    one command per line for locquery (tab separated, escaped: \\\\ \\t \\n \\r \\xNN), one
                            file per process run (CORPORA: main, nofallback, dictinit, reinit, cycles);
   DIR/stats-expect.json    for every stats.db column checked: the x86 run's distinct texts;
@@ -31,6 +32,7 @@ OTHER_LANGS = [('de_DE', 'Deutsch', 2), ('es_ES', 'Español', 2), ('fr_FR', 'Fra
                ('it_IT', 'Italiano', 2), ('ja_JP', '日本語', 1), ('ko_KR', '한국어', 1), ('pl_PL', 'Polski', 9),
                ('ru_RU', 'Русский', 7), ('zh_Hant_HK', '繁體中文', 1)]
 PROBE_RULES = list(range(0, 18))
+LONG_TYPE = 'zz_LONG_TYPE_0123456789_ABCDEFGHIJ'  # 34 characters: how much of a type Language::GetType keeps
 
 NUMERIC_T = {'plural', 'number', 'spellout', 'ordinal', 'roman', 'percent', 'currency'}
 KEY_T = {'textkey', 'gender'}
@@ -51,6 +53,11 @@ EDGE_KEYS = {
     'TXT_KEY_AB_EDGE_BAD_PLURALITY': ('a|b', None, 'x|'),
     'TXT_KEY_AB_EDGE_BAD_GENDER': ('a|b', 'nosuch|:', None),
     'TXT_KEY_AB_EDGE_PIPES': ('a||b|', None, None),
+    # Length limits of a Plurality value (one value for all forms, and per form): 7 and 8 characters.
+    'TXT_KEY_AB_EDGE_PL_LEN7': ('a', None, '0000002'),
+    'TXT_KEY_AB_EDGE_PL_LEN8': ('a', None, '00000002'),
+    'TXT_KEY_AB_EDGE_PL_LEN7_TWO': ('a|b', None, '1|0000002'),
+    'TXT_KEY_AB_EDGE_PL_LEN8_TWO': ('a|b', None, '1|00000002'),
     'TXT_KEY_AB_EDGE_SELF': ('self {TXT_KEY_AB_EDGE_SELF}', None, None),
     'TXT_KEY_AB_EDGE_CYCLE_A': ('A {TXT_KEY_AB_EDGE_CYCLE_B}', None, None),
     'TXT_KEY_AB_EDGE_CYCLE_B': ('B {TXT_KEY_AB_EDGE_CYCLE_A}', None, None),
@@ -151,6 +158,9 @@ def build_db(master, dst):
         c.execute('INSERT INTO Languages(Type, Name, TableName, PluralRule) VALUES (?,?,?,?)',
                   (t, 'Probe rule %d' % r, 'Language_en_US', r))
         c.execute('INSERT INTO LanguagePriorities VALUES (?,?,100)', (t, 'en_US'))
+    c.execute('INSERT INTO Languages(Type, Name, TableName, PluralRule) VALUES (?,?,?,?)',
+              (LONG_TYPE, 'Probe long type', 'Language_en_US', 2))
+    c.execute('INSERT INTO LanguagePriorities VALUES (?,?,100)', (LONG_TYPE, 'en_US'))
     for tag in sorted(EDGE_KEYS):
         text, g, p = EDGE_KEYS[tag]
         c.execute('INSERT INTO LocalizedText(Language, Tag, Text, Gender, Plurality) VALUES (?,?,?,?,?)',
@@ -447,6 +457,8 @@ def main():
         for k in ['TXT_KEY_AB_EDGE_FORMS', 'TXT_KEY_SPECIALIST_ARTIST', 'TXT_KEY_AB_EDGE_FEM']:
             add('plural', fmt_line('pl:%s:%s' % (lang, k), 'R', '{@1: plural 1?one; 2?two; other?other;} {1_X}',
                                    ['s' + k]))
+    add('meta', 'LANG\t' + LONG_TYPE)
+    add('meta', 'LANG\t' + LONG_TYPE)
     add('meta', 'LANG\ten_US')
 
     # ---- 7. fallback disabled (own process) ---------------------------------------------------------------------

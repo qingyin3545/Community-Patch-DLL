@@ -25,6 +25,56 @@ double NowMs()
 std::atomic<bool> g_ownerFatal{false};
 std::atomic<uint64_t> g_ownerViolations{0};
 
+// ticket 0922: the progress word's parts
+std::atomic<uint64_t> g_jobProgress{0};   // FrameJob::progress steps
+
+struct WorkThread
+{
+	DWORD id;
+	HANDLE h;   // THREAD_QUERY_LIMITED_INFORMATION (QueryThreadCycleTime)
+	int refs;
+};
+
+std::mutex& WorkMu()
+{
+	static std::mutex mu;
+	return mu;
+}
+
+std::vector<WorkThread>& WorkThreads()
+{
+	static std::vector<WorkThread> v;
+	return v;
+}
+
+// TEST ONLY stall (FrameJobsArmTestStall)
+std::atomic<uint32_t> g_stallMs{0};
+std::atomic<bool> g_stallProgress{false};
+std::atomic<int64_t> g_stallCountdown{-1};   // job runs left before the stall; -1 disarmed
+std::atomic<uint64_t> g_stalls{0};
+
+void MaybeTestStall()
+{
+	if(g_stallCountdown.load(std::memory_order_relaxed) < 0)
+		return;
+	if(g_stallCountdown.fetch_sub(1) != 0)
+		return;   // not this run (or another thread took the stall)
+	const uint32_t ms = g_stallMs.exchange(0);
+	if(!ms)
+		return;
+	if(g_stallProgress.load())
+	{
+		for(uint32_t done = 0; done < ms; done += 50)
+		{
+			Sleep((std::min)(50u, ms - done));
+			FrameJob::progress(1);
+		}
+	}
+	else
+		Sleep(ms);
+	g_stalls.fetch_add(1);
+}
+
 std::mutex& LoudMu()
 {
 	static std::mutex mu;
@@ -103,6 +153,68 @@ unsigned FrameJobsLogicalCores()
 {
 	const DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
 	return n ? (unsigned)n : 1u;
+}
+
+void FrameJob::progress(uint32_t n)
+{
+	g_jobProgress.fetch_add(n, std::memory_order_relaxed);
+}
+
+void FrameJobsAddWorkThread(DWORD threadId)
+{
+	std::lock_guard<std::mutex> lk(WorkMu());
+	for(WorkThread& w : WorkThreads())
+		if(w.id == threadId)
+		{
+			w.refs++;
+			return;
+		}
+	HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, threadId);
+	if(h)
+		WorkThreads().push_back(WorkThread{threadId, h, 1});
+}
+
+void FrameJobsRemoveWorkThread(DWORD threadId)
+{
+	std::lock_guard<std::mutex> lk(WorkMu());
+	std::vector<WorkThread>& v = WorkThreads();
+	for(size_t i = 0; i < v.size(); ++i)
+		if(v[i].id == threadId)
+		{
+			if(--v[i].refs == 0)
+			{
+				CloseHandle(v[i].h);
+				v.erase(v.begin() + (ptrdiff_t)i);
+			}
+			return;
+		}
+}
+
+uint64_t FrameJobsProgressWord()
+{
+	uint64_t sum = g_jobProgress.load(std::memory_order_relaxed);
+	std::lock_guard<std::mutex> lk(WorkMu());
+	for(const WorkThread& w : WorkThreads())
+	{
+		ULONG64 c = 0;
+		if(QueryThreadCycleTime(w.h, &c))
+			sum += (uint64_t)c;
+	}
+	return sum;
+}
+
+void FrameJobsArmTestStall(uint32_t ms, bool progress, uint32_t afterRuns)
+{
+	g_stallCountdown.store(-1);
+	g_stallProgress.store(progress);
+	g_stallMs.store(ms);
+	if(ms)
+		g_stallCountdown.store((int64_t)afterRuns);
+}
+
+uint64_t FrameJobsTestStalls()
+{
+	return g_stalls.load();
 }
 
 void FrameJobsSetOwnerChecksFatal(bool fatal)
@@ -285,6 +397,7 @@ void FrameJobs::runFn(FrameJob& job)
 	for(int i = 0; i < job.m_ownerCount; ++i)
 		job.m_owners[i]->m_runner.store(self, std::memory_order_release);
 	const double t0 = NowMs();
+	MaybeTestStall();   // ticket 0922: TEST ONLY (disarmed: one relaxed load)
 	try
 	{
 		if(job.m_fn)
@@ -316,6 +429,7 @@ void FrameJobs::workerMain(int index, unsigned mxcsr, int priority)
 		swprintf(name, 32, L"vp-frame-job-%d", index);
 		f(GetCurrentThread(), name);
 	}
+	FrameJobsAddWorkThread(GetCurrentThreadId());   // ticket 0922: its cycles count in the progress word
 	uint32_t rng = m_opt.seed * 2654435761u + (uint32_t)index * 40503u + 1u;
 	std::unique_lock<std::mutex> lk(m_mu);
 	for(;;)
@@ -346,6 +460,8 @@ void FrameJobs::workerMain(int index, unsigned mxcsr, int priority)
 		job->m_state = FrameJob::kDone;   // after this the worker does not touch the job
 		m_cvDone.notify_all();
 	}
+	lk.unlock();
+	FrameJobsRemoveWorkThread(GetCurrentThreadId());
 }
 
 const FrameJobResult& FrameJobs::join(FrameJob& job)
@@ -427,6 +543,159 @@ FrameJobs::Counts FrameJobs::counts() const
 {
 	std::lock_guard<std::mutex> lk(m_mu);
 	return m_counts;
+}
+
+// ---- ticket 0922: BusyWatch ---------------------------------------------------------------------------------------
+
+bool BusyWatch::start(Publish fn, void* ctx, const BusyWatchOptions& o, std::string& why)
+{
+	stop();
+	LARGE_INTEGER f;
+	QueryPerformanceFrequency(&f);
+	m_qpcFreq = f.QuadPart;
+	m_opt = o;
+	if(m_opt.everyMs < 10)
+		m_opt.everyMs = 10;
+	m_fn = fn;
+	m_ctx = ctx;
+	m_lastTick.store(0);
+	m_busy.store(false);
+	m_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+	if(!m_stop)
+	{
+		why = "busy watch: no event (error " + std::to_string(GetLastError()) + "): no busy is published";
+		return false;
+	}
+	m_thread = CreateThread(nullptr, 64 * 1024, &BusyWatch::threadMain, this, 0, nullptr);
+	if(!m_thread)
+	{
+		why = "busy watch: thread not started (error " + std::to_string(GetLastError()) + "): no busy is published";
+		CloseHandle(m_stop);
+		m_stop = nullptr;
+		return false;
+	}
+	return true;
+}
+
+void BusyWatch::stop()
+{
+	if(m_thread)
+	{
+		SetEvent(m_stop);
+		WaitForSingleObject(m_thread, INFINITE);
+		CloseHandle(m_thread);
+		m_thread = nullptr;
+	}
+	if(m_stop)
+	{
+		CloseHandle(m_stop);
+		m_stop = nullptr;
+	}
+	AcquireSRWLockExclusive(&m_lock);
+	if(m_tickThreadId)
+		FrameJobsRemoveWorkThread(m_tickThreadId);
+	m_tickThreadId = 0;
+	m_busy.store(false);
+	m_lastTick.store(0);
+	ReleaseSRWLockExclusive(&m_lock);
+}
+
+DWORD WINAPI BusyWatch::threadMain(void* self)
+{
+	BusyWatch* w = static_cast<BusyWatch*>(self);
+	typedef HRESULT(WINAPI * SetDesc)(HANDLE, PCWSTR);
+	if(SetDesc f = (SetDesc)(void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription"))
+		f(GetCurrentThread(), L"vp-busy-watch");
+	// above the render thread's ABOVE_NORMAL: a CPU-bound render path must not starve the sample (it costs microseconds)
+	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+	while(WaitForSingleObject(w->m_stop, w->m_opt.everyMs) == WAIT_TIMEOUT)
+	{
+		LARGE_INTEGER c;
+		QueryPerformanceCounter(&c);
+		w->sample(c.QuadPart);
+	}
+	return 0;
+}
+
+uint64_t BusyWatch::progressNow()
+{
+	return FrameJobsProgressWord();
+}
+
+void BusyWatch::sample(int64_t nowQpc)
+{
+	if(!m_qpcFreq)
+	{
+		LARGE_INTEGER f;
+		QueryPerformanceFrequency(&f);
+		m_qpcFreq = f.QuadPart;
+	}
+	const int64_t after = (int64_t)m_opt.afterMs * m_qpcFreq / 1000;
+	const int64_t t = m_lastTick.load();
+	if(!t || nowQpc - t < after)
+		return;   // the loop ticks (or never ticked: before the render loop): nothing to say
+	AcquireSRWLockExclusive(&m_lock);
+	const int64_t t2 = m_lastTick.load();
+	if(t2 && nowQpc - t2 >= after)
+	{
+		const uint64_t p = progressNow();
+		bool moved = false;
+		if(!m_busy.load())
+		{
+			// the episode's first sample: the baseline (no heartbeat: a server frozen since its last tick ages as before)
+			m_busy.store(true);
+			m_since = t2;
+			m_lastMoveQpc = nowQpc;   // longestFrozenMs counts from here (the silence before is the watch's afterMs)
+			m_ep = BusyEpisode();
+		}
+		else
+		{
+			moved = p != m_lastProgress;
+			if(moved)
+			{
+				m_ep.moved++;
+				m_lastMoveQpc = nowQpc;
+			}
+		}
+		m_ep.samples++;
+		const double frozenMs = (double)(nowQpc - m_lastMoveQpc) * 1000.0 / (double)m_qpcFreq;
+		if(frozenMs > m_ep.longestFrozenMs)
+			m_ep.longestFrozenMs = frozenMs;
+		m_lastProgress = p;
+		if(m_fn)
+			m_fn(m_ctx, nowQpc, true, p, moved);
+	}
+	ReleaseSRWLockExclusive(&m_lock);
+}
+
+BusyEpisode BusyWatch::renderTick(int64_t nowQpc)
+{
+	BusyEpisode out;
+	const DWORD self = GetCurrentThreadId();
+	m_lastTick.store(nowQpc);   // seq_cst: a sample either sees this tick or has set busy before the load below
+	if(self != m_tickThreadId || m_busy.load())
+	{
+		AcquireSRWLockExclusive(&m_lock);
+		if(self != m_tickThreadId)
+		{
+			if(m_tickThreadId)
+				FrameJobsRemoveWorkThread(m_tickThreadId);
+			FrameJobsAddWorkThread(self);
+			m_tickThreadId = self;
+		}
+		if(m_busy.load())
+		{
+			m_busy.store(false);
+			m_episodes.fetch_add(1);
+			out = m_ep;
+			out.ended = true;
+			out.ms = m_qpcFreq ? (double)(nowQpc - m_since) * 1000.0 / (double)m_qpcFreq : 0.0;
+			if(m_fn)
+				m_fn(m_ctx, nowQpc, false, m_lastProgress, false);
+		}
+		ReleaseSRWLockExclusive(&m_lock);
+	}
+	return out;
 }
 
 }  // namespace srvrender

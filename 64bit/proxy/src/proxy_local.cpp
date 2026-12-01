@@ -18,7 +18,7 @@ namespace
 // Issue 3503: the engine -> DLL purity list is data (purity.tsv beside the x64 DLL, loaded by ProxyPurity::Load at the
 // boot; proxy_purity.h). What stays compiled is about the proxy's own runtime messages, not the DLL: only the two of
 // issue 2700 (kRt_Canon, kRt_LockSync; decision D30) are treated as pure; every other kRt_* bumps the epoch.
-const uint32_t kPureRt[] = {vpw::kRt_Canon, vpw::kRt_LockSync};
+const uint32_t kPureRt[] = {vpw::kRt_Canon, vpw::kRt_LockSync, vpw::kRt_PlotBatch};  // ticket 0951: + PlotBatch
 
 struct CsLock
 {
@@ -737,9 +737,11 @@ void LuaVerifyResult(const char* function, bool equal)
 	ProxyRtInt::StrictViolation(6, "local_verify found a UI-Lua mirror answer that differs from the server's");
 }
 
+void PlotReport();
 void Report()
 {
 	if (!g_ready) return;
+	PlotReport();
 	ProxyRtInt::Log("local: canonical handles fetched %ld (failed %ld, invalidations %ld, crossed while a generation "
 	                "change was in flight %ld), local wrappers made %ld (reused %ld, released on another thread %ld), "
 	                "lock syncs %ld, LOCK ERRORS %ld; mirror hits %ld, misses %ld, stores %ld, not kept (the server called "
@@ -761,6 +763,360 @@ void Report()
 // No behaviour changes: no other thread can reach it, and the pooled wrappers in its free list stay registered in
 // g_local as before (wrappers are never freed). A wrapper the thread still held is released, if ever, on another thread,
 // which takes the foreign-release path with or without this.
+}  // namespace ProxyLocal
+
+// =====================================================================================================================
+// Ticket 0951: the plot block. The EXE's world soundscape asks for every plot around the view once a second (GetPlot,
+// then GetTerrainType, GetFeatureType, GetImprovementType, GetActiveFogOfWarMode, IsRiver, IsRevealed on each), which
+// with the patch is ~7 crossings a plot. Answers stay the DLL's own by the D30 rule, applied to a block:
+//  - the permanent object of a plot (kRt_PlotBatch registers it once per plot generation on the server; the proxy makes
+//    a new wrapper over it, as for the canonical objects) and the (x, y) -> handle table live until the plot
+//    generation changes: at every call that can free or reallocate the map's plot array (ICvGame Init / Uninit / Read,
+//    ICvMap Init / Uninit / Read, and the four calls of the canonical generation; CvMap::init and CvMap::Read are the
+//    only places that allocate it: CvMap.cpp InitPlots), at the start and at the end; while one is in flight no plot
+//    object is made or used;
+//  - the values (terrain, feature, improvement, fog mode, river, revealed for one team) are read by one call for a run
+//    of plots and kept with the epoch of the read, exactly as MirrorPut: they answer only while the epoch is unchanged
+//    and nothing impure is in flight, and are dropped if an impure call began or the server called the engine while it
+//    served the read. The plot getters are `pure` in pure-methods.tsv; kRt_PlotBatch is pure too (it only reads).
+// Off with local_answers=0 (On() false): every call crosses as before.
+// =====================================================================================================================
+namespace ProxyLocal
+{
+namespace
+{
+struct PlotRec
+{
+	vpipc::Handle h;
+	int32_t x, y;
+	LONG gen;       // the plot generation this record belongs to
+	LONG epoch;     // the epoch of the values
+	bool vals;      // the values are set (for the epoch above)
+	int32_t terrain, feature, improvement, fog, revArg;  // revArg = team * 2 (+1 debug), the one IsRevealed kept
+	bool river, revealed;
+};
+struct U64Map  // open addressing, no deletion; key 0 is unused (callers add 1)
+{
+	struct Slot { uint64_t k; PlotRec* v; };
+	std::vector<Slot> t;
+	size_t n;
+	U64Map() : n(0) {}
+	void clear() { t.clear(); n = 0; }
+	static size_t Home(uint64_t k, size_t m) { return (size_t)((k * 0x9E3779B97F4A7C15ULL) >> 32) & m; }
+	PlotRec* find(uint64_t k) const
+	{
+		if (t.empty()) return NULL;
+		const size_t m = t.size() - 1;
+		for (size_t i = Home(k, m);; i = (i + 1) & m)
+		{
+			if (t[i].k == k) return t[i].v;
+			if (t[i].k == 0) return NULL;
+		}
+	}
+	void put(uint64_t k, PlotRec* v)
+	{
+		if ((n + 1) * 2 > t.size())
+		{
+			std::vector<Slot> old;
+			old.swap(t);
+			Slot z = {0, NULL};
+			t.assign(old.empty() ? 1024 : old.size() * 2, z);
+			n = 0;
+			for (size_t i = 0; i < old.size(); ++i)
+				if (old[i].k) put(old[i].k, old[i].v);
+		}
+		const size_t m = t.size() - 1;
+		for (size_t i = Home(k, m);; i = (i + 1) & m)
+		{
+			if (t[i].k == k) { t[i].v = v; return; }
+			if (t[i].k == 0) { t[i].k = k; t[i].v = v; ++n; return; }
+		}
+	}
+};
+volatile LONG g_plotGen = 1, g_plotInflight = 0;
+U64Map g_plotXY, g_plotById;         // under g_cs
+std::vector<PlotRec*> g_plotRecs;    // owned, under g_cs
+volatile LONG g_lastRevArg = 0;      // the IsRevealed(team, debug) arg the EXE used last: what a batch prefetches
+volatile LONG g_nPlotBatch = 0, g_nPlotBatchPlots = 0, g_nPlotBatchFail = 0, g_nPlotDropped = 0, g_nPlotHits = 0,
+              g_nPlotGetPlot = 0, g_nPlotRefused = 0;
+// The run of consecutive GetPlot calls of this thread: the step between the last two (small, non-zero) and how many
+// in a row had it. The batch follows the step, ramped (1, 4, 32 plots), so a random access pattern pays one plot.
+__declspec(thread) int t_gpX = 0, t_gpY = 0, t_gpDX = 1, t_gpDY = 0, t_gpRun = 0, t_gpHave = 0;
+__declspec(thread) int t_plotSkip = 0;  // getter misses to leave alone after a batch whose values were dropped
+const int kPlotRamp1 = 2, kPlotRamp2 = 4, kPlotBatchPlots = 32;
+
+inline uint64_t PlotKeyXY(int x, int y) { return (((uint64_t)(uint32_t)y << 32) | (uint32_t)x) + 1; }
+inline uint64_t PlotKeyH(vpipc::Handle h) { return (((uint64_t)h.type << 32) | (uint32_t)h.id) + 1; }
+
+// Under g_cs.
+void PlotClearLocked()
+{
+	g_plotXY.clear();
+	g_plotById.clear();
+	for (size_t i = 0; i < g_plotRecs.size(); ++i) delete g_plotRecs[i];
+	g_plotRecs.clear();
+}
+
+bool PlotUsable() { return ProxyLocal::On() && g_plotInflight == 0 && g_genInflight == 0; }
+
+int PlotCount() { return t_gpRun < kPlotRamp1 ? 1 : (t_gpRun < kPlotRamp2 ? 4 : kPlotBatchPlots); }
+
+void PlotValue(const PlotRec* rec, int field, int32_t& value)
+{
+	switch (field)
+	{
+	case ProxyLocal::kPlotTerrain: value = rec->terrain; break;
+	case ProxyLocal::kPlotFeature: value = rec->feature; break;
+	case ProxyLocal::kPlotImprovement: value = rec->improvement; break;
+	case ProxyLocal::kPlotFog: value = rec->fog; break;
+	case ProxyLocal::kPlotRiver: value = rec->river ? 1 : 0; break;
+	default: value = rec->revealed ? 1 : 0; break;
+	}
+}
+
+// One kRt_PlotBatch from (x, y) along (dx, dy); records the plots and, when the read is bracketed, their values.
+// false: nothing usable came back (the caller crosses as before).
+bool PlotFill(int x, int y, int dx, int dy, int count)
+{
+	if (!PlotUsable()) return false;
+	uint32_t chan = 0;
+	if (!ProxyRtInt::ThreadChannel(chan)) return false;
+	const LONG engine0 = EngineCalls();
+	const LONG epoch0 = g_epoch;
+	MemoryBarrier();
+	const bool clean = engine0 >= 0 && g_inflight == 0;
+	const LONG gen0 = g_plotGen;
+	const LONG revArg = g_lastRevArg;
+	if (count < 1) count = 1;
+	if (count > vpw::kPlotBatchMax) count = vpw::kPlotBatchMax;
+	vpipc::Channel& ch = ProxyRt::Chan();
+	vpipc::Writer& w = ProxyRt::Begin(ch, vpw::kRt_PlotBatch);
+	w.u32((uint32_t)gen0);
+	w.i32(x);
+	w.i32(y);
+	w.i32(dx);
+	w.i32(dy);
+	w.i32(count);
+	w.i32(revArg >> 1);
+	vpipc::Reader r;
+	if (!ProxyRt::End(ch, vpw::kRt_PlotBatch, r))
+	{
+		InterlockedIncrement(&g_nPlotBatchFail);
+		return false;
+	}
+	struct One { vpipc::Handle h; int32_t terrain, feature, improvement, fog; bool river, revealed; };
+	One a[vpw::kPlotBatchMax];
+	int32_t n = r.i32();
+	if (n > vpw::kPlotBatchMax) n = -1;
+	for (int32_t i = 0; i < n && r.ok(); ++i)
+	{
+		One& o = a[i];
+		o.h = r.handle();
+		o.terrain = r.i32();
+		o.feature = r.i32();
+		o.improvement = r.i32();
+		o.fog = r.i32();
+		o.river = r.b();
+		o.revealed = r.b();
+	}
+	ProxyRt::DecodeCheck(vpw::kRt_PlotBatch, r);
+	if (!r.ok() || n <= 0)
+	{
+		if (n < 0) InterlockedIncrement(&g_nPlotRefused);
+		return false;
+	}
+	// D30 condition 3 and 2: the values are kept only if no impure call began or ran meanwhile and the server made no
+	// engine call while it served the read.
+	MemoryBarrier();
+	bool keep = clean && g_epoch == epoch0 && g_inflight == 0 && EngineCalls() == engine0;
+	InterlockedIncrement(&g_nPlotBatch);
+	CsLock l(g_cs);
+	if (g_plotGen != gen0 || g_plotInflight != 0 || g_genInflight != 0) return false;  // a plot generation passed
+	if (keep && (g_epoch != epoch0 || g_inflight != 0)) keep = false;
+	if (!keep) InterlockedIncrement(&g_nPlotDropped);
+	for (int32_t i = 0; i < n; ++i)
+	{
+		const int px = x + i * dx, py = y + i * dy;
+		PlotRec* rec = g_plotXY.find(PlotKeyXY(px, py));
+		if (!rec)
+		{
+			rec = new PlotRec();
+			memset(rec, 0, sizeof(*rec));
+			g_plotRecs.push_back(rec);
+			g_plotXY.put(PlotKeyXY(px, py), rec);
+			rec->x = px;
+			rec->y = py;
+		}
+		if (rec->h.type != a[i].h.type || rec->h.id != a[i].h.id)
+		{
+			rec->h = a[i].h;
+			rec->vals = false;
+			g_plotById.put(PlotKeyH(a[i].h), rec);
+			g_canonHandles.insert(std::make_pair(a[i].h.type, a[i].h.id));
+		}
+		rec->gen = gen0;
+		if (keep)
+		{
+			rec->terrain = a[i].terrain;
+			rec->feature = a[i].feature;
+			rec->improvement = a[i].improvement;
+			rec->fog = a[i].fog;
+			rec->river = a[i].river;
+			rec->revealed = a[i].revealed;
+			rec->revArg = (int32_t)revArg;
+			rec->epoch = epoch0;
+			rec->vals = true;
+		}
+	}
+	InterlockedExchangeAdd(&g_nPlotBatchPlots, n);
+	if (!keep) t_plotSkip = 64;
+	return true;
+}
+}  // namespace
+
+bool PlotGenBefore(uint32_t method)
+{
+	if (!g_ready) return false;
+	if (method != kM_ICvGame1_Init && method != kM_ICvGame1_Uninit && method != kM_ICvGame1_Read &&
+	    method != kM_ICvGame2_Init && method != kM_ICvGame2_Uninit && method != kM_ICvGame2_Read &&
+	    method != kM_ICvMap1_Init && method != kM_ICvMap1_Uninit && method != kM_ICvMap1_Read &&
+	    method != kM_ICvGameContext3_Init && method != kM_ICvGameContext3_Uninit &&
+	    method != kM_ICvDLLDatabaseUtility1_CacheGameDatabaseData &&
+	    method != kM_ICvDLLDatabaseUtility1_FlushGameDatabaseData)
+		return false;
+	CsLock l(g_cs);
+	InterlockedIncrement(&g_plotInflight);
+	InterlockedIncrement(&g_plotGen);
+	PlotClearLocked();
+	return true;
+}
+
+void PlotGenAfter(bool changed)
+{
+	if (!changed) return;
+	CsLock l(g_cs);
+	InterlockedIncrement(&g_plotGen);
+	PlotClearLocked();
+	InterlockedDecrement(&g_plotInflight);
+}
+
+void* PlotAnswer(uint32_t method, vpipc::Handle mapH, int x, int y)
+{
+	if (!PlotUsable() || !IsCanonHandle(mapH)) return kCross;
+	uint32_t chan = 0;
+	if (!ProxyRtInt::ThreadChannel(chan)) return kCross;
+	InterlockedIncrement(&g_nPlotGetPlot);
+	// the run: the step from this thread's last GetPlot
+	if (t_gpHave)
+	{
+		const int dx = x - t_gpX, dy = y - t_gpY;
+		if ((dx || dy) && dx >= -3 && dx <= 3 && dy >= -3 && dy <= 3)
+		{
+			if (dx == t_gpDX && dy == t_gpDY) ++t_gpRun;
+			else
+			{
+				t_gpDX = dx;
+				t_gpDY = dy;
+				t_gpRun = 1;
+			}
+		}
+		else if (dx || dy) t_gpRun = 0;
+	}
+	t_gpHave = 1;
+	t_gpX = x;
+	t_gpY = y;
+	vpipc::Handle h = {0, 0};
+	for (int pass = 0; pass < 2; ++pass)
+	{
+		{
+			CsLock l(g_cs);
+			const PlotRec* rec = g_plotXY.find(PlotKeyXY(x, y));
+			if (rec && rec->gen == g_plotGen && (rec->h.type || rec->h.id))
+			{
+				h = rec->h;
+				break;
+			}
+		}
+		if (pass == 1 || !PlotFill(x, y, t_gpDX, t_gpDY, PlotCount())) return kCross;
+	}
+	ProxyRtInt::NoteLocal(method);
+	ThreadLocal& tl = TL();
+	std::vector<void*>& fl = tl.freeByHandle[std::make_pair(h.type, h.id)];
+	if (!fl.empty())
+	{
+		void* q = fl.back();
+		fl.pop_back();
+		tl.mine[q] = false;
+		InterlockedIncrement(&g_nReused);
+		return q;
+	}
+	void* p = ProxyRt::Wrap(h);
+	if (!p) return kCross;
+	LocalWrapper lw = {false, GetCurrentThreadId()};
+	{
+		CsLock l(g_cs);
+		g_local[p] = lw;
+	}
+	tl.mine[p] = false;
+	InterlockedIncrement(&g_nLocalWrappers);
+	return p;
+}
+
+bool PlotRead(uint32_t method, vpipc::Handle h, int field, int32_t arg, int32_t& value)
+{
+	if (!PlotUsable()) return false;
+	if (field == kPlotRevealed) g_lastRevArg = arg & ~1;  // the batch prefetches IsRevealed(team, false) only
+	const LONG e1 = g_epoch;
+	MemoryBarrier();
+	const LONG i = g_inflight;
+	MemoryBarrier();
+	const LONG e2 = g_epoch;
+	if (i != 0 || e1 != e2) return false;
+	int px = 0, py = 0;
+	{
+		CsLock l(g_cs);
+		const PlotRec* rec = g_plotById.find(PlotKeyH(h));
+		if (!rec || rec->gen != g_plotGen) return false;
+		if (rec->vals && rec->epoch == e1)
+		{
+			if (field == kPlotRevealed && rec->revArg != arg) return false;  // another team: cross
+			PlotValue(rec, field, value);
+			InterlockedIncrement(&g_nPlotHits);
+			ProxyRtInt::NoteLocal(method);
+			return true;
+		}
+		px = rec->x;
+		py = rec->y;
+	}
+	// The values are of an earlier epoch: read the run that starts here in one call and answer from it.
+	if (t_plotSkip > 0)
+	{
+		--t_plotSkip;
+		return false;
+	}
+	if (!PlotFill(px, py, t_gpDX, t_gpDY, PlotCount())) return false;
+	CsLock l(g_cs);
+	const PlotRec* rec = g_plotById.find(PlotKeyH(h));
+	if (!rec || rec->gen != g_plotGen || !rec->vals || rec->epoch != g_epoch || g_inflight != 0 ||
+	    (field == kPlotRevealed && rec->revArg != arg))
+		return false;
+	PlotValue(rec, field, value);
+	InterlockedIncrement(&g_nPlotHits);
+	ProxyRtInt::NoteLocal(method);
+	return true;
+}
+
+void PlotReport()
+{
+	ProxyRtInt::Log("local: plot block (ticket 0951): GetPlot calls %ld, getter hits %ld, batches %ld (%ld plots, dropped "
+	                "by the bracket %ld, failed %ld, refused %ld), plot generation %ld",
+	                g_nPlotGetPlot, g_nPlotHits, g_nPlotBatch, g_nPlotBatchPlots, g_nPlotDropped, g_nPlotBatchFail,
+	                g_nPlotRefused, g_plotGen);
+}
+}  // namespace ProxyLocal
+
+namespace ProxyLocal
+{
 void FreeThread()
 {
 	delete t_tl;

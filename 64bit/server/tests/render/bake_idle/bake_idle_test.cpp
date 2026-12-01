@@ -320,6 +320,120 @@ static void TestRestHoldZeroIs0749()
 	CHECK(a.calls == b.calls && a.capped == b.capped && a.windows == b.windows && b.held == 0);
 }
 
+// ---- ticket 0882: the post-load bake-ahead period (PostLoadBakeAhead) ----
+typedef PostLoadBakeAhead PL;
+
+static void TestPostLoadDefaults()
+{
+	PL p;
+	CHECK(kPostLoadFitDefault == 1 && p.mode == 1 && p.on() && !p.open() && !p.prep() && !p.armed);
+	CHECK(kPostLoadFitMaxMs == 600000 && p.maxMs == kPostLoadFitMaxMs);
+	PL::Event e = PL::kOpened;
+	// no field yet: nothing armed, nothing open, the event cleared
+	CHECK(!p.step(0, true, false, false, false, &e) && e == PL::kNone && p.periods == 0 && p.calls == 0);
+}
+
+static void TestPostLoadLife()
+{
+	PL p;
+	PL::Event e = PL::kNone;
+	CHECK(p.onField(3, 100) == PL::kNone && p.armed && !p.open());
+	// before the field's first drawn frame: not in the period, still armed
+	CHECK(!p.step(110, false, false, false, false, &e) && e == PL::kNone && p.armed);
+	// the first call after it opens the period (in it), even with aheadDone already true (seen by the next call)
+	CHECK(p.step(120, true, false, true, false, &e) && e == PL::kOpened && p.open() && !p.armed && p.periods == 1);
+	CHECK(p.prep() && p.calls == 1 && p.runCalls == 1);
+	// the next call reads aheadDone: closed, kClosedDone, its numbers kept
+	CHECK(!p.step(130, true, false, true, false, &e) && e == PL::kClosedDone && !p.open());
+	CHECK(p.lastWhy == PL::kClosedDone && p.lastMs == 10 && p.lastCalls == 1 && p.lastSeq == 3 && !p.prep());
+	// closed: later calls are outside, no event
+	CHECK(!p.step(140, true, false, false, false, &e) && e == PL::kNone && p.calls == 1);
+	// a long period: in it until the residency is done
+	CHECK(p.onField(4, 1000) == PL::kNone && p.armed);
+	CHECK(p.step(1010, true, false, false, false, &e) && e == PL::kOpened);
+	for(int i = 1; i <= 500; ++i)
+		CHECK(p.step(1010 + 10.0 * i, true, false, false, false, &e) && e == PL::kNone);
+	CHECK(p.runCalls == 501 && p.calls == 502);
+	CHECK(!p.step(7000, true, false, true, false, &e) && e == PL::kClosedDone && p.lastMs == 5990 && p.lastCalls == 501);
+	CHECK(p.periods == 2);
+}
+
+static void TestPostLoadEnds()
+{
+	PL p;
+	PL::Event e = PL::kNone;
+	// stopped (out of memory at radius 0)
+	p.onField(1, 0);
+	CHECK(p.step(10, true, false, false, false, &e) && e == PL::kOpened);
+	CHECK(!p.step(20, true, false, false, true, &e) && e == PL::kClosedStopped && p.lastWhy == PL::kClosedStopped);
+	// aheadDone wins over stopped when both are set
+	p.onField(2, 100);
+	p.step(110, true, false, false, false, &e);
+	CHECK(!p.step(120, true, false, true, true, &e) && e == PL::kClosedDone);
+	// the bound
+	p.maxMs = 1000;
+	p.onField(3, 200);
+	CHECK(p.step(210, true, false, false, false, &e) && e == PL::kOpened);
+	CHECK(p.step(1209.9, true, false, false, false, &e) && e == PL::kNone);
+	CHECK(!p.step(1210, true, false, false, false, &e) && e == PL::kClosedBound && p.lastMs == 1000);
+	// a new load's field closes an open period (kClosedLoad from onField) and arms the next
+	p.maxMs = kPostLoadFitMaxMs;
+	p.onField(4, 2000);
+	CHECK(p.step(2010, true, false, false, false, &e) && e == PL::kOpened);
+	CHECK(p.onField(5, 2500) == PL::kClosedLoad && !p.open() && p.armed && p.lastSeq == 4 && p.lastMs == 490);
+	CHECK(!p.step(2510, false, false, false, false, &e) && e == PL::kNone);
+	CHECK(p.step(2520, true, false, false, false, &e) && e == PL::kOpened && p.seq == 5);
+	// the event pointer may be NULL
+	CHECK(p.step(2530, true, false, false, false, nullptr));
+	CHECK(!p.step(2540, true, false, true, false, nullptr) && p.lastWhy == PL::kClosedDone);
+}
+
+static void TestPostLoadLiveEditKeepsPeriod()
+{
+	PL p;
+	PL::Event e = PL::kNone;
+	p.onField(7, 0);
+	CHECK(p.step(10, true, false, false, false, &e) && e == PL::kOpened);
+	// the same load's field again (a live edit applied whole): the period runs on, nothing re-armed
+	CHECK(p.onField(7, 50) == PL::kNone && p.open() && !p.armed);
+	CHECK(p.step(60, true, false, false, false, &e) && e == PL::kNone && p.periods == 1);
+	// closed, then the same load's field again: no new period
+	CHECK(!p.step(70, true, false, true, false, &e) && e == PL::kClosedDone);
+	CHECK(p.onField(7, 80) == PL::kNone && !p.armed);
+	CHECK(!p.step(90, true, false, false, false, &e) && e == PL::kNone && p.periods == 1);
+}
+
+static void TestPostLoadOffAndSettle()
+{
+	static const int kModes[] = {0, 3, -1};
+	for(int mode : kModes)
+	{
+		PL p;
+		p.mode = mode;
+		PL::Event e = PL::kNone;
+		CHECK(!p.on());
+		CHECK(p.onField(1, 0) == PL::kNone && !p.armed);
+		for(int i = 0; i < 50; ++i)
+			CHECK(!p.step(10.0 * i, true, false, false, false, &e) && e == PL::kNone);
+		CHECK(p.periods == 0 && p.calls == 0 && !p.prep());
+	}
+	// settle (the offline players) never opens a period and never counts a call; a live call afterwards opens it
+	PL p;
+	PL::Event e = PL::kNone;
+	p.onField(1, 0);
+	for(int i = 0; i < 20; ++i)
+		CHECK(!p.step(10.0 * i, true, true, false, false, &e) && e == PL::kNone);
+	CHECK(p.armed && !p.open() && p.periods == 0);
+	CHECK(p.step(300, true, false, false, false, &e) && e == PL::kOpened);
+	// settle inside an open period: not in it, the period stays open
+	CHECK(!p.step(310, true, true, true, false, &e) && e == PL::kNone && p.open());
+	// mode 2: the fit only, no prep
+	PL q;
+	q.mode = 2;
+	q.onField(1, 0);
+	CHECK(q.on() && q.step(10, true, false, false, false, &e) && e == PL::kOpened && !q.prep());
+}
+
 int main()
 {
 	TestBudget();
@@ -336,6 +450,11 @@ int main()
 	TestRestHoldBoundedByWindow();
 	TestRestHoldOffAndSettle();
 	TestRestHoldZeroIs0749();
+	TestPostLoadDefaults();
+	TestPostLoadLife();
+	TestPostLoadEnds();
+	TestPostLoadLiveEditKeepsPeriod();
+	TestPostLoadOffAndSettle();
 	if(g_fails)
 	{
 		printf("bake_idle_test: FAILED: %d of %d checks\n", g_fails, g_checks);

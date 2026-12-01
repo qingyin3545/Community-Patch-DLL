@@ -1218,10 +1218,11 @@ C5R_TEST(bridge_dropped_or_kept)
     BridgePlacement p = placeBridge(m, n, o, rows, f, 0, 0);
     CHECK(p.action == BridgeAction::Drop && p.edgeKey != 0);
     for (int k = 0; k < 16; ++k) CHECK(p.rows[k] == rows[k]);
-    // at a plot's centre (no edge within reach): kept as it is
+    CHECK(!p.byEnds);
+    // at a plot's centre (no edge within reach) with both deck ends on that plot: dropped (ticket 0913; was kept as it is)
     identityAt(rows, sx, sy * kIsoY);
     p = placeBridge(m, n, o, rows, f, 0, 0);
-    CHECK(p.action == BridgeAction::Keep && p.edgeKey == 0);
+    CHECK(p.action == BridgeAction::Drop && p.byEnds && p.edgeKey == 0 && p.edgeDist > kBridgeEdgeReach);
     for (int k = 0; k < 16; ++k) CHECK(p.rows[k] == rows[k]);
     // off the map, non-finite rows, a network of another map: kept
     identityAt(rows, -500.0f, -500.0f);
@@ -1240,6 +1241,82 @@ C5R_TEST(bridge_dropped_or_kept)
     CHECK(!edgeCrossing(m, n, o, 4, 4, sx, sy * kIsoY, 7, X, Y, dx, dy));
     CHECK(edgeCrossing(m, n, o, 4, 4, sx, sy * kIsoY, 0, X, Y, dx, dy));
     CHECK(std::fabs(X - sx - 32.0f) < 1e-3f && std::fabs(dx - 1.0f) < 1e-4f);
+}
+
+C5R_TEST(bridge_far_from_every_edge_middle)
+{
+    // ticket 0913: the EXE's random layout can put a deck whose centre lies inside a plot, more than kBridgeEdgeReach from
+    // every edge middle (0893's kept bridge at (102,56)). It is never kept at the EXE's place: fitted by its two deck ends
+    // when they lie on two neighbouring plots (then moved onto our crossing of that edge, or dropped where our layout does
+    // not join it), dropped otherwise.
+    MapIn m = blank(12, 10);
+    for (int x = 2; x <= 7; ++x) setBand(m, x, 4, kBandRoad);
+    Network n;
+    CHECK_OK(buildNetwork(m, n));
+    const LayoutOptions o = variantE();
+    const float ox = 100.0f, oy = 250.0f;
+    const std::vector<uint8_t> vb = bridgeMesh(0.0f, 0.0f, 0.0f, 20);   // 11.6 long along x
+    BridgeFit f;
+    CHECK_OK(fitBridgeMesh(vb.data(), vb.size(), 20, f));
+    float sx, sy, rows[16];
+    plotCentre(4, 4, sx, sy);
+    const float cX = sx, cY = sy * kIsoY;   // the centre of plot (4,4) (iso)
+    // (a) a long deck (x scaled by 5: 58 long) centred 11 east of (4,4)'s centre: 21 from the E edge's middle, farther from
+    // the others; its ends (11 -+ 29) lie on (4,4) and (5,4): the edge (4,4)-(5,4), which our road crosses: moved there
+    identityAt(rows, cX + 11.0f - ox, cY - oy);
+    rows[0] = 5.0f;
+    BridgePlacement p = placeBridge(m, n, o, rows, f, ox, oy);
+    CHECK(p.action == BridgeAction::Move && p.byEnds);
+    CHECK(p.plot == 4 * 12 + 4 && p.dir == 0 && p.edgeKey == (4u * 12 + 4) * 6 + 1);
+    CHECK(std::fabs(p.edgeDist - 21.0f) < 0.05f && p.edgeDist > kBridgeEdgeReach);
+    float X, Y, dx, dy;
+    CHECK(edgeCrossing(m, n, o, 4, 4, cX, cY, 0, X, Y, dx, dy));
+    float wx, wy, wz;
+    applyRows(p.rows, f.cx, f.cy, f.cz, wx, wy, wz);
+    CHECK(std::fabs(wx + ox - X) < 1e-3f && std::fabs(wy + oy - Y) < 1e-3f && std::fabs(wz - f.cz) < 1e-4f);
+    CHECK(std::fabs(p.shift - 21.0f) < 0.05f && std::fabs(p.turnDeg) < 0.05f);
+    // the same deck mirrored, 11 west of (5,4)'s centre: the same edge from the other plot
+    identityAt(rows, cX + 64.0f - 11.0f - ox, cY - oy);
+    rows[0] = 5.0f;
+    const BridgePlacement q = placeBridge(m, n, o, rows, f, ox, oy);
+    CHECK(q.action == BridgeAction::Move && q.byEnds && q.edgeKey == p.edgeKey);
+    applyRows(q.rows, f.cx, f.cy, f.cz, wx, wy, wz);
+    CHECK(std::fabs(wx + ox - X) < 1e-3f && std::fabs(wy + oy - Y) < 1e-3f);
+    // (b) the same long deck turned along the edge (north-south), centred where (a) was: both ends on (4,4): dropped
+    const std::vector<uint8_t> vbn = bridgeMesh(90.0f, 0.0f, 0.0f, 20);
+    BridgeFit fn;
+    CHECK_OK(fitBridgeMesh(vbn.data(), vbn.size(), 20, fn));
+    identityAt(rows, cX + 11.0f - ox, cY - oy);
+    rows[5] = 5.0f;
+    p = placeBridge(m, n, o, rows, fn, ox, oy);
+    CHECK(p.action == BridgeAction::Drop && p.byEnds && p.edgeKey == 0 && p.edgeDist > kBridgeEdgeReach);
+    for (int k = 0; k < 16; ++k) CHECK(p.rows[k] == rows[k]);
+    // (c) a long deck spanning the edge (7,4)-(8,4), where our road ends at (7,4): the edge by its ends, not joined: dropped
+    float ex, ey;
+    plotCentre(7, 4, ex, ey);
+    identityAt(rows, ex + 11.0f - ox, ey * kIsoY - oy);
+    rows[0] = 5.0f;
+    p = placeBridge(m, n, o, rows, f, ox, oy);
+    CHECK(p.action == BridgeAction::Drop && p.byEnds && p.edgeKey == (4u * 12 + 7) * 6 + 1);
+    for (int k = 0; k < 16; ++k) CHECK(p.rows[k] == rows[k]);
+    // (d) ends on two plots that are not neighbours (a deck 116 long, centred on (4,4)): dropped
+    identityAt(rows, cX - ox, cY - oy);
+    rows[0] = 10.0f;
+    p = placeBridge(m, n, o, rows, f, ox, oy);
+    CHECK(p.action == BridgeAction::Drop && p.byEnds && p.edgeKey == 0);
+    // (e) within reach the centre still decides, as before: a short deck 3 off the E edge's middle is moved, not by its ends
+    identityAt(rows, cX + 29.0f - ox, cY - oy);
+    p = placeBridge(m, n, o, rows, f, ox, oy);
+    CHECK(p.action == BridgeAction::Move && !p.byEnds && std::fabs(p.edgeDist - 3.0f) < 1e-3f);
+    // (f) a far deck at the west edge of a map without wrap, one end past the edge (no plot there): both ends fall to (0,4):
+    // dropped; a deck off the map entirely: kept as before
+    plotCentre(0, 4, ex, ey);
+    identityAt(rows, ex - 20.0f - ox, ey * kIsoY - oy);
+    rows[0] = 5.0f;
+    p = placeBridge(m, n, o, rows, f, ox, oy);
+    CHECK(p.action == BridgeAction::Drop && p.byEnds);
+    identityAt(rows, -5000.0f, -5000.0f);
+    CHECK(placeBridge(m, n, o, rows, f, ox, oy).action == BridgeAction::Keep);
 }
 
 C5R_TEST(bridge_on_every_edge_direction_and_the_seam)
@@ -1509,6 +1586,420 @@ C5R_TEST(connection_width_and_lanes)
             CHECK_ERR(layOut(m, n, o, r), Err::BadLayout);
             CHECK(r.empty());
         }
+}
+
+// ---- the pillaged look (ticket 0892) ----
+
+namespace {
+
+struct PillageCount {
+    uint32_t vertices = 0, trail = 0, rubble = 0, other = 0;
+    float trailReach = 0, rubbleReach = 0;   // largest distance of a trail / rubble vertex from the row's centre line (iso)
+};
+
+// Every vertex of the plot's decals sorted into the pillaged band's trail rows, its rubble region, or neither.
+PillageCount countPillaged(const RoadDecals& r, uint32_t plot, Band band, float cyIso)
+{
+    PillageCount c;
+    const BandLook& lk = bandLook(band);
+    const RubbleLook* rb = rubbleLook(band);
+    for (size_t k = 0; k < r.decals.size(); ++k) {
+        if (r.owner[k] != plot) continue;
+        const decal::Decal& d = r.decals[k];
+        for (uint32_t v = d.firstVertex; v < d.firstVertex + d.vertexCount; ++v) {
+            const decal::DecalVertex& dv = r.vertices[v];
+            const float uu = bake::halfToFloat(dv.u), vv = bake::halfToFloat(dv.v);
+            const float y = d.rect[1] + bake::halfToFloat(dv.py) * (d.rect[3] - d.rect[1]);
+            const float dist = std::fabs(y * kIsoY - cyIso);
+            c.vertices++;
+            bool row = false;
+            for (int q = 0; q < 3; ++q) row = row || std::fabs(vv - lk.v[q]) < 2e-3f;
+            if (row && uu >= lk.u0 - 1e-3f && uu <= lk.u1 + 1e-3f) {
+                c.trail++;
+                c.trailReach = (std::max)(c.trailReach, dist);
+            } else if (rb && uu >= rb->u0 - 1e-3f && uu <= rb->u1 + 1e-3f && vv >= rb->v0 - 1e-3f && vv <= rb->v1 + 1e-3f) {
+                c.rubble++;
+                c.rubbleReach = (std::max)(c.rubbleReach, dist);
+            } else {
+                c.other++;
+            }
+        }
+    }
+    return c;
+}
+
+}  // namespace
+
+C5R_TEST(pillaged_look)
+{
+    // the band helpers
+    CHECK(isPillaged(kBandRoadPillaged) && isPillaged(kBandRailPillaged) && !isPillaged(kBandRoad) && !isPillaged(kBandNone));
+    CHECK_EQ(intactBand(kBandRoadPillaged), kBandRoad);
+    CHECK_EQ(intactBand(kBandRailPillaged), kBandRail);
+    CHECK_EQ(intactBand(kBandRoadTrade), kBandRoadTrade);
+    CHECK_EQ(pillagedBand(kBandRoad), kBandRoadPillaged);
+    CHECK_EQ(pillagedBand(kBandRoadTrade), kBandRoadPillaged);
+    CHECK_EQ(pillagedBand(kBandRailTrade), kBandRailPillaged);
+    CHECK_EQ(pillagedBand(kBandNone), kBandNone);
+    CHECK(rubbleLook(kBandRoadPillaged) && rubbleLook(kBandRailPillaged) && !rubbleLook(kBandRoad) && !rubbleLook(kBandRailTrade));
+    // a west-east road on row 3 and a railroad on row 6 (plots 2..7), plot 4 of each pillaged; a lone pillaged road on (9,9)
+    MapIn intact = blank(12, 12);
+    for (int x = 2; x <= 7; ++x) {
+        setBand(intact, x, 3, kBandRoad);
+        setBand(intact, x, 6, kBandRail);
+    }
+    setBand(intact, 9, 9, kBandRoad);
+    MapIn m = intact;
+    setBand(m, 4, 3, kBandRoadPillaged);
+    setBand(m, 4, 6, kBandRailPillaged);
+    setBand(m, 9, 9, kBandRoadPillaged);
+    const LayoutOptions o = variantE();
+    Network ni, n;
+    RoadDecals ri, r;
+    CHECK_OK(produce(intact, o, ni, ri));
+    CHECK_OK(produce(m, o, n, r));
+    // the network and the centre lines do not change with a pillage; one decal per piece as before
+    CHECK(ni.edges == n.edges);
+    CHECK_EQ(r.decals.size(), ri.decals.size());
+    CHECK(r.owner == ri.owner);
+    CHECK(std::equal(r.lines.begin(), r.lines.end(), ri.lines.begin(),
+                     [](float a, float b) { return (std::isnan(a) && std::isnan(b)) || a == b; }));
+    // the other plots' decals are the intact layout's, byte for byte
+    for (size_t k = 0; k < r.decals.size(); ++k) {
+        const uint32_t pl = r.owner[k];
+        const bool pill = pl == 3 * 12 + 4 || pl == 6 * 12 + 4 || pl == 9 * 12 + 9;
+        CHECK((r.decals[k].hash == ri.decals[k].hash) == !pill);
+    }
+    float cx, cy3, cy6, cy9;
+    plotCentre(4, 3, cx, cy3);
+    plotCentre(4, 6, cx, cy6);
+    plotCentre(9, 9, cx, cy9);
+    // the pillaged road: the trail's rows and the rubble only; the trail as narrow as the band, the stamps wider
+    const PillageCount road = countPillaged(r, 3 * 12 + 4, kBandRoadPillaged, cy3 * kIsoY);
+    CHECK(road.vertices > 0 && road.other == 0 && road.trail > 0 && road.rubble > 0);
+    CHECK(std::fabs(road.trailReach - bandLook(kBandRoadPillaged).halfWidth) < 0.06f);
+    CHECK(std::fabs(road.rubbleReach - rubbleLook(kBandRoadPillaged)->halfWidth) < 0.06f);
+    // two stamps on the through piece (one per edge end), each one strip of 3 rows: the rubble vertices are twice one's
+    const PillageCount lone = countPillaged(r, 9 * 12 + 9, kBandRoadPillaged, cy9 * kIsoY);
+    CHECK(lone.rubble > 0 && lone.other == 0);
+    CHECK(road.rubble > lone.rubble);   // the stub: one stamp over its whole length (16 samples, shorter than a stamp)
+    // the pillaged railroad: its own rows and rubble
+    const PillageCount rail = countPillaged(r, 6 * 12 + 4, kBandRailPillaged, cy6 * kIsoY);
+    CHECK(rail.vertices > 0 && rail.other == 0 && rail.trail > 0 && rail.rubble > 0);
+    CHECK(std::fabs(rail.trailReach - bandLook(kBandRailPillaged).halfWidth) < 0.06f);
+    // (the railroad's keep-outs take both edge rows of its box: its stamp reaches 0.94 of its half width, 2026-11-30)
+    CHECK(rail.rubbleReach < rubbleLook(kBandRailPillaged)->halfWidth + 0.06f &&
+          rail.rubbleReach > 0.9f * rubbleLook(kBandRailPillaged)->halfWidth);
+    // negative: the intact road's plot has no rubble and other rows (sorted by the pillaged band's look, it is all "other")
+    const PillageCount none = countPillaged(ri, 3 * 12 + 4, kBandRoadPillaged, cy3 * kIsoY);
+    CHECK(none.vertices > 0 && none.rubble == 0 && none.trail == 0 && none.other == none.vertices);
+    // the stamps lie at the edge ends: no rubble vertex within 5 iso samples of the plot's centre along the row (the
+    // through piece's stamps span 0.05 .. 20.95 from each edge middle, 32 from the centre)
+    for (size_t k = 0; k < r.decals.size(); ++k) {
+        if (r.owner[k] != 3 * 12 + 4) continue;
+        const decal::Decal& d = r.decals[k];
+        const RubbleLook* rb = rubbleLook(kBandRoadPillaged);
+        for (uint32_t v = d.firstVertex; v < d.firstVertex + d.vertexCount; ++v) {
+            const decal::DecalVertex& dv = r.vertices[v];
+            const float uu = bake::halfToFloat(dv.u), vv = bake::halfToFloat(dv.v);
+            if (!(uu >= rb->u0 - 1e-3f && vv >= rb->v0 - 1e-3f && vv <= rb->v1 + 1e-3f)) continue;
+            const float x = d.rect[0] + bake::halfToFloat(dv.px) * (d.rect[2] - d.rect[0]);
+            CHECK(std::fabs(x - cx) > 5.0f);
+        }
+    }
+    // the keep-outs (2026-11-30): no rubble triangle lies inside one (each triangle's uv centroid), and every keep-out
+    // edge inside the box is a grid line (some triangle has a vertex on it), on both bands
+    for (const std::pair<uint32_t, Band> pb : {std::make_pair(3u * 12 + 4, kBandRoadPillaged),
+                                                std::make_pair(6u * 12 + 4, kBandRailPillaged)}) {
+        const RubbleLook* rb = rubbleLook(pb.second);
+        CHECK(rb->keepOuts > 0 && rb->keepOuts <= kRubbleKeepOutMax);
+        uint32_t tris = 0, inside = 0;
+        for (size_t k = 0; k < r.decals.size(); ++k) {
+            if (r.owner[k] != pb.first) continue;
+            const decal::Decal& d = r.decals[k];
+            CHECK_EQ(d.vertexCount % 3, 0u);
+            for (uint32_t v = d.firstVertex; v + 2 < d.firstVertex + d.vertexCount; v += 3) {
+                float uc = 0, vc = 0;
+                for (uint32_t e = 0; e < 3; ++e) {
+                    uc += bake::halfToFloat(r.vertices[v + e].u) / 3;
+                    vc += bake::halfToFloat(r.vertices[v + e].v) / 3;
+                }
+                if (!(uc > rb->u0 && uc < rb->u1 && vc > rb->v0 && vc < rb->v1)) continue;
+                tris++;
+                for (int q = 0; q < rb->keepOuts; ++q)
+                    if (uc > rb->keepOut[q][0] + 2e-3f && uc < rb->keepOut[q][1] - 2e-3f && vc > rb->keepOut[q][2] + 2e-3f &&
+                        vc < rb->keepOut[q][3] - 2e-3f)
+                        inside++;
+            }
+        }
+        CHECK(tris > 0);
+        CHECK_EQ(inside, 0u);
+    }
+    // the trees' cut: a pillaged plot cuts as its intact band (the same mask as the intact layout's)
+    const float world[4] = {0, 0, 64.0f * 12 - 1, 64.0f * 16 - 1};
+    RoadFootprint fi, fpil;
+    CHECK_OK(fi.build(intact, ri, world, 3.0f, &o));
+    CHECK_OK(fpil.build(m, r, world, 3.0f, &o));
+    CHECK_EQ(fi.hash(), fpil.hash());
+    // deterministic
+    RoadDecals again;
+    CHECK_OK(layOut(m, n, o, again));
+    CHECK(sameDecals(r, again));
+}
+
+// ---- the rubble silhouette (ticket 0979) ----
+
+namespace {
+
+const uint32_t kTw = 512, kTh = 256;   // the size of the player's route albedo (a synthetic one here: no game file, D83)
+
+// a clear texture with an opaque rectangle (texels x0 .. x1 - 1, y0 .. y1 - 1)
+void opaqueRect(std::vector<uint8_t>& a, uint32_t x0, uint32_t x1, uint32_t y0, uint32_t y1)
+{
+    for (uint32_t y = y0; y < y1; ++y)
+        for (uint32_t x = x0; x < x1; ++x) a[static_cast<size_t>(y) * kTw + x] = 255;
+}
+
+void put32(std::vector<uint8_t>& b, size_t off, uint32_t v) { std::memcpy(b.data() + off, &v, 4); }
+
+// a legacy-header DDS of the alpha (0 or 255 texels only): kind "DXT1", "DXT3", "DXT5" or "ARGB" (A8R8G8B8)
+std::vector<uint8_t> makeDds(const std::vector<uint8_t>& a, const std::string& kind)
+{
+    std::vector<uint8_t> b(128, 0);
+    std::memcpy(b.data(), "DDS ", 4);
+    put32(b, 4, 124);
+    put32(b, 12, kTh);
+    put32(b, 16, kTw);
+    put32(b, 76, 32);
+    if (kind == "ARGB") {
+        put32(b, 80, 0x41);
+        put32(b, 88, 32);
+        put32(b, 92, 0x00FF0000u);
+        put32(b, 96, 0x0000FF00u);
+        put32(b, 100, 0x000000FFu);
+        put32(b, 104, 0xFF000000u);
+        for (uint8_t v : a) {
+            b.push_back(0x40);
+            b.push_back(0x80);
+            b.push_back(0xC0);
+            b.push_back(v);
+        }
+        return b;
+    }
+    put32(b, 80, 0x4);
+    std::memcpy(b.data() + 84, kind.data(), 4);
+    for (uint32_t by = 0; by < kTh / 4; ++by)
+        for (uint32_t bx = 0; bx < kTw / 4; ++bx) {
+            uint8_t blk[16] = {0};
+            for (int i = 0; i < 16; ++i) {
+                const bool on = a[static_cast<size_t>(by * 4 + (i >> 2)) * kTw + bx * 4 + (i & 3)] != 0;
+                if (kind == "DXT1") {   // colour 0 = colour 1 = 0: index 3 is transparent
+                    if (!on) blk[4 + i / 4] |= static_cast<uint8_t>(3 << (2 * (i & 3)));
+                } else if (kind == "DXT3") {
+                    if (on) blk[i / 2] |= static_cast<uint8_t>(15 << (4 * (i & 1)));
+                } else {   // DXT5: end points 255 and 0, index 0 = 255, index 1 = 0
+                    blk[0] = 255;
+                    blk[1] = 0;
+                    if (!on) {
+                        const int bit = 16 + 3 * i;
+                        blk[bit / 8] |= static_cast<uint8_t>(1 << (bit % 8));
+                    }
+                }
+            }
+            b.insert(b.end(), blk, blk + (kind == "DXT1" ? 8 : 16));
+        }
+    return b;
+}
+
+// The uv area and count of a plot's rubble triangles (uv centroid inside the band's rubble box), and whether every one lies
+// inside the silhouette and outside the keep-outs.
+struct RubbleTris {
+    uint32_t tris = 0, outside = 0;
+    double area = 0;
+};
+RubbleTris rubbleTris(const RoadDecals& r, uint32_t plot, Band band, const RubbleSilhouette* sil)
+{
+    RubbleTris t;
+    const RubbleLook* rb = rubbleLook(band);
+    for (size_t k = 0; k < r.decals.size(); ++k) {
+        if (r.owner[k] != plot) continue;
+        const decal::Decal& d = r.decals[k];
+        for (uint32_t v = d.firstVertex; v + 2 < d.firstVertex + d.vertexCount; v += 3) {
+            float u[3], w[3];
+            for (uint32_t e = 0; e < 3; ++e) {
+                u[e] = bake::halfToFloat(r.vertices[v + e].u);
+                w[e] = bake::halfToFloat(r.vertices[v + e].v);
+            }
+            const float uc = (u[0] + u[1] + u[2]) / 3, vc = (w[0] + w[1] + w[2]) / 3;
+            if (!(uc > rb->u0 && uc < rb->u1 && vc > rb->v0 && vc < rb->v1)) continue;
+            t.tris++;
+            t.area += 0.5 * std::fabs((u[1] - u[0]) * (w[2] - w[0]) - (u[2] - u[0]) * (w[1] - w[0]));
+            if (sil && !sil->filled(uc, vc)) t.outside++;
+        }
+    }
+    return t;
+}
+
+}  // namespace
+
+C5R_TEST(rubble_silhouette)
+{
+    // the regions' texels (roads.cpp kRubble): road x 315 .. 505, y 144 .. 256; railroad x 139 .. 328, y 110 .. 224
+    std::vector<uint8_t> a(static_cast<size_t>(kTw) * kTh, 0);
+    opaqueRect(a, 200, 260, 150, 190);   // in the railroad's box, clear of its keep-outs
+    opaqueRect(a, 400, 440, 200, 220);   // in the road's box, clear of its keep-outs
+    a[static_cast<size_t>(120) * kTw + 300] = 8;   // below the threshold of 9 used here: not filled
+    a[static_cast<size_t>(212) * kTw + 160] = 9;   // at it: its cell filled
+    // the defaults (2-texel cells, alpha >= 68): the lone texels are under the threshold; the railroad's cells x 138 .. 327
+    // (95), y 110 .. 223 (57)
+    CHECK_EQ(kRubbleCellTexels, 2u);
+    CHECK_EQ(kRubbleAlphaMin, 68);
+    RubbleSilhouettes s;
+    CHECK_OK(rubbleSilhouettesFromAlpha(a.data(), kTw, kTh, s));
+    CHECK_EQ(s.band[1].cols, 95u);
+    CHECK_EQ(s.band[1].rows, 57u);
+    CHECK(!s.band[1].filled(160.5f / kTw, 212.5f / kTh) && s.band[1].filled(230.5f / kTw, 170.5f / kTh));
+    CHECK(!s.band[1].filled(230.5f / kTw, 149.5f / kTh));   // 2-texel cells: row 149 lies in the cell 148 .. 149, clear
+    a[static_cast<size_t>(212) * kTw + 160] = 67;
+    CHECK_OK(rubbleSilhouettesFromAlpha(a.data(), kTw, kTh, s));
+    CHECK(!s.band[1].filled(160.5f / kTw, 212.5f / kTh));
+    a[static_cast<size_t>(212) * kTw + 160] = 68;
+    CHECK_OK(rubbleSilhouettesFromAlpha(a.data(), kTw, kTh, s));
+    CHECK(s.band[1].filled(160.5f / kTw, 212.5f / kTh) && s.band[1].filled(161.5f / kTw, 213.5f / kTh));
+    CHECK(!s.band[1].filled(162.5f / kTw, 212.5f / kTh));
+    a[static_cast<size_t>(212) * kTw + 160] = 9;
+    // the rest with 4-texel cells and alpha >= 9
+    CHECK_OK(rubbleSilhouettesFromAlpha(a.data(), kTw, kTh, s, 4, 9));
+    CHECK_EQ(s.width, kTw);
+    const RubbleSilhouette& rail = s.band[1];
+    const RubbleSilhouette& road = s.band[0];
+    // the cells on the texture's own grid of 4 texels: railroad texels x 139 .. 327, y 110 .. 223, so cells x 136 .. 327 (48),
+    // y 108 .. 223 (29)
+    CHECK_EQ(rail.cols, 48u);
+    CHECK_EQ(rail.rows, 29u);
+    CHECK(std::fabs(rail.su0 - 136.0f / kTw) < 1e-6f && std::fabs(rail.sv0 - 108.0f / kTh) < 1e-6f);
+    CHECK(std::fabs(rail.sdu - 4.0f / kTw) < 1e-7f && std::fabs(rail.sdv - 4.0f / kTh) < 1e-7f);
+    auto at = [](const RubbleSilhouette& sh, float x, float y) { return sh.filled((x + 0.5f) / kTw, (y + 0.5f) / kTh); };
+    CHECK(at(rail, 200, 150) && at(rail, 259, 189) && at(rail, 230, 170));
+    CHECK(at(rail, 230, 148));    // the cell 148 .. 151 holds row 150
+    CHECK(!at(rail, 196, 170) && !at(rail, 260, 170) && !at(rail, 230, 147) && !at(rail, 230, 192));
+    CHECK(!at(rail, 300, 120));   // alpha 8
+    CHECK(at(rail, 160, 212));    // alpha 9
+    CHECK(at(road, 400, 200) && at(road, 439, 219) && !at(road, 396, 210) && !at(road, 440, 210));
+    // the lines: exactly the rectangles' cell edges and the lone texels' (railroad: u 200, 260, 160, 164; v 148, 192, 212, 216)
+    std::vector<float> ul = rail.uLines, vl = rail.vLines;
+    CHECK_EQ(ul.size(), 4u);
+    CHECK_EQ(vl.size(), 4u);
+    std::sort(ul.begin(), ul.end());
+    std::sort(vl.begin(), vl.end());
+    const float ue[4] = {160, 164, 200, 260}, ve[4] = {148, 192, 212, 216};
+    for (int i = 0; i < 4 && ul.size() == 4 && vl.size() == 4; ++i) {
+        CHECK(std::fabs(ul[i] - ue[i] / kTw) < 1e-6f);
+        CHECK(std::fabs(vl[i] - ve[i] / kTh) < 1e-6f);
+    }
+    // the DDS forms give the same bits (the lone texels are left out: BC1 has 1-bit alpha, BC2 4-bit)
+    a[static_cast<size_t>(120) * kTw + 300] = 0;
+    a[static_cast<size_t>(212) * kTw + 160] = 0;
+    RubbleSilhouettes ref;
+    CHECK_OK(rubbleSilhouettesFromAlpha(a.data(), kTw, kTh, ref));
+    for (const char* kind : {"DXT1", "DXT3", "DXT5", "ARGB"}) {
+        const std::vector<uint8_t> dds = makeDds(a, kind);
+        RubbleSilhouettes d;
+        CHECK_OK(rubbleSilhouettesFromDds(dds.data(), dds.size(), d));
+        for (int b = 0; b < 2; ++b) {
+            CHECK(d.band[b].fill == ref.band[b].fill);
+            CHECK(d.band[b].uLines == ref.band[b].uLines && d.band[b].vLines == ref.band[b].vLines);
+        }
+        CHECK(!d.format.empty());
+        // cut short, a wrong magic, an unknown format
+        RubbleSilhouettes bad;
+        CHECK(!rubbleSilhouettesFromDds(dds.data(), dds.size() - 1, bad).ok());
+        CHECK(bad.band[0].fill.empty());
+        std::vector<uint8_t> wrong = dds;
+        wrong[0] = 'X';
+        CHECK(!rubbleSilhouettesFromDds(wrong.data(), wrong.size(), bad).ok());
+    }
+    {
+        std::vector<uint8_t> ati = makeDds(a, "DXT5");
+        std::memcpy(ati.data() + 84, "ATI2", 4);
+        RubbleSilhouettes bad;
+        const Status st = rubbleSilhouettesFromDds(ati.data(), ati.size(), bad);
+        CHECK(!st.ok() && st.code == Err::Unsupported);
+        CHECK(!rubbleSilhouettesFromDds(ati.data(), 100, bad).ok());
+        CHECK(!rubbleSilhouettesFromAlpha(a.data(), 4, 4, bad).ok());
+        CHECK(!rubbleSilhouettesFromAlpha(a.data(), kTw, kTh, bad, 0).ok());
+    }
+
+    // the layout: the pillaged plots of pillaged_look's map, with no silhouette, a fully opaque one, a clear one and the
+    // rectangles'
+    MapIn m = blank(12, 12);
+    for (int x = 2; x <= 7; ++x) {
+        setBand(m, x, 3, kBandRoad);
+        setBand(m, x, 6, kBandRail);
+    }
+    setBand(m, 4, 3, kBandRoadPillaged);
+    setBand(m, 4, 6, kBandRailPillaged);
+    setBand(m, 9, 9, kBandRoadPillaged);
+    LayoutOptions o = variantE();
+    Network n;
+    RoadDecals plain, full, clear, rect;
+    CHECK_OK(produce(m, o, n, plain));
+    std::vector<uint8_t> all(a.size(), 255), none(a.size(), 0);
+    std::shared_ptr<RubbleSilhouettes> sFull(new RubbleSilhouettes()), sClear(new RubbleSilhouettes()), sRect(new RubbleSilhouettes());
+    CHECK_OK(rubbleSilhouettesFromAlpha(all.data(), kTw, kTh, *sFull, 4, 9));
+    CHECK_OK(rubbleSilhouettesFromAlpha(none.data(), kTw, kTh, *sClear, 4, 9));
+    CHECK_OK(rubbleSilhouettesFromAlpha(a.data(), kTw, kTh, *sRect, 4, 9));
+    CHECK(sFull->band[1].uLines.empty() && sClear->band[1].vLines.empty());
+    o.rubble = sFull;
+    CHECK_OK(produce(m, o, n, full));
+    o.rubble = sClear;
+    CHECK_OK(produce(m, o, n, clear));
+    o.rubble = sRect;
+    CHECK_OK(produce(m, o, n, rect));
+    // a fully opaque albedo draws what no silhouette draws, byte for byte
+    CHECK(sameDecals(plain, full));
+    const uint32_t railPlot = 6 * 12 + 4, roadPlot = 3 * 12 + 4;
+    // a clear one: no rubble at all, the trail and every other decal unchanged
+    CHECK_EQ(rubbleTris(clear, railPlot, kBandRailPillaged, nullptr).tris, 0u);
+    CHECK_EQ(rubbleTris(clear, roadPlot, kBandRoadPillaged, nullptr).tris, 0u);
+    CHECK_EQ(clear.decals.size(), plain.decals.size());
+    for (size_t k = 0; k < plain.decals.size(); ++k) {
+        const uint32_t pl = plain.owner[k];
+        if (pl != railPlot && pl != roadPlot && pl != 9 * 12 + 9) CHECK_EQ(clear.decals[k].hash, plain.decals[k].hash);
+    }
+    // the rectangles: every rubble triangle inside the silhouette, and the uv area the rectangle's per stamp
+    for (const std::pair<uint32_t, Band> pb : {std::make_pair(railPlot, kBandRailPillaged), std::make_pair(roadPlot, kBandRoadPillaged)}) {
+        const RubbleSilhouette& sh = sRect->band[pb.second == kBandRoadPillaged ? 0 : 1];
+        const RubbleTris p = rubbleTris(plain, pb.first, pb.second, &sh);
+        const RubbleTris q = rubbleTris(rect, pb.first, pb.second, &sh);
+        CHECK(p.tris > 0 && p.outside > 0);   // negative: without the silhouette the stamp covers the clear texels
+        CHECK(q.tris > 0);
+        CHECK_EQ(q.outside, 0u);
+        // per stamp: the box less its keep-outs (sampled), and the rectangle's cells
+        const RubbleLook* rb = rubbleLook(pb.second);
+        double boxArea = 0;
+        const int N = 600;
+        for (int i = 0; i < N; ++i)
+            for (int j = 0; j < N; ++j) {
+                const float u = rb->u0 + (rb->u1 - rb->u0) * (i + 0.5f) / N, v = rb->v0 + (rb->v1 - rb->v0) * (j + 0.5f) / N;
+                bool out = false;
+                for (int k = 0; k < rb->keepOuts; ++k)
+                    out = out || (u > rb->keepOut[k][0] && u < rb->keepOut[k][1] && v > rb->keepOut[k][2] && v < rb->keepOut[k][3]);
+                if (!out) boxArea += 1.0;
+            }
+        boxArea *= double(rb->u1 - rb->u0) * (rb->v1 - rb->v0) / (double(N) * N);
+        const double stamps = p.area / boxArea;
+        CHECK(stamps > 0.5 && std::fabs(stamps - std::floor(stamps + 0.5)) < 0.03);
+        const double rectArea = pb.second == kBandRoadPillaged ? (40.0 / kTw) * (20.0 / kTh) : (60.0 / kTw) * (44.0 / kTh);
+        CHECK(std::fabs(q.area / std::floor(stamps + 0.5) - rectArea) < 0.03 * rectArea);
+        // merged: two triangles per rectangle per stamp segment run, far fewer than the cells
+        CHECK(q.tris <= p.tris);
+    }
+    // every decal within one draw's vertex count, deterministic
+    for (const decal::Decal& d : rect.decals) CHECK(d.vertexCount <= 0xFFFEu);
+    RoadDecals again;
+    CHECK_OK(layOut(m, n, o, again));
+    CHECK(sameDecals(rect, again));
 }
 
 C5R_TEST_MAIN

@@ -1353,3 +1353,230 @@ release-basic product 642.4 s, release-large product 423.8 s, stock carried from
   the same picture (leader room only, no world, no white squares); pictures in Visual Checks issue 0844 (product-L1,
   stock-L1) for lead-0673's judgement. A leader screen silences the Lua channel, so the harness's safe stop refuses
   ("needs a decision"); answering the screen with REFUSE (a click at 0.459, 0.978) first lets it stop.
+
+## 28. The instance stage on VP 5.5: the Tiny save's leader screen and the capped idle window (ticket 0894, 2026-11-29)
+
+**The fault** `[L]` (0868's intermediate take of 0.1b5h2, c5h-55-c, 2026-11-28 20:40-20:47): the first instance stage on a
+5.5 instance stopped with arm.py exit 5 although the proxy check passed (220,058 answers verified, 0 mismatches). Two
+test-plan faults, not product faults:
+- **leader_screen**: the 5.5 Tiny save REL55-TINY_0008 (Polynesia, Tiny Continents, one city; 0766) has met no AI major
+  through turn 18 (8 + 10 AI turns). The checklist's pick answered "no met AI major at peace", the step was skipped
+  without being asked, the checklist result was "incomplete" (exit 2), and arm.py counted that as a step failure (exit 5).
+- **idle window**: every harness launch is capped at 30 fps unless declared a timing launch (0157, D106), and
+  `idle_window.py` refuses a capped instance (exit 4, "relaunch with --timing"). arm.py recorded `idle_rc: 4` and went
+  on: the refusal was silent, and an arm with only that refusal could exit 0.
+
+**The fix** `[C]` (branch task-0894-instance-stage-vp55; the live run below ran its pre-squash commit 58c68eb32, the same code):
+- `proxy/tools/live/arm.py`: an idle_window exit other than 0 (the refusal included) is a step fault: exit 5, named in
+  arm.json `faults` (e.g. "idle_window exit 4: refused (frame-capped: launch with --timing, or --idle 0): ..."); a failed
+  checklist is listed there too. `--idle 0` runs no window (arm.json `"idle": "not run (--idle 0)"`); `--timing` sets
+  C5_TIMING=1 for launch.py (an uncapped launch; off the workstation only, D106); `--checklist-skip a,b` reaches
+  checklist.py as `--skip` (arm.json `checklist_skip`). checklist.py itself is unchanged.
+- `tools/release/stages/instance.py`: `arm_options(ctx, key)` gives every arm `--idle 0` (`ARM_IDLE`; no verdict of the
+  stage reads a frame rate, and a timing launch on the workstation would break D106) and the Tiny arm the save's
+  `checklist_skip` (`TINY_SAVES_BY_VP['5.5']['checklist_skip'] = ('leader_screen',)`); 5.4.x takes and the huge arm skip
+  nothing, so the huge save still covers the leader screen at the full tier. Each arm's record carries `options`.
+- `tools/release/tiers/stages/instance.py` (the intermediate tier's Tiny-only stage, which builds its own arm command and
+  was the stage that failed) calls the same `arm_options()`.
+- Chosen over "a 5.5 save with a met major": no such Tiny save exists; making one costs a new game run and a new
+  hash, and the Tiny arm's purpose is the proxy's verify counts over AI turns, which the skip does not touch. A
+  conditional skip (only when the pick finds nobody) was not built: the save is pinned by SHA-256, so its answer is fixed.
+
+**Tests** `[C]`: `tools/release/tests/test_instance_arm_0894.py` (11, hermetic: arm.py with every subprocess faked; a
+refused and a failed window are exit 5, `--idle 0` and a measured window pass, `--timing` sets C5_TIMING, the skip reaches
+the checklist, an incomplete checklist is still a fault; `arm_options` per tag and arm); `test_validated_tier.py`
+WholeTier and `test_tier_intermediate.py` assert `--idle 0` and no skip for a non-5.5 tag (81 and 78 tests OK,
+2026-11-29).
+
+**Live** `[L]` (2026-11-29 12:21:13-12:26:23 EST, c5h-55-c granted by MC-B, `tools/release/evidence/0894/instance_stage.sh`
+over 0868's std/inter build, purity and pack outputs read only; results store and work folder `C:/c5-64bit-work/0894/`):
+the intermediate tier's instance stage **ok** in 310 s: claim 6 s, set-dll 3, pack 1, set-proxy 4, arm-tiny exit 0 in
+277 s, restore (frontend, set-proxy --original, set-dll back by hash) 8 s, verify --quick 7 s, release 3 s. The arm: 10 AI
+turns T8 -> T18, checklist pass (leader_screen "skipped on request", every other step pass), idle window not run, no
+faults, 120,995 answers verified, 0 mismatches, 0 lock errors, no VERIFY MISMATCH, no boot FALLBACK. Summary:
+`tools/release/evidence/0894/run1-summary.json`.
+- TRAP `[L]`: take_tier refuses a `--fork` folder that does not exist (exit 2 before any stage); 0868's own fork clone
+  was gone a day later, so the run names another clone with the base commit (here 0902's).
+- A second run of the script on the same bytes (12:33, DRY=1) ended ok in 2 s without a claim: the stage was CARRIED from
+  the run's own record in `C:/c5-64bit-work/0894/results` (a private store, so no take carries it) `[L]`.
+
+## 29. The export suites split: the CONTRIBUTING 5.1 test in a suite of its own (ticket 0912, 2026-11-29)
+
+**Why** `[L]` (release-builds.md section 11, the 0868 continuation, 2026-11-29 02:33-03:11): the `export-tests` suite
+(`tools/export/tests` + `tools/tests`) passed 245 tests in 2,303 s on a busy workstation, of which ONE test,
+`tools/export/tests/test_export_suites.py::HeadExport::test_contributing_5_1_folders_pass_or_skip_with_a_reason`, took
+1,354 s (the next slowest 53 s). That test exports HEAD and runs the three CONTRIBUTING 5.1 pytest folders inside the export
+in parallel (`tools/x64-dll/tests`, `tools/exebuild/tests`, `tools/release/tests`), so it costs about as much as the release
+folder, the suite `release-tiers` (1,438 s near-quiet), which the intermediate tier itself does not run (MC #10917). With the
+suite's default timeout of 900 s (areas.json gave `export-tests` none) the tier's suites barrier timed it out twice, and its
+`measured_s` 690 (0627, 2026-11-20) predated the test. As a single silent test at position 188 it read as a hang.
+
+**The split** `[C]` (branch `task-0912-export-contrib-suite`): `tools/suites/areas.json`
+- `export-contributing` (new): target `tools/export/tests/test_export_suites.py`, `pytest_args` `-k
+  test_contributing_5_1_folders_pass_or_skip_with_a_reason`, tier intermediate, `timeout_s` 4800 (above the inner
+  folders' own 3,600 s limit, `export_suites.SUITE_TIMEOUT_S`; inside a tier the runner still cuts it to the budget left),
+  its own `measured_s`;
+- `export-tests`: `pytest_args` `-k "not test_contributing_5_1_folders_pass_or_skip_with_a_reason"`, `timeout_s` 1800,
+  `measured_s` re-measured;
+- the `export` area (`tools/export/**`, `tools/tests/**`) names both, so every selection that ran `export-tests` (`--all`
+  of the intermediate tier, `--diff` or `--areas export`) now runs both, and the test runs once per take. In the hotfix tier
+  both are over-tier exactly as `export-tests` alone was (no substitute). `-k` rather than `--deselect` or a `::` target:
+  pytest has no rootdir file here, and `test_tier_suites.py` RealMap checks that each target path exists.
+- Its setUpClass (the export of HEAD) now runs in both suites: the two quick HeadExport tests stay in `export-tests`.
+
+**Tests** `[C]`: `test_export_suites.py` `SuiteSplit` (3): the two suites' own pytest commands (`run_suites.suite_cmd`)
+with `--collect-only` hold the test exactly once (`export-contributing` collects only it, `export-tests` everything else,
+more than 150 tests); both are intermediate, need nothing and are in the `export` area; `select()` of `--all --tier
+intermediate` keeps both; a negative control without the `-k` collects it in `export-tests` too. 6 passed with GuardParts in
+2.6 s; `test_tier_suites.py` RealMap 12 passed (2026-11-29 17:4x).
+
+**Measured** `[L]` (2026-11-29 17:44:01-18:07:48 EST, workstation busy: 12 other registered heavy jobs, x64 DLL builds,
+render suites, a D10 save test; `tools/export/evidence/0912/measure.sh` = `run_suites.py --suites
+export-tests,export-contributing --tier intermediate --lanes 2` through `quietlock.py run`, no hold; branch
+`task-0912-export-contrib-suite` on main fbf15dd7b; results `C:/c5-64bit-work/0912/m1/results.json`):
+- `export-contributing` 1,426.5 s (`measured_s` 1426): the export plus the three folders, 448 tests in 1,418 s inside it;
+- `export-tests` 1,059.0 s (`measured_s` 1059, was 690): 260 tests, 1 deselected; over the old default timeout of 900 s
+  even without the long test, so it now has `timeout_s` 1800;
+- `safety-static` (always-suite) 52 s.
+- Both suites FAILED on one cause that is on main since ticket 0894's merge (2026-11-29 12:38), not from this split:
+  `tools/release/tests/test_instance_arm_0894.py` loads `proxy/tools/live/arm.py`, which the export does not carry. In
+  `export-tests` the export's reference check (`test_export_deps.py::HeadExport::test_no_reference_to_an_unexported_file`)
+  names the pair; in `export-contributing` the 8 tests of that file fail inside the export (440 passed, 47 skipped with
+  reasons). Fix: a skip naming the export when arm.py is absent (as the other release tests do) plus its line in
+  `tools/export/tests/export_refs_allow.tsv`, or export arm.py; asked on 0912's thread (#23231), outside 0912's files.
+- The intermediate barrier's estimate (`tools/export/evidence/0912/lanes.py`: `--all --tier intermediate`, 3 lanes,
+  `run_suites.lane_loads` on `measured_s`): 2,202 s of the 3,600 s budget with the new times (lanes 2,182 / 2,176 /
+  2,202 s); before, 2,100 s on the stale 690 s (lanes 2,100 / 1,262 / 1,403 s). The budget was never the stop: the
+  900 s default timeout of `export-tests` was.
+- Note for the tier's owner `[I]`: `export-contributing` runs the whole `tools/release/tests` folder again inside an
+  export, the cost MC #10917 took `release-tiers` out of the intermediate tier for; it now has its own name, time and
+  timeout, so a later decision can move it (e.g. to the full tier or to the merges that change `tools/export`).
+
+## 30. Fake tools and concurrent appends: the flaky two-local-jobs test (ticket 0954, 2026-11-29)
+
+**Symptom** `[L]`: in 0949's full `tools/release/tests` run (2026-11-29, 4,465 s under load,
+`C:/c5-64bit-work/0949/base-release-tiers/logs/release-tiers.log`)
+`test_validated_tier_major.py::Major::test_two_local_jobs_and_a_testbed` failed once with
+`len(self.called('longgames'))` `1 != 2`, after `go_wg(43)` had returned 0. The stage itself had passed: both local jobs
+ran and wrote their `longgames.json`. Only the fixture's call log was short by one line.
+
+**Cause** `[C]` (code read and measured): the wholegames stage runs `local1` and `local2` at the same time (`run_locals`,
+one thread each, each `ctx.run` through the fake `quietlock`, which runs the fake `longgames`). Every fake call logs itself
+by appending a line to `$FAKE_CALLS` with `open(path, 'a')`. On Windows, Python's append mode goes through the C runtime,
+which emulates `O_APPEND` with a seek to the end of file followed by a write: two steps, not atomic between processes. Two
+fakes that log at the same moment both seek to the same end and the second write overwrites the first: a line is lost
+(both lines have the same length here, so nothing malformed is left behind). The same holds for
+`longgames-env.jsonl`, appended by the same fakes. The product is not at fault.
+
+**Measured** `[L]` (workstation, 2026-11-29 22:56 EST, busy: two game instances, scene suites and builds of other
+tickets registered, no hold; `server/evidence/0954/append_race.py`, 8 processes x 400 appends of a 71-byte line x 5
+rounds, every process opening and closing the file per line as the fakes do, started at one moment):
+- `open(path, 'a')` + write: 2,300 of 16,000 lines lost (14.4 %; 374 to 522 per round of 3,200), none malformed;
+- `CreateFileW` with `FILE_APPEND_DATA` as the only data access + one `WriteFile`: 0 of 16,000 lost. With that access
+  the system places each write at the end of file itself, under the file system's lock.
+
+**Fix** `[C]`: `tools/release/tests/fake_append.py` `append_line(path, text)`: on Windows the `FILE_APPEND_DATA` open
+and one `WriteFile` (ctypes; share read, write and delete so readers and other appenders are not refused), elsewhere
+`os.open(O_APPEND)` and one `os.write` (atomic there). `fake_validated_tool.py` logs `$FAKE_CALLS` and
+`longgames-env.jsonl` with it (it puts its own folder on `sys.path`: `-I` leaves it off). No sleep, retry or timeout.
+Lines end in `\n` (the old text mode wrote `\r\n`); every reader uses `splitlines()`.
+
+**The test's failure rate, before and after** `[L]` (workstation, 2026-11-29 22:59-23:31 EST, as busy as above, no
+hold; `server/evidence/0954/series.sh 200 8`: `repro.py` runs the test N times in one process; "old" is the fake as on
+main bee1acca4, extracted to a temporary folder, "new" the fix; load = 8 busy-loop processes on the 32 logical
+processors; outputs in `server/evidence/0954/out/`, summarised in `server/evidence/0954/acceptance.txt`):
+
+| fake | extra load | runs | failed | seconds |
+|---|---|---|---|---|
+| old | none | 200 | 1 (`1 != 2`, run 109) | 589 |
+| old | 8 busy | 200 | 0 | 517 |
+| new | none | 200 | 0 | 426 |
+| new | 8 busy | 200 | 0 | 407 |
+
+Before: 1 in 400 (0.25 %). 400 clean runs alone do not prove the after state at that rate (0 in 400 has a 37 % chance at
+0.25 %), so the race was amplified: `server/evidence/0954/series_amp.sh 200` (`repro.py --amplify`: the same stage
+with `C5_RELEASE_TESTBEDS=local1,...,local5`, one game each, five fakes logging at once, all five calls expected;
+2026-11-29 23:31-23:41, no extra load):
+
+| fake | runs | failed | seconds |
+|---|---|---|---|
+| old | 200 | 10 (5.0 %; nine `4 != 5`, one `3 != 5`) | 225 |
+| new | 200 | 0 | 330 |
+
+0 in 200 at a 5 % rate has a 0.0035 chance; with the cause measured above (lines lost 14.4 % -> 0) the race is closed.
+The new arm's longer time is the busier machine at that hour, not the append (one ctypes open and write per call).
+
+**Test** `[C]`: `tools/release/tests/test_fake_append.py` (4): creation and UTF-8, a missing folder raises `OSError` and
+writes nothing, 8 processes x 200 lines lose none, and 12 concurrent fake calls give 12 lines. Mutation check: the
+concurrency test with the old `open('a')` helper fails `1310 != 1600`.
+
+**The other fakes** `[C]` (grep of `open(..., 'a')` in `tools/release/tests`, 2026-11-29): `fake_tool.py` and the inline
+fakes of `test_take_release_stages`, `test_tier_*` and `test_hi_journey` use the same append, but their callers start
+one tool at a time; `test_tier_parallel.py` (parallel lanes) already writes one file per call. Only the wholegames
+`local1,local2` path ran fakes at once. A fake that a parallel path calls should log through `fake_append.append_line`.
+In the product, `Driver.say` appends to `driver.log` from both `run_locals` threads with separate `open('a')` handles:
+the same race can drop a `driver.log` line in a take with two local hosts `[I]`, cosmetic (the stage's state and logs are
+per job); not changed here.
+
+## 31. A wall-clock wait in a hermetic test: the flaky claim-wait test (ticket 0957, 2026-11-30)
+
+**Symptom** `[L]`: `tools/release/tests/test_validated_tier.py::Instance::test_no_free_instance_waits_then_stops`
+failed once under load in a full `tools/release/tests` run (MC-B's queue post #23613, 2026-11-29 23:0x); alone it passes.
+A different cause from section 30's lost call-log line.
+
+**Cause** `[C]` (code read, reproduced): the test runs the real instance stage (`tools/release/stages/instance.py`
+`claim()`) with `FAKE_POOL_NONE=1`, two candidate names and `C5_RELEASE_INSTANCE_WAIT=0.05` (3 s), and expects 4 claims:
+a first round over both names, a wait, a second round at the deadline. `claim()` measures the wait with
+`time.monotonic()` from before the first round, so the round's own run time counts against the 3 s: each claim is a
+`pool` call through the fake tool (`python -I fake_validated_tool.py pool claim ...`, a process start). When the first
+two claims together take more than 3 s, `left <= 0` after the first round and the stage stops with 2 claims: the
+assertion reads `2 != 4`. The product is not at fault (a real wait is 90 min and a claim well under a second).
+
+**Measured** `[L]` (workstation, 2026-11-30 00:04-01:13 EST, busy with other tickets' work, no hold;
+`server/evidence/0957/repro.py` through `server/evidence/0957/series.sh 200 32 50`, each arm a `quietlock.py run` job;
+"old" is the test body as on main e5eb40a5c, "new" the fix; load = 32 busy-loop processes on the 32 logical processors;
+`claim_one` real seconds recorded per call; outputs in `server/evidence/0957/out/` (ignored), summary in
+`server/evidence/0957/acceptance.txt`):
+
+| test | extra load | slowed claim | runs | failed | claim_one s: median / p99 / max |
+|---|---|---|---|---|---|
+| old | none | 0 | 200 | 0 | 0.183 / 0.711 / 1.192 |
+| old | 32 busy | 0 | 200 | 3 (1.5 %; all `2 != 4`) | 0.335 / 1.876 / 2.995 |
+| new | none | 0 | 200 | 0 | 0.167 / 0.693 / 1.020 |
+| new | 32 busy | 0 | 200 | 0 | 0.273 / 0.700 / 0.986 |
+| old | none | 1.6 s each | 50 | 50 (100 %; all `2 != 4`) | 1.836 / 3.091 / 3.091 |
+| new, all three tests below | none | 1.6 s each | 50 | 0 | 1.780 / 2.890 / 5.369 |
+
+Before, under load: 3 in 200 (1.5 %); after: 0 in 200. At 1.5 % a clean 200 has a 0.049 chance, so the loaded arms
+alone are suggestive, not proof (the machine was also less busy in the new arm: compare the claim times).
+
+The amplified arms (`--slow-claim 1.6`: every `claim_one` of the driver's stage first sleeps 1.6 real seconds, a fake
+pool start slowed by load made certain) show the mechanism and close it: the old test fails every run, the new one never; on the virtual clock
+the claims' real time does not enter the wait, so no load can change the outcome (a max claim of 5.4 s passed).
+
+**Fix** `[C]` (test file only, no product change): `FakeClock` in `test_validated_tier.py` stands in for the `time`
+module inside the driver's own instance stage module (`Fixture.clock`; `Fixture.driver` sets `inst.time = self.clock`,
+and `self.inst` keeps that module). `monotonic()` reads a virtual time that only `sleep()` moves, by exactly the
+seconds asked; every other name is the real `time` module's. The fake tools' run time no longer counts, so the rounds
+are fixed by the stage's own arithmetic. An `on_sleep(clock)` callback replaces timer threads. No timeout was
+lengthened. Tests on it:
+- `test_no_free_instance_waits_then_stops`: 4 claims, virtual time 3.0 s, "waited 0 min";
+- `test_claim_wait_rounds_are_retry_seconds_apart` (new): a 5 min wait gives rounds at 0, 120, 240 and 300 s (8 claims,
+  3 "next try in 120 s" lines, no sleep above 10 s between stop-file checks, "waited 5 min"), in under a second of real
+  time;
+- `test_hold_file_waits_before_the_claim`: the second wall-clock case of the class, same family. It removed the hold
+  file from a `threading.Timer` 2 s after the start, which a slow start under load could outrun before the stage first
+  saw the file (the "present" line then missing) `[I]` (not observed failing). Now the hold file goes at the stage's
+  third poll (`on_sleep`), and the test checks three polls of `HOLD_POLL_S`, then one claim. Its real time fell from
+  about 10 s (one real 10 s poll) to that of one claim.
+
+**A trap in the same tests** `[C]`: `Driver.module()` compiles every stage afresh (`take_release.load_stage_module`),
+so `from stages import instance as I; I.HOLD_POLL_S = 0.2`, as the two hold tests did, changed a different module
+object from the one the driver runs: the setting never applied (the driver polled every 10 s) and it leaked into later
+tests that read `stages.instance`. Patch a stage through the driver's module (`d.module('instance')`, here
+`Fixture.inst`/`Fixture.clock`), never through `stages.<name>`; the leaked assignment is removed.
+
+**Other candidates, not changed** `[I]` (grep of `time.sleep`/`Timer(` in `tools/release/tests`, 2026-11-30): the fakes
+of `test_tier_linkwrap.py`, `test_tier_parallel.py`, `test_tier_build.py` and `test_tier_sweep.py` sleep fixed real
+times to make jobs overlap or take long, and `test_tier_suites.py` relies on real timeouts; none is known to have
+failed. If one turns flaky under load, the same rule applies: an injected clock or an event, not a longer sleep.

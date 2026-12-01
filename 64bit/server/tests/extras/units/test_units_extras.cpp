@@ -291,9 +291,11 @@ bool CaseNullFactory()
 	EXPECT(LogCount("units: extras: module not linked (the scene as before)") == 1 && g_log.size() == 1);
 	probe->attachExtras(srvextras::MakeUnitsExtrasImpl(), OptsFromText("[Extras]\nFixAirBases = 0\n"), true);
 	EXPECT(!probe->extras() && !probe->core().extras());
-	EXPECT(LogCount("units: extras: module linked, 0 in effect: dropped (the scene as before)") == 1 && g_log.size() == 8);
+	EXPECT(LogCount("units: extras: module linked, 0 in effect: dropped (the scene as before)") == 1 && g_log.size() == 9);
 	EXPECT(LogCount("units PerimeterGarrisons: off: EnableVisualAdditions = 0 (default) switches off every visual addition") ==
 	       1);   // issue 4983 (D243)
+	EXPECT(LogCount("units AirRebaseFlight: off: EnableVisualAdditions = 0 (default) switches off every visual addition") ==
+	       1);   // issue 4987
 	EXPECT(LogCount("units FixUnitPlacement: off: FixUnitPlacement = 0 (default)") == 1);   // issue 4982
 	EXPECT(LogCount("units AirInterceptPatrol: off: EnableVisualAdditions = 0 (default) switches off every visual addition") == 1);
 	EXPECT(LogCount("units GarrisonVisible: off: EnableVisualAdditions = 0 (default) switches off every visual addition") == 1);
@@ -1064,19 +1066,21 @@ bool CaseGarrisonRegistered()
 	       strcmp(Vp64Opt::Definition(Vp64Opt::kAirInterceptPatrol).key, "AirInterceptPatrol") == 0);   // issue 4986
 	EXPECT(Vp64Opt::kPerimeterGarrisons == 32 &&
 	       strcmp(Vp64Opt::Definition(Vp64Opt::kPerimeterGarrisons).key, "PerimeterGarrisons") == 0);   // issue 4983 (D243)
-	// the list: six makers, in id order, each made with its row
+	EXPECT(Vp64Opt::kAirRebaseFlight == 47 &&
+	       strcmp(Vp64Opt::Definition(Vp64Opt::kAirRebaseFlight).key, "AirRebaseFlight") == 0);   // issue 4987
+	// the list: seven makers, in id order, each made with its row
 	{
 		const std::vector<srvextras::UnitExtraMaker>& mk = srvextras::UnitExtraMakers();
 		const Vp64Opt::Id ids[] = {Vp64Opt::kFixUnitPlacement, Vp64Opt::kGarrisonVisible, Vp64Opt::kShipsMoored, Vp64Opt::kFixAirBases,
-		                           Vp64Opt::kAirInterceptPatrol, Vp64Opt::kPerimeterGarrisons};
-		EXPECT(mk.size() == 6);
+		                           Vp64Opt::kAirInterceptPatrol, Vp64Opt::kPerimeterGarrisons, Vp64Opt::kAirRebaseFlight};
+		EXPECT(mk.size() == 7);
 		for(size_t i = 0; i < mk.size(); ++i)
 		{
 			std::unique_ptr<srvextras::UnitExtra> x = mk[i]();
 			EXPECT(x && x->id() == ids[i] && strcmp(x->name(), Vp64Opt::Definition(ids[i]).key) == 0);
 		}
 	}
-	const size_t kRegistered = 6;
+	const size_t kRegistered = 7;
 	struct C
 	{
 		const char* text;
@@ -1120,6 +1124,11 @@ bool CaseGarrisonRegistered()
 	    {"[Extras]\nEnableVisualAdditions = 1\nPerimeterGarrisons = 1\n", false, false, "units extra PerimeterGarrisons: off: ServerUnits = 0"},
 	    // both garrison rows on: both in effect by their state (GarrisonVisible steps aside at its first frame, a note line)
 	    {"[Extras]\nEnableVisualAdditions = 1\nPerimeterGarrisons = 1\nGarrisonVisible = 1\n", true, true, "units extra GarrisonVisible: in effect"},
+	    // issue 4987: AirRebaseFlight (47), a visual addition, default 0
+	    {"[Extras]\nFixAirBases = 0\n", true, false, "units AirRebaseFlight: off: EnableVisualAdditions = 0 (default) switches off every visual addition"},
+	    {"[Extras]\nEnableVisualAdditions = 1\nFixAirBases = 0\n", true, false, "units AirRebaseFlight: off: AirRebaseFlight = 0 (default)"},
+	    {"[Extras]\nEnableVisualAdditions = 1\nAirRebaseFlight = 1\nFixAirBases = 0\n", true, true, "units extra AirRebaseFlight: in effect"},
+	    {"[Extras]\nEnableVisualAdditions = 1\nAirRebaseFlight = 1\n", false, false, "units extra AirRebaseFlight: off: ServerUnits = 0"},
 	};
 	for(const C& c : cs)
 	{

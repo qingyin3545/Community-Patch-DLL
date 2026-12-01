@@ -5,6 +5,7 @@
 #include "c5r/gamefs/gamefiles.h"
 #include "c5r/bake/post.h"
 #include "c5r/shaders/shadersection.h"
+#include "srv_render_scene.h"   // ticket 0961: LoadWaitClock, LoadProgress (ticket 0958's install-wait clocks)
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -153,11 +154,130 @@ const char* ForestScene::StateName(int s)
 	return s >= 0 && s < kStateCount ? k[s] : "?";
 }
 
-ForestScene::ForestScene(std::unique_ptr<FowPlotTable> table) : m_table(std::move(table)) {}
+// ---- ticket 0961: the cut-tap and feature-ids waits count only time without load progress -----------------------------
+// (terrain-bake-slow-first-use.md 7.7). The clocks and the marks are ticket 0958's (srv_render_scene.h LoadWaitClock,
+// LoadProgress; Scene::loadProgressMark samples the same reads for the decal, shadow and ice waits): the EXE's reads
+// (GetProcessIoCounters' ReadTransferCount of m_exePid, sampled at most every 20 ms, a mark per kLoadProgressBytes) and
+// the wait's own source moving are marks; no time counts within kLoadProgressHoldMs after a mark; of one step at most
+// kLoadWaitStepCapMs counts (a stall of the server itself). C5_RENDER_LOAD_PROGRESS_PID (TEST ONLY) as Scene's: unset =
+// the EXE, 0 = no reads counted, N = the reads of pid N.
+struct ForestScene::LoadWaits
+{
+	LoadWaitClock cut, ids;
+	double cutMarkMs = -1, idsMarkMs = -1;   // each wait's own newest mark (its source moved)
+	bool cutHeldNoted = false, idsHeldNoted = false;
+	// the cut wait's own source: the reader's producer state (a change other than to FAILED), its torn, refused and
+	// accepted counts
+	bool cutSeen = false;   // the reader was looked at since this wait began
+	uint32_t cutProducerSeen = 0xFFFFFFFFu;
+	int64_t cutMovesSeen = 0;
+	// the ids wait's own source: the published ids' generation, the plot table's generation
+	uint32_t idsGenSeen = 0, tableGenSeen = 0;
+	// the EXE's reads
+	HANDLE proc = nullptr;
+	uint32_t pid = 0;        // the pid proc belongs to (0: none)
+	int source = -1;         // -1: not read yet; 0: none (C5_RENDER_LOAD_PROGRESS_PID=0); 1: the EXE; 2: a test pid
+	uint32_t testPid = 0;
+	double sampleMs = -1;
+	LoadProgress prog;
+	~LoadWaits()
+	{
+		if(proc)
+			CloseHandle(proc);
+	}
+};
+
+ForestScene::ForestScene(std::unique_ptr<FowPlotTable> table) : m_table(std::move(table)), m_lw(new LoadWaits()) {}
 
 ForestScene::~ForestScene()
 {
 	releaseDevice();
+}
+
+// The newest load-progress mark at nowMs (-1: none): the EXE's reads or ownMarkMs, whichever is newer (Scene's
+// loadProgressMark, ticket 0958).
+double ForestScene::loadProgressMark(double nowMs, double ownMarkMs)
+{
+	LoadWaits& w = *m_lw;
+	if(w.source < 0)
+	{
+		char v[32] = {};
+		const DWORD n = GetEnvironmentVariableA("C5_RENDER_LOAD_PROGRESS_PID", v, (DWORD)sizeof(v));
+		if(n > 0 && n < sizeof(v))
+		{
+			w.testPid = (uint32_t)strtoul(v, nullptr, 10);
+			w.source = w.testPid ? 2 : 0;
+			RNote("forest: C5_RENDER_LOAD_PROGRESS_PID=%s (TEST ONLY): the cut-tap and feature-ids waits count %s (ticket 0961)", v,
+			      w.testPid ? "the reads of that pid as the load's progress" : "no reads (only the server's own stalls are left out)");
+		}
+		else
+			w.source = 1;
+	}
+	if(w.source != 0 && (w.sampleMs < 0 || nowMs - w.sampleMs >= 20.0))
+	{
+		w.sampleMs = nowMs;
+		const uint32_t pid = w.source == 2 ? w.testPid : m_exePid;
+		if(pid != w.pid)
+		{
+			if(w.proc)
+				CloseHandle(w.proc);
+			w.proc = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+			w.pid = pid;
+			w.prog = LoadProgress();
+			if(pid && !w.proc)
+				RNote("forest: install waits: OpenProcess(pid %u, query) failed, error %lu: the EXE's reads are not counted as the "
+				      "load's progress; the waits count the server's time (its own stalls left out; ticket 0961)", pid, GetLastError());
+			else if(w.proc)
+				RNote("forest: install waits: the reads of pid %u are the load's progress (a mark per %llu KiB read, no wait time "
+				      "counts %.0f ms after a mark, at most %.0f ms per step; ticket 0961)", pid,
+				      (unsigned long long)(kLoadProgressBytes / 1024), kLoadProgressHoldMs, kLoadWaitStepCapMs);
+		}
+		IO_COUNTERS io;
+		if(w.proc && GetProcessIoCounters(w.proc, &io))
+			w.prog.sample(nowMs, io.ReadTransferCount);
+	}
+	return ownMarkMs > w.prog.lastMarkMs ? ownMarkMs : w.prog.lastMarkMs;
+}
+
+// Both running clocks one step at nowMs, each with its own source's marks taken first.
+void ForestScene::waitStep(double nowMs)
+{
+	LoadWaits& w = *m_lw;
+	if(w.cut.running() && m_cutReader)
+	{
+		const uint32_t ps = m_cutReader->producerState();
+		const int64_t moves = (int64_t)m_cutReader->torn + m_cutReader->refused + m_cutReader->accepted;
+		if(w.cutSeen && ((ps != w.cutProducerSeen && ps != (uint32_t)VPCUT_FAILED) || moves != w.cutMovesSeen))
+			w.cutMarkMs = nowMs;
+		w.cutProducerSeen = ps;
+		w.cutMovesSeen = moves;
+		w.cutSeen = true;
+	}
+	if(w.ids.running())
+	{
+		const uint32_t g = ForestFeatureIdsNow().generation;
+		if(g != w.idsGenSeen || m_tableGen != w.tableGenSeen)
+			w.idsMarkMs = nowMs;
+		w.idsGenSeen = g;
+		w.tableGenSeen = m_tableGen;
+	}
+	if(w.cut.running())
+		w.cut.step(nowMs, loadProgressMark(nowMs, w.cutMarkMs));
+	if(w.ids.running())
+		w.ids.step(nowMs, loadProgressMark(nowMs, w.idsMarkMs));
+}
+
+std::string ForestScene::loadProgressText(bool ids) const
+{
+	const LoadWaits& w = *m_lw;
+	const LoadWaitClock& c = ids ? w.ids : w.cut;
+	char b[400];
+	_snprintf_s(b, sizeof(b), _TRUNCATE,
+	            "%.0f ms of it without load progress, %.0f ms held by progress, %.0f ms of the server's own stalls not counted; the "
+	            "reads of pid %u: %.1f MB in all, %llu marks of %llu KiB; ticket 0961",
+	            c.countedMs, c.heldMs, c.stalledMs, w.pid, (double)w.prog.bytes / (1024.0 * 1024.0), (unsigned long long)w.prog.marks,
+	            (unsigned long long)(kLoadProgressBytes / 1024));
+	return b;
 }
 
 void ForestScene::fail(const std::string& why)
@@ -483,7 +603,14 @@ void ForestScene::readTable(const char* why)
 	m_haveTable = w && h && m_rec.size() == (size_t)w * h;
 	rereads++;
 	if(m_haveTable && m_firstTableMs < 0)
+	{
 		m_firstTableMs = QpcToMs(Qpc());
+		m_lw->ids.start(m_firstTableMs);   // ticket 0961: the feature-ids wait's clock
+		m_lw->idsGenSeen = ForestFeatureIdsNow().generation;
+		m_lw->tableGenSeen = m_tableGen;
+		m_lw->idsMarkMs = -1;
+		m_lw->idsHeldNoted = false;
+	}
 	if(m_layoutsOk)
 		applyAll(why);
 }
@@ -620,6 +747,12 @@ bool ForestScene::pollCut()
 		m_cutGenSeen = 0;
 		m_cutEverGrid = false;
 		m_cutWaitFromMs = m_haveField ? QpcToMs(Qpc()) : -1;
+		m_lw->cut.stop();   // ticket 0961: the cut wait's clock starts with m_cutWaitFromMs
+		m_lw->cutMarkMs = -1;
+		m_lw->cutSeen = false;
+		m_lw->cutHeldNoted = false;
+		if(m_cutWaitFromMs >= 0)
+			m_lw->cut.start(m_cutWaitFromMs);
 		cutReaders++;
 		setCutSource(m_cutReader.get());
 		RNote("forest: the cut tap's reader for EXE pid %u (the trees' cut mask, ticket 4553)", m_exePid);
@@ -644,23 +777,42 @@ bool ForestScene::pollCut()
 		fail("the cut-mask tap could not install: " + m_cutReader->lastWhy());
 		return false;
 	}
-	// install bound: no grid this long after the first field (the tap OFF, a test switch, is never one)
+	// install bound: no grid this long after the first field (the tap OFF, a test switch, is never one). Ticket 0961: cutWaitMs
+	// of time without load progress (the EXE's reads, the tap's state moving; a server stall counts at most 1 s a step)
 	if(!m_cutEverGrid && !m_cutReader->off() && m_opt.cutWaitMs > 0)
 	{
+		const double nowMs = QpcToMs(Qpc());
 		if(m_cutWaitFromMs < 0 && m_haveField)
-			m_cutWaitFromMs = QpcToMs(Qpc());
-		if(m_cutWaitFromMs >= 0 && QpcToMs(Qpc()) - m_cutWaitFromMs > m_opt.cutWaitMs)
+			m_cutWaitFromMs = nowMs;
+		if(m_cutWaitFromMs >= 0 && !m_lw->cut.running())
 		{
-			static const char* const kStates[] = {"ABSENT (no control block: a composite without the cut tap?)", "OFF", "NO_GRID",
-			                                      "WAITING", "ACTIVE", "FAILED"};
-			const int st = (int)m_cutReader->state();
-			char b[400];
-			_snprintf_s(b, sizeof(b), _TRUNCATE, "no cut-mask grid from the cut tap within %.0f ms after the field (EXE pid %u, state %s%s%s)",
+			m_lw->cut.start(nowMs);
+			m_lw->cutSeen = false;
+		}
+		waitStep(nowMs);
+		const LoadWaitClock& c = m_lw->cut;
+		static const char* const kStates[] = {"ABSENT (no control block: a composite without the cut tap?)", "OFF", "NO_GRID",
+		                                      "WAITING", "ACTIVE", "FAILED"};
+		const int st = (int)m_cutReader->state();
+		if(m_cutWaitFromMs >= 0 && c.countedMs > m_opt.cutWaitMs)
+		{
+			char b[900];
+			_snprintf_s(b, sizeof(b), _TRUNCATE,
+			            "no cut-mask grid from the cut tap within %.0f ms after the field (EXE pid %u, state %s%s%s; %.0f ms after the "
+			            "field, %s)",
 			            m_opt.cutWaitMs, m_exePid, st >= 0 && st < 6 ? kStates[st] : "?", m_cutReader->lastWhy().empty() ? "" : "; last: ",
-			            m_cutReader->lastWhy().c_str());
+			            m_cutReader->lastWhy().c_str(), nowMs - m_cutWaitFromMs, loadProgressText(false).c_str());
 			fail(b);
 		}
+		else if(m_cutWaitFromMs >= 0 && !m_lw->cutHeldNoted && c.wallMs(nowMs) > m_opt.cutWaitMs)
+		{   // one note once the wall time passes the bound while the load's progress holds the count
+			m_lw->cutHeldNoted = true;
+			RNote("forest: no cut-mask grid %.0f ms after the field (state %s), the wait goes on: %s", nowMs - m_cutWaitFromMs,
+			      st >= 0 && st < 6 ? kStates[st] : "?", loadProgressText(false).c_str());
+		}
 	}
+	else
+		m_lw->cut.stop();
 	return changed;
 }
 
@@ -693,6 +845,12 @@ void ForestScene::rebuildBuilt()
 bool ForestScene::poll()
 {
 	const bool cutChanged = pollCut();
+	// ticket 0961: the feature-ids wait's clock steps at every loop iteration (a gap between two counts at most
+	// kLoadWaitStepCapMs); the bound itself is checked in drawStage, as before
+	if(m_lw->ids.running() && (m_ids.resolved || m_idsExternal))
+		m_lw->ids.stop();
+	else if(m_lw->ids.running() && m_state != kFailed && m_state != kWithout)
+		waitStep(QpcToMs(Qpc()));
 	if(m_state == kOff || m_idsExternal)
 		return cutChanged;
 	const ForestFeatureIds now = ForestFeatureIdsNow();
@@ -828,14 +986,30 @@ c5r::Status ForestScene::drawStage(ID3D11DeviceContext* ctx, ID3D11RenderTargetV
 	if(!m_haveTable || !m_ids.resolved)
 	{
 		framesHeld++;
-		if(m_haveTable && !m_ids.resolved && m_firstTableMs >= 0 && QpcToMs(Qpc()) - m_firstTableMs > m_opt.idsWaitMs)
+		// ticket 0961: idsWaitMs of time without load progress (the EXE's reads, the published ids or the plot table moving;
+		// a server stall counts at most 1 s a step), stepped here and at every poll
+		if(m_haveTable && !m_ids.resolved && m_firstTableMs >= 0)
 		{
-			char b[320];
-			_snprintf_s(b, sizeof(b), _TRUNCATE,
-			            "the feature ids of FEATURE_FOREST / FEATURE_JUNGLE were not published within %.0f ms of the first plot table "
-			            "(forest %d, jungle %d: the feed's DLL side must call ForestFeatureTagSeen / ForestFeatureIdsResolved, trees.md 13.6)",
-			            m_opt.idsWaitMs, m_ids.forest, m_ids.jungle);
-			fail(b);
+			const double nowMs = QpcToMs(Qpc());
+			if(!m_lw->ids.running())
+				m_lw->ids.start(m_firstTableMs);
+			waitStep(nowMs);
+			if(m_lw->ids.countedMs > m_opt.idsWaitMs)
+			{
+				char b[900];
+				_snprintf_s(b, sizeof(b), _TRUNCATE,
+				            "the feature ids of FEATURE_FOREST / FEATURE_JUNGLE were not published within %.0f ms of the first plot table "
+				            "(forest %d, jungle %d: the feed's DLL side must call ForestFeatureTagSeen / ForestFeatureIdsResolved, trees.md "
+				            "13.6; %.0f ms after the first plot table, %s)",
+				            m_opt.idsWaitMs, m_ids.forest, m_ids.jungle, nowMs - m_firstTableMs, loadProgressText(true).c_str());
+				fail(b);
+			}
+			else if(!m_lw->idsHeldNoted && m_lw->ids.wallMs(nowMs) > m_opt.idsWaitMs)
+			{   // one note once the wall time passes the bound while the load's progress holds the count
+				m_lw->idsHeldNoted = true;
+				RNote("forest: the feature ids not published %.0f ms after the first plot table, the wait goes on: %s",
+				      nowMs - m_firstTableMs, loadProgressText(true).c_str());
+			}
 		}
 		return c5r::Status::fail(c5r::Err::NotFound, !m_haveTable ? "forest: no plot table yet" : "forest: feature ids not resolved yet");
 	}

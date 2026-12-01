@@ -1,0 +1,10 @@
+# Provenance: the output the new library must print for probe selectat_double_1_5; written by hand by the spec writer, 2026-11-29, from SPEC.md D1 (the reference crashes on this probe). run_ab.py ignores lines starting with #.
+== probe selectat_double_1_5
+  scratch selectat_double.db open=1 setup=1
+  LOG2[0] "no such table: NoSuch"
+  LOG0[0] "In Query - select * from NoSuch where a = 1.5 "
+ SelectAt(NoSuch, a, 1.5) single=0: 0
+ SelectAt(t1, a, 1.5) single=0: 1
+  rows=0
+  LOG logger 0 deleted
+== end

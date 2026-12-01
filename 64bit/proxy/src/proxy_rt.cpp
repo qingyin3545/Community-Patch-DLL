@@ -431,6 +431,7 @@ const char* RtName(uint32_t method)
 	case vpw::kRt_CoreLockResume: return "rt:CoreLockResume";
 	case vpw::kRt_Canon: return "rt:Canon";
 	case vpw::kRt_LockSync: return "rt:LockSync";
+	case vpw::kRt_PlotBatch: return "rt:PlotBatch";
 	default: return NULL;
 	}
 }
@@ -629,6 +630,7 @@ struct StageFrame
 	uint32_t method;
 	bool impure;  // issue 2700: ProxyLocal::CallStart's verdict, closed in End
 	bool genChange;  // issue 2801: ProxyLocal::BeforeCall's verdict (a generation change in flight), closed in End
+	bool plotGen;    // ticket 0951: ProxyLocal::PlotGenBefore's verdict, closed in End
 	LARGE_INTEGER t0;
 	uint8_t buf[1024];
 };
@@ -2545,6 +2547,7 @@ vpipc::Writer& Begin(vpipc::Channel&, uint32_t method)
 	f->method = method;
 	// issue 2700: Init/Uninit/database caching drop canonical handles; issue 2801: again at their end (End)
 	f->genChange = ProxyLocal::BeforeCall(method);
+	f->plotGen = ProxyLocal::PlotGenBefore(method);  // ticket 0951
 	ProxyLocal::CallStart(method, forcePure, f->impure);  // issue 2700: an impure call invalidates the mirror (start and end)
 	QueryPerformanceCounter(&f->t0);
 	f->w.reset(f->buf, sizeof(f->buf), true);
@@ -2570,15 +2573,17 @@ bool End(vpipc::Channel& chIn, uint32_t method, vpipc::Reader& r)
 	} afterUpdate = {ts->depth == 0 && !ts->inUpdateHook && g_ep && RoleOf(method) == ProxyLogic::kRoleUpdate};
 	struct EpochEnd  // issue 2700: the end of an impure call increments the epoch again, on every return path
 	{
-		bool impure, genChange;
+		bool impure, genChange, plotGen;
 		~EpochEnd()
 		{
+			ProxyLocal::PlotGenAfter(plotGen);  // ticket 0951
 			ProxyLocal::AfterCall(genChange);  // issue 2801: the generation changes again at the end
 			ProxyLocal::CallEnd(impure);
 		}
-	} epochEnd = {f->impure, f->genChange};
+	} epochEnd = {f->impure, f->genChange, f->plotGen};
 	f->impure = false;
 	f->genChange = false;
+	f->plotGen = false;
 	const LARGE_INTEGER t0 = f->t0;
 	if (CallsBlocked(method, ch, r)) return false;
 	if (f->w.overflowed())

@@ -89,6 +89,9 @@ std::string Scrub(const std::string& text);
 // The [exe], [system] sections' text (no names: Windows version, memory, GPU and driver, display mode).
 std::string ExeText();
 std::string SystemText();
+// Ticket 0875: SystemText's "frame hand-over: ..." line (the ring's sync in force and its fallback reason, asked of the
+// compositor of this process by its export VPShell_RingSync), with its line end.
+std::string RingSyncLine();
 // The last n bytes of a file, from the first line start in them ("" with *why when it cannot be read).
 std::string Tail(const std::string& path, size_t n, std::string* why);
 // Issue 0186: the last line of a log's text that holds the word FAILED or LOUD (upper case, not inside a longer word of

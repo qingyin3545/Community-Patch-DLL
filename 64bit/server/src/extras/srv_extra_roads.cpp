@@ -123,6 +123,8 @@ std::string RoadLayoutChoiceText(const RoadLayoutChoice& c)
 		            o.connectionLanes[0] ? " two lanes" : "", o.connectionWidth[1], o.connectionLanes[1] ? " two lanes" : "");
 		s += b;
 	}
+	if(!c.pillageAtOnce)   // ticket 0892: only when off (the line stays as it was at the default)
+		s += "; pillaged routes as stock (FixPillageAtOnce 0: the look of the load)";
 	return s;
 }
 
@@ -359,6 +361,7 @@ BridgePlaceResult RoadBridgePlacer::place(const float rowsIn[16], const uint8_t*
 	const roadsx::BridgePlacement p = roadsx::placeBridge(m_in, m_net, m_style, rowsIn, fit, m_ox, m_oy);
 	r.move = p.action == roadsx::BridgeAction::Move ? BridgeMove::Move
 	                                                : (p.action == roadsx::BridgeAction::Drop ? BridgeMove::Drop : BridgeMove::Keep);
+	r.byEnds = p.byEnds;
 	r.edgeKey = p.edgeKey;
 	r.edgeDist = p.edgeDist;
 	r.shift = p.shift;
@@ -408,6 +411,7 @@ void RoadLayoutProducer::setWorld(const float worldRect[4], uint32_t loadSeq, bo
 		m_pending = false;
 		m_firstSwitch = false;
 		m_pendingRects.clear();
+		m_madePillaged.clear();   // ticket 0892: a load makes every route afresh, with the state it has then
 		m_lastTap.reset();
 		m_cacheTap.reset();
 		m_cacheOut.reset();
@@ -458,6 +462,7 @@ bool RoadLayoutProducer::readTable(const char* why)
 		m_haveTable = false;
 		return false;
 	}
+	latchPillage(now);
 	bool same = now.width == m_in.width && now.height == m_in.height && now.wrapX == m_in.wrapX && now.plots.size() == m_in.plots.size();
 	for(size_t i = 0; same && i < now.plots.size(); ++i)
 		same = now.plots[i].band == m_in.plots[i].band && now.plots[i].city == m_in.plots[i].city;
@@ -471,8 +476,46 @@ bool RoadLayoutProducer::readTable(const char* why)
 	m_in.wrapX = now.wrapX;
 	m_in.plots.swap(now.plots);
 	m_dirty = true;
-	say("roadlayout: plot table read (%s): %ux%u generation %u, %u route plots (changed)", why, m_w, m_h, m_tableGen, n);
+	if(pillageHeld)
+		say("roadlayout: plot table read (%s): %ux%u generation %u, %u route plots (changed); %u held at the load's pillaged "
+		    "state (FixPillageAtOnce 0)", why, m_w, m_h, m_tableGen, n, pillageHeld);
+	else
+		say("roadlayout: plot table read (%s): %ux%u generation %u, %u route plots (changed)", why, m_w, m_h, m_tableGen, n);
 	return true;
+}
+
+void RoadLayoutProducer::latchPillage(roadsx::MapIn& now)
+{
+	// Ticket 0892 (D328): FixPillageAtOnce 0 is stock's rule, as the farm fields' (0891): each route plot keeps the pillaged
+	// state the first table read of this load that held its route saw; a pillage in play keeps the intact band, a repair the
+	// pillaged one, until the next load. 1 (the default): the bands as read. A plot that loses its route is made afresh when
+	// it gets one again.
+	pillageHeld = 0;
+	if(m_choice.pillageAtOnce)
+	{
+		m_madePillaged.clear();
+		return;
+	}
+	if(m_madePillaged.size() != now.plots.size())
+		m_madePillaged.assign(now.plots.size(), (int8_t)-1);
+	for(size_t i = 0; i < now.plots.size(); ++i)
+	{
+		const roadsx::Band b = (roadsx::Band)now.plots[i].band;
+		if(b == roadsx::kBandNone)
+		{
+			m_madePillaged[i] = -1;
+			continue;
+		}
+		const bool pillagedNow = roadsx::isPillaged(b);
+		if(m_madePillaged[i] < 0)
+			m_madePillaged[i] = pillagedNow ? 1 : 0;
+		const bool made = m_madePillaged[i] == 1;
+		if(made != pillagedNow)
+		{
+			now.plots[i].band = (uint8_t)(made ? roadsx::pillagedBand(b) : roadsx::intactBand(b));
+			pillageHeld++;
+		}
+	}
 }
 
 bool RoadLayoutProducer::onBatch(const SrvFeed::Batch& b)
@@ -528,6 +571,67 @@ void RoadLayoutProducer::Produce(const Job& j, Result& r)
 		r.footprint = std::move(fp);
 }
 
+void RoadLayoutProducer::loadRubbleFrom(RoadsFileFn read)
+{
+	if(!read)
+		return;
+	m_rubblePending = true;   // productions wait for it (refresh)
+	if(!m_opt.threaded)
+	{
+		std::unique_ptr<RubbleResult> r(new RubbleResult());
+		ReadRubble(read, *r);
+		takeRubble(std::move(r));
+		return;
+	}
+	startWorker();
+	std::lock_guard<std::mutex> lk(m_mx);
+	m_rubbleRead = read;
+	m_cv.notify_all();
+}
+
+void RoadLayoutProducer::ReadRubble(const RoadsFileFn& read, RubbleResult& r)
+{
+	const double t0 = NowMs();
+	std::vector<uint8_t> bytes;
+	std::string why;
+	if(!read(roadsx::kRouteTextures[0], bytes, r.origin, why))
+		r.st = c5r::Status::fail(c5r::Err::NotFound, std::string(roadsx::kRouteTextures[0]) + " not read: " + why);
+	else
+	{
+		r.bytes = bytes.size();
+		std::shared_ptr<roadsx::RubbleSilhouettes> s(new roadsx::RubbleSilhouettes());
+		r.st = roadsx::rubbleSilhouettesFromDds(bytes.data(), bytes.size(), *s);
+		if(r.st.ok())
+			r.sil = std::move(s);
+	}
+	r.ms = NowMs() - t0;
+}
+
+void RoadLayoutProducer::takeRubble(std::unique_ptr<RubbleResult> r)
+{
+	if(!r)
+		return;
+	m_rubblePending = false;
+	rubbleLoads++;
+	lastRubbleMs = r->ms;
+	if(!r->sil)
+	{
+		rubbleErrors++;
+		say("LOUD: roadlayout: no rubble silhouettes (%s, %.1f ms): pillaged routes' rubble stamps drawn with the keep-outs alone "
+		    "(a faint patch of the route height texture may show around them)",
+		    r->st.str().c_str(), r->ms);
+		return;
+	}
+	const roadsx::RubbleSilhouettes& s = *r->sil;
+	say("roadlayout: rubble silhouettes from %s (%zu bytes, %ux%u %s, %.1f ms): road %ux%u cells (%zu + %zu lines), railroad "
+	    "%ux%u (%zu + %zu)",
+	    r->origin.c_str(), r->bytes, s.width, s.height, s.format.c_str(), r->ms, s.band[0].cols, s.band[0].rows,
+	    s.band[0].uLines.size(), s.band[0].vLines.size(), s.band[1].cols, s.band[1].rows, s.band[1].uLines.size(),
+	    s.band[1].vLines.size());
+	m_style.rubble = r->sil;
+	m_dirty = true;   // a production in force was made without them
+}
+
 bool RoadLayoutProducer::refresh()
 {
 	bool changed = takeResult();
@@ -539,8 +643,19 @@ bool RoadLayoutProducer::refresh()
 		}
 		takeClear(std::move(cr));
 	}
+	if(m_rubblePending)
+	{   // ticket 0979: the albedo's silhouettes read on the worker
+		std::unique_ptr<RubbleResult> rr;
+		{
+			std::lock_guard<std::mutex> lk(m_mx);
+			rr = std::move(m_rubbleResult);
+		}
+		takeRubble(std::move(rr));
+	}
 	if(m_haveWorld && !m_haveTable && !m_frozen && m_table)
 		readTable("the table was not there yet");   // until the first table arrives (the player's: after the fog's first read)
+	if(m_rubblePending)
+		return changed;   // ticket 0979: no production before the silhouettes are in (one file read, on the worker)
 	if(!m_dirty || !m_haveWorld || m_in.plots.empty())
 		return changed;
 	m_dirty = false;
@@ -583,15 +698,31 @@ void RoadLayoutProducer::workerLoop()
 	{
 		std::unique_ptr<Job> job;
 		std::unique_ptr<ClearJob> cj;
+		RoadsFileFn rubble;
 		{
 			std::unique_lock<std::mutex> lk(m_mx);
-			m_cv.wait(lk, [this]() { return m_stop || m_job || m_clearJob; });
+			m_cv.wait(lk, [this]() { return m_stop || m_job || m_clearJob || m_rubbleRead; });
 			if(m_stop)
 				return;
-			job = std::move(m_job);
-			if(!job)
+			rubble = std::move(m_rubbleRead);   // ticket 0979: first (productions wait for it)
+			m_rubbleRead = nullptr;
+			if(!rubble)
+				job = std::move(m_job);
+			if(!rubble && !job)
 				cj = std::move(m_clearJob);
 			m_working = true;
+		}
+		if(rubble)
+		{
+			std::unique_ptr<RubbleResult> rr(new RubbleResult());
+			ReadRubble(rubble, *rr);
+			{
+				std::lock_guard<std::mutex> lk(m_mx);
+				m_rubbleResult = std::move(rr);
+				m_working = false;
+			}
+			m_cv.notify_all();
+			continue;
 		}
 		if(cj)
 		{   // the EXE's route cells to clear (a tap set's), then the next job
@@ -766,25 +897,32 @@ void RoadLayoutProducer::withdrawBridges()
 bool RoadLayoutProducer::busy() const
 {
 	std::lock_guard<std::mutex> lk(m_mx);
-	return m_job != nullptr || m_result != nullptr || m_clearJob != nullptr || m_clearResult != nullptr || m_working;
+	return m_job != nullptr || m_result != nullptr || m_clearJob != nullptr || m_clearResult != nullptr || m_working ||
+	       m_rubbleRead != nullptr || m_rubbleResult != nullptr;
 }
 
 bool RoadLayoutProducer::settle(double ms)
 {
 	const double t0 = NowMs();
 	refresh();   // an input not yet handed to the worker goes now
-	for(;;)
-	{
+	for(int round = 0; round < 2; ++round)
+	{   // ticket 0979: a second round when the first one only brought the rubble silhouettes (the production follows them)
+		for(;;)
 		{
-			std::unique_lock<std::mutex> lk(m_mx);
-			if(!m_job && !m_clearJob && !m_working)
-				break;
-			m_cv.wait_for(lk, std::chrono::milliseconds(20));
+			{
+				std::unique_lock<std::mutex> lk(m_mx);
+				if(!m_job && !m_clearJob && !m_rubbleRead && !m_working)
+					break;
+				m_cv.wait_for(lk, std::chrono::milliseconds(20));
+			}
+			if(NowMs() - t0 > ms)
+				return false;
 		}
-		if(NowMs() - t0 > ms)
-			return false;
+		const bool held = m_rubblePending;
+		refresh();
+		if(!held)
+			break;
 	}
-	refresh();
 	return true;
 }
 
@@ -933,13 +1071,14 @@ void RoadLayoutProducer::totalsLine(char* out, size_t n) const
 	            "roadlayout totals: route_plots=%u decals=%zu loads=%lld rereads=%lld changes=%lld overflows=%lld productions=%lld "
 	            "prod_err=%lld composes=%lld cached=%lld compose_err=%lld decal_changes=%lld table_err=%lld footprints=%lld "
 	            "footprint_err=%lld footprint_cells=%llu clear_builds=%lld clear_err=%lld cells_cleared=%llu cells_kept=%llu "
-	            "last_produce_ms=%.2f last_compose_ms=%.2f bridge_placers=%lld",
+	            "last_produce_ms=%.2f last_compose_ms=%.2f bridge_placers=%lld rubble_silhouettes=%d rubble_reads=%lld rubble_err=%lld",
 	            lastRoutePlots, m_decals.decals.size(), (long long)loads, (long long)rereads, (long long)plotChanges, (long long)overflows,
 	            (long long)productions, (long long)productionErrors, (long long)composes, (long long)composeCached, (long long)composeErrors,
 	            (long long)decalChangesMade, (long long)tableErrors, (long long)footprints, (long long)footprintErrors,
 	            (unsigned long long)(m_footprint ? m_footprint->cellsSet() : 0), (long long)clearBuilds, (long long)clearErrors,
 	            (unsigned long long)(m_clear ? m_clear->cellsCleared : 0), (unsigned long long)(m_clear ? m_clear->cellsKept : 0),
-	            lastProduceMs, lastComposeMs, (long long)bridgePlacers);
+	            lastProduceMs, lastComposeMs, (long long)bridgePlacers, m_style.rubble ? 1 : 0, (long long)rubbleLoads,
+	            (long long)rubbleErrors);
 }
 
 }  // namespace srvextras

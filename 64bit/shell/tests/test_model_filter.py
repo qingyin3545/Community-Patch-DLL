@@ -116,7 +116,9 @@ class Mf:
         return self.run.log_lines("composite")
 
     def mtotals(self):
-        t = [ln for ln in self.lines() if "modelfilter totals:" in ln]
+        # ticket 0876 step 2: only whole lines (" progs " ends each): at the host's exit the log writer may be ended in the
+        # middle of the last one ("the log's lock was held by an ended thread", shell/composite/log_queue.h, 2026-11-29)
+        t = [ln for ln in self.lines() if "modelfilter totals:" in ln and " progs " in ln]
         assert t, "no 'modelfilter totals:' line; composite log tail: %s" % shellrun.tail(self.run.composite_log, 12)
         return parse(t[-1])
 
@@ -326,12 +328,125 @@ def test_model_filter_on(mf):
 @pytest.mark.parametrize("key,value,text", [("model_filter", "sometimes", "CONFIG ERROR model_filter='sometimes'"),
                                             ("model_tap_slot_kb", "100", "CONFIG ERROR model_tap_slot_kb='100'"),
                                             ("model_tap_slot_kb", "300", "CONFIG ERROR model_tap_slot_kb='300'"),
-                                            ("model_map_cache", "2", "CONFIG ERROR model_map_cache='2'")])
+                                            ("model_map_cache", "2", "CONFIG ERROR model_map_cache='2'"),
+                                            ("model_publish_async", "2", "CONFIG ERROR model_publish_async='2'"),
+                                            ("model_merge_async", "2", "CONFIG ERROR model_merge_async='2'")])
 def test_bad_key_values(mf, key, value, text):
     mf.run.set_ini(**{key: value})
     mf.go("--frames", "5", "--word", "0:6")
     assert any(text in ln for ln in mf.lines()), [ln for ln in mf.lines() if "CONFIG" in ln]
     check_drops(mf.mframes(), 6, 3)   # auto and the default slot
+
+
+@pytest.mark.parametrize("async_", ["default", "1", "0"])
+def test_publication_on_its_worker_or_the_main_thread(mf, async_):
+    """Ticket 0876: model_publish_async=1 (the default) writes every frame of the tap on the publication's worker thread,
+    0 in the Present hook (the path before it). Both publish one frame per Present with the same drops and records (the
+    host reads each frame after VPShell_ModelPublishWait and checks it against what it drew); the counters say which
+    thread wrote them, and the ExecuteCommandList hook's placements are timed (place_ms, place_n)."""
+    if async_ != "default":
+        mf.run.set_ini(model_publish_async=async_)
+    mf.go("--frames", "8", "--word", "0:6")
+    assert any("publish wait export found" in ln for ln in mf.run.log_lines("host")), shellrun.tail(mf.run.host_log, 12)
+    fr = mf.mframes()
+    check_drops(fr, 6, 3)
+    seqs = [x["seq"] for x in fr if x["seq"]]
+    # one new frame per Present once the latch taps (frame 0's Present may have nothing to publish yet)
+    assert len(seqs) >= len(fr) - 1 and seqs == list(range(seqs[0], seqs[0] + len(seqs))), [x["seq"] for x in fr]
+    assert all(x["check"] == "ok" for x in fr if x["seq"]), fr
+    t = mf.mtotals()
+    worker = async_ != "0"
+    assert t["pub_async"] == (1 if worker else 0), t
+    assert t["published"] > 0 and t["pub_kb"] > 0 and float(t["publish_ms"]) > 0, t
+    if worker:
+        # every frame went to the worker (a stats line written between a hand-off and its write counts it once more)
+        assert t["published"] <= t["pub_async_n"] <= t["published"] + 1, t
+        assert any("model publication runs on its worker thread" in ln for ln in mf.lines())
+    else:
+        assert t["pub_async_n"] == 0 and t["pub_join_waits"] == 0, t
+        assert any("model_filter: model_publish_async=0" in ln for ln in mf.lines())
+    assert t["place_n"] > 0 and "place_ms" in t, t   # the deferred list executed every frame
+    assert t["off"] == 0 and t["place_miss"] == 0, t
+    assert not [ln for ln in mf.lines() if "model_filter: LOUD" in ln], [ln for ln in mf.lines() if "LOUD" in ln]
+
+
+def kframes(m):
+    """Ticket 0876 step 2: the host's K lines, frame -> (image hash, bytes, rows, constants, targets) of the tap frame read."""
+    out = {}
+    for ln in m.run.log_lines("host"):
+        k = re.search(r"\] K (\d+) fnv=([0-9a-f]{16}) bytes=(\d+) rows=(\d+) consts=(\d+) targets=(\d+)", ln)
+        if k:
+            out[int(k.group(1))] = (k.group(2), int(k.group(3)), int(k.group(4)), int(k.group(5)), int(k.group(6)))
+    return out
+
+
+# (model_publish_async, model_merge_async, the expected merge_async counter): the code before 0876, step 1, step 2, its verify
+MERGE_ARMS = [("0", None, 0), ("1", "0", 0), ("1", None, 1), ("1", "verify", 2)]
+
+
+@pytest.mark.parametrize("extra", [(), ("--defer-early",), ("--map-def",)])
+def test_merge_on_the_worker_same_frame_bytes(tmp_path, hidden_desktop, built, mtable, extra):
+    """Ticket 0876 step 2: with model_merge_async=1 (the default) each ExecuteCommandList only resolves its list's references
+    (the shadow copies as they are at that execution) and queues the list; the publication's worker merges the queue into
+    the frame with the constants' hash table. Every tap frame's image (its FNV-1a hash over all bytes after the header, its
+    size and counts) must be the same, frame by frame, as with the merge on the main thread (model_merge_async=0, 0876 step
+    1) and with the code before 0876 (model_publish_async=0); verify checks every constant's dedup against the linear search
+    (merge_diff 0). Variants: the deferred list recorded before the immediate context's Maps (its references resolved at
+    the execution), and the deferred context's own WRITE_DISCARD maps."""
+    images = {}
+    first = 3 if "--defer-early" not in extra else 4
+    for pub, merge, want in MERGE_ARMS:
+        tag = "p%s_m%s" % (pub, merge or "d")
+        r = shellrun.Run(tmp_path / tag, hidden_desktop, "mfmerge" + tag)
+        try:
+            m = Mf(r, mtable[0])
+            m.run.set_ini(model_publish_async=pub)
+            if merge is not None:
+                m.run.set_ini(model_merge_async=merge)
+            m.go("--frames", "10", "--word", "0:6", *extra)
+            fr = m.mframes()
+            check_drops(fr, 6, first)
+            assert all(x["check"] == "ok" for x in fr if x["seq"]), fr
+            k = kframes(m)
+            assert len(k) == len(fr) and sum(1 for v in k.values() if v[1]) >= len(fr) - 1, (k, fr)
+            # the frame's image with the draw decisions it records (the cells each context drew or dropped)
+            images[tag] = {x["f"]: (k[x["f"]], x["imm"], x["def_"]) for x in fr}
+            t = m.mtotals()
+            assert t["merge_async"] == want and t["merge_diff"] == 0, t
+            if want:
+                assert t["merge_n"] >= t["place_n"] > 0, t   # each frame's immediate list and its deferred list, queued and merged
+                assert float(t["merge_ms"]) > 0, t
+            else:
+                assert t["merge_n"] == 0 and float(t["merge_ms"]) == 0, t
+            assert t["off"] == 0 and t["place_miss"] == 0 and t["lost"] == 0, t
+            assert any("model_merge_async=verify - TEST ONLY" in ln for ln in m.lines()) == (want == 2)
+            assert any("model_merge_async=0 - the model records" in ln for ln in m.lines()) == (pub == "1" and merge == "0")
+            assert not [ln for ln in m.lines() if "model_filter: LOUD" in ln], [ln for ln in m.lines() if "LOUD" in ln]
+        finally:
+            r.stop()
+    # A warm-up frame (before `first`) may take other draw decisions from run to run, whatever the keys (the warm-up's
+    # timing, cause not investigated; 2026-11-29: frame 1 of --defer-early dropped three cells in two of the four runs, one
+    # with each merge); such a frame records other draws and is not compared. Every frame from `first` on takes the same
+    # decisions in every run, and every frame with the same decisions must have the same image.
+    base = images["p0_md"]
+    for tag, im in images.items():
+        assert set(im) == set(base), (tag, sorted(im), sorted(base))
+        same = [f for f in im if im[f][1:] == base[f][1:]]
+        assert all(f in same for f in im if f >= first), (tag, {f: (im[f][1:], base[f][1:]) for f in im if f not in same})
+        diff = {f: (im[f][0], base[f][0]) for f in same if im[f][0] != base[f][0]}
+        assert not diff, (tag, diff)
+
+
+def test_merge_self_test(mf):
+    """Ticket 0876 step 2, model_merge_selftest=1 (TEST ONLY): synthetic frames with many lists and up to thousands of
+    distinct constants (the hash table grows, a cleared frame rebuilds it) merged with the linear dedup and with the hash
+    table are equal byte for byte."""
+    mf.run.set_ini(model_merge_selftest="1")
+    mf.go("--frames", "3", "--word", "0:6")
+    st = [ln for ln in mf.lines() if "merge self-test" in ln]
+    assert len(st) == 1 and "the frames are equal" in st[0] and "LOUD" not in st[0], st
+    n = re.search(r"(\d+) lists in 8 frames, up to (\d+) constants a frame, table up to (\d+) slots", st[0])
+    assert n and int(n.group(1)) > 300 and int(n.group(2)) > 3000 and int(n.group(3)) >= 2 * int(n.group(2)), st
 
 
 def test_kill_switch_hook_models(mf):
@@ -417,9 +532,9 @@ MAP_MODES = {
 def map_lines(mf):
     out = []
     for ln in mf.run.log_lines("host"):
-        m = re.search(r"\] B (\d+) inst=(\S+) ids=(\S+) pal=(\S+)$", ln)
+        m = re.search(r"\] B (\d+) inst=(\S+) ids=(\S+) pal=(\S+)(?: cb1=(\S+))?$", ln)   # ticket 0925: cb1
         if m:
-            out.append(dict(f=int(m.group(1)), inst=m.group(2), ids=m.group(3), pal=m.group(4)))
+            out.append(dict(f=int(m.group(1)), inst=m.group(2), ids=m.group(3), pal=m.group(4), cb1=m.group(5)))
     return out
 
 
@@ -459,6 +574,119 @@ def test_map_cache_constant_buffers_stay_direct(mf):
     t = mf.mtotals()
     assert t["map_cache"] == 1 and t["map_cached"] > 0 and t["map_direct"] > t["map_cached"], t
     assert all(x["inst"] == "ok" and x["ids"] == "ok" and x["pal"] == "ok" for x in map_lines(mf))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Ticket 0925: no CPU read of driver memory in the model capture (model_capture_staging; unit_filter.cpp g_capStage, the
+# proxy's VPSHELL_MODEL_CAPTURE_STAGING from VP64Options.ini [Performance] ModelCaptureStaging). (a) a constant buffer's
+# WRITE_DISCARD map on write-combined memory gets a cached staging forwarded whole at Unmap; (b) a cached map's tail is
+# forwarded from the staging instead of read. The stand-in's adapter gives cached constant buffers, so (a) is driven by
+# the Wine stub (model_direct_wine=1: every buffer counts as write-combined, as under Wine/Proton). The bytes the host wrote
+# must reach the driver (--map-check, cb1 included), the records must check, and with model_map_cache=verify every
+# forward is read back (verify_bad) and every record read equals the driver's bytes after the forward (rec_diff).
+# ---------------------------------------------------------------------------------------------------------------------
+def staging_case(mf, mode, cache="verify", stage="1", wine="1"):
+    kv = dict(model_map_cache=cache, model_capture_staging=stage)
+    if wine is not None:
+        kv["model_direct_wine"] = wine
+    mf.run.set_ini(**kv)
+    mf.go("--frames", "8", "--word", "0:6", "--map-check", *MAP_MODES[mode])
+    check_drops(mf.mframes(), 6, 3)
+    b = map_lines(mf)
+    assert [x["f"] for x in b] == list(range(8)), b
+    assert all(x["inst"] == "ok" and x["ids"] == "ok" and x["pal"] == "ok" and x["cb1"] == "ok" for x in b), b
+    t = mf.mtotals()
+    assert t["stage_fail"] == 0 and t["ww_fail"] == 0 and t["om_full"] == 0 and t["map_cb"] > 0, t
+    if cache == "verify":
+        assert t["verify_bad"] == 0 and t["rec_diff"] == 0 and t["late_pages"] == 0 and t["verify_kb"] > 0, t
+    return t
+
+
+def test_capture_staging_on_by_default(mf):
+    """Ticket 0980 (D340): unset (empty, as a compositor without the proxy's variable and without the key in its ini) =
+    on: the tail forwarded from the staging, nothing read back for it; this adapter's constant buffers are cached, so none
+    is staged unless VirtualQuery flags one; one line names the key in force."""
+    mf.run.set_ini(model_map_cache="1", model_capture_staging="")
+    mf.go("--frames", "8", "--word", "0:6", "--map-check", *MAP_MODES["split"])
+    check_drops(mf.mframes(), 6, 3)
+    assert all(x["cb1"] == "ok" for x in map_lines(mf))
+    t = mf.mtotals()
+    assert t["capture_staging"] == 1 and t["map_cb"] > 0 and t["stage_fail"] == 0, t
+    assert t["tail_fwd_kb"] > 0 and t["tail_kb"] == 0 and t["map_noover"] > 0, t
+    flagged = [x for x in mf.lines() if "model_filter: direct maps: the first write-combined/uncached one" in x]
+    if not flagged:
+        assert t["map_cb_staged"] == 0 and t["cb_fwd_kb"] == 0, t
+    ln = [x for x in mf.lines() if "model_filter: model_capture_staging=1" in x]
+    assert len(ln) == 1 and "CONFIG ERROR" not in "".join(mf.lines()), ln
+
+
+def test_capture_staging_off_when_set_0(mf):
+    """Key 0 (a player's ModelCaptureStaging = 0): nothing staged, nothing forwarded from the staging, the tail read as
+    before 0925; the counters still say how many constant-buffer and WRITE_NO_OVERWRITE maps the copy saw."""
+    mf.run.set_ini(model_map_cache="1", model_capture_staging="0")
+    mf.go("--frames", "8", "--word", "0:6", "--map-check", *MAP_MODES["split"])
+    check_drops(mf.mframes(), 6, 3)
+    assert all(x["cb1"] == "ok" for x in map_lines(mf))
+    t = mf.mtotals()
+    assert t["capture_staging"] == 0 and t["map_cb"] > 0 and t["map_cb_staged"] == 0 and t["cb_fwd_kb"] == 0, t
+    assert t["tail_fwd_kb"] == 0 and t["tail_kb"] > 0 and t["map_noover"] > 0, t
+    assert not any("model_capture_staging" in ln for ln in mf.lines())
+
+
+@pytest.mark.parametrize("cache", ["1", "verify"])
+@pytest.mark.parametrize("mode", list(MAP_MODES))
+def test_capture_staging_under_wine_keeps_buffers_and_records(mf, cache, mode):
+    """Key on, every buffer write-combined (the Wine stub): every constant-buffer WRITE_DISCARD map is staged and forwarded
+    whole (cb0 per draw on both contexts, cb1 per frame), the tail is forwarded instead of read, nothing else changes."""
+    t = staging_case(mf, mode, cache)
+    assert t["capture_staging"] == 1 and t["map_cb_staged"] == t["map_cb"], t
+    assert t["cb_fwd_kb"] * 1024 >= t["map_cb"] * 256 - 1024, t   # whole buffers: 256 B (cb0) or 352 B (cb1) a map
+    assert t["tail_kb"] == 0, t   # nothing read back from the driver's memory for a tail
+    if mode == "split":
+        assert t["tail_fwd_kb"] > 0, t   # the WRITE_DISCARD half's unwritten pages below the draws' mark
+    if mode in ("split", "noover"):
+        assert t["map_noover"] > 0 and t["map_direct"] > 0, t   # WRITE_NO_OVERWRITE stays direct
+    assert t["map_direct"] == t["map_noover"], t   # every other map of interest is cached or staged
+    ln = [x for x in mf.lines() if "model_filter: model_capture_staging=1" in x]
+    assert len(ln) == 1 and "(under Wine/Proton: every one)" in ln[0], ln
+
+
+@pytest.mark.parametrize("mode", ["whole", "split"])
+def test_capture_staging_on_windows_cached_constant_buffers_stay_direct(mf, mode):
+    """Key on, the Wine probe stubbed to Windows: constant buffers that VirtualQuery does not flag (this adapter's) stay on
+    the direct path; the tail is still forwarded from the staging (part b does not depend on the memory kind)."""
+    t = staging_case(mf, mode, "verify", "1", "0")
+    flagged = [x for x in mf.lines() if "model_filter: direct maps: the first write-combined/uncached one" in x]
+    if not flagged:
+        assert t["map_cb_staged"] == 0 and t["cb_fwd_kb"] == 0, t
+    assert t["tail_kb"] == 0 and (mode != "split" or t["tail_fwd_kb"] > 0), t
+
+
+def test_capture_staging_off_matches_on_records(mf):
+    """Key 0 under the Wine stub: 0943's route (streaming reads of every direct map), nothing staged."""
+    t = staging_case(mf, "split", "verify", "0")
+    assert t["capture_staging"] == 0 and t["map_cb_staged"] == 0 and t["tail_fwd_kb"] == 0 and t["tail_kb"] > 0, t
+
+
+def test_capture_staging_needs_map_cache(mf):
+    """Key on with model_map_cache=0: every map direct, one line says the key has no effect."""
+    mf.run.set_ini(model_map_cache="0", model_capture_staging="1", model_direct_wine="1")
+    mf.go("--frames", "6", "--word", "0:6", "--map-check")
+    assert all(x["cb1"] == "ok" for x in map_lines(mf))
+    t = mf.mtotals()
+    assert t["capture_staging"] == 0 and t["map_cb_staged"] == 0 and t["map_cached"] == 0 and t["cb_fwd_kb"] == 0, t
+    assert any("model_capture_staging=1 has no effect: model_map_cache=0" in ln for ln in mf.lines())
+
+
+def test_capture_staging_bad_value(mf):
+    """A value that is not 0 or 1: a CONFIG ERROR line and the default, 1 since ticket 0980 (D340): under the Wine stub
+    every constant-buffer map staged."""
+    mf.run.set_ini(model_capture_staging="yes", model_direct_wine="1")
+    mf.go("--frames", "6", "--word", "0:6", "--map-check")
+    assert all(x["cb1"] == "ok" for x in map_lines(mf))
+    t = mf.mtotals()
+    assert t["capture_staging"] == 1 and t["map_cb"] > 0 and t["map_cb_staged"] == t["map_cb"], t
+    assert any("CONFIG ERROR model_capture_staging='yes' (0 or 1): 1" in ln for ln in mf.lines())
 
 
 # ---------------------------------------------------------------------------------------------------------------------

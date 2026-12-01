@@ -2975,9 +2975,11 @@ frame mark: `a[0]` the bridge's drain number, kept as `exe_frame=`).
   `move <facing> <path length>` only. The unit's arrival record closes it: `arrive <facing>` (the record's facing at the
   frame's end), never in the frame of its own `move`: an arrival taken in the same frame as the move waits for the next
   frame (`deferred=`).
-- **Snaps without arrive.** Kind 13 (teleport) and 30 (rebase) clear the root and end a walk (`place_ends=`; the
-  controller's `place` resets the unit); kind 11 (a creation, also an era re-creation) and 14 (removal) forget the unit;
-  32 (a load) forgets every unit (`loads_cleared`, open walks `load=`).
+- **Snaps without arrive.** Kind 13 (teleport) and 30 (rebase) end a walk (`place_ends=`; the controller's `place`
+  resets the unit) and, since ticket 0971 (2026-11-30, 17.6), **hold** the unit where the EXE has it (its newest position,
+  or the plot it stood on before the batch) until the EXE posts a position; kind 11 (a creation, also an era re-creation)
+  and 14 (removal) forget the unit; 32 (a load) forgets every unit (`loads_cleared`, open walks `load=`). *(Corrected
+  2026-11-30 by 0971; was: "Kind 13 and 30 clear the root", so the figure stood at the DLL's new plot at once.)*
 - **F7.** A position whose seq is below its walking unit's last kind 12 is counted (`before_move=` / `f7=`), LOUD, and not
   applied. The drawn frames between a kind 12 and the walk's first position are kept (`first_max=`, and `first_over2=` for
   more than two); frames are the drawn frame ids (the composite's frame id, the EXE's Present count), so while the server
@@ -2995,7 +2997,10 @@ frame mark: `a[0]` the bridge's drain number, kept as `exe_frame=`).
   from the first frame noted after the newest position (or the kind 12), not from the frame before it was drained: a
   batch drained after a long draw (the recorder's frames take 10 EXE frames and more) is not old. Frame ids that go
   back (a new composite) restart the count. The bounds are [I]; a walk writes a position every EXE frame (52 in 4754's
-  two-plot walk) [L, 4754].
+  two-plot walk) [L, 4754]. *(Corrected 2026-11-30 by ticket 0974, 17.8: before the first position the bound counts game
+  turns, `kHoldTeleportTurns` = 2 after the walk's newest kind 12, never frames; 120 frames is left only for a walk with
+  no game turn known. Was: 120 drawn frames, which ended 11 of 1,144 AI walks early under the stock drain and 16 % under
+  AiSkipVisualDrain [L].)*
 - **Refused records** (LOUD, counted, not applied): a player outside 0..63, an arrival field other than 0 / 1, a
   non-finite x, y or z (`bad=`); a kind-6 / 7 seq not above the last one (`ooo=`). A record of a unit the table does not
   hold is counted (`unk=`), not LOUD.
@@ -3006,6 +3011,7 @@ frame mark: `a[0]` the bridge's drain number, kept as `exe_frame=`).
   place= rm= load= f7= unk= bad= ooo= own= hold= first_max= first_over2= marks= arrives= deferred=`. unitfeed prints one
   `unitfeed: move ...` line per walk, teleport and rebase (the ledger: seq and frame of the move, of its first position,
   the newest position before it, its end) and a `unitfeed: positions: ...` line.
+- **Correction 2026-11-30 (ticket 0962, the owner's observer-mode report) [L]:** mode exe does not draw a position in the frame it was posted. Since 0713 a prepared-frame camera pass skips the feed drain in 97-98 % of passes, so a quick step's kind-6 position posted in frame N is drawn in frame N+1. With `AiSkipVisualDrain = 1`, the DLL's teleports and rebases (kinds 13 and 30) also move figures ahead of the EXE's positions by whole AI phases (up to 245 frames). Kind 12's 'stands at the plot it left' rule covers walks only. Fixes proposed: pan-coherence.md 7.4 (F-B, F-A). *F-A built by ticket 0971 (17.6): kinds 13 and 30 now hold the figure until the EXE's position.*
 
 ### 17.3 Tests [C]
 
@@ -3077,6 +3083,340 @@ and F7 held; (3): F9 settled from the DLL and the recorded quick move (17.2, 17.
   equals the server's own plot centre (`plotCentre`) to the last bit (the module draws the root as given; a check against
   a stock capture belongs to 4758); the model's lag behind the flag; the wrap seam with a root in another wrap copy;
   `positions_switch` covers the factory and a writer given the parsed value, not a whole `Scene::init`.
+
+### 17.6 Ticket 0971 (F-A of pan-coherence.md 7.4): the teleport hold (impl-0971, 2026-11-30) [C: the code and its tests; L: 17.6.3]
+
+Branch `task-0971-hold-teleports` (account B) from main `2df593e95`. The problem (pan-coherence.md 7.0-7.2, 0962): the
+EXE moves its unit, and the flag with it, only when it dispatches queue B; under `AiSkipVisualDrain = 1` that is once per
+AI phase (up to 245 frames on the huge t350 save), while the server took the DLL's teleports (kind 13, every quick-move
+hop) at once, so every figure the AI moved stood at its new plot for the whole phase with its flag at the old one.
+
+#### 17.6.1 The rule as built [C]
+
+Code: `srv_units_core.{h,cpp}` (`PosState::held / heldPlot / heldTurn / noHold`, `posEvent`, `posRecord`, `noteTurn`,
+`endHold`, `sceneRoot`), constant `kHoldTeleportTurns` = 2. Mode exe only; mode own is unchanged.
+- **A kind 13 or 30 holds the unit** where the EXE has it: at its newest position (the last EXE root) or, without one, at
+  the plot the table had for it before the batch (the first held teleport's; later ones in the hold keep it). The
+  controller still takes the teleport (`place`), and a walk still ends (`place_ends=`). A kind 12 of a held unit without a
+  root leaves from the hold's plot.
+- **The hold ends** at the unit's next kind-6 position (the EXE has moved its unit: the root follows it, hop by hop as
+  the EXE replays them), at its arrival record (the unit at its plot), at F9's end of a walk begun while held, at a hide
+  (kind 24 with bit 0 clear: the unit at its plot), at an embark or disembark (kind 21: otherwise the boat would stand on
+  land, or the land unit on the water), at its creation (11), removal (14) or a load (32). *(Corrected 2026-11-30 by
+  ticket 0973, 17.7: a hide, an embark and a removal of a held unit now wait in its queue and no longer end the hold; they
+  end it only with `setHoldVisuals(false)` or after a combat named the unit. Was: they always ended it.)*
+- **Not held** (the unit at its plot at once, the rule before 0971; `not_held=`): a unit the table holds hidden after the
+  batch *(0973: hidden at the teleport, as drawn: the record before the batch with the batch's earlier events, so a hide
+  that comes after the teleport in the same batch waits instead; was: the table after the batch)* (stock draws it not, and the EXE may post no position for it: FixAirBases' aircraft are such units, so 4985's
+  extra sees what it saw before), a unit after an embark until its next position (or two turns), a unit with neither a
+  root nor a plot before the batch (a teleport in the batch that creates it: InitUnit's `setXY` precedes `Created`, 0742's
+  OVERTAKE bundle), an event without a game turn.
+- **The bound counts game turns, never frames** (the EXE holds queue B for a whole AI phase, so a frame count cannot
+  tell a held record from a lost one): a hold ends once a unit event of turn `heldTurn + 2` or later is taken (the turn
+  of the newest held teleport; feed events carry the game turn at Push). Why 2 and not 1 [L, 0962's probe rows read by
+  `server/evidence/0971/an0971.py burst`]: with the ordered drain (`AiDrainUnordered = 0`, 0962's K2) the catch-up after
+  an AI phase spans 89-120 dispatch frames (EXE frames with positions) and lasts most of the next turn; a unit's first
+  position came in dispatch frame 1 for 69 %, by frame 10 for 92 %, as late as frame 119; turn T's events are past only
+  after turn T+1's phase. With `AiDrainUnordered = 1` (K1) every unit's positions come in the one turn-end frame. A
+  frame-counting bound would need about 120 dispatch frames for K2, which under K1 is 120 game turns.
+- **Why a long hold is safe**: a teleport the EXE never shows leaves the EXE's unit, and its flag, where they were; the
+  held figure stays with them, as stock draws it. The bound only covers the server misreading the EXE.
+- **Counters**: `PosCounters::teleHolds, teleRenewed, teleNotHeld, teleByPos, teleByArrival, teleByTurn, teleByHide,
+  teleByEmbark, teleByQuiet, teleByGone, teleByOther, teleFrames, lastTurn`; `held = sum of the ended + open`. A line
+  per new game turn when a count moved: `units: positions: teleport holds at turn N: held= renewed= not_held= | ended by
+  position= arrival= bound= hide= embark= quiet= gone= other= | open= held_frames= (ticket 0971)`; a bound end also logs
+  `units: positions: the teleport hold of unit (p, id) ended by the bound ...` (posLine's limit). The `units 1s` and totals
+  lines are unchanged (`srv_units_scene.cpp` not touched); `hold=` stays the walk's count.
+
+#### 17.6.2 Tests [C]
+
+`server/tests/units/test_scene_units.cpp`: new `positions_teleport_hold` (the root kept through two teleports and the
+controller's place, the EXE's position ends it; a unit with no root held at the plot before the batch through 360 frames
+and a turn-2 event, released at turn 3 with the line; a hidden unit not held; a hide ends a hold; an embark ends it and
+the next teleport is not held until a position; a rebase holds; an arrival ends it; a teleport and a kind 12 in one batch
+leave from the hold's plot; a load ends it and resets the turn; `held = sum of the ended`; mode own nothing) and
+`positions_teleport_hold_quiet` (F9 ends a hold with the walk). `positions_quiet_rule` changed: after a teleport the root
+is the held one (was: cleared). Results 2026-11-30 on the workstation (`build_units_tests.py`, clang-cl): test_scene_units
+**111 of 111**; the builders of `srv_units_core` (`server/evidence/0971/allb0971.sh 2`, a copy of 4986's with this
+ticket's folder; render library without ctest, `render/` unchanged): units runner 7 passed, the five units-extras tests
+plus `test_air_rebase_flight` (8 of 8) green, unitfeed, trigger_scene, effect routes, emitter, the fights / queue /
+records / seed runners, farm fields, unit shadow, sceneshot built; server.exe built at the lock pin 79e4e8100 (no LTO,
+107 s).
+
+#### 17.6.3 Live: 0962's K1 arm with this server [L, 2026-11-30 04:07-04:29 EST; DIAGNOSTIC pictures, no timing claim]
+
+Set-up exactly 0962's K1 (pan-coherence.md 7.1): workstation, hidden c5h-55-c (VP 5.5 mods, EXE 26577625), MC-B's grant
+#23914; the 0.1b5h3 installer laid by SHA-256, then ONLY `VP64/server.exe` swapped for this branch's (4cf78daf...; the
+installed 65bdd381... back by hash after); save copy `C5H-0971-D237-HUGE_0350` of `C5H-0673-D237-VP55-HUGE_0350-B`;
+both quick modes on, observer autoplay, `[Performance] AiDrainUnordered 1, AiSkipVisualDrain 1, AiUpdateTickMs 0,
+GameEventsOneCrossing 1, HiddenEmbarks 1`. Commands: `server/evidence/0971/` (`drv0971.sh` = 0962's driver + `swap` /
+`swapback`, `arm0971.sh`, `an0971.py`). The game was the same as 0962's (33,365 position calls, 22 turn-end frames,
+turns 350-374) [L].
+- **Holds (render.log turn lines)**: through turn 374, 9,418 holds begun (21,689 renewals: the other hops of the same
+  move), **7,500 ended by the EXE's own position** (the turn-end frame), **0 by the bound**, 1,276 by a hide, 544 by an
+  embark, 90 by a creation or removal; 8-50 open at each turn line; 5,925 teleports not held (hidden units: stacks and
+  cities). 793,133 unit-frames drawn held. Per turn about 390 holds begun and 310 ended by a position (24 turns).
+- **Pictures** (`C:/c5-64bit-work/0971/png/k1_sea_0971_20.png` against `k1_sea_0962_20.png`, the sea west of Novgorod,
+  crop 690,150,640,480 of the 2554x1411 dumps, not in git): in 0962's K1 the ship under the purple flag at the crop's
+  right left it at dump 22 (02:30:09), the flag staying over open sea; with this server the ship stays under its flag for
+  the same moves (dumps 20-27, 04:20:11-04:20:15). It then vanished at dump 28 (04:20:16) with its flag still there: that
+  is not a move (no hold ended by the bound) but a hide or removal the DLL made ahead of the EXE (17.6.4).
+- **LOUD**: only the models' known tap lines (18; 0962's K1 had 17 of the same kind). No `units` LOUD, no box.
+
+#### 17.6.4 What still runs ahead under AiSkipVisualDrain: deaths, damage, embark art, visibility (the ticket's question)
+
+Each is a queue-B record too, so each still runs ahead of the EXE by up to an AI phase [C: the feed takes them at the
+DLL call; L: K1's counts above]:
+- **Visibility (hides)**: 13.5 % of K1's holds (1,276 of 9,418) ended by a hide: a unit that moves into a city or onto a
+  stack is hidden by the DLL at once (`setXY` -> `updateCenterUnit`, extras-units.md 4985.1), so its figure fades out
+  while the EXE still draws the unit and its flag. **Needs the same hold** to be fixed; it is the most frequent remaining
+  case and the one seen at dump 28 above [I: which of hide or death took that ship is not logged per unit].
+- **Embark art**: 5.8 % (544) ended by an embark. Holding the position alone would draw the boat on land, so this ticket
+  ends the hold there; a fix holds the art change (the controller's remove + create) with the position.
+- **Deaths**: 90 holds ended by a creation or removal; a unit killed in the AI phase is removed by the server at once
+  (and `pos_unknown=655` positions arrived at the turn end for units the table no longer holds: the EXE replaying the
+  hops of units already dead) [L]. **Needs the hold** for the same reason as visibility (a flag over nothing for up to a
+  phase); the EXE's removal is not observable on the bridge today (kind 6 carries positions and arrivals only), so the
+  release would be the unit's next position or the turn bound.
+- **Damage**: the server's formation loses members as the DLL damages a unit, before the EXE's health bar does; small to
+  the eye, no hold proposed.
+- **A route for all four**: the controller already holds a unit's events behind its walk (5065's after-walk hold,
+  `AnimFeed::holdsAfterWalk`); holding them behind a teleport hold the same way (released by `teleByPos`, the bound, a
+  load) would make the unit's whole visual state wait for the EXE. *Built by ticket 0973 (17.7) for hides, embarks,
+  deaths and removals, in UnitsCore rather than AnimFeed; damage stays unheld. Was: "Not built (a proposed follow-up for
+  lead-0673)".*
+- **F9 under AiSkipVisualDrain [C, I]**: an AI walk (quick movement off, a plot the human sees) gets its first position
+  only at the phase end, but F9's start bound (`kWalkStartQuietFrames` = 120 drawn frames) counts frames and fires
+  inside a 245-frame phase: the walk ends with the unit at its new plot, ahead of its flag. Not seen in K1 (both quick
+  modes on: no walks); the turn bound of this section would fit it. Not changed here. *(Built by ticket 0974, 17.8,
+  2026-11-30: reproduced live with the TEST switch that lets AiSkipVisualDrain act with Quick Movement off, 1,225 of 7,688
+  AI walks ended that way; by D246 the product reaches this case only in one AI Update after Quick Movement is switched
+  off mid-phase, but the stock drain's tail had 11 of 1,144 walks ended the same way.)*
+
+#### 17.6.5 Not verified
+
+- (Verified, not open:) **Rule A [L, 2026-11-30 04:31-04:56, MC-B's slot, the C: library copy, output
+  `F:/c5-64bit-work/0971/rulea`]**: offline-equals-live 17 passed, 1 failed = `C5H-0742-OVERTAKE_0009` with exactly
+  0908's documented gap (`../06-tooling-and-workflows/offline-scene-harness.md` 45: frames 1475-1875, 18,450 and
+  176,532-178,691 pixels, depth equal), main's and not this change's. Offline read beforehand [C, `an0971.py bundle`]:
+  of the 10 exe-mode bundles only that one has teleports (15 kind 13, drains 7-22, frames 72-212), each shown or
+  re-created within one drain, all before its first dump (1475). No bundle re-recorded; no widening asked.
+- K0 and K2 arms with this server, a human's own quick move (one frame of hold, then the EXE's position: 4755's r1 shows
+  the EXE's position in the teleport's own batch), a rebase live, air units, a load in the middle of a hold, multiplayer.
+- The per-unit reason a figure left its flag at dump 28 (hide or death); no per-unit log of hold ends exists.
+- The one-frame lag (pan-coherence.md 7.3, F-B, ticket 0970) is unchanged by this.
+
+### 17.7 Ticket 0973: the unit's visual events behind the teleport hold (impl-0973, 2026-11-30) [C: the code and its tests; L: 17.7.3]
+
+Branch `task-0973-hold-visual-events` (account B) from main `aa9342f27` (main merged
+at 91fe3de9a: its only code change for these builders was 52c7c2114, `srv_trigger_controller.h`). The problem: 17.6.4. Under `AiSkipVisualDrain = 1` the EXE runs a unit's queue-B records (teleports,
+hides, embarks, deaths, removals) only at the AI phase's end; 0971 held the position, but the server still took a hide, an
+embark, a death and a removal at the DLL's call, so a figure faded out, swapped to its boat or vanished up to a phase before
+the EXE (and the flag) did. Route chosen: lead-0673's (17.6.4, "like 5065's after-walk hold"), but the queue lives in
+`UnitsCore`, not `AnimFeed`: the scene's own state (the table's visible / embarked / dead bits, the fades, the embarked art,
+the listing of a removed unit) has to wait too, and the controller then gets the events from the same queue in feed order
+(5065's hold only delays controller ops). `srv_units_anim.*` is not changed.
+
+#### 17.7.1 The rule as built [C]
+
+Code: `srv_units_core.{h,cpp}` (`PosState::queue / owedFront / visTurn / drawnFlags / ghost / ghostRec / ghostSeed /
+fought / gone`, `queueVisual`, `giveVisuals`, `giveQueued`, `visualEffect` (onBatch's old switch, now a function),
+`eraseGone`, `record`, `seedOf`, `buildList`). Mode exe only; on by default; `UnitsCore::setHoldVisuals(false)` gives 0971's
+rule byte for byte (no server.cfg key: `srv_units_scene.cpp` was outside the ticket's touches).
+- **What waits.** While a unit is teleport-held (17.6.1) and no combat has named it in this hold: kind 24 (hide or show),
+  21 (embark / disembark), 15 (died in combat), 14 (removal). Once one waits, every later event of that unit waits behind
+  it in feed order (13 / 30 still renew the hold in `posEvent`; their `place` waits), except 11 (creation), 12 (walk:
+  needs its batch's path) and a combat naming it, which first give the queue back, and 32 (a load), which drops it.
+- **How the unit is drawn meanwhile.** `record()` returns the record as drawn: the table's record with the
+  `kFlagVisible | kFlagEmbarked | kFlagDead | kFlagDelayedDeath` bits it had before the first waiting event (taken from the
+  record before the batch, updated by the batch's earlier events that passed: `m_batchPrev`); a unit whose removal waits is
+  a ghost: its last record, listed after the table in `buildList`, with the seed the allocator held before the removal
+  (`seedOf` falls back to it), no extras override. Fades and the embarked art bits (`m_embarkArt`) are not touched until
+  the event is given. `AnimFeed` sees `record()` as drawn too, so issue 4739's follow of the table does not re-create a
+  unit whose embark waits.
+- **Given back** (`giveQueued`: what `posEvent`, the controller's `take` (21 of a held key as 11, issue 4469) and the
+  scene's switch would have done, at the giving batch's clock, so a fade starts when the EXE shows the hide):
+  - by the EXE's positions, step by step: one position per teleport the EXE replays. `owedFront` counts the held teleports
+    before the queue's front (the hold's first teleport and its renewals before anything waited); a position takes one of
+    those, or the queue's next teleport, then gives every event up to the next queued teleport. So teleport, hide,
+    teleport, show gives the hide at the first position and the second `place` and the show at the second (test (4)). Under
+    K1 all of a phase's positions come in one turn-end batch, so the steps fall in one frame; under K2 they follow the EXE's
+    replay [I: not run].
+  - all at once by: an arrival record, the bound (the hold's own at `heldTurn + 2`; after the hold has ended with events
+    still waiting, `visTurn + kHoldTeleportTurns`, `visTurn` the newest held or queued event's turn, with a line
+    `the visual events of unit (p, id) behind its hold given by the bound`), F9's end of a walk, a combat naming the unit
+    (attacker, defender, non-city members: `visByFight`; its later visual events then pass during the hold, so route S's
+    fights get a fighter's death and removal as before 0973), a creation or walk of the unit, a teleport that cannot be
+    held, a kOverflow (every queue: the controller resyncs to the table).
+  - dropped by a load (`visDropped`).
+- **Hold check changed (0971's 'not held: hidden')**: with the rule on, "known" and "hidden" are read at the teleport, from
+  the drawn record before the batch with the batch's earlier events (`m_batchPrev`), not from the table after the batch.
+  0971 left a unit that moved into a city or stack in one DLL call (teleport, then `updateCenterUnit`'s hide, one batch)
+  unheld, so it jumped and faded at once; and a unit teleported and removed in one batch unheld. Now both hold and queue.
+- **Counters** (`PosCounters`): `visFrozen, visQueued, visHides, visShows, visEmbarks, visDeaths, visRemovals, visGiven,
+  visByPos, visByArrival, visByTurn, visByQuiet, visByFight, visByOther, visDropped, visFrozenFrames, visGhostFrames`;
+  `visQueued = visGiven + visDropped + waiting`, `visGiven = sum of visBy*`. A line per new game turn when a count moved,
+  after 0971's: `units: positions: visual events behind holds at turn N: frozen= queued= (hide= show= embark= died=
+  removed=) | given= by position= arrival= bound= quiet= fight= other= | dropped= | waiting= units= frozen_frames=
+  ghost_frames= (ticket 0973)`. 0971's line and the `units 1s` line are unchanged (an0971.py still parses them).
+- **Edges not handled** [I]: a ghost at the controller's start (`AnimFeed::start` creates from `table()`, which has no
+  ghosts; only if a hold is open when the controller starts); damage (kind 16) does not start a queue (17.6.4: small); an
+  EXE that posts fewer positions than teleports leaves events waiting until the bound, more positions gives them early.
+
+#### 17.7.2 Tests [C]
+
+`server/tests/units/test_scene_units.cpp`: new `positions_hold_visuals` ((1) teleport + hide in one batch: held, drawn
+visible at the root, controller only `place`, the position gives `visibility` and the unit is gone at once; (2) death and
+removal: a ghost at its root with its seed, `place` only, the position gives `destroyed`, `remove`, the scene forgets it
+and the next position is `unk`; (3) embark: land art and no model swap until the position, then `remove`, `create` and the
+embarked row; (4) teleport, hide, teleport, show over two positions; (5) the bound with its turn line; (6) a combat naming
+the unit gives its queue and its removal then passes; (7) arrival; (8) a walk; (9) a load drops; the counters' sums; off:
+0971's not-held). `positions_teleport_hold` now runs with `setHoldVisuals(false)` (0971's rule, unchanged checks).
+Results 2026-11-30 on the workstation (`server/evidence/0973/allb0973.sh`, clang-cl): test_scene_units **112 of 112**,
+the units runner 7 passed; the builders of `srv_units_core` (phase 2): the six units-extras tests (14, 11, 7, 8, 10, 8
+cases) green, unitfeed, trigger_scene, effect routes, emitter, the fights / queue / records / seed runners, farm fields,
+unit shadow, sceneshot (--smoke) built and green. The ASan build first failed on main's C4244 in
+`srv_trigger_controller.h` (not this change; main's 52c7c2114 fixed it); after the merge: test_scene_units under MSVC
+`/fsanitize=address` **112 of 112** (17 min, 0 reports), plain 112 of 112 again. server.exe: a release build of this
+branch at pin 79e4e8100 (`build_server.py --unlocked` on a git copy, `server/evidence/0973/mksrc0973.sh`; no LTO, 81 s,
+sha256 77762a8c...), the one the live run used. Rule A (`server/evidence/0973/rulea0973.sh`, MC-B GO #24489, the C:
+library copy, output `F:/c5-64bit-work/0973/rulea`): offline-equals-live **18 passed, 0 failed** (608 s); no bundle
+re-recorded, no widening asked.
+
+#### 17.7.3 Live: 0962's K1 arm with this server [L, 2026-11-30 14:45-14:56 EST; DIAGNOSTIC pictures, no timing claim]
+
+Set-up exactly 0971's (17.6.3): workstation, hidden c5h-55-c (VP 5.5 mods, EXE 26577625), MC-B's GO #24489; the 0.1b5h3
+installer laid by SHA-256, then ONLY `VP64/server.exe` swapped for this branch's (77762a8c...; the installed 65bdd381...
+back by hash after); save copy `C5H-0973-D237-HUGE_0350` (the same bytes as 0971's copy, 87fbdfec...); both quick modes on,
+observer autoplay, `[Performance] AiDrainUnordered 1, AiSkipVisualDrain 1, AiUpdateTickMs 0, GameEventsOneCrossing 1,
+HiddenEmbarks 1`. Commands: `server/evidence/0973/` (`drv0973.sh`, `arm0973.sh`: 0971's with this ticket's names). The run
+ran turns 350-372 by the render log (0971: to 374; the Lua probe read turn 370 at its end); safe stop exit 0, no box; everything back by hash, remover run (MyGames identical
+outside the run outputs), saves restored, `provision.py verify` rc 0, the DLL fd2fc01f... = `dll.original_sha256`.
+- **0971's holds** (render.log, the line at turn 372): 7,992 holds begun, 23,619 renewals, **7,984 ended by the EXE's
+  position, 0 by the bound, 0 by a hide, 0 by an embark, 0 by a creation or removal** (0971's run: 1,276 by a hide, 544 by
+  an embark, 90 by a creation or removal); 8 open; 2,344 teleports not held (0971: 5,925 over 24 turns: the hidden-at-event
+  read now holds the teleport whose hide comes after it in the same batch).
+- **0973's queue** (the line at turn 372): 2,374 units frozen, **19,464 events queued**: 1,902 hides, 1,778 shows, 530
+  embarks, 9 deaths in combat, 146 removals (the rest the units' later events behind them); **19,458 given by the EXE's
+  positions, 0 by the bound**, 0 by an arrival, F9, a combat or a flush, 0 dropped; 6 waiting at that line (1 unit).
+  258,735 unit-frames drawn frozen, of them 15,987 as ghosts (units the DLL had removed while the EXE still drew them).
+  No `given by the bound` line.
+- **LOUD**: 16, all the models' known tap lines ("the scene pass's store drew ... the drawn tap should have held"; 0971's
+  run had 18 of them); no `units` LOUD.
+- **Pictures**: 212 back-buffer dumps in `C:/c5-64bit-work/0973/shots-K1` (not in git), not compared frame by frame in this
+  session [not verified: that a figure now leaves the screen together with its flag; the counters show the mechanism ran,
+  not the picture].
+
+#### 17.7.4 Not verified
+
+- The picture (above); K0 and K2 arms (K2: the step-by-step release over the EXE's ordered replay); a human's own quick
+  move into a city; route S fights with Quick Combat off under AiSkipVisualDrain (a combat naming a held unit gives its
+  queue: `fight=0` in K1, where Quick Combat was on); a load in the middle of a queue live; multiplayer.
+- Whether the EXE posts exactly one position per replayed teleport for every unit: K1's 19,458 events given by position
+  and 0 by the bound say the positions came; the per-step order is not checked live.
+- F9's walk-start bound under AiSkipVisualDrain (17.6.4) is ticket 0974's, unchanged here. *(Built by ticket 0974,
+  17.8, 2026-11-30.)*
+
+### 17.8 Ticket 0974: F9's walk-start bound counts game turns (impl-0974, 2026-11-30) [C: the code and its tests; L: 17.8.3]
+
+Branch `task-0974-f9-walk-bound` (account B) from main `d353595e1` (0973 merged). The problem (17.6.4, last bullet): F9's
+start bound (`kWalkStartQuietFrames` = 120 drawn frames, 17.2) ended a walk that had no first position yet with `arrive`
+and the unit at its new plot. An AI walk's first position can come much later than 120 frames, because the EXE posts it
+only when it plays that walk's queue-B record. While it waits, the EXE's unit and its flag stand at the plot the walk
+left, so the figure jumped ahead of its flag.
+
+#### 17.8.1 When the case arises: D246, and the stock drain's tail [C, L]
+
+- **D246 gates the ticket's premise** [C: `proxy/src/proxy_pacing.cpp` `QuickRead::On`, `ReadQuick`; options-file.md 8].
+  `AiSkipVisualDrain` and `AiDrainUnordered` act only while Quick Combat and Quick Movement are BOTH on. The read happens
+  after each AI `Update`, at the next AI player's start. The DLL publishes a walk (kind 12) only with Quick Movement off
+  [C: the DLL at pin 79e4e8100, `CvUnit.cpp` 21161-21172: with `CvPreGame::quickMovement()` the move is `SetPosition`
+  (kind 13), otherwise `QueueMoveForVisualization`]. So, in the product, the ticket's case (an AI walk under
+  AiSkipVisualDrain) arises only inside the one AI `Update` after the player turns Quick Movement off mid-phase. Arm R0
+  shows the D246 line "animations on (Quick Combat on, Quick Movement off): ... rest" [L].
+- **It still happens under the stock drain** [L, arm R0]: with the product's rule (D246 resting, the EXE drains queue B
+  in its own order every frame), 11 of 1,144 AI walks had no first position for 121 drawn frames and were ended by F9.
+  They come at the tail of each AI player's burst: 40-70 walks open at once, most arrive within about 5 s, and 1-3 wait
+  longer. With the fix (arm F0, the same game: 1,144 walks) all 11 arrived instead (arrived 1,115 -> 1,126, F9 ends
+  11 -> 0). So the frame bound also cut short real walks in the product.
+- **Under the TEST switch** `VP64_PACING_TEST_DRAIN_ANY_MOVEMENT=1` (MC #4203 (a); AiSkipVisualDrain with Quick
+  Movement off), arm R1 reproduced the ticket's case: **1,225 of 7,688 AI walks (16 %) were ended by F9 with "no first
+  position for 121 drawn frames"**, 6,329 arrived. Every logged F9 line was of that kind (31 logged; `posLine` logs the
+  first 20 position lines, then every 100th).
+
+#### 17.8.2 The rule as built [C]
+
+Code: `srv_units_core.{h,cpp}` (`PosState::moveTurn`, `PosCounters::quietByTurn`, `UnitsCore::quietEnd`, `noteTurn`,
+`noteFrame`, `posEvent` kind 12, `endWalk`). Mode exe only; mode own is unchanged (it has no F9).
+- **Before the walk's first position the bound counts game turns, never frames** (0971's bound, 17.6.1). `moveTurn` is
+  the game turn of the walk's newest kind 12 taken before its first position. An event without a turn takes
+  `PosCounters::lastTurn`. A second kind 12 before the first position renews it. A walk with no position is ended in
+  `noteTurn` once a unit event of turn `moveTurn + kHoldTeleportTurns` (2) or later is taken. The end is the same as the
+  frame end, `quietEnd`: `arrive`, the unit at its plot, the teleport hold ended by `teleByQuiet`, 0973's queue given by
+  `visByQuiet`, and the ledger's `end` = "quiet". Both counts move: `quiet_ends=` in the `units 1s` line and
+  `quietByTurn`. One line is logged per end (posLine's limit): `units: positions: F9: the walk of unit (p, id) (kind 12
+  seq S) ended by the turn bound: no first position since its kind 12 of turn T, now turn N: arrive, the unit at its plot
+  (K so far; ticket 0974)`.
+- **Why 2 turns**: the same reason as 0971's (17.6.1). Under `AiDrainUnordered = 0` the EXE's catch-up of turn T's
+  phase runs into turn T+1. A walk the EXE never shows leaves the EXE's unit, and its flag, at the plot it left, where
+  the server also draws it. The bound only covers the server misreading the EXE.
+- **Kept on frames**: `kWalkQuietFrames` (30 drawn frames with no position AFTER the first one: the EXE posts one every
+  frame while it plays a walk, 17.2) is unchanged. `kWalkStartQuietFrames` (120) is now used only for a walk with no game
+  turn known (no turn since the start or a load: `moveTurn` -1).
+- `quietByTurn` is not printed in the `units 1s` line (`srv_units_scene.cpp` was outside the ticket's touches). The
+  per-end line is the evidence.
+
+#### 17.8.3 Tests and live [C; L, 2026-11-30 15:32-16:14 EST; DIAGNOSTIC, no timing claim]
+
+- **Unit tests** (`server/tests/units/test_scene_units.cpp`): new `positions_walk_start_turn_bound`. (1) An AI walk of turn
+  5 through 245 drawn frames and a turn-6 event stays open at the plot it left; its position and arrival end it by the
+  arrival. (2) A walk the EXE never shows is kept through 360 frames and turn 7, and ended at turn 8 with the line. (3) A
+  second kind 12 renews the bound. (4) After the first position the 30-frame bound is unchanged. (5) With no turn at all
+  the 120-frame bound stays. **It failed on main first** (line 4052, case (1): the walk ended at frame 132). Changed to
+  the turn bound: `positions_quiet_rule` (1002's start), `positions_teleport_hold_quiet`, `afterwalk_feed`
+  (`test_scene_units_afterwalk.inc`) and `walkopen_feed`'s case (d) (`test_scene_units_walkopen.inc`): frames alone keep
+  the walk; one unit event of turn 3 ends it. Results on the workstation (`server/evidence/0974/allb0974.sh`, clang-cl):
+  test_scene_units **113 of 113**, plain and under MSVC `/fsanitize=address` (18 min, 0 reports), the units runner 7
+  passed; every other builder of
+  `srv_units_core` (phase 2, 2026-11-30 15:30-15:39): the six units-extras tests (14, 11, 7, 8, 10, 8 cases), unitfeed,
+  trigger_scene, effect routes, emitter, the fights / queue / records / seed runners, farm fields, unit shadow,
+  sceneshot (--smoke) built and green. server.exe: `server/evidence/0974/mksrv0974.sh` (`build_server.py --unlocked`,
+  release, no LTO, at pin 79e4e8100 on a git copy of that pin's tree, against a release build_all of that pin). Main's
+  build sha256 e8c2f3fa..., this branch's 5adbcad1... **Rule A** (`server/evidence/0974/rulea0974.sh`, the C: library
+  copy, output on F:, 2026-11-30 16:14-16:27): offline-equals-live **18 passed, 0 failed** (590 s); no bundle re-recorded.
+- **Live** (`server/evidence/0974/run0974.sh`, `arm0974.sh`, `drv0974.sh`: 0973's with Quick Movement OFF and the TEST
+  switch per arm; reader `an0974.py`). Workstation, hidden c5h-55-c (VP 5.5 mods, EXE 26577625), MC-B's GO #24538 (F0
+  added by #24543). The 0.1b5h3 installer was laid by SHA-256, then ONLY `VP64/server.exe` was swapped; the installed
+  65bdd381... went back by hash after. Save copy `C5H-0974-D237-HUGE_0350` (87fbdfec..., 0971's and 0973's bytes).
+  `[Performance] AiDrainUnordered 1, AiSkipVisualDrain 1, AiUpdateTickMs 0, GameEventsOneCrossing 1, HiddenEmbarks 1`,
+  Quick Combat on, Quick Movement off, observer autoplay, 240 s:
+
+  | arm | server.exe | D246 | turns | walks | arrived | F9 ends | of them "no first position" (logged) |
+  |---|---|---|---|---|---|---|---|
+  | R0 | main | rests (product) | 350-352 | 1,144 | 1,115 | 11 | 2 of 2 logged |
+  | F0 | this branch | rests (product) | 350-352 | 1,144 | 1,126 | **0** | - |
+  | R1 | main | TEST switch: acts | 350-369 | 7,688 | 6,329 | **1,225** | 31 of 31 logged |
+  | F1 | this branch | TEST switch: acts | 350-369 | 7,754 | 7,619 | **0** | - |
+
+  With the fix, no walk was ended by the turn bound in either arm (0 turn-bound lines): every walk that main's F9 cut
+  short got its arrival from the EXE. 0971's and 0973's turn lines were unchanged between paired arms (R0/F0: 56 holds,
+  56 ended by position; R1/F1: 11 holds, 0 by the bound). Every arm exited 0 with no box and no `units` LOUD line. The
+  other LOUD lines (19-30 per arm) were all the models' known tap lines ("the scene pass's store drew ... the drawn tap
+  should have held"). Back-buffer dumps were kept outside git and not compared. The restore: options and
+  shell_composite.ini by hash, the remover (MyGames IDENTICAL outside the run outputs), the saves restored (the run's
+  autosaves and the copy moved out, not deleted), `provision.py verify` rc 0, the DLL fd2fc01f... = `dll.original_sha256`.
+
+#### 17.8.4 Not verified
+
+- The picture: that the figure now stays under its flag through an AI walk (the counters show the walks end by the
+  EXE's arrival, not by the bound; no dump compared).
+- The 30-frame bound after the first position under the TEST switch or K2 (no "no position" end in any arm, so it was
+  not reached here); `AiDrainUnordered = 0` with the TEST switch; a human's own walks (they get their first position
+  within a frame, 17.4); multiplayer.
+- Whether the 11 late walks of R0 wait behind other walks of queue B or behind something else (their first positions
+  were not timed per unit).
+
+## 18. Trade units: facing and figures (ticket 0502, 2026-11-17)
 
 ## 18. Trade units: facing and figures (ticket 0502, 2026-11-17)
 
@@ -3929,9 +4269,10 @@ active (the clip's trigger walk fires every Effect trigger whose interval overla
 record means no tread instance is ever made. Built as farm guard's tread filter (`../02-exe-internals/farm-builder-guard.md`
 15): the main Particle object's type-0x28 node of the A manager calls a pass-through that drops
 `ART_DEF_VEFFECT_TANK_TREADS` and `_02` unless the shell's effect player posted them (key tag 'VP64') and passes every
-other record; a data write (D228 base product), five patterns per build, both builds' tables complete. VP64Options.ini
-`[Renderer] HideTreadEffect` (id 39, default 1, D255; acts only with `ServerUnits = 1`; `docs/OPTIONS.md`; a checkbox under
-ServerUnits on the installer's page). What the player sees with it on: the landship's hull with its moulded tracks, no
+other record; a data write (D228 base product), five patterns per build, both builds' tables complete. Always on while
+`ServerUnits = 1` (D316, ticket 0896, 2026-11-30; corrected: until then the option VP64Options.ini `[Renderer]
+HideTreadEffect`, id 39, default 1, D255, a checkbox under ServerUnits on the installer's page; id 39 is now reserved and
+an old line is an unknown option). What the player sees with it on: the landship's hull with its moulded tracks, no
 scrolling tread shell and nothing parting from the hull in a turn; the dust and dirt trails of the same clips are
 particles of other effects and stay; every other walk prop (gunship blades, jet fire, spears, the horse archer's arrow)
 is untouched.
@@ -4135,7 +4476,8 @@ internal switch, default off, until the owner's D237 check (#18177 item 3).
   30 s while props live), called once per frame in `UnitsHost::beginBody` after the plans' prepare, before the slot is
   READY (R1). The emitter's prop API and `takesClip` (`srv_trigger_emitter.{h,cpp}`). Switch: server.cfg
   `render_units_props` (0 default; `srv_render_host.cpp`, in every bundle's render_config; no server pixel depends on it)
-  AND VP64Options.ini `[Renderer] HideTreadEffect = 1` -> `UnitsOptions::props` -> `TriggerStreamConfig::props`; on,
+  alone -> `UnitsOptions::props` -> `TriggerStreamConfig::props` (corrected 2026-11-30, ticket 0896, D316: it was
+  `render_units_props` AND VP64Options.ini `[Renderer] HideTreadEffect = 1`; that key is gone, the tread filter always on); on,
   the stream sets the section's `propsGen` at open (`effects-formats.md` 15.8). The names: `shell/common/vp_walk_effects.h`
   (one list for the server and the shell). Limits: `maxProps` 768, `posesPerFrame` 512 (new props first, then the
   longest unposed), `keepAlive` 5 s, `moveEpsilon` 0.01 world units.
@@ -4334,6 +4676,97 @@ s-d2 (tank against artillery) bone distances equal; s-d3 (mechanized infantry ag
 `masked` counter (no CSV column for it). No unmasked case changed. The units suite on head: `test_units_runner.py` 7
 passed, `test_scene_units` 108/108; render `c5r_unitanim_test_combat_special` and `c5r_effects_test_bone_pose` passed
 (ctest 2/2). Main: 7 passed and 108/108, and `test_scene_units`' output is byte-equal to head's. ASan (MSVC, `build0838.sh asan`, the MSVC `bin/Hostx64/x64` folder on PATH): 5/5, 0 reports.
+
+#### 19.17.2 Ticket 0817 resumed after 0838: the pose pair again, the props' cost, the guard's drops against the server's starts (impl-0817, 2026-11-29) [L, laptop; C for the tools]
+
+**Setup [L].** Laptop tb1-55 (VP 5.5, EXE as installed there), save VP55-HUGE_0350-B turn 350, anchor Thebes 86,61, MC-B
+GO #22613 / #22843. Product = main af93765a4 (0838's masked prop posing in) built at main's pin ac472986a (runbook 1.2
+with `--src` a plain copy at ac472986a and `--deps F:/c5-64bit-work/0914/deps`, `build_server: OK in 574 s`; shell
+build 1.5): server.exe `f72ebfec...`, x64 DLL `3dfbcfd9...`, proxy `fd7554b5...`, composite `fa07e619...`, purity.tsv
+`ed5bacb0...` (`proxy/tools/derive_purity.py` at ac472986a: 169 kept). SHIP `F:/c5-64bit-work/0817b/ship` (SHA256.txt);
+0795's switch ON in the test layout only (`HideTreadEffect = 1`, `render_units_props=1` TEST ONLY server_cfg_extra).
+Tools: `server/evidence/0817/lap0817.sh` (branch task-0817-walk-props-live-b); new: the crowd case reads every unit on
+a seen plot within 10 of the anchor with its art define (`view_units` in capture.json), `an0817.py drops`, and a pose
+case first minimises the Steam client's visible top-level windows (`minimise_steam`, only inside a testbed job; MC-B
+#22843: ShowWindow SW_MINIMIZE, no click, no close, no launch; handle and title in capture.json). Tests 9/9.
+
+**Trap: a Steam store window over the game [L, 2026-11-29 12:31-14:02].** The first pose pair (stock
+20261129-123027-07c6, product 20261129-124505-6131) recorded the Steam client's store page in every crop, not the game:
+`capture_job` duplicates the desktop at the game window's client rectangle (the game is a 1914x1018 window on the
+laptop's 3840x2160 desktop), so any window in front is what is recorded. Both pose jobs VOID as pictures. The rerun
+(stock 20261129-144523-fa1f, product 20261129-150310-906b) saw the game; its `steam_minimise` found no visible Steam
+window by then (the store window was gone; who closed it is not known). The props cost series ran while the window was
+most likely up (both arms alike; it reads present timing, not pictures). Check one fetched frame of a job before reading
+a series from it.
+
+**Trap: two fetches of one job [L].** A `tb.py fetch` of a job while another fetch of the same job packs it fails with
+`pack failed: PermissionError ... outgoing/<job>.tar.gz.part -> .tar.gz` (rc 2): the runner packs every fetch into the
+same file name. The laptop link gave about 8 MB a minute on 2026-11-29 and a pose job's reduced frames (every one of
+them under `--max-mb 0.1`, the `*0.png` include adds nothing) are about 170-300 MB: fetch logs, capture.json, the lockstep
+CSV and a few named frames first (`--max-mb 0.001 --include out/capture.json --include "out/cap/posesam_r*/f0004[0-3]0.png"`,
+1-3 min), the whole job later. `TaskStop` of a running `lap0817.sh` leaves its `tb.py fetch` running (as 19.17 found).
+
+**(1b) The pose pair again: PASS, the fortified mobile SAM's rockets ride the raised launcher as in stock [L, stock
+14:46-15:03, product 15:04-15:21 EST].** `CASES=pose lap0817.sh crops`, all seven kinds x 2 repeats, 960x720 crops
+(reduced 384x288 frames fetched). posesam_r1 and _r2, frames 100 (at rest) and 400-430 (fortified, about 13 s into the
+recording, activity 2): stock and product show the same three launchers, rockets lying at rest and raised with the
+launcher when fortified (zoomed sheet `F:/c5-64bit-work/0817b/sheets/posesam_r1_rest_fort.png`, kept out of git). Mean
+absolute difference stock against product in the SAMs' box (rows 80-180, columns 120-250 of the reduced frame): 4.57-5.23
+fortified, 6.50-6.51 at rest, against 8.09-8.51 over the whole frame (the terrain and lighting differences of the two
+renderers): the fortified SAMs differ from stock no more than at rest, where 19.17 already found them equal. So 0838's
+fix holds live; 19.17's defect is gone. The product pose job's counters PASS (live max 12, starts 88, moves 51,631, full
+0, refused 0, no bone 0, fight clips 0; the effect player full 0, unknown name 0); every job restored by hash.
+
+**(1c) The props' cost [L, 2026-11-29 13:22-14:42 EST; an indication (COMMON 23): no quiet lock, not a quiet job, the
+first pose job's fetch running beside rounds 1-4, the Steam window above].** Product arm only, `render_units_props` 0
+against 1, 6 interleaved rounds, the order turned every round, `cap0817.py --cases crowd,still --still-seconds 20
+--repeats 3 --uncapped --quick off --look-at 86,61` (24 prop units spawned within 4 plots of Thebes, then 3 x 20 s at
+rest; `an0817.py cost`, `F:/c5-64bit-work/0817b/cost/cost.json`). Every props-on job drew props (counters PASS: live
+max 100, starts 102-103, moves 189,020-194,963, stops 2-3, refused 0, no bone 0, full 0, deferred 0, fight clips 0;
+the effect player full 0, unknown name 0).
+
+| Arm (6 jobs each) | presented frame time, mean of job means | sd | 95 % CI | p99 (mean of jobs) | server `units 1s` frame_ms_max (mean) |
+|---|---|---|---|---|---|
+| props off (`render_units_props=0`) | 22.552 ms | 0.400 | 22.133..22.972 | 53.08 ms | 9.10 ms |
+| props on (`=1`, 100 live) | 23.893 ms | 0.321 | 23.557..24.230 | 54.97 ms | 10.29 ms |
+
+**On - off: +1.341 ms per presented frame (95 % CI +0.867..+1.814, Welch df 9.5; smallest detectable about 0.47 ms),
+about +5.9 %**; the server's worst units frame per second +1.19 ms. Why [I, not decomposed]: with 100 props live the
+server poses about 100 prop bones per frame (moves about 190,000 per job, so most props move most frames: the idle clips
+move the bones) and writes as many EffectMove records, which the proxy's effect player reads and posts (its linear
+`FindFx`, `effects-formats.md` 15.8); the units frame's own rise (+1.19 ms) is most of the presented rise, so the
+server's per-prop posing and record writing is the larger part. Offline figures (0838: 1.60 us per masked ask cached, 9.29
+worst; 0795: 281 us per Step at 768 moves on the workstation) predict less than seen here: the laptop's i7-7700HQ is
+slower and `frame_ms_max` is a per-second worst, not a mean. Jobs: off 20261129-132141-dada, -134125-e16f, -134758-49f2,
+-140815-fde4, -141506-c4d8, -143517-e19e; on -132818-b08c, -133450-0fe0, -135452-4b13, -140136-3222, -142155-63b2,
+-142838-f674.
+
+**(1d) The guard's mode 2 drops against the server's starts, camera on the crowd [L, the six props-on jobs].** No
+interval in which the guard dropped records while the server had no live prop (`an0817.py drops`: no "DROPS WITHOUT
+SERVER PROPS" in any job). The census of the view (radius 10 of Thebes, 74 units seen, 27 with a listed prop: mobile
+SAM x5, helicopter gunship x5, Mayan atlatlist x5, archer x5, WWI tank x7, all the active player's) accounts for the
+server's 100 live props exactly: 5 x 9 (SAM: 3 figures x 3 rockets) + 5 x 1 (gunship rotor) + 5 x 10 (atlatlist: the
+spear bones of its figures) = 100; the archers' prop is in the fortify clips only and the landships' treads in the walk
+only, so neither has a prop at rest. **So no drawn unit at rest misses its prop.** The guard drops about 4,200 EXE
+records a second with 100 props live (131,168 in 30 s): the EXE posts each lasting prop's 0x28 record every frame
+(19.14.2), so drops always far outnumber the server's starts; the comparison that means something is "drops while the
+server has nothing live". The first drops come 30 s after the guard's mode 2 line, together with the server's first
+starts (10 drops by the guard's first count line). 19.17's 150 drops with 0 starts (job 20261127-102707-6280) came under
+an AI leader screen, where the world is not drawn (leader frames have no world UpdateViews, `shared-texture-and-
+compositor.md` 16.12) [I]: not reproduced here (0831's tooltip close, the one-argument LookAt), so its unit stays
+unnamed; nothing in view missed a prop.
+
+**(2) The owner's D237 hand check: prepared, NOT run (it needs the owner at the workstation and a grant of two
+visible instances).** The kit: B = `F:/c5-64bit-work/0817b/server-build`, SH = `F:/c5-64bit-work/0817b/shell-build`
+(the builds above), `export W237=C:/c5-64bit-work/0817/eye B=... SH=... STOCK_INST=<inst> PROD_INST=<inst>`, then runbook
+4.20's D237 block with `server/evidence/0817/d237_0817.sh` between (claim, `d237.sh prep`, `d237_0817.sh props-on`,
+`d237.sh launch stock`, `d237.sh launch product`, `d237_0817.sh look` for the owner's list, the owner's look,
+`d237.sh stop product`, `d237.sh stop stock`, `d237_0817.sh props-off`, `d237.sh end`). (3), the switch's default,
+waits for (2) and the MC's word.
+
+**Not verified:** the jet's engine fire (19.17); a walking prop's cost (the series is at rest); the cost on oldpc under
+the quiet lock (grade A); a prop jump in a crossfade (19.17.1's known difference); the other kinds' poses of the rerun
+by eye (19.17 saw them as stock; only the SAM was rechecked).
 
 ## 20. What the units frame costs, and buildList's per-unit work (ticket 5056, epic 0042, 2026-11-23)
 

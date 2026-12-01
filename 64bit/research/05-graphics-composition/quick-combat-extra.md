@@ -896,3 +896,159 @@ python: OpenCV).
 - One run per arm (q1 twice): no spread of lengths; the laptop's 30 fps cap is not a player's frame rate.
 - VP 5.4.8, EXE build 26577625, the workstation; air, naval, nuke and several volleys at V2.
 - 12.5's case (route S refused at start for another reason with the key on).
+
+## 15. The first fight's late start (ticket 0851)
+
+Written 2026-11-29 from 14:03 EST by impl-0851 (account A), branch `task-0851-first-fight-delay` from main f869efd12.
+The question (14.4): with `QuickCombatAnimations = 1` the first fight of 0799's laptop runs started 0.66 s after the
+order against 0.06 s in stock and q0. `[C]` read in this ticket from 0799's recorded files, `[L]` this ticket's own live
+runs, `[I]` inferred.
+
+### 15.1 What 0799's recordings hold `[C]`
+
+Inputs: 0799's jobs on the laptop (`F:/c5-64bit-work/0799/lap`: q1a `20261127-204717-c73e`, q1b `20261127-213443-2d60`,
+stock `20261127-214605-5dca`, q0 `20261127-215712-80b7`) and three files fetched from the laptop by this ticket into
+`C:/c5-64bit-work/0851/lap/<job>/out/` (`render.log`, `shell_composite.lockstep.csv`; 0799 had left them there). One
+clock for all of them: dupcap's `frames.csv` and the composite's lockstep CSV stamp QPC (10 MHz), the driver's marks
+`perf_counter()` (the same QPC), the render log's `pass long:` lines carry `qpc0`/`qpc1`; the Lua stamps (`os.clock()`)
+go onto it through the driver's clock marks (offset known to about +-0.1 s, the round trip of the mark).
+
+0799's 0.66 s is (RunCombatSim) - (the midpoint of the order's Lua call). Measured from the send of the order chunk,
+with the chunk's own `os.clock()` stamp (taken after `UI.SelectUnit` and the selection net message):
+
+| melee, the first case | chunk ran (stamp) | EXE presents | RunCombatSim | server render passes (`pass long`) |
+|---|---|---|---|---|
+| q1a (c73e) | +0.04 s | none from +0.13 to +0.79 s (one frame of 0.66 s): its camera was published only at +0.54, then it waited for the server's frame to +0.79 | +0.73 | one of 232 ms (+0.56..+0.79, top stage `units`): the first fight reaching the server's units |
+| q1b (2d60) | **+0.98 s** (the call itself took 1.02 s) | every 33 ms to +1.06, then 0.19 s and 0.10 s gaps | +1.18 | 60-73 ms passes from +1.13 (`units`) |
+| q0 (80b7) | +0.02 | 85 ms gap at +0.27 (the server's 81 ms `units` pass), 70 ms at +0.98 | +0.10 | 81 ms at +0.28, 54 and 55 ms at +0.97 |
+| stock (5dca) | +0.06 | no gap over 60 ms | +0.12 | (no server) |
+
+Every later case (ranged, mounted, city, kill, twice, gunmelee) in every arm: the chunk ran at +0.01..+0.11, RunCombatSim
++0.09..+0.17, no EXE gap over 0.1 s before it.
+
+Reading:
+- In both q1 launches one EXE thread is blocked for 0.4-0.9 s around the first order, and the server's render loop is
+  idle meanwhile (its `pass 1s:` lines: busy_max 6-13 ms, no long pass). In q1b it is the thread that runs the Lua channel
+  (the proxy polls the channel before each `ICvGame1::Update`, vpproxy.log `Update hook`): the order chunk waited 0.9 s
+  before it ran, while the main thread kept presenting. In q1a the chunk ran at once and the main thread stopped for
+  0.41 s before it published its next camera; the server's units stage then saw the fight at +0.53, so the DLL's attack
+  was carried out about 0.5 s after the order.
+- The server's own cost of a first fight (one long `units` pass, 81-232 ms) is in every product arm, q0 too; under the
+  composite's lockstep it holds the EXE's present for its length (`lockstep_mode=exact`, D242: no bound, no give-up;
+  shell_composite.log of q1a: `lockstep 1s: ... waits=1 wait_max_us=245937`). It is not the 0.4-0.9 s block. What the
+  pass does `[I]`: `ControllerFightPlayer::start` (`server/src/units/srv_units_anim.cpp`) reads each fight clip's length
+  from the install the first time the clip is used (`ClipGraphFactory::readDurations`, cached in `m_fightDurs`) and
+  builds the figures, so the first fight of a unit type pays the reads; later fights of the same types show 20-70 ms.
+- The hold, the server's start of the fight and `EndCombatSim` are not involved (14.3, `hold_clock`); the quick rate acts
+  only on a started fight (11.1).
+- **A third q1 launch has no block.** Ticket 0850's two laptop jobs of 2026-11-28 (the same driver, save, cases and
+  order; `F:/c5-64bit-work/0850/lap`, q0 `20261128-003922-42de`, q1 `20261128-005021-bcaa`, server.log `render host:
+  quick combat V2: QuickCombatAnimations: in effect`, route S ARMED, the hold on) read by `server/evidence/0851/an0851.py`
+  (dupcap frames; no lockstep CSV fetched): the first melee's RunCombatSim at +0.10 s in q1 and +0.24 s in q0 (the q0
+  chunk itself took 0.14 s), no EXE frame gap over 50 ms before it in either; every other case +0.10..+0.20 s. So
+  `QuickCombatAnimations = 1` does not produce the block every time: 2 of 3 q1 launches, 0 of 2 q0 launches so far.
+- One launch per arm per day on the laptop cannot tell whether the block belongs to the key or happens at random in any
+  launch; 15.3 measures it on oldpc with several launches per arm.
+
+### 15.2 The key cannot make the block, and the EXE's own clock agrees `[C]`
+
+Written 2026-11-29 from 17:15 EST by impl-0851 (account B, dispatcher-B's claim), branch `task-0851-first-fight-delay-b`
+(account A's `task-0851-first-fight-delay` at 40b616203 merged with main 2f4605308). Offline only (MC-B #23148: the
+series is timing, so oldpc after the MC's RTSS CLOSED, never the workstation, D106).
+
+**Every reader of the key, on main 2f4605308.** `git grep QuickCombatAnimations` outside tests: the options module
+(`options/src/vp64_options.cpp` row 42 and `QuickCombatAnimationsState`), the proxy's start-log extras loop (every key,
+one line at start), and one consumer, `server/src/render/srv_render_host.cpp` `ParseHostConfig` -> `g_unitsQuickCombat`
+-> `UnitsOptions::quickCombat` (and `render_config`'s copy for the recorder) -> `srv_units_scene.cpp`
+`AnimRunner::setQuickCombat(QuickCombatV2())`. Nothing in `shell/`, the composite or the proxy's hooks reads it (the
+proxy's and the server's other `quick` hits are the game's own `GAMEOPTION_QUICK_COMBAT`). In the server, `m_quick`
+acts in three places of `server/src/units/srv_units_anim.cpp`: (a) every frame, `m_ctl.clearRates()` (a `std::map`
+clear) and a loop over `m_fightFlags`, the units held in a fight, which is empty until the first fight's record reaches
+the units stage; (b) `ControllerFightPlayer::rate(f)` and (c) `advance(f)`'s `fightClock`, both only for a started
+fight. So before the first fight's record the server with key 1 differs from key 0 by one log line and an empty map
+clear per frame; no EXE thread can wait on anything the key does before that record exists.
+
+**When the order was carried out, on the EXE's own clock.** Every 0799 job collected the EXE's
+`Logs/net_message_debug.log`, whose `Net SEND ... NetPushMission` line is written when the order chunk's mission call
+runs (a millisecond tick in 15.6 ms steps; its origin differs from QPC by 3.3-3.5 s on the laptop; `an0851.py` fits
+the offset over all cases and prints it as the column `net`). Run 2026-11-29 17:15 EST over 0799's four jobs:
+
+| first melee | chunk send -> its stamp | `net`: the EXE's NetPushMission SEND | RunCombatSim | every other case: net / Run |
+|---|---|---|---|---|
+| q1a (c73e) | +0.05 | **+0.07** (RECV +0.03 after it) | +0.73 | +0.04..+0.09 / +0.08..+0.15 |
+| q1b (2d60) | +0.97 | **+0.95** | +1.17 | +0.01..+0.07 / +0.08..+0.15 |
+| q0 (80b7) | +0.05 | +0.08 | +0.14 | +0.03..+0.08 / +0.11..+0.16 |
+| stock (5dca) | +0.06 | +0.05 | +0.11 | +0.05..+0.09 / +0.12..+0.16 |
+
+Reading:
+- **q1b: the block came before the order existed.** The EXE sent the mission 0.95 s after the chunk was sent, at the
+  chunk's own late stamp: the thread that runs the Lua channel did not run the chunk for 0.9 s. Until then no attack had
+  been ordered, so nothing about combat, the hold, the server's fight or the key can have caused that wait. The chunk
+  before it (`os.clock()`, sent 0.23 s earlier) also took 0.23 s instead of about 0.1 s.
+- **q1a: the order went out at once, the attack came 0.66 s later.** The SEND (+0.07) and its loop-back RECV (+0.10)
+  are normal; the DLL carried the mission out about 0.5 s later (15.1: the server's units stage saw the fight at
+  +0.53), while the main thread presented no frame from +0.13. The key was inert in that window (above: no fight
+  record yet); the server's render loop was idle (15.1).
+- The two blocks sit on different EXE threads (q1b the Lua channel's thread before the order, q1a the main thread
+  after it), which fits a one-off stall of the EXE process (paging, disk, another process) better than any code path of
+  the patch `[I]`. The proxy logs (vpproxy.log of all three product jobs) show the same lines in the same order around
+  the first order: no thread start, farm-guard load, table call or hold event inside the block.
+- **Counts so far:** block in 2 of 3 q1 launches (0799 q1a, q1b; 0850 q1 none), 0 of 3 others (0799 q0 and stock, 0850
+  q0). Fisher's exact test on 2/3 against 0/3: two-sided p = 0.4, one-sided 0.2: no evidence that the key raises the
+  rate. With the code argument above, the block is not the extra's design and not caused by it `[C]`; whether it also
+  happens with the patch off (stock) or with the key at 0 is what 15.3's series counts.
+
+### 15.3 The live series on oldpc: no stall in 45 launches `[L]`
+
+Run 2026-11-29 20:54 to 2026-11-30 00:51 EST by impl-0851 (account B, MC-B's grants #23193, #23225 item 1 and the
+second block's yes), oldpc (quiet testbed, RTSS closed, alone on the runner), instance tb1-55 (VP 5.5, Steam EXE build
+4390913), a copy of REL55-TINY_0008 per job, builds of pin ac472986a (`C:/c5-64bit-work/0851/ship`, SHA-256 in its
+SHA256.txt: server e17a9e4f..., x64 DLL 3dfbcfd9..., proxy 11a56a5d..., composite 74728c34...), jobs from
+`task-0851-first-fight-delay-b`@e7b3b5895 by `ser0851.sh arms` with `FIGHTS=melee,ranged`, the arms in turn stock, q1
+(`[Extras] EnableVisualAdditions = 1, QuickCombatAnimations = 1`, server.log `quick combat V2: ... in effect`), q0
+(`QuickCombatAnimations = 0`). Planned 48 (16 per arm); 45 ran (15 per arm), then the series was stopped (incident
+below). Job list `server/evidence/0851/jobs-oldpc-20261130.txt`; the table `server/evidence/0851/table-oldpc-20261130.txt`
+(`an0851.py table --block 0.4`); the fetched jobs in `C:/c5-64bit-work/0851/old`.
+
+Seconds from the order chunk's send to RunCombatSim, the first order of each launch (melee) and the second (ranged):
+
+| arm | n | melee median (p25-p75; min-max) | ranged median (p25-p75) | launches with the first order over 0.4 s |
+|---|---|---|---|---|
+| stock | 15 | 0.098 (0.086-0.106; 0.072-0.142) | 0.097 (0.085-0.100) | 0 of 15 |
+| q1 (V2) | 15 | 0.096 (0.090-0.105; 0.085-0.117) | 0.091 (0.081-0.101) | 0 of 15 |
+| q0 | 15 | 0.104 (0.093-0.105; 0.071-0.119) | 0.101 (0.090-0.108; n 14) | 0 of 15 |
+
+- **q1 against stock, first fight:** median difference -0.002 s, 95 % bootstrap CI [-0.014, +0.013] (20,000 resamples,
+  seed 851), Mann-Whitney U 116.5, z 0.17, p = 0.87. q0 against stock +0.006 s [-0.009, +0.017], p = 0.63. Ranged: q1
+  -0.006 s [-0.016, +0.009], q0 +0.004 s [-0.007, +0.017]. The EXE's own NetPushMission SEND (`net`) is at a median of
+  0.05-0.06 s in every arm. So with the key at 1 the first fight starts as early as stock's, within 0.015 s.
+- **The stall:** 0 of 45 launches (one-sided 95 % upper bound on its rate: 6.4 % of launches over all arms, 18 % for q1
+  alone). Against the laptop's q1 launches of 2026-11-27 (2 of 3): Fisher two-sided p = 0.020 for laptop q1 2/3 against
+  oldpc q1 0/15. The stall belongs to those laptop launches (machine, day or load), not to the key `[I]`, which agrees
+  with 15.2's code argument.
+- **Acceptance (2) of 0851:** the first V2 fight starts within 0.1 s of stock (here within 0.015 s); no fix and no
+  help-text change are needed. The 0.66 s of 14.4 was not the extra's.
+- **Tests (acceptance 3), workstation 2026-11-29 23:1x, plain builds through quietlock, on the branch at e7b3b5895 (no
+  product code changed by 0851):** `run_units_fights_test.py` 5777 passed, 0 failed, negative inject PASS;
+  `run_trigger_emitter_test.py` 4721 passed, 0 failed, negative inject PASS (outputs `F:/c5-64bit-work/0851/tests`).
+
+Not measured here: the EXE's present gaps (`gap`) and the server's long passes (`pass`). On oldpc the driver's
+`perf_counter()` values are not on the QPC origin of dupcap's and the composite's stamps (first order at t 154.8 s against
+frames at QPC 1105094 s; on the laptop they shared it), so `an0851.py` finds no frame in its window `[C]`. RunCombatSim,
+the Lua stamps and `net` do not depend on it. A driver that should line up with dupcap on that machine needs a QPC
+reading of its own (kernel32 `QueryPerformanceCounter`) beside each mark.
+
+**Incident (2026-11-30 00:50, oldpc):** the testbed disk E: (931 GB) ran full during job 45
+(`20261130-004647-8685`, q0): its melee case was recorded (in the table; no ranged row and no net log, its collected files were never written), then the harness stop failed with
+`OSError: [Errno 28] No space left on device` in `instance.py save_state`, exit 120, and the game and server of that
+job stayed running; the runner showed DOWN at 01:01. A STOP file ended the series after it (3 planned launches not run);
+the report went to MC-B on thread 0136 (#23724); freeing E: and stopping the game are the MC's (MC-B #23727). The 45 jobs
+held 21.2 GB of E:'s 605 job folders (dupcap frames and the instance logs; about 140 MB per job). Rule for long series on
+oldpc: check E:'s free space before submitting (each fight job with dupcap needs about 0.15 GB; there is no free-space
+check in `ser0851.sh`). Fetching from a full E: with `tb.py fetch` packs a tar on E: (`outgoing/`); a read-only copy is a
+tar stream over ssh (`ssh oldpc "tar -cf - -C E:/c5-testbed/jobs/<job> --exclude=*.png out" | tar -xf - -C <dest>`).
+Recovery (MC-B #23753, 2026-11-30 01:27-01:29, `[L]`): with E: at 3.5 GB free and no autosave being written (the newest
+on tb1-55 from 2026-11-29 13:05), job `20261130-012739-70ab` ran `svjob_0874.py --recover 20261130-004647-8685 --instance
+tb1-55` (the runbook's "a game a job left running"; it works for 0799/0851 fight jobs too, which keep the same
+`work/cap` backup): the harness stop with the human-turn hook returned 0 with no key or click sent, the restore from that
+job's backup by hash ended with provision verify rc 0, and no game or server process was left.

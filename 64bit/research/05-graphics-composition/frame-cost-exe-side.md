@@ -35,6 +35,11 @@ uncached is read with streaming loads (same bytes: 2.16 GB compared live, 0 diff
 NVIDIA not worse (oldpc grade A: copy -0.002 [-0.017, +0.012] ms); write-combined direct maps on the laptop: copy -1.23 ms
 a present. AMD not measured.
 
+**0876 step 1 (2026-11-29, section 12): the model publication runs on a worker thread** (`model_publish_async=1`, the
+default; a diagnostic key). oldpc grade A, huge at rest: head -0.380 [+-0.013] ms (hook + Present 0.539 -> 0.158); the
+interval -0.10 [+-0.12] ms only, because that layout is server-bound at rest (the wait grows by 0.30). The tail's
+placement work is now timed: 0.24 ms a present, the target of step 2 (12.5).
+
 Definitions (per Present N of the target swap chain, all QPC on one clock; `shell/evidence/0715/split0715.py`) `[C:
 shell/composite/shell_composite.cpp at e7dc4b12c]`:
 
@@ -1345,3 +1350,491 @@ window): about 20 crossing calls a frame, about **0.06 ms a frame** `[I: whole-r
 - No screenshots were taken (the jobs record none).
 
 (Copied at 0878's merge from perf/evidence/0876/README.md section 9, renumbered 10.)
+
+## 11. Ticket 0898: the composite's log lines leave the EXE's main thread (impl-0898, account B, 2026-11-28)
+
+**Cause (from 5076 step 2a, `[L]` w1964, EXE 4390913, c5h-c, C: under heavy write load, 2026-11-28):** the stall
+sampler's 45/45 main-thread samples of a 0.278 s EXE frame lay in KERNELBASE `WriteFile` under the CRT's
+`write_text_ansi_nolock`, under a composite log line; the composite log's own next line came 0.275 s late. `[C]` before
+0898, `shell_composite.cpp` `Log()` wrote and `fflush`ed every line on the calling thread under `g_logLock`, and the
+per-interval `stats` line (and every other line of `OnPresent`) is written from the EXE's main thread. Any slow or busy
+disk put its wait into a frame. Evidence and readers: 5076's ticket ("Step 2a results", "FOLLOW-UP DRAFT"),
+`server/evidence/0042/5076/stall5076.py` and `logburst_w196.py` (on 5076's branch).
+
+### 11.1 What changed `[C: shell/composite/log_queue.h, shell_composite.cpp on branch task-0898-composite-log-queue]`
+
+- `Log()` formats on the caller as before (same stamp, same text, at most 2047 characters, then `\n`) and copies the line
+  into a pending buffer (512 KB, fixed, allocated at load) under an SRW lock that is held only for that copy or a swap,
+  never across a write. A full buffer counts the line as dropped and returns: no caller waits for the disk.
+- One writer thread (started in `DllMain` after the log opens) wakes on the first line into an empty buffer (or every
+  100 ms), takes `g_logLock` (now the file's lock), swaps the pending buffer with its own, writes it, writes one
+  `LOUD: log: N lines (B bytes) dropped over T ms ...` line when lines were dropped since its last write, flushes, and
+  releases the lock. A write of 50 ms or more gets a `log writer: a write of N lines took X ms` line (at most 16, then
+  one "more slow writes are not logged").
+- A line that contains `LOUD:` is written by its own thread under `g_logLock`, after everything queued (the order
+  stays), and flushed before the caller goes on: such lines cost what every line cost before 0898.
+- The exit paths: `VPShell_FlushTotals` (the proxy's `Fatal` calls it before `TerminateProcess`) and
+  `DLL_PROCESS_DETACH` take `g_logLock`, switch the queue to final (every later line synchronous; the writer stops),
+  write what is queued, then their own lines, then one `log writer: at the end (why=...)` line with the counters (lines
+  queued, written by the writer, written by their own thread, dropped and episodes, queue peak, writes, slow writes, the
+  slowest). The queue lock is taken there with a bounded try (a thread ended inside a copy would hold it).
+- What can still be lost: on a hard crash that neither path sees, the lines queued since the writer's last wake (it is
+  woken at once; normally microseconds to a write's length). `g_logLock` held by a writer that the process's end killed
+  mid-write: nothing more is written at `DLL_PROCESS_DETACH`, as before 0898.
+- Test seam, TEST ONLY (environment, never set by the product): `VPSHELL_LOG_TEST_DELAY_MS=N` sleeps N ms before every
+  physical write (the writer's batch or a synchronous line) with `g_logLock` held, as a slow `WriteFile` does;
+  `VPSHELL_LOG_TEST_SYNC=1` starts no writer (the composite before 0898).
+- Header only (`log_queue.h`, included by `shell_composite.cpp`): no builder changes. The design is the server's log
+  writer (`srv_render_common.cpp`, ticket 5054) reduced to one file and a byte buffer.
+- Not changed (other file writes, checked for their thread `[C]`): `LsFlush` / `LkFlush` (the lsprobe and lockstep CSVs)
+  run on the composite's control thread; `PcFlush`'s pacing lines too. `overlay_tap.cpp`'s trace (flushed every
+  250 ms), `fow_models.cpp`'s and `farm_guard.cpp`'s traces were outside this ticket's files: which thread writes them
+  is not checked here `[I]`.
+- DLL_PROCESS_DETACH runs after the process's end has killed the other threads. When the writer died inside a write it
+  holds `g_logLock` (and maybe the CRT's lock of the file), so the old `TryEnterCriticalSection` gave up and the exit
+  lines were lost. Since 0898 the composite then writes the queue's rest and every later line by the file's OS handle
+  (`WriteFile` at the end of the file, `\r\n` as the CRT's text mode writes), with one line saying so; the batch the
+  writer had in flight may be missing or cut. Under the test seam (writer in a 300 ms write most of the time) this path
+  ran at every exit `[L]`.
+
+### 11.2 The stand-in test `[L: workstation, stand-in test_host.exe, 2026-11-28 22:38-22:39 EST, other teams' builds running]`
+
+`shell/tests/test_log_queue.py` (3 cases, 33 s; build F:/c5-64bit-work/0898/shell-build from 1725de552): stats lines
+every 200 ms (`stats_ms=200`), vsync 0, `--fake-exe`, the seam `VPSHELL_LOG_TEST_DELAY_MS=300` from the first stats line
+on. The first stats row (the hooks' start) and the second are not judged.
+
+| Arm | stats rows judged | ft_max of the rows | Writer counters at the end |
+|---|---|---|---|
+| writer + 300 ms writes | 34 | max 1.8 ms, median 0.4 | 332 queued, 327 by the writer, 8 own thread (LOUD), 0 dropped, peak 12.7 KB, 84 writes, 24 slow, slowest 314 ms; end lines by the file's handle |
+| no writer (`VPSHELL_LOG_TEST_SYNC=1`) + 300 ms writes | 5 | 1,848-2,151 ms (every row) | 136 lines by their own thread |
+| writer, no seam | 36 | max 3.8 ms | 315 queued, 314 by the writer, 7 own thread, 0 dropped, slowest write 4.1 ms |
+
+So the seam reproduces 5076's stall without the writer (each 200 ms interval carries about six main-thread lines, each
+300 ms: 1.85-2.15 s frames) and the writer removes it (no frame over 1.8 ms while every write takes 300 ms). Each
+thread's lines come in their order and no stats line is written twice (the test checks both).
+
+The ticket's other "fails before" check, `stall5076.py --check` and `logburst_w196.py` re-run on w1964's raw logs, could
+not be run: the raw logs (C:/c5-64bit-work/0042/w196/) were removed at 5076's merge (dispatcher-B #21780, 2026-11-28
+22:4x). Their recorded result stays the before: `server/evidence/0042/5076/tables/logburst_S5076p-w1964.txt` (main
+7ce098343): one main-thread delay of 0.275 s after a stats line, the 0.278 s stretch at frame 3345. w1964's original run folder on the test copy c5h-c (Logs/VP64/run/20261128-215228-52612-1, copied to
+F:/c5-64bit-work/0898/w1964/) holds no shell_composite.log: W196's launches wrote it to their out folder under the removed
+w196/, and c5h-c's Logs/ holds no composite log of 2026-11-28 `[L]` (impl-0898 #21789).
+
+### 11.3 Product path, live `[L: workstation, c5h-55-a (mods55, EXE 26577625, on F:), 2026-11-28 23:01-23:12 EST, F: busy with other teams' work]`
+
+Layout: lay.py prep of this branch's server build (F:/c5-64bit-work/0898/server-build, 5.5 pins 8459e414d, no LTO) and
+shell build (composite ddacbdf9...), helper on, the beta's `[Renderer]` set; driver `shell/frame/evidence/0898/smoke_0898.sh`,
+reader `check_0898.py`.
+
+- **r1 (the game at its main menu, about 10 min):** the front end refused the copy's `C5H-VP8P-HUGE_0350`
+  (`CanLoadSavedGame = 4`, the save needs mods that are not installed: not a VP 5.5 save), so the game sat at the main
+  menu with the composite and the server up. On the busy F: the writer logged 16 slow writes (then "more ... not logged"),
+  the slowest five 147, 218, 327, 436 and 468 ms. The stats lines of the same span: 610, ft_max median 33.8 ms, p90 34.4
+  (the 30 fps cap); one interval over 150 ms, the start's first one (2 frames, 2,200 ms, at 23:02:09, before the first
+  slow write at 23:02:20). Before 0898 those writes were on the thread that logged, the stats line's thread being the
+  EXE's main thread. No end line: the harness's stop ends the process by terminate, so neither DLL_PROCESS_DETACH nor
+  VPShell_FlushTotals runs (lines still queued then are lost; before 0898 every line was on disk when the terminate came).
+- **r2 (in game, 23:13-23:20):** a copy of `C:/c5-64bit-work/keep/vp55-saves/HI-KIT-MEDIEVAL-LARGE-55-T200` (VP 5.5,
+  Large, turn 200), mods cp, vp, eui; load, settle, key pans, wheel zooms, about 50 s of drags, the harness's stop.
+  1,451 composite lines, 0 dropped, 2 LOUD lines (both at the load's end, written synchronously). The writer logged 16
+  slow writes, each of ONE line, of 258 to 1,466 ms (352, 333, 1083, 1025, 547, 339, 1466, 669, 739, 785, 1442, 402, 511,
+  977, 825, 258 ms), then "more ... not logged": on that F: every composite line written from the EXE's main thread before
+  0898 could have held a frame that long. In-game EXE frames over 150 ms still came (9 stats intervals of 156-1,531 ms
+  after the load); none overlaps a composite write, and the lockstep wait in those seconds stayed under 15 ms, so they are
+  the EXE's own (its other logs are on the same busy F:; not sampled) `[I]`. A second driver ran in parallel for these
+  3 min (the r1 driver's children, see the trap below), doubling the inputs: an indication, not a timing series.
+- **Trap `[L]`:** TaskStop of a background `bash script.sh` stops the wrapper only; the script's children (here the
+  ingame loop) go on, and a script file edited while bash runs it is read at shifted offsets: r1's driver went on into
+  r2's game and ran one broken line of its end phase (exit 127, no effect). Stop drivers with a stop file
+  (EFFECTIVENESS 7), never edit a running driver.
+
+### 11.4 Not verified
+
+- No stall sampler run on the product path (5076's sampler; the MC allowed it for 5076's series only): that no EXE frame waits on a
+  composite write is shown by the code `[C]` and the stand-in seam test, not by stacks of the live game.
+- The hard-crash and harness-terminate paths lose the queued lines (normally the last few ms; under a slow disk the lines
+  queued behind the write in flight); a proxy `Fatal` and a normal exit write them (`VPShell_FlushTotals`, DETACH).
+- Other main-thread file writes of the composite's sibling files (`overlay_tap.cpp` trace, `fow_models.cpp`,
+  `farm_guard.cpp` traces) were not checked for their thread (outside 0898's files).
+- No NVIDIA frame series before/after: the hot path changed from a write+fflush per line to a copy under an SRW lock;
+  the stand-in's frames with the writer and no seam stay at 0.2-3.8 ms ft_max (no before arm without the seam was run).
+
+## 12. Ticket 0876 step 1: the model publication leaves the Present hook (impl-0876s1, account B, 2026-11-29)
+
+Step 0 (section 10) found the model publication (`Publish` in `unit_filter.cpp`) to be the one large part of the patch's own
+work in the Present hook: 0.37 ms a present on oldpc's huge save, 0.67 ms on the workstation's Large T200. Step 1 moves it
+to a worker thread and adds a timer for the tail's placement work. Marks as above.
+
+### 12.1 What changed `[C: shell/composite/unit_filter.cpp, unit_filter.h, shell_composite.cpp on branch task-0876-step1-publication-off-present]`
+
+- **The split.** `Publish` is now `PubPrepare` (main thread: the frame number `g_frameSeq`, the present count, the latched
+  and wanted bits, the identity set's generation, key count, result and reads, the landmark box with its incomplete flag;
+  the data section is created there once) and `PubWrite` (the slot's view mapped, the header, the four copies, the
+  FNV-1a hash, the view unmapped, the control block under its seqlock: unchanged bytes and order). With
+  `model_publish_async=1` (the default) the main thread swaps the frame's lists (`g_frame`) with the worker's
+  (`g_pubList`; both keep their capacity, so no allocation per present), stores the job and sets the worker's event; the
+  worker runs `PubWrite` under SEH (an exception turns the filter off as any detour's does). With
+  `model_publish_async=0` (`[composite]` of `shell_composite.ini` or `VPSHELL_MODEL_PUBLISH_ASYNC`; not in the shipped
+  ini) the main thread runs `PubWrite` in the hook as before 0876. A worker that cannot be created logs LOUD once and the
+  main thread publishes. The worker: `CreateThread` with a 64 KB stack reservation at the first hand-off (not in
+  `DllMain`).
+- **The order the server relies on is kept.** (1) The taps-done mark (ticket 0713: `tapPresent` in the publish block and
+  `<base>.Tap`) was set by `LkTapsDone` right after `UnitFilter_OnPresent`. It is now passed to
+  `UnitFilter_TapsDone(LkTapsDone, g_camPresents)`, a count-down of two (the main thread after its last tap, the worker
+  after its write): whichever ends last sets the mark, so a server that prepares at `<base>.Tap` finds this Present's
+  model frame and every other tap written. (2) The composite waits for the worker (`UnitFilter_PublishJoin`) before it
+  writes the next camera: at the top of `CamOnPresent` (the Present-path camera) and in `LkPublishAtUv` before
+  `CamWriteBlock`. Without (2) a server could reach the next camera with `tapPresent` still equal to its prepared number
+  and go straight to decide on the older model frame. `CloseFrameSection` also joins first (the worker's `LkTapsDone`
+  uses `g_fs` and `g_fsTap`). The next `Publish` joins too (normally long idle by then).
+- **Counters** (the "modelfilter" lines, before `progs`): `pub_async` (1 = the worker in use), `pub_async_n` (hand-offs),
+  `pub_kb` (frame images written), `pub_main_ms` (the main thread's publication step: the Present's own `Place` of the
+  immediate context's records, the hand-off, or the whole write with `model_publish_async=0`), `pub_join_ms` and
+  `pub_join_waits` (the main thread's waits for the worker), `place_ms` and `place_n` (the `ExecuteCommandList` hook's
+  model-record placements: `OnExecuteList`, the tail's part of the model tap, untimed before). `publish_ms` stays the
+  time in the write wherever it ran.
+- **Test seam:** `VPShell_ModelPublishWait` (an export of `shell_composite.dll`): the stand-in `unit_filter_host.exe`
+  reads the tap right after its Present, so it waits there for the worker, as the EXE's next camera publish does.
+
+### 12.2 Stand-in `[L: workstation, 2026-11-29 02:45-03:02 EST, other teams' builds and games running]`
+
+`shell/tests/test_model_filter.py`, `test_unit_filter.py`, `test_cpu_meshes.py` on the branch's build (composite
+`f0662712`): **122 passed** (16.6 min), among them `test_publication_on_its_worker_or_the_main_thread[default|1|0]` (one
+new frame a Present with the same drops and checked records on both paths; `pub_async`, `pub_async_n`, the log lines;
+`place_n` > 0) and `test_bad_key_values[model_publish_async-2-...]` (a CONFIG ERROR line, the default 1 kept). The host
+reads each frame after `VPShell_ModelPublishWait`. A composite before 0876 has no such export: the host logs `publish
+wait export absent` and reads as before.
+
+### 12.3 oldpc: the timed set `[L]`
+
+Arms, one composite (this branch), oldpc's visible window, vsync off, every option High, tb1-55, VP 5.5, the huge save
+`VP55-HUGE_0350-B` at the load's view, 60 s at rest, `perf/evidence/0876/job0876s1.py` through
+`perf/evidence/0876/series0876.sh` (`JOB=perf/evidence/0876/job0876s1.py STEP=1`): A = `model_publish_async=0` (the
+publication in the hook), B = `model_publish_async=1`. Payload 0.1b5h1 (server, proxy, shipped ini) with this composite
+(`perf/evidence/0878/mkship0878.sh`). Expected: hook + Present and head down by about the publication (0.37 ms) less the
+hand-off; `pub_join_ms` near 0 (the worker ends well inside the 0.63 ms the EXE takes from the Present's return to
+UpdateViews); E and the tail unchanged.
+
+Jobs 2026-11-29 02:44-03:56 EST, order B A A B B A A B B A A B (job 1 was also the product-path smoke), all 12 rc 0,
+quiet `alone=True` (foreign cores 0.39-0.46, `undisturbed=False` on every job, both arms alike), composite
+`f0662712...` in both arms. `perf/evidence/0876/oldpc-s1-an.txt` (`an0876.py`, launch means, t 95 %, Welch for B - A):
+
+| ms per present | A (main thread, n = 6) | B (worker, n = 6) | B - A (Welch 95 %) |
+|---|---|---|---|
+| **head** | 1.218 [+-0.010] | **0.838** [+-0.011] | **-0.380 [+-0.013]** |
+| - hook + Present | 0.539 [+-0.006] | 0.158 [+-0.002] | **-0.382 [+-0.006]** |
+| - return -> UpdateViews | 0.679 | 0.681 | +0.002 [+-0.010] |
+| tail | 0.355 [+-0.002] | 0.364 [+-0.006] | +0.009 [+-0.006] |
+| - after (the lists after the scene clear) | 0.326 | 0.334 | +0.008 [+-0.005] |
+| E | 4.643 | 4.616 | -0.028 [+-0.074] |
+| wait (for the server's frame) | 1.288 | 1.589 | **+0.301 [+-0.099]** |
+| **interval** | 7.521 [+-0.063] | 7.425 [+-0.116] | **-0.096 [+-0.122]** (not significant) |
+| `pub_main_ms` (main thread's publication step) | 0.385 | 0.006 | -0.379 [+-0.005] |
+| `publish_ms` (the write, wherever it ran) | 0.385 | 0.409 | +0.024 [+-0.010] |
+| `pub_join_ms` (main thread's waits for the worker) | 0 | 0.0002 | joins that waited: 0.2 % of the presents |
+| `place_ms` (the `ExecuteCommandList` placements) | 0.243 | 0.247 | +0.004 [+-0.004] |
+| frame image | 329 KB | 331 KB | +1.3 [+-3.8] |
+
+Lockstep exact in every job (`exact` = `pub_uv` - 4, `older` 0, `none` 2 per run, both arms). The server's model tap
+(`render: totals models`): every frame accepted, `refused=0 skipped=0`, the pairing `older`, `max_lag=1` in both arms: the
+server draws the dropped models from the same Present's frame as before.
+
+**Why the numbers moved** `[L for the stretches, C for the cause]`: the publication's 0.38 ms left the main thread's
+Present hook (`pub_main_ms` -0.379 = hook + Present -0.382), so head is 0.38 ms shorter. On the worker the write is
+0.024 ms slower (its lists were written on the main thread's core and are read from another). The joins almost never
+wait: the worker ends within the 0.68 ms the EXE takes from the Present's return to UpdateViews. **The interval at rest
+moves only -0.10 ms, within noise, because this layout is server-bound at rest:** the EXE now reaches the insertion 0.38
+ms sooner and waits 0.30 ms longer for the server's frame (wait +0.301). The saving shows in the frame only where the
+EXE's side is the longer one (the workstation's moving camera, section 6, and frames whose server part is short).
+The tail's placement work is now timed: 0.243 ms a present over 49 lists, three quarters of `after`; it is step 2's
+target (12.5).
+
+This layout's frame differs from step 0's beta 5 set (interval 7.5 against 6.07 ms, wait 1.3 against 0.46, E 4.64
+against 4.16): another payload (0.1b5h1's server and proxy) and main's composite, and the machine's foreign load 0.40
+against 0.15-0.20. Not investigated here; only the arms of this one set are compared (COMMON 23).
+
+### 12.4 Not verified
+
+- The workstation (the ticket's Large T200 target of 1 ms less head + tail): not timed (D106: timing off the workstation;
+  a window is the MC's). From step 0's 0.67 ms publication there, about 0.6 ms of head is expected to go `[I]`; with
+  step 2's merge the target may be in reach `[I]`.
+- A moving camera: not run (rest only, as step 0).
+- The laptop and AMD: not run. The worker's cost on a 4-core CPU with the EXE's threads busy is not measured.
+- `undisturbed=False` on every job (both arms): the testbed's disturbance check saw foreign load 0.39-0.46 cores; the arms
+  alternated, so it is in both.
+- The frame bytes are equal by construction (`PubWrite` is the old body with the job's fields) and by the checks (the
+  stand-in's record check, the server's hash and bounds checks: 0 refused); no byte-for-byte comparison of one frame
+  written both ways.
+- The worker's exception path (SEH in `PubThreadMain` turns the filter off) and the thread-creation failure path are
+  not exercised by a test.
+
+### 12.5 Step 2, planned: the placement merge onto the worker (MC-B #22214: yes, a branch stacked on step 1) `[C for the code read; I for the gain]`
+
+The step-1 timer shows the tail's model work: `OnExecuteList` (each `ExecuteCommandList` of the immediate context: `Place` of
+the immediate context's records so far, then of the executed list's) at **0.245 ms a present over 49 lists on oldpc's huge
+save at rest** (job 20261129-024441-5cb9), most of the tail's `after` (0.33 ms). `Place(l)` does two things:
+
+1. `ResolveRefs(l)`: copies the instance-id and palette rows (skinned draws) and the deferred copies out of the shadow
+   buffers (`ShadowFind(res, g_immCi)`). It must stay at the execution: a later Map of the same buffer in the frame
+   replaces the shadow's bytes.
+2. The merge into `g_frame`: `Grow` of the frame's arrays, a `memcpy` of the list's rows, the constants' dedup (for each
+   constant of the list a `VPModelHash64` of its rows and a **linear search over every constant already in the frame**,
+   `f.kh[j] == h && rows equal && memcmp`: O(constants in the frame x constants in the list)), the targets' merge and
+   the draws' remap (`instRow`, `vsCb1`/`psCb1`, `target`, `order`).
+
+Plan: with `model_publish_async=1` keep (1) at each `OnExecuteList` and at the Present's `Place(g_immList)`, and queue the
+resolved lists in execution order (the immediate list handed over and `g_immList` set to null: the draw path makes a new
+one on demand; deferred lists are owned already); at the Present hand the queue to the worker, which merges them into
+`g_pubList` in order, then runs `PubWrite`, then frees them. The publish condition `g_frame.nd || ...` becomes the queue's
+draw count. With `model_publish_async=0` nothing changes (the A arm stays the code before 0876). A hashed dedup (open
+addressing on `kh`, rebuilt per frame; with linear probing and no deletions the first equal entry found for a hash is the
+lowest index, so the chosen constant `j` and therefore the frame bytes equal the linear search's). Check: the stand-in
+tests (the host checks every record against what it drew) and the server's own hash and bounds checks live; its own oldpc
+A/B. Expected `[I]`: `after` lower by the merge's share of the 0.245 ms; the worker's time grows by it (it must still end
+before the UpdateViews join, about 0.7 ms after the Present on oldpc: watch `pub_join_ms`).
+Done in section 13 (2026-11-29). One correction to the reasoning above: a frame's constants are pairwise different (each
+is added only after a search of all before it), so at most one entry matches. Any lookup that finds a match therefore
+finds the linear search's `j`, and the "lowest index" argument is not needed.
+
+## 13. Ticket 0876 step 2: the placement merge runs on the publication's worker (impl-0876s2 on account B, then impl-0876s2a on account A, 2026-11-29)
+
+Step 1's timer (12.5) put the tail's model work at 0.245 ms a present over 49 lists on oldpc's huge save at rest. Step 2
+leaves only the reference resolution at each `ExecuteCommandList`. It moves the merge (row copies, the constants' dedup,
+the targets' merge, the draws' remap) to the publication's worker, with a hashed dedup. Marks as above.
+
+**Result** (oldpc, grade A, 6+6, huge save at rest, 13.3):
+- tail -0.141 [+-0.004] ms a present: the hook's placement went from 0.253 to 0.096 ms;
+- head unchanged; the frame interval -0.10 [+-0.17] ms, not significant, because that layout is server-bound at rest;
+- the frame bytes are the same (13.2's image-hash test, `merge_diff` 0 live).
+
+**The server's pairing** (13.4, the MC's ask): no frame is drawn from a tap two Presents old while the camera pans or
+zooms, in either arm. One such frame appeared at the load in B. The server now counts them (`lag2`).
+
+Steps 1 and 2 together take 0.38 + 0.14 = 0.52 ms a present off the EXE's main thread on oldpc's huge save. The
+ticket's target is 1 ms on the workstation's Large T200, and it is not timed there (13.5).
+
+### 13.1 What changed `[C: shell/composite/unit_filter.cpp on branch task-0876-step2-placement-merge-on-worker]`
+
+- **The queue.** With `model_publish_async=1` and `model_merge_async=1` (both the default) `OnExecuteList` calls
+  `EnqueueImm` and then `Enqueue(l)` for the executed command list's records. `EnqueueImm` hands over the immediate
+  context's list so far if it holds draws: `g_immList` becomes null, and the draw path takes a new list on demand.
+  `Enqueue` runs `ResolveRefs(l)` then and there, because a later Map of the same buffer in the frame replaces the
+  shadow's bytes. It then appends `l` to `g_placeQ` in execution order. The Present does the same for its last immediate
+  draws. `Publish` swaps `g_placeQ` with the worker's `g_mergeQ`, beside step 1's swap of the frame lists. The worker runs
+  `MergeQueue` (each list goes `MergeInto` its frame `g_pubList`, in order) and then `PubWrite`, both under its SEH. Then
+  come the taps-done count-down and `QRecycle(g_mergeQ)`. The publish condition is `g_frame.nd || g_placeQ.nd || tap
+  bits`. A queue that is not handed over (nothing to publish, the filter off) is recycled on the main thread.
+- **The list pool.** Merged lists come back cleared, with their capacity, to a pool of 96 (`ListRecycle`, under an SRW
+  lock). `ListNew` takes from it first, so the immediate context's per-placement lists and the deferred contexts' lists
+  are no longer `calloc`'d and regrown each frame. With `model_merge_async=0` nothing is recycled, and `ListNew` is the
+  old `calloc` behind an uncontended lock.
+- **The hashed dedup.** `MergeInto(f, l, dedup)` is the old `Place` body without `ResolveRefs`. The `dedup` values:
+  - 0: the linear search (`KhLinear`, the old loop).
+  - 1: `KhFind`, open addressing with linear probing on `f.ht`. The table holds indices into `f.k`; the slot is
+    `(kh * 0x9E3779B97F4A7C15) >> 32`; the load is at most 1/2, with at least 256 slots. It is rebuilt from `k[0..nk)`
+    when the frame was cleared (`nht != nk`) or when it grows. A frame's constants are pairwise different, so the table
+    and the linear search choose the same `j`, and the frame bytes are the same.
+  - 2: the table, checked against the linear search for every constant (`merge_diff`).
+- **Keys.** Set in `[composite]` of `shell_composite.ini` or as `VPSHELL_<KEY>`; not in the shipped ini, as step 1's.
+  - `model_merge_async`: 1 (default); 0 (step 1's path: `Place` with the linear dedup at each placement); verify (TEST
+    ONLY). It is used only with `model_publish_async=1`: with 0 the code before 0876 runs.
+  - `model_merge_selftest=1` (TEST ONLY): at the first Present, synthetic frames are merged both ways and compared byte
+    for byte, with one log line. The frames are 397 lists, up to 3,169 distinct constants a frame, the table up to 8,192
+    slots, and frames cleared between.
+- **If the worker cannot be made** (at the first hand-off), the lists queued before that are merged on the main thread
+  (hashed) and written there. From then on `MergeQueued()` is false and `Place` runs as with 0.
+- **Counters** (the "modelfilter" lines, before `progs`): `merge_async` (0; 1 or 2 while the queue is in use),
+  `merge_ms` (the merge's time, on the worker), `merge_n` (lists merged), `merge_diff`. `place_ms` and `place_n` keep
+  their meaning, the `ExecuteCommandList` hook's time on the main thread; with the queue that is `ResolveRefs` plus the
+  queue append only.
+- **Test seams.** The stand-in `unit_filter_host.exe` writes one line per tap frame read: `K <frame> fnv=<image hash>
+  bytes= rows= consts= targets=`. The hash covers every byte after the header, as the composite's `fnv1a64` does.
+  `perf/evidence/0876/an0876.py` reads `merge`, `merge_lists` and `merge_diff`. `perf/evidence/0876/job0876s2.py` has arm
+  A (`model_merge_async=0`) and arm B (1), with `model_publish_async=1` in both.
+- **`shell_composite.cpp` is not changed.** Step 1's joins (the camera publish, `CloseFrameSection`, the next `Publish`)
+  also cover the longer worker.
+
+### 13.2 Stand-in `[L: workstation, 2026-11-29, other teams' builds and games running]`
+
+The cases of 13.1 in `shell/tests/test_model_filter.py`:
+- `test_merge_on_the_worker_same_frame_bytes[()|--defer-early|--map-def]`. Four runs each: the code before 0876
+  (`model_publish_async=0`), step 1 (`model_merge_async=0`), step 2 (1) and verify. Every tap frame's image hash (the
+  host's K line), size and counts must be the same frame by frame, and `merge_diff` must be 0. A warm-up frame (before the
+  drops start) may take other draw decisions from run to run, whatever the keys. On 2026-11-29 frame 1 of `--defer-early`
+  dropped three cells in two of four runs, one with each merge; cause not investigated. Such a frame records other draws,
+  so the test compares only frames with the same decisions, and every frame from the first dropped one on.
+- `test_merge_self_test` (`model_merge_selftest=1`).
+- `test_bad_key_values[model_merge_async-2-...]`.
+
+Runs (composite `69965230`, `F:/c5-64bit-work/0876s2/shell-build`):
+- **pt0** (04:41-04:53, impl-0876s2): 11 passed, 2 failed. (1) `test_publication_on_its_worker_or_the_main_thread[default]`:
+  `KeyError: 'pub_async'`. The test read a "modelfilter totals" line cut off at the host's exit (the log writer ended in
+  the middle of the line; `shell/composite/log_queue.h`, ticket 0898). Fixed in the test (e3ed8b3e8): `mtotals` reads only
+  whole lines. (2) The same-bytes test, `--defer-early`, frame 1: the warm-up difference above. Fixed in the test
+  (e3ed8b3e8).
+- **pt1** (04:56-05:29, impl-0876s2): 147 passed, 3 failed:
+  - `test_models_and_units_together`: the units' cells dropped from frame 2, not 1;
+  - `test_map_cache_keeps_buffers_and_records[noover-0]`: a frame at or after the first dropped one with a cell passed;
+  - `test_path2_refusals[device-...]`: a frame with `latched` 0.
+
+  All three are the timing of a latch, not the records' bytes.
+- **Rerun of those three** (impl-0876s2a, 09:12-09:18, `C:/c5-64bit-work/0876s2/rerun3.log`): **27 of 27 cases passed in
+  each of 3 rounds**. Reading `[I]`: the pt1 failures are load-timing flakes of the stand-in's latch: the workstation
+  was busy. What would confirm it: the same three failing on step 1's composite under the same load. Not run.
+- **pt2** (impl-0876s2a, from 09:19, `test_model_filter.py`, `test_unit_filter.py`, `test_cpu_meshes.py`,
+  `test_unit_filter_tailread.py`, 09:18-09:28, `C:/c5-64bit-work/0876s2/pt2.log`): **150 passed** in 10.0 min. The same 150
+  cases as pt1, so pt1 ran these four files too. The three cases of pt1 passed. Every builder's program was used:
+  `compiled_by.py` names `shell/build.cmd` as the only builder of `unit_filter.cpp` and `unit_filter_host.cpp`, and these
+  four files are the host's readers.
+- **pt3**: `test_lockstep.py`, `test_lsprobe.py` with a frame build: the taps-done mark and the camera joins with the
+  longer worker (frame build `F:/c5-64bit-work/0876s2/frame-build`).
+  - pt3, 09:29-09:49: 57 passed, 4 failed:
+    - `test_publish_at_updateviews_exact[26577625-...]`: the screen's frame id was not among the taken ids;
+    - `test_exact_long_stall_no_reentry`: two gaps over 1 s;
+    - `test_exact_held_frames_are_not_waited_for`: a held frame's wait of 1,622 ms;
+    - `test_ring_record_carries_the_unbaked_count[frame]`: 22 frames taken, not over 200.
+
+    The workstation held other teams' ASan build, two games and a proxy suite at the time.
+  - Rerun of the four (09:49-09:54, two rounds): 6 of 7 passed, then 7 of 7.
+  - `test_publish_at_updateviews_exact` alternated between step 1's composite (`f0662712`) and step 2's (`69965230`), the
+    same frame build, 9 rounds: step 1 passed 18 of 18 cases, step 2 16 of 18. With pt3 and the reruns, step 2's
+    composite failed this case 4 times in about 24, step 1's 0 in 18 (Fisher p about 0.12: not significant).
+  - **The model path does not run in that test** `[L: the failing runs' composite logs]`: `modelfilter totals`
+    `off=1 tap_bits=0x0 published=0 merge_n=0 place_n=4`. The lockstep test's fake server wants no models, so step 2's
+    queue never merges anything there. The failures are the test's screen-against-CSV timing under load `[I]`.
+
+### 13.3 oldpc: the timed set `[L]`
+
+The arms run one composite (this branch, `69965230`) with `model_publish_async=1` in both. A = `model_merge_async=0` (step
+1 as merged); B = `model_merge_async=1`. Everything else as 12.3: oldpc's visible window, vsync off, every option High,
+tb1-55, VP 5.5, the huge save `VP55-HUGE_0350-B` at the load's view, 60 s at rest. The payload is 0.1b5h1 with this
+composite (`perf/evidence/0878/mkship0878.sh`, `F:/c5-64bit-work/0876s2/ship2`).
+Command: `perf/evidence/0876/series0876.sh` with `JOB=perf/evidence/0876/job0876s2.py STEP=2`.
+Order: B A A B B A A B B A A B. Job 1 is also the product-path smoke. Jobs from 2026-11-29 09:14 EST.
+
+Expected `[I]`:
+- `place_ms` (the `ExecuteCommandList` hook on the main thread) down from 0.245 ms to the reference resolution alone;
+- `after` and the tail down by about the same;
+- `merge_ms` on the worker below A's `place_ms` (the hashed dedup);
+- `pub_join_ms` near 0: the worker still ends before UpdateViews, about 0.68 ms after the Present's return;
+- head unchanged.
+
+Jobs 2026-11-29 09:14-10:47 EST, all 12 rc 0, quiet `alone=True` (foreign cores 0.41-0.49, `undisturbed=False` on every
+job, both arms alike), composite `69965230...` in both arms, every job's files restored equal by hash.
+`perf/evidence/0876/oldpc-s2-an.txt` (`an0876.py`, launch means, t 95 %, Welch for B - A); the per-job checks are in
+`oldpc-s2-checks.txt`:
+
+| ms per present | A (merge on the main thread, n = 6) | B (merge on the worker, n = 6) | B - A (Welch 95 %) |
+|---|---|---|---|
+| head | 0.855 [+-0.011] | 0.857 [+-0.011] | +0.002 [+-0.013] |
+| - hook + Present | 0.162 | 0.160 | -0.002 [+-0.003] |
+| - return -> UpdateViews | 0.693 | 0.697 | +0.003 [+-0.011] |
+| **tail** | 0.372 [+-0.003] | **0.232** [+-0.004] | **-0.141 [+-0.004]** |
+| - after (the lists after the scene clear) | 0.341 | 0.200 | **-0.141 [+-0.003]** |
+| E | 4.656 | 4.592 | -0.064 [+-0.068] |
+| wait (for the server's frame) | 1.706 | 1.806 | +0.100 [+-0.153] |
+| **interval** | 7.607 [+-0.065] | 7.505 [+-0.167] | -0.102 [+-0.171] (not significant) |
+| `place_ms` (the `ExecuteCommandList` hook, main thread) | 0.253 | 0.096 | **-0.157 [+-0.003]** |
+| `merge_ms` (the merge, on the worker) | 0 | 0.170 | over 11.8 lists a present |
+| `publish_ms` (the write, on the worker) | 0.417 | 0.400 | -0.017 [+-0.011] |
+| draw records (`draw_rec`) | 0.857 | 0.758 | -0.099 [+-0.016] |
+| `pub_join_ms` (the main thread's waits for the worker) | 0.000 | 0.005 | +0.005; joins that waited: 0.2 % -> 6.8 % of the presents |
+| the UpdateViews camera publish (`uv_publish`) | 0.006 | 0.012 | +0.005 [+-0.001] (the join in it) |
+| frame image | 331 KB | 332 KB | +1.0 [+-3.6] |
+
+Every job: `merge_diff` 0, `truncated` 0, `lost` 0, `place_miss` 0, no `model_filter` LOUD and no EXCEPTION. The server
+accepted every frame with `refused=0`, pairing `older`. Lockstep was exact: every 1 s line has `exact` = `pub_uv`, with
+`older` and `none` 0. `max_lag` was 2 in B jobs 1 and 4 at the load (13.4).
+
+**Why the numbers moved** `[L for the stretches, C for the cause]`:
+- **The tail.** The merge left the `ExecuteCommandList` hook: `place_ms` -0.157 is `after` -0.141 is tail -0.141. What
+  stays on the main thread is the reference resolution and the queue append, 0.096 ms over 49 lists.
+- **The worker.** It takes the merge, 0.170 ms over the 11.8 queued lists a present. The hashed dedup does not make the
+  merge cheaper than A's in-hook share. The worker's merge plus write (0.57 ms) now ends about when the EXE reaches
+  UpdateViews (0.69 ms after the Present's return). So the camera publish's join waits in 6.8 % of the presents, but only
+  0.005 ms a present on average.
+- **Draw records** -0.099: the list pool hands the draw path recycled lists with their capacity, in place of a `calloc`
+  and regrowth of each placement's list `[I]`: the draw path's own timer, inside E.
+- **The interval at rest** moves -0.10 ms, within noise: this layout is server-bound at rest (wait +0.10), as in step
+  1's set (12.3).
+- **Head** is unchanged: step 2 moves nothing in the Present hook.
+
+### 13.4 The server's model pairing with the merge on the worker: lag 2 at the load, none while moving `[L]`
+
+**What was seen at rest** (13.3's set, the 0.1b5h1 server). The server's `render: totals models` line has a
+`max_lag` field. It was 2 in arm B's first two jobs and 1 in every A job (and in step 1's whole set). The per-second
+`models:` lines of `render.log` (cumulative) date it: 2 already at the first 3 to 7 paired frames after the model layer
+opened, then unchanged; the third B job never reached 2. So it is a load-time pairing.
+
+The server's prepare counters (`prepare 1s:`, render.log) differ by arm at rest, in the steady seconds:
+
+| per second | A | B |
+|---|---|---|
+| `cam_hits` - `prepare_passes` | 0.1 | 7.8 |
+| the composite's join waits | 0.3 | 9.5 |
+
+That is about 6 % of frames in B. Reading `[I]`: when the worker still runs at the camera publish (UpdateViews), the
+main thread waits in the join. The taps-done mark and the camera then arrive together, and the server takes an extra
+camera pass that goes straight to decide. No pairing changes: in every B job after the load, `older` counts one per
+frame, as in A.
+
+**The counter (the MC's ask, #22496).** `srv_models_scene.cpp` counts frames drawn from a tap two or more Presents
+older than the frame: `lag2`, `lag2_share` (of exact + older + newer) and `lag2_last` (the Present of the newest such
+frame), in the 1 s `models:` line and the totals. The first 8 such frames are logged:
+`models: the frame of Present P is drawn from the tap of Present T (lag L; N taps held, the newest of Present X; ticket
+0876)`. For the live arms it is built into 0.1b5h1's own server source (tools 7ddf644d0, pins a2627c8ac), with only these
+hunks added (`perf/evidence/0876/mksrv_h1.sh`; server.exe `592184fe...`, ship3 = ship2 with that server.exe).
+
+**The moving camera** (`perf/evidence/0876/job0876s2m.py`, `series0876m.sh`; analysis `an0876m.py`, `camcheck0876.py`):
+- the same arms, payload and save, with job5043's windows idle 20 s, then pan 40 s, then zoom 40 s;
+- pan: left-button drags on the ground at 55 % height, 30 % to 70 % of the width and back, 900 ms each, 100 ms apart;
+- zoom: the wheel at the centre, 6 ticks toward the player then 6 away, one tick every 250 ms;
+- the camera moved in both windows: job 1 (B) had 437 distinct camera positions in the pan's 5,737 frames (10 drags)
+  and 3,504 in the zoom's 4,215 (145 ticks).
+
+**Results** (6 jobs, B A A B B A, 2026-11-29 09:54-10:47 EST, all rc 0, quiet `alone=True`, restored by hash; server
+`592184fe`, composite `69965230`). Outputs: `perf/evidence/0876/oldpc-s2-moving-an.txt`, `oldpc-s2-moving-cam.txt` and
+`oldpc-s2-moving-checks.txt`. The table sums the 3 jobs of each arm:
+
+| window (40 s each, idle 20 s) | paired frames A | lag-2 frames A | paired frames B | lag-2 frames B |
+|---|---|---|---|---|
+| idle | 7,858 | 0 | 7,566 | 0 |
+| pan (9-10 drags; 276-437 distinct camera positions a job) | 16,066 | **0** | 16,460 | **0** |
+| zoom (144-147 ticks; 3,249-3,504 distinct positions a job) | 11,802 | **0** | 12,131 | **0** |
+| whole run (load included) | | 0 | | **1** (job 4, Present 147) |
+
+- The one lag-2 frame is the load. The model layer opened at the frame of Present 139, and Present 147's frame was drawn
+  from Present 145's tap, with 4 taps held. The server log says: `models: the frame of Present 147 is drawn from the tap
+  of Present 145 (lag 2; 4 taps held, the newest of Present 145)`.
+- Every frame of every window, in both arms, was drawn from the tap one Present older (`older`), as in step 1.
+- The 13.3 rest jobs had `max_lag=2` in two of six B jobs. They ran the 0.1b5h1 server, which has no counter, and the
+  per-second lines date both at the load.
+- **So with the merge on the worker no frame is drawn two Presents late while the camera moves** `[L]`. The MC's
+  condition (3) for a fix does not arise.
+- Frame time (the Lua hook) in the moving windows, B - A: pan +0.07 [+-0.31] ms, zoom -0.21 [+-1.09] ms. Neither is
+  significant.
+- The joins wait more in B: pan 80 against 8 per window, zoom 861 against 273. The zoom rebuilds more draw lists, so
+  the worker ends later.
+
+### 13.5 Not verified
+
+- **The workstation's Large T200 target** (head + tail at least 1 ms less): not timed (D106; a window is the MC's).
+  - On oldpc's huge save steps 1 and 2 take 0.52 ms off the main thread `[L]`.
+  - The workstation's publication was 0.67 ms at step 0 (section 10); its placement work is not timed there.
+  - Whether the two reach 1 ms there is `[I]`, with no number.
+- **The interval at rest is not significant on oldpc** (server-bound at rest). The saving shows in frame time only
+  where the EXE's side binds `[I]`. The moving windows' frame time (n = 3 per arm) cannot detect a 0.14 ms change.
+- **The cause of the load-time lag-2 frame** `[I]`: frame 147's pass read the taps before tap 146 was written or read.
+  Near the model layer's open the prepare stage (ticket 0713) may not yet pace the passes. What would confirm it: the
+  pass kind (tap, camera hit, camera poll) logged with the counter's first lines.
+- **The extra camera passes in B at rest** (`cam_hits` - `prepare_passes` 7.8 a second, 13.4): the mechanism is `[I]`.
+  They change no pairing.
+- **The pan is not continuous**: 9-10 drags of 0.9 s in a 40 s window, with 276-437 distinct camera positions. The zoom
+  moves the camera in most frames.
+- The laptop, AMD and a 4-core CPU: not run.
+- `undisturbed=False` on every oldpc job, both arms alike (foreign load 0.41-0.62 cores).
+- **The timed composite is the pre-merge build** (`69965230`, branch base decf48b38). The branch was then merged with
+  main fcb0bdb2b. The merged composite was built and its step-2 stand-in cases were run on it (acceptance-s2, "after
+  the merge"); it was not run live.
+- **The live server with the counter is 0.1b5h1's own source plus the counter** (`mksrv_h1.sh`), not the branch's
+  server. The branch's server (main's pin) was built and links: all builders, before and after the merge.

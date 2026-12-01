@@ -127,6 +127,11 @@ def test_server_ring_to_composite_ring(jrun, rhost, sync):
     assert max(d.get("ring_gen", 0) for d in ls) >= 1
     if sync == "fence":
         assert sum(d.get("ring_fence_waits", 0) for d in ls) > 100, ls[-1]
+    # ticket 0875: the run-long line names the sync and its reason; a configured mode is no fallback, and nothing is LOUD
+    tot = [ln for ln in lines if "pacing totals: " in ln]
+    assert tot and re.search(r" ring_sync=%s ring_sync_why=%s ring_cpu_fallbacks=0 " % (sync, "none" if sync == "fence"
+                                                                                          else "config"), tot[-1]), tot[-1:]
+    assert not [ln for ln in lines if "LOUD: ring sync" in ln] and "LOUD: ring sync" not in rl
     # the picture: the server's terrain in the composited back buffer
     frac = shellrun.fraction(shot.region(0, 0, shot.w, shot.h, step=8), lambda c: c == MAGENTA)
     assert frac > 0.05, frac

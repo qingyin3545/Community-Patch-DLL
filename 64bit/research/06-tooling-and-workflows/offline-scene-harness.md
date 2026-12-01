@@ -4158,3 +4158,49 @@ unit-combat-server.md` 18.47.
   after the kill could hold the pipe open and keep the run waiting past its limit. In the demo both were killed after 1 s
   and the run went on at once (22 s for all four), so it did not happen there; `sceneshot_test` starts no child.
 - Commands: runbook 2.3 "scenebundle-programs on a loaded machine" and 2.4.
+
+## 45. Rule A gap (CLOSED 2026-11-30 by ticket 0978): the near up-res order of 0908 and `C5H-0742-OVERTAKE_0009` (ticket 0908 step 2, 2026-11-29)
+
+Written 2026-11-29 14:2x EST by impl-0908s2 (branch `task-0908s2-uprez-changed-first`) on the MC's answer (thread 0908,
+#22816: a gap note, not a TEST key; the bundle is recorded again with the next live bundle refresh, not now).
+
+- **The gap [L].** 0908's fix (`render/src/bakeresidency/nearcache.cpp`, `NearCaches::frame`: a held near pair whose
+  content is behind goes first in the up-res order; `research/05-graphics-composition/live-terrain-mountain-partial.md`
+  10.7) is the intended product order and has no `render_config` key. Bundles recorded before it replay with the new
+  order. `offline-equals-live` (run_all, pure_vp 4390913, the C: library of 17 bundles, 2026-11-29 11:56-13:39): 16
+  equal, **`C5H-0742-OVERTAKE_0009_20261125-041228_workstation` differs**: frame 1475 in 18,450 pixels, frames 1525-1875
+  in 176,532-178,691 of 3,603,694 (colour up to 98), depth EQUAL in all 9 dumped frames. Cause: the fix's re-bake order
+  (the bundle's replay feeds 174 plot changes while near pairs are held; with the fix a changed tile's pair is re-baked
+  ahead of the waiting requests, where the live recording ran main's order). Attribution
+  (`server/evidence/0908/step2/attr.sh`, 13:42-14:09): the same sceneshot with main's `nearcache.cpp` (every other input
+  the same) replays it **EQUAL 9/9**; the fix's sceneshot differs again in the same 9 frames (deterministic).
+- **Until the refresh (2026-11-29 to 2026-11-30 07:00; superseded, see the next bullet):** an `offline-equals-live` failure on this bundle alone, in frames 1475-1875 with depth equal and
+  colour differences of this size, is this gap, not a regression; any other bundle or a depth difference is not. The
+  entry goes when the bundle is recorded again (the next live bundle refresh) on a build that carries 0908's fix.
+- **Closed (ticket 0978, impl-0978, 2026-11-30) [L].** Recorded again by its own recipe on main 47c60c8ad's server
+  (0908's order in it): c5h-a (mods548, EXE 4390913, Goldberg), MC-B's grant, one cycle 06:43-06:48 EST
+  (`server/evidence/0978/rec0978.sh` = 0742's `rec0742.sh` with owner and folders changed; 0742's `stim0742.py`
+  unchanged; `--after 1500 --frames 450 --dump every:50`, settle 150 s, `[Renderer] ServerUnits = 1`, the save copy
+  `C5H-0742-OVERTAKE_0009` of the instance's Tiny save; Quick Combat and Quick Movement read back false; the DLL's
+  damage A 10 / B 74 / C 13 / D 45, the same as W142's; `fights=2`). Layout (`build_0978.sh`, `C5_VP_RELEASE=5.4.8`,
+  no LTO link): server.exe `b610800a...`, proxy `53e17eb2...`, composite `c221fa9b...` (this worktree's shell), x64
+  DLL `347bf486...` = 0908 step 2's release `build_all` of the 5.4.8 pin x64-548-backport e11d5b9ef (named in
+  scene.json's `pins.dll_lock` and in a `note:` line, `notes_0978.py`). The new bundle
+  **`C5H-0742-OVERTAKE_0009_20261130-064308_workstation`** (format 11, 450 frames from 1338, 9 dumps 1338..1738
+  every 50, 3.9 GB; checker OK; `render_units_positions` exe) replays with main's sceneshot **byte-equal in 9 of 9
+  dumped frames, colour and depth** (`check_0978.sh`, exit 0); the old bundle with the same sceneshot: exit 10, frame
+  1475 18,450 pixels, 1525-1875 176,532-178,691, depth equal (this section's numbers, reproduced). Library: the old
+  bundle moved to `retired/` (kept; RETIRED.log line), the new one copied into `bundles/`, `index.json` rewritten
+  (17 bundles, SHA-256 `22e1aab94bdaeaad...`; the one before kept as `index-before-0978.json`, SHA-256
+  `c6ca5a248dfdfe8a...`; `python -I server/evidence/0978/swap_0978.py --undo` removes the new bundle, puts the old
+  one back from `retired/` and the old index back; then `scenelib.py sync`), scenerun baseline made and compared (pass 1 / pass 2 OK 9/9), `scenelib.py sync` and `check` OK
+  (2026-11-30 07:00:07, 17 bundles, 13.05 GB). Rule A on run_all (`rulea_0978.sh`, pure_vp copy build 4390913, the C: copy, `--sb-timeout-scale 2`,
+  main 47c60c8ad's readers, 2026-11-30 07:00-07:43, beside impl-0883's two suites): render-host PASS 300 (905 s),
+  scenebundle-programs PASS 4 (458 s), scenebundle-py PASS 41 (164 s), **offline-equals-live PASS 18 passed, 0
+  failed** (672 s), `run_all: OK`, exit 0. From now on an `offline-equals-live`
+  failure on any bundle, this one included, is not this gap.
+- **Recorder notes [L].** The span started at frame 1338 (published 1499), not 1475: frame ids are the server's own
+  count and differ between runs; the stimulus waits for render.log's `recorder: span starts` line, so the case is the
+  same. scene.json's `save.turn` reads 8 (the run's `state_load` turn), where the old bundle said 9. The recorder's
+  pins stamp reads `deps/dll.lock` (main's 5.5 pin) unless the wrapper points it at `deps/vp-5.4.8/` as
+  `rec0978.py` does: a 5.4.8 recording through `recorder_live.py` alone would name the wrong x64 pin commit.

@@ -1574,3 +1574,289 @@ both arms; the EXE-side trace F4 is still open [I: why the EXE shows no 3D scene
 Sources: the fork clone `%USERPROFILE%/Documents/GitHub/Community-Patch-DLL` (read only; read at named commits with
 `git -C <clone> show <commit>:<path>`), this repository's `proxy/`, `server/`, `tools/d10/`, the knowledge base files
 named in each section.
+
+## 9. Fork #15: the DLL stops in `CanMajorBullyGold(43)` on the 43 build (ticket 0901, 2026-11-28/29)
+
+Written 2026-11-28 23:30 to 2026-11-29 00:10 EST by the 0901 implementer (account B). Source reads and greps only, nothing
+built or run. Input: fork #15's attached VP64 report.txt (downloaded under D308 to `C:/c5-64bit-work/reports/fork-15/x/`,
+untrusted, never committed); nothing else was attached (no Lua.log, no crashlogs).
+
+**The report [L, the player's machine].** 0.1b5h1, the m43 x64 DLL (SHA-256 `4a39feaa...`, pin `a2627c8ac`), EXE build
+26577625, a new game (no save load in the server's session), 241.6 s after the DLL loaded. The failed check:
+`ePlayer < MAX_MAJOR_CIVS` at `CvMinorCivAI.cpp:14449`. The Lua call: `Player.CanMajorBullyGold(a Player object, 43)` on
+the core channel, nested in `ICvGame2::Update`. The core channel carries Lua run on the game-core thread, which is
+GameEvents listeners and the Lua channel (`error-report-exe-crash.md` 9.7; `interfaces-and-traffic.md` line 86).
+
+**The DLL side [C, fork at `a2627c8ac`].**
+- `CvLuaPlayer::lCanMajorBullyGold` (`Lua/CvLuaPlayer.cpp:9782`) reads its argument with
+  `(PlayerTypes) lua_tointeger(L, 2)` and calls `GetMinorCivAI()->CanMajorBullyGold(eMajor)` with no range check.
+- `CvMinorCivAI::CanMajorBullyGold(PlayerTypes)` (`CvMinorCivAI.cpp:14446`) starts with
+  `PRECONDITION(ePlayer < MAX_MAJOR_CIVS, ...)`.
+- `PRECONDITION` is live in release builds (`CvGameCoreDLLPCH.h:83`). It calls `CvPreconditionFailedFormat`
+  (`CvGameCoreUtils.cpp:467-483`), which shows `CvPreconditionDlg` and then runs `BUILTIN_TRAP()`, the `ud2` the report
+  names.
+- On the 43 build `MAX_MAJOR_CIVS` is 43 (section 1.1), so 43 is the first city-state slot. The call therefore asked
+  whether a city state could bully gold from another city state, or from a slot that does not hold a major.
+
+**Not specific to the patch [C, source; not run].**
+- The stock 32-bit 43 build is compiled from the same source. With the same Lua call it stops on the same check: first
+  the DLL's own error box, then the trap.
+- The same Lua stops the 22 build as well, with that build's first city-state id (22).
+- The in-game Lua is identical in the two variants. The (3b) 43-civ mod ships only `AdvancedSetup.lua`, a front-end
+  file.
+
+**h2 carries the same path [C].**
+- h2 cut2 (`h2-cut2` at `c44bba594`) pins `8459e414d` (Release-5.5-38).
+- GitHub's compare of `a2627c8ac...8459e414d` (10 commits ahead, 0 behind) changes neither `CvMinorCivAI.cpp` nor
+  `lCanMajorBullyGold`. Its only `CvLuaPlayer.cpp` change is in `lDoForceDenounce`.
+- The patch ships no VP Lua.
+
+**The Lua caller: NOT identified [C for the list, I for the conclusion].** Every caller in CP, VP, VP-EUI (3a) and
+`UI_bc1` at `a2627c8ac` passes the active player as that UI context knows it:
+- `CityStateDiploPopup.lua`, (1)/(2)/(3a)/UI_bc1: `iActivePlayer` or `activePlayerID` from `Game.GetActivePlayer()`.
+- `CityStateStatusHelper.lua`, (1)/(2)/(3a)/UI_bc1: `GetCityStateStatusRow`, `GetCityStateStatusText` and
+  `GetCityStateStatusToolTip`, each with the caller's `iMajor`/`majorPlayerID`.
+- The helpers' callers pass `Game.GetActivePlayer()`, or a `g_activePlayerID` that is set at file load and again on
+  `Events.GameplaySetActivePlayer`. These callers are `CityBannerManager` (VP `SetUpMinorMeter`, EUI banner refresh
+  `GetCityStateStatusRow(g_activePlayerID, owner)` on the gk_mode bully branch), EUI `NotificationPanel` (the civ list
+  tooltip), `DiploList` (`g_iPlayer`), `DiploRelationships`, `CityStateGreetingPopup` and `EUI_tooltip_library`
+  `TT.GetCityStateStatus` (no caller in the fork).
+
+So 43 came either from a mod outside this repository or from a UI context whose active player was 43. Neither can be
+told apart without the session's `Lua.log`. A UI context with the wrong active player would also draw city banners and
+notification icons wrong, which is fork #15's other symptom (ticket 0900) [I, not checked]. *Checked live 2026-11-29
+(ticket 0900, section 10): in four 43-civ games on 0.1b5h1 with patch on and patch off, `Game.GetActivePlayer()` read 0,
+no `CanMajorBullyGold` stop happened, and neither of fork #15's symptoms appeared. The lead is not confirmed, and it is
+not ruled out for the reporter's session.*
+
+No upstream issue names this check: `gh search issues` on LoneGazebo/Community-Patch-DLL for `CanMajorBullyGold` and
+for the message text found nothing on 2026-11-29.
+
+**Fix options (proposed, not built).**
+- (a) The binding refuses an index that is not a live major. `lCanMajorBullyGold` returns false when `eMajor` is outside
+  0..`MAX_MAJOR_CIVS`-1, and the same guard goes on the other `CvLuaPlayer` minor-civ bindings that feed a major index
+  into a `PRECONDITION(ePlayer < MAX_MAJOR_CIVS)`. This is a DLL change on its own fork branch (handoff 3.4) that could
+  go upstream, and it stops the crash whichever caller is wrong.
+- (b) A Lua guard. It needs the caller first.
+- Whether (a) is wanted before players (D223) is the MC's call. The cause of the 43 is still open until a Lua.log
+  arrives (asked on fork #15 on 2026-11-28).
+
+### 9.1 The guard: the city-state bindings refuse a non-major index (ticket 0902, 2026-11-29)
+
+**As pushed (MC, 2026-11-29 03:4x) [C]:** the fork's pin branches carry the same two patches re-authored with the project's public handle and no cherry-pick lines, trees byte-equal to the commits named below: `x64-vp55-defer-render-events` = `ac472986a` (8459e414d + the guard + the caller level; tree = `b3eae2265`'s), `i0-vp55` = `a7949901d` (dc6b8ad48 + the same two; tree = `6f00a4eb1`'s). Locks and builds use the pushed ids; the local ids below are the build-time names (same source).
+
+Written 2026-11-29 01:32-02:16 EST by the 0902 implementer (account B). Fix option (a) of section 9, as built. The full
+binding list, each with the value it returns for a refused index, is in the ticket
+(`tracker/issues/0902-lua-binding-refuses-non-major-index.md`, "The bindings").
+
+**Where [C].** A fork copy `C:/c5-64bit-work/0902/fork` (local only, nothing pushed):
+- `x64-0902-lua-major-index-guard` = the x64 pin `8459e414d` + `ef677a065` (`Lua/CvLuaPlayer.cpp` only, +190 -1)
+  + `b3eae2265` (the caller's stack level, +3 -1; impl-0902b, 2026-11-29).
+- `i0-0902-lua-major-index-guard` = the i0 pin `dc6b8ad48` + `6b2388f61` + `6f00a4eb1`, the same two patches
+  cherry-picked with `-x` (worktree `C:/c5-64bit-work/0902/fork-i0`).
+- `up-0902-lua-major-index-guard` = upstream `master` `b0bce8c2f` + `f7fcedbb1` + `34b0f7448` (no cherry-pick lines; to
+  be squashed into one commit for a pull request; worktree `C:/c5-64bit-work/0902/fork-up`).
+
+**The search [C].** 81 `CvMinorCivAI` functions start with `PRECONDITION(<param> < MAX_MAJOR_CIVS)`; 112 once the calls
+inside `CvMinorCivAI` that pass the same parameter on are followed. 46 Lua bindings pass a Lua value into such a
+parameter. Read by hand, 36 of them reach the check and 10 do not (the callee or the binding returns early outside the
+range). Script `server/evidence/0902/find_major_index.py <fork>/CvGameCoreDLL_Expansion2` (seconds); the hand reads used
+`show_fn.py` and `precheck_head.py` beside it. The i0 pin has the same 46: its `CvLuaPlayer.cpp` and `CvMinorCivAI.cpp`
+differ from the x64 pin's only in `VP64_` blocks that touch none of them.
+
+**The change [C].**
+- A file-static `IsLuaMajorCivIndex(L, eMajor, name)` in `CvLuaPlayer.cpp`. It returns true inside
+  [0, `MAX_MAJOR_CIVS`). Otherwise it logs and returns false.
+- Each of the 36 bindings calls it right after reading the index. On false the binding makes no call and returns what
+  the callee returns for a major it has no record of: false, 0, -1 (`NO_QUEST_DATA`, `NO_TURN`, the contest value, the
+  pledge turns, the spawn counter's reset value) or "". The setters do nothing.
+- A valid index takes the old path unchanged. The text uses `MAX_MAJOR_CIVS`, so the 22 and 43 builds compile the same
+  source.
+- Upstream already guards some places this way: `lChangeMinorCivFriendshipWithMajor` checks the range in the binding, and
+  `CanMajorProtect`, `CalculateBullyScore`, `AddQuestIfAble` and others return early inside `CvMinorCivAI`.
+- **The log line.** The first 20 refusals go to `CustomMods.log` through `CUSTOMLOG`. Each names the binding, the index
+  and the Lua caller's position (`luaL_where(L, 2)`: `<chunk>:<line>:` of the Lua function that made the call); the 20th adds "later refusals
+  are not logged". The file is written only when the DLL's logging is on (`LoggingEnabled`).
+- **Why level 2 [C] [L] (correction, impl-0902b, 2026-11-29 02:53 EST).** The first commit ef677a065 used
+  `luaL_where(L, 1)`, and in the probe games every refusal on x64 and x86 read "called from (unknown)", a direct call
+  (no `pcall` in between) too. Cause: `!CvLuaApi.h` redefines `lua_pushcclosure` as `luaVp_pushcclosure`
+  (`CvLuaSupport.cpp`), which registers each binding behind `protectedWrapperAux`; that C wrapper calls the real binding
+  through `lua_pcall`. Inside a binding, stack level 0 is the binding, level 1 the C wrapper (no line, so `luaL_where`
+  pushes ""), level 2 the Lua caller. The probe chunk itself has line information (`server/evidence/0902/diag_where.lua`:
+  `error(msg, 1)` from it gives `diag_where.lua:5:`). This holds for every DLL binding registered with plain
+  `Method(...)`; only those pushed with `lua_pushcclosure_unsafe` have the caller at level 1. Fixed by a second commit
+  (b3eae2265 on x64, 6f00a4eb1 on i0, 34b0f7448 on the upstream branch; MC-B's yes #22166).
+  (Replaced: "`luaL_where(L, 1)`".)
+- The x86 Lua import library exports `luaL_where` (`ThirdPartyLibs/Lua51/lib/lua51_Win32.lib`), and the x64 Lua is stock
+  5.1.4 linked in (`tools/x64-dll/closedlib-stubs/SYMBOLS-database-localization-lua.md`).
+
+**Outside the fix [C].**
+- `Player.GetQuestSpyMissionString(major, quest)` for a major without that spy quest still stops the game:
+  `GetQuestData1` returns -1, and `GC.getCityEventChoiceInfo(-1)` fails its own `PRECONDITION(e > -1)`. The index is
+  valid there, so this is a different defect, not filed.
+- The `Network.Send*` city-state messages (bully, gift, buyout, pledge) reach `CvDllNetMessageHandler` with the sending
+  player's own ID and are not bindings.
+- Other bindings that take a player index and index arrays sized `MAX_PLAYERS` (`GetCurrentHappinessFlatBonus` and
+  similar) stop only on indices outside 0..63, not on a city state.
+
+**Builds (2026-11-29, workstation, this repository's tools at `task-0902-lua-major-index-guard` = main 3b69ce67b + notes;
+stubs of the pin's keep folder `C:/c5-64bit-work/keep/pins-5.5-8459e414d/deps-x64-release/stubs`) [L].**
+
+| Build | Command | DLL SHA-256 | Size | Notes |
+|---|---|---|---|---|
+| x64 fast, 22 | `build.py --unlocked --config fast` | `8a8df312...35adf4` | 16,296,960 | no LTO, 0 errors, 169 s |
+| x64 fast, 43 | the same with `--major-civs 43` | `598fd796...224ea0` | 16,290,304 | "+m43" |
+| x64 fast, the pin | `build.py --src <keep src> --config fast` | `b90533cf...7fb0bc` | 16,294,912 | the reference for the objects |
+| x64 release | `build.py --unlocked --config release --shorten` | `86ad765c6274998f33a4c07e3f99f2a7fbbbd96855d50dc3bb613c1b78c18853` | 16,682,496 | LTO link 315 s, narrowing 799 vs 808 (0 new), 0 unresolved, "Release-5.5-39-gef677a065f Clean"; layout `F:/c5-64bit-work/0902/layout-fix-rel/bin` (the pin layout `0976a1b7...`, DLL and PDB swapped) |
+| x86 debug | `server/evidence/0902/build_x86.sh <i0 tree> debug` | `732f9be9...968219` | 22,130,688 | compile check, no LTO |
+| x86 release | `build_x86.sh <i0 tree> release` | `363bb109d6599a6673e193bc6926907f6d583b2025d87d08800433dd8194fd1a` | 13,476,864 | 02:05-02:11 EST, link 242 s, "Release-5.5-26-g6b2388f611 Clean"; kept at `F:/c5-64bit-work/0902/x86-rel` |
+| x64 fast 22, b3eae2265 | `build.py --unlocked --config fast` | `89dfcf30fb9fc2e21119b55a4bfcdb575aa61d6cc7d9e899fb20da4c713ae405` | 16,296,960 | impl-0902b, 149 s; layout `F:/c5-64bit-work/0902/layout-b-fast22/bin` |
+| x64 fast 43, b3eae2265 | the same with `--major-civs 43` | `81328e59da6ab9eb77c82a2f04b55fa50627eee651ce1f31745fda96fb99ef22` | 16,290,304 | "Release-5.5-40-gb3eae2265e+m43 Clean"; layout `F:/c5-64bit-work/0902/layout-b-fast43/bin` |
+| x64 release, b3eae2265 | `build.py --unlocked --config release --shorten` | `8ca970decf393e4b9d2bca955654388494e1eb350d62606b48608d02be4af2da` | 16,682,496 | 02:58-03:06 EST, LTO link 298 s (peak private 9.6 GB), narrowing 799 vs 808 (0 new), 0 unresolved, "Release-5.5-40-gb3eae2265e Clean"; layout `F:/c5-64bit-work/0902/layout-b-rel/bin` (the pin layout, DLL and PDB swapped) |
+| x86 release, 6f00a4eb1 | `build_x86.sh <i0 tree> release` | `7a0ce050f0b5f180693a326d1692bc476030c37944ccead5a0b8a2559811cbfa` | 13,476,864 | 03:06-03:11 EST, link 249 s, "Release-5.5-27-g6f00a4eb1b Clean"; kept at `F:/c5-64bit-work/0902/x86-rel-b` |
+
+The two LTO links were made one after the other on MC-B's grant (#22003, D121). Outputs are on F:, the x86 tree on C:
+(`C:/c5-64bit-work/0902/fork-i0`, 737 MB of build folders; the whole `C:/c5-64bit-work/0902` is 1.1 GB).
+
+**Only `CvLuaPlayer.obj` changes code [C].** `server/evidence/0902/objcmp.py <pin fast> <fix fast>`: 174 of 178
+objects are byte-equal. The four that differ are `CvLuaPlayer.obj` and `CvDllContext.obj`, `CvGame.obj`, `CvGlobals.obj`.
+The last three include `commit_id.inc`, whose version string differs ("Release-5.5-38-g8459e414dd Copy" for the plain
+copy against "Release-5.5-39-gef677a065f Clean"); the fork commit changes no other source file.
+
+**Identity (x64 = x86), re-read [I].**
+- The changed code runs only when Lua calls one of the 36 bindings, and it differs from the pin only for an index outside
+  [0, `MAX_MAJOR_CIVS`). Such a call stops the pin's game, so no game the pin can finish takes a new path.
+- The D24 save test (`run_d10.py`) plays with no Lua UI (only its `save-now.lua` probe), so it does not reach these
+  bindings at all. Its result on the pins therefore carries over unchanged to the fix.
+- The two builds compile the same patch (range-diff). The x86 = x64 claim for the pins themselves is unchanged
+  (`deps/i0.lock`, `deps/dll.lock` `verified`).
+- (Replaced: "NOT RUN: the D24 save test and the probe games": the first headless game was refused on 2026-11-29 02:0x
+  EST, MC-B #22017. Account B's allow rule for headless test games came with D325; the runs below followed.)
+
+**Probe games [L] (impl-0902b, 2026-11-29 02:46-02:57 EST, workstation).** `sh server/evidence/0902/run_probe.sh <arm>
+<bin or DLL> <run dir> 5` (runbook 3.11): VP 5.5 (`C5_RELEASE=Release-5.5`), Continents Tiny fixed seed, 4 majors and
+8 city states, 5 turns; the probe runs once before turn 0 and calls each guarded binding on the first live city state
+with the indices (city state's ID, `MAX_MAJOR_CIVS`, `MAX_CIV_PLAYERS`, -1, 100), the getters again with major 0, and,
+from the second run on, one direct call `cs:CanMajorBullyGold(csID)` with no `pcall` between. Run folders
+`C:/c5-64bit-work/0902/runs/<name>`.
+
+| Run | DLL (commit, SHA-256) | Result | Log line's caller |
+|---|---|---|---|
+| x64-22-rel | release ef677a065, `86ad765c...` | PASS 190/190, turn 5, 18 s | "(unknown)" |
+| x64-22-rel-b | the same, probe with the direct call | PASS 191/191, 6.5 s | "(unknown)" on the direct call too |
+| x86-22-rel | release 6b2388f61, `363bb109...` (c5h, `--no-mods`) | PASS 191/191, turn 5, host 45 s | "(unknown)" on the direct call too |
+| x64-22-fast-b | fast b3eae2265, `89dfcf30...` | PASS 191/191 | direct call: `...\server\evidence\0902\probe_0902.lua:69:`; the `pcall`ed ones "(unknown)" (level 2 is then `pcall`, a C function) |
+| x64-43-fast-b | fast b3eae2265 `--major-civs 43`, `81328e59...` ("+m43", "Supporting 43 major civilizations") | PASS 191/191; city state 43, the call of fork #15 (`CanMajorBullyGold` with 43) returns false | direct call: `probe_0902.lua:69:` |
+
+Every refused call returned the value of the ticket's list and the game went on to turn 5; every valid-index getter
+(major 0) ran without error. All 224 `P0902|` lines of x64-22-rel-b and x86-22-rel are equal, the 31 VALID values
+included (`diff` of the two blocks, CR stripped).
+The 43 build runs the same probe with city states from slot 43 (8 city states, slots 43-50).
+The release builds of the final commits (03:12 EST): x64-22-rel-final (`8ca970de...`) PASS 191/191, x86-22-rel-final
+(`7a0ce050...`) PASS 191/191; the direct call's line names `probe_0902.lua:69:` on both. The x64 server prints the
+chunk's short form (`...<tail of the path>\probe_0902.lua:69:`), the x86 game's Lua the whole chunk name with its `@`
+(`@C:\...\probe_0902.lua:69:`): a log reader matches on the file name and line, not on the prefix.
+
+**The D24 save test on the final builds [L] (impl-0902b, 2026-11-29 03:12-03:21 EST).** `C5_RELEASE=Release-5.5 python
+-I tools/d10/run_d10.py --out C:/c5-64bit-work/0902/d10-b --games tiny,standard --allow-subset --x86-dll
+F:/c5-64bit-work/0902/x86-rel-b/CvGameCore_Expansion2.dll --srv-bin F:/c5-64bit-work/0902/layout-b-rel/bin --jobs 4`
+(the hotfix tier's selection, validation-tiers.md): **PASS**, wall 550 s. Tiny (0-100, early save 25): parts 1-3 pass,
+behaviour identity 16 tables, 32,901 rows. Standard (0-200, early save 50): parts 1-3 pass, 364,463 rows. Writer identity
+under the dll-version-string exception only. Huge not run (subset). Report: `server/evidence/0902/d10-b-report.txt`. So
+the x64 = x86 claim is now measured on the fix builds, not only re-read (the [I] bullets above stay as the reason).
+
+**The pin branches for beta 6 (D324) [C] (impl-0902b, 2026-11-29 03:2x EST).** In the fork copy
+`C:/c5-64bit-work/0902/fork` only, nothing pushed: local `x64-vp55-defer-render-events` = `b3eae2265` and local `i0-vp55`
+= `6f00a4eb1`, each a fast-forward of the fork's pin branch (`fork/x64-vp55-defer-render-events` 8459e414d,
+`fork/i0-vp55` dc6b8ad48; `git merge-base --is-ancestor` exit 0; `ls-remote` at 02:4x showed the fork's tips still
+at the pins). Lock values for the MC: `deps/dll.lock` commit `b3eae2265ed3a131f1dab07865ef34686b35f9ac`, describe
+`Release-5.5-40-gb3eae2265e`, fingerprint `v1 c3fad8ae236b4fbed2176860a56ff86d90084ace5ab80f783b0383e2e429ce5a 492 files`
+(`tools/x64-dll/src_fingerprint.py --git C:/c5-64bit-work/0902/fork --commit b3eae2265`); `deps/i0.lock` commit
+`6f00a4eb1ba7548c1775ab1302b506cf02dc773d`, describe `Release-5.5-27-g6f00a4eb1b`. The release take builds x64 as
+`release-pgo` with the locked profile, which was trained on 8459e414d: a pin at b3eae2265 makes `build.py` record
+`pgo_retrain.needed` (the retrain rule). The push and the pin move are the MC's (D221's tier). (Replaced: "For the h3 pin"
+with ef677a065 and 6b2388f61, before the second commit.)
+
+## 10. Fork #15: wrong unit flags and notification icons until a reload, on the 43-civ build (ticket 0900, 2026-11-29)
+
+Written 2026-11-29 01:10 to 02:40 EST by the 0900 implementer (account B). Live runs on c5h-55-a, a VP 5.5 mods-form Goldberg
+instance on EXE build 26577625, under MC-B's grant #21920. Driver and Lua probes: `server/evidence/0900/` (`drv_0900.sh`
+phases prep, cponly, install, new, load, lua, look, shot, stop, remove, stockdll, cfgoff, cfgback, cpfull, unprep).
+Pictures are in Visual Checks as DIAGNOSTIC (issue 0900) and under `C:/c5-64bit-work/0900/`, outside git. The
+reporter's files (picture, report, save) are under `C:/c5-64bit-work/reports/fork-15/`. They are untrusted and never
+committed.
+
+**What the reporter's picture shows [L, the picture].** A 1918 x 1081 PNG from the issue: turn 41, 2975 BC, human
+Babylon, stock-style banners (no EUI), IGE loaded.
+- About a dozen round military unit flags show the same eagle-head icon instead of their unit type. Zoomed, they come
+  in eight colour pairs (purple/yellow, yellow/orange, yellow/red, white/blue, maroon/dark red, pink/maroon, green/white,
+  turquoise/brown). Each pair has a flag colour and a matching icon colour, so `SetUnitColor` ran on those flags and
+  only the icon image is wrong.
+- Next to them, the flags of Arabia, Carthage, Spain, Germany and the Celts show proper unit icons.
+- The one notification on the right edge is a solid black square.
+- City banner colours and icons look like stock. The title's "borked banners" most likely means the unit flags [I].
+
+**What the save and the report say [C, read as data].**
+- The save's header lists 43 major civilisations (the build's maximum, slots 0-42). Two of them come from mods (The San,
+  Kuwait). The mod list is Community Patch, Historical Religions Remastered Add-On, Historical Religions Complete, The
+  San and Kuwait. Without those mods the save cannot load, so it was not loaded (MC-B's condition in #21920).
+- The game is Deity, Epic speed, Huge, ContinentsPlus.
+- 0901's report.txt is from a new game, 241.6 s after the DLL loaded, on an Intel Arc integrated GPU (driver
+  32.0.101.6127 of 2024-10-11) with 32 GB of RAM.
+
+**The set-up modelled [C, `VPSetupData.iss` at Release-5.5, lines 46-65 and 86-87].** VP's installer component
+`Civ43CPOnly` ("43 Civ Community Patch only") does four things:
+- it lays `(1) Community Patch` together with its own `LUA` folder (`CityBannerManager`, `NotificationPanel`,
+  `CityStateDiploPopup` and others; the FullEUI tree the instances use leaves that folder out);
+- it adds the `(3b) 43 Civs Community Patch` folder (`.modinfo` and `AdvancedSetup.lua`);
+- it writes the 43-civ DLL over `(1)`'s DLL;
+- it deletes `Assets/DLC/UI_bc1` (EUI) and `Assets/DLC/VPUI`.
+
+`drv_0900.sh cponly` reproduces that layout on the instance: UI_bc1 and VPUI are moved aside on F:, CP's LUA comes from
+`git -c core.autocrlf=true archive Release-5.5`, and the release 43-civ DLL `b65231d5...` goes in. Every file is
+recorded by SHA-256. The 0.1b5h1 installer (`b7355a1c...`) logged: "Vox Populi 5.5: the 43-civilization variant of the
+patch fits it", variant m43, configuration i3, exit 0. Not modelled: `MinorCivSounds_CommunityPatch.xml`, a sound
+file.
+
+**Runs [L, 2026-11-29].** Mods activated: Community Patch and (3b) only. Huge Continents, Prince, Standard speed.
+`seeall.lua` raised the active team's visibility on every plot, so every unit's flag was drawn. `lookat.lua` then
+moved the camera to a chosen player's unit.
+
+| Arm | Game | Turns | Unit flags, banners, notifications |
+|---|---|---|---|
+| patch (0.1b5h1 m43) | new, 26 majors + 12 city states | 0-18 | normal: proper unit icons for players 0-25 and the barbarians |
+| patch | new, 43 majors (0-42) + 20 city states (43-62) | 0-22 | normal for players 22, 27, 30, 33, 38 and 42 and the city states; no eagle, no black icon |
+| patch | the turn-20 save of that game, loaded in a new launch | 20-22 | normal |
+| stock (VP 5.5 `-ia` 43-civ DLL `4ef94f1d...`, patch removed) | new, 43 majors + 20 city states | 0-5 | normal, and the same as the patch arm |
+
+A second listener on `SerialEventUnitCreated` inside UnitFlagManager's own Lua state (`created_listen.lua`,
+`created_read.lua`) re-did what the handler does at event time, which is `GetUnitByID`, then `IconLookup` of
+`UnitFlagIconOffset` / `UnitFlagAtlas`. Over 74 events in the 43-major game (from players 1-42 and city state 55) it found 0 missing
+units and 0 failed atlas lookups. `atlas.lua`, run over every live unit (106 at turn 0), also found 0 failed lookups,
+with 535 `IconTextureAtlases` rows. The installer's removal left 0 differences outside the run outputs.
+
+**What the eagle is not [C].**
+- It is not index 0 of the unit flag atlas. Index 0 of `UNIT_FLAG_ATLAS` is the Settler (a Lua query of
+  `GameInfo.Units` with `UnitFlagIconOffset` 0).
+- It is not the UnitIcon control's default image either. In `UnitFlagManager.xml` that default is
+  `UnitFlagAtlasWhite.dds` at offset 0, in yellow (240,199,0).
+- So the reporter's flags drew one fixed image, whatever the unit was.
+
+**Seen in every arm, stock included [L].** `Runtime Error: bad argument #3 to '?' (number expected, got boolean)` with
+the traceback `[C]:-1 ?` appears once per AI turn in `Lua.log`. It comes from a C function called directly as an event
+listener. It is the same in the stock arm (5 in 5 turns), so the patch does not cause it. Its source was not traced.
+
+**Status: not reproduced; cause not known.** Candidates, none confirmed [I]:
+1. UI icon textures failed to load in the reporter's EXE for that session. Both symptoms are icon images: one fixed
+   image on the flags and a black notification icon. A reload would rebuild the UI's textures. The reporter's GPU is an
+   integrated Intel Arc, and no test machine has one (the laptop's Intel HD 630 is not the adapter the product uses
+   there, `research/08-performance/frame-rate-triage.md`).
+2. One of the reporter's mods (Historical Religions x2, The San, Kuwait, IGE). The reporter says the problem also
+   happens with the (3b) mod alone. That is not shown by a picture.
+3. A UI context with the wrong active player (0901's lead, section 9). Not seen in any run here.
+
+No fix file can be named yet. The next evidence needed is from the reporter: `Lua.log` (with logging on) of a broken
+session, whether it happens on a new game with only Community Patch and (3b) active, whether it happens with the patch
+removed (the 32-bit game), and the whole `VP64/reports` folder. Upstream has no matching issue: searches on 2026-11-29
+for "unit flag icon", "unit flags reload" and "icons 43 civ" found nothing relevant (#4708, 2018, is a non-EUI
+wonder-beaten notification without a graphic).

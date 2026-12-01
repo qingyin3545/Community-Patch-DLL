@@ -111,7 +111,8 @@ void OverlayFatalStep(Scene& s, void (*fatal)(int code, const char* why), bool& 
 // constants when the terrain draws without the fog) and the terrain's fog ramp and Generic TerrainFOW LUT. Not into the
 // reflection (decision 3: the server's reflection target is transparent black; a named difference). render_ice=0: none.
 // Failures (D118, D125, D132): a source in State::Failed (installFailure(), lastWhy()), the ice module that cannot start,
-// or (shadow only) no shadow tap section within shadowWaitMs after the first field with a valid camera grid -> LOUD once,
+// or no tap section within shadowWaitMs / iceWaitMs after the first field with a valid camera grid (time without load
+// progress only, ticket 0958: LoadWaitClock) -> LOUD once,
 // shadowFailed() / iceFailed(), and the host's ShadowFatalStep / IceFatalStep: HostConfig::fatal once. The tap OFF (the
 // composite's shadow_tap=0 / ice_tap=0, test switches) is LOUD once and draws none. In play: a refused triple or mesh is
 // LOUD (the readers' own lines; the scene counts), the last good input stays, never fatal.
@@ -372,7 +373,8 @@ int RenderUnitsShadowOption();   // ticket 4785: render_units_shadow as ParseHos
 // the generation's changes (ResidencySource::decalChanges: the tiles re-baked), never in the other order (P13), and only
 // once the residency has a field (until then they wait in the reader's queue). Failures (decision 6, D118, D125):
 //   install: the control block FAILED with PATTERN or SEH (the tap is off for the life of the EXE), no decal set within
-//   decalWaitMs after the first field with a valid camera grid, the decal pass not starting (TerrainDecalShader blobs), a
+//   decalWaitMs after the first field with a valid camera grid (from the EXE's first map scene with an overlay source, ticket
+//   0491; time without load progress only, ticket 0958: LoadWaitClock below), the decal pass not starting (TerrainDecalShader blobs), a
 //   texture name the install cannot resolve -> LOUD once, decalFailed(), and the host's DecalFatalStep: HostConfig::fatal
 //   once (D125's report and popup), never a picture without decals.
 //   in play: an image the reader refuses (torn, hash, a bad record), a FAILED LAYOUT / NAMES / TOO_BIG / SECTION the tap
@@ -385,6 +387,99 @@ struct SceneDecalCounters
 	int64_t sets = 0, refused = 0, inPlayFaults = 0, changesDrained = 0, readers = 0;
 	uint32_t generation = 0, state = 0, failReason = 0;
 	double lastReadyToAppliedMs = -1;   // the tap's readyQpc -> setDecals (indication)
+};
+
+// ---- Ticket 0958: install waits that count only time without load progress (terrain-bake-slow-first-use.md 7.6) ----------
+// The decal wait (no decal set within decalWaitMs after the EXE's first map scene, or decalWaitMs x kDecalSlowFactor after the
+// field: ticket 0491) and the shadow and ice waits (no tap section within shadowWaitMs / iceWaitMs after the field) ended the
+// game on wall time alone. On a saturated disk (0900's arm B, 2026-11-29, F:) the EXE was still loading 75.9 s after the field,
+// and of the 20 s after its first map scene 17.7 s were a stall of the server's own render loop: the decal tap had not had its
+// Presents yet and the game ended (code render-decals). Each wait now runs on a LoadWaitClock:
+//   - the EXE's reads are the load's progress: GetProcessIoCounters' ReadTransferCount of the EXE (every byte its reads asked
+//     for, from the disk or the cache); kLoadProgressBytes more since the last mark is a mark (LoadProgress::sample). A tap's
+//     own published change (the decal control block's seqlock word) is a mark too;
+//   - no time counts within kLoadProgressHoldMs after a mark: an EXE that reads at least kLoadProgressBytes per hold keeps the
+//     clock standing (a slow load of any length);
+//   - of a gap between two steps only kLoadWaitStepCapMs counts (a stall of the server itself, as the fog's ticket 0429).
+// So decalWaitMs, shadowWaitMs and iceWaitMs are now no-progress bounds: that long without the EXE reading and without the
+// tap moving ends the game with the same report (D118); a tap that never publishes while the EXE plays (no reads) still
+// ends it after the same time as before. Risk accepted: an EXE that reads for ever without the tap publishing is never
+// ended by these waits (no such case known; the reads stop when its load ends). C5_RENDER_LOAD_PROGRESS_PID (TEST ONLY):
+// unset = the EXE's pid (the product), 0 = no reads counted (the clocks count the server's time only), N = the reads of pid N.
+const uint64_t kLoadProgressBytes = 256 * 1024;   // a mark per this many bytes the EXE read
+const double kLoadProgressHoldMs = 1000.0;        // no wait time counts this long after a mark
+const double kLoadWaitStepCapMs = 1000.0;         // the most one step counts (above: the server stalled)
+
+// The marks: the EXE's read bytes sampled at each step.
+struct LoadProgress
+{
+	uint64_t bytes = 0;           // the last sample
+	uint64_t bytesAtMark = 0;     // the sample of the last mark (or the first sample)
+	uint64_t marks = 0;
+	double lastMarkMs = -1;       // QpcToMs of the last mark (-1: none)
+	bool have = false;
+	// One sample at nowMs. True when it made a mark (kLoadProgressBytes or more since the last mark); the first sample is the
+	// base and no mark.
+	bool sample(double nowMs, uint64_t readBytes)
+	{
+		bytes = readBytes;
+		if(!have)
+		{
+			have = true;
+			bytesAtMark = readBytes;
+			return false;
+		}
+		if(readBytes < bytesAtMark)   // another process (a new pid): a new base
+			bytesAtMark = readBytes;
+		if(readBytes - bytesAtMark < kLoadProgressBytes)
+			return false;
+		bytesAtMark = readBytes;
+		mark(nowMs);
+		return true;
+	}
+	void mark(double nowMs)
+	{
+		lastMarkMs = nowMs;
+		marks++;
+	}
+};
+
+// One wait's clock: counts the time between steps that lies outside kLoadProgressHoldMs after the newest mark, at most
+// kLoadWaitStepCapMs per step.
+struct LoadWaitClock
+{
+	double startMs = -1, lastMs = -1;
+	double countedMs = 0;   // the wait's time without progress (what the bound compares)
+	double heldMs = 0;      // time not counted because of a mark
+	double stalledMs = 0;   // time not counted because a step was longer than kLoadWaitStepCapMs
+	bool running() const { return lastMs >= 0; }
+	void start(double nowMs)
+	{
+		*this = LoadWaitClock();
+		startMs = lastMs = nowMs;
+	}
+	void stop() { *this = LoadWaitClock(); }
+	double wallMs(double nowMs) const { return running() ? nowMs - startMs : 0.0; }
+	// One step at nowMs; lastMarkMs: the newest mark (-1: none). Returns countedMs.
+	double step(double nowMs, double lastMarkMs)
+	{
+		if(!running() || nowMs <= lastMs)
+			return countedMs;
+		double from = lastMs;
+		const double dt = nowMs - lastMs;
+		lastMs = nowMs;
+		if(lastMarkMs >= 0 && lastMarkMs + kLoadProgressHoldMs > from)
+			from = lastMarkMs + kLoadProgressHoldMs;
+		double d = nowMs > from ? nowMs - from : 0.0;
+		heldMs += dt - d;
+		if(d > kLoadWaitStepCapMs)
+		{
+			stalledMs += d - kLoadWaitStepCapMs;
+			d = kLoadWaitStepCapMs;
+		}
+		countedMs += d;
+		return countedMs;
+	}
 };
 
 // The camera chosen for one draw.
@@ -707,6 +802,7 @@ private:
 	uint32_t m_shPid = 0;
 	int m_shLoggedState = -1;
 	int64_t m_shWaitFrom = 0, m_shRefusedSeen = 0;
+	LoadWaitClock m_shClock;   // ticket 0958: the Absent wait's time without load progress
 	std::string m_shFailWhy, m_shLastBad;
 	c5r::terrain::Shadow m_lastShadow;
 	ShadowFrame m_lastShFrame;
@@ -720,6 +816,7 @@ private:
 	uint32_t m_icePid = 0, m_iceSrcGen = 0, m_iceGen = 0, m_iceLoadSeq = 0;
 	int m_iceLoggedState = -1;
 	int64_t m_iceWaitFrom = 0;
+	LoadWaitClock m_iceClock;   // ticket 0958
 	std::string m_iceFailWhy, m_iceLastErr;
 	std::shared_ptr<const c5r::ice::Mesh> m_iceMesh;   // the last good mesh (re-applied on a new device)
 	c5r::ice::FrameInputs m_iceIn;                     // this frame's inputs (IceHook)
@@ -746,6 +843,25 @@ private:
 	std::vector<DecalChange> m_decalChanges;
 	SceneDecalCounters m_dcount;
 	DecalBakeCounters m_decalPrev;   // the residency sources released so far (device rebuilds, the end)
+	// ticket 0491's wait record (was a static map per Scene in srv_render_scene.cpp, moved here by 0958) and ticket 0958's
+	// clocks: from the field, and from the EXE's first map scene of the load (with an overlay source)
+	uint32_t m_decalPairGen0 = 0;     // the overlay pair's generation when the wait began (0: none)
+	int64_t m_decalSceneFrom = 0;     // the qpc the EXE's first map scene of this load was seen (0: not yet)
+	bool m_decalSlowNoted = false;    // the slow-load note of this wait was written
+	bool m_decalHeldNoted = false;    // ticket 0958: the note that the load's progress holds the wait was written
+	uint32_t m_decalCtlSeqSeen = 0;   // ticket 0958: the control block's seqlock word last seen (a change is a mark)
+	double m_decalMarkMs = -1;        // ticket 0958: the newest mark of the decal tap itself
+	LoadWaitClock m_decalClockField, m_decalClockScene;
+	// ticket 0958: the EXE's reads as the load's progress (one handle for every wait; loadProgressMark samples them)
+	double loadProgressMark(int64_t nowQpc, double ownMarkMs = -1);
+	std::string loadProgressText(const LoadWaitClock& c) const;
+	HANDLE m_loadProc = nullptr;
+	uint32_t m_loadPid = 0;           // the pid m_loadProc belongs to (0: none)
+	int m_loadSource = -1;            // -1: not read yet; 0: none (C5_RENDER_LOAD_PROGRESS_PID=0); 1: the EXE; 2: a test pid
+	uint32_t m_loadTestPid = 0;
+	int64_t m_loadSampleQpc = 0;
+	bool m_loadOpenLogged = false;
+	LoadProgress m_loadProg;
 	void overlayPoll();
 	std::unique_ptr<OverlaySource> m_ovl;
 	OverlayFrame m_ovlFrame;

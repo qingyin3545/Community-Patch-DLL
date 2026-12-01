@@ -390,9 +390,71 @@ class TestStages(StageFixture):
         bad = self.tmp / 'ia-bad-1.patch'
         bad.write_text('--- a/nothere.cpp\n+++ b/nothere.cpp\n@@ -1 +1 @@\n-x\n+y\n')
         self.assertEqual(self.driver(ia_patch=str(bad)).run(), 10)
-        self.assertTrue(self.lines[-1].startswith('take_release: STOP build (CL step 3): the instruments patch '
-                                                  'ia-bad-1.patch does not apply'))
+        # ticket 0825: the driver's preflight checks it before any stage runs
+        self.assertTrue(self.lines[-1].startswith('take_release: STOP build (CL step 3): preflight: the instruments '
+                                                  f'patch ia-bad-1.patch does not apply to {self.i0[:9]}'),
+                        self.lines[-1])
         self.assertIn('--ia-patch', self.lines[-1])
+        self.assertIn('iapatch.py', self.lines[-1])
+        self.assertEqual(self.state()['survey']['status'], 'pending')
+        self.assertEqual(self.called('build_vp_clang'), [])
+
+    # ticket 0825: one instruments patch per pin (tools/release/ia/ia-<pin>.patch; config ia_dir here)
+    def hunk_patch(self, name):
+        """A one-hunk patch of b.cpp for a b.cpp the i0 pin does not have: its hunk #1 is rejected."""
+        p = self.tmp / name
+        p.write_text('diff --git a/CvGameCoreDLL_Expansion2/b.cpp b/CvGameCoreDLL_Expansion2/b.cpp\n'
+                     '--- a/CvGameCoreDLL_Expansion2/b.cpp\n+++ b/CvGameCoreDLL_Expansion2/b.cpp\n'
+                     '@@ -1 +1 @@ int b()\n-int b() { return 7; }\n+int b() { return 8; }\n')
+        return p
+
+    def test_ia_pin_patch_is_taken_for_its_pin(self):
+        ia = self.tmp / 'ia'
+        ia.mkdir()
+        pin_patch = ia / f'ia-{self.i0[:9]}.patch'
+        pin_patch.write_bytes(self.ia_patch.read_bytes())
+        rows = self.by_base_rows(self.x64)            # the by-base row would fit too: the pin's own file wins
+        self.assertEqual(self.driver(ia_patch='by-base', ia_patches=rows, ia_dir=str(ia)).run(), 0, self.lines[-3:])
+        b = self.state()['build']['outputs']
+        self.assertEqual((Path(b['ia_patch']), b['ia_patch_choice']),
+                         (pin_patch, f'pin {self.i0[:9]}: {pin_patch.name}'))
+        self.assertTrue(any(f'-ia patch check: OK {pin_patch.name} on {self.i0[:9]} (1 files, ' in ln
+                            for ln in self.lines), self.lines)
+        stub = next((self.work / 'src').glob('i0ia-*')) / 'update_commit_id.bat'
+        self.assertIn(f'+ia{self.i0[:9]} Copy', stub.read_text())
+
+    def test_ia_pin_patch_that_does_not_apply_names_the_hunk_in_the_preflight(self):
+        ia = self.tmp / 'ia'
+        ia.mkdir()
+        bad = ia / f'ia-{self.i0[:9]}.patch'
+        bad.write_bytes(self.hunk_patch('x.patch').read_bytes())
+        self.assertEqual(self.driver(ia_patch='by-base', ia_dir=str(ia)).run(), 10)
+        self.assertTrue(self.lines[-1].startswith(
+            f'take_release: STOP build (CL step 3): preflight: the instruments patch {bad.name} does not apply to '
+            f'{self.i0[:9]} (1 hunk rejected: CvGameCoreDLL_Expansion2/b.cpp hunk #1 @@ -1 +1 @@ int b())'),
+            self.lines[-1])
+        self.assertEqual(self.state()['survey']['status'], 'pending')
+
+    def test_ia_patch_is_checked_at_the_build_stages_start_before_any_compile(self):
+        # without the preflight (a --carry series take learns its i0 commit in the run): the build stage's own check
+        bad = self.hunk_patch('ia-hunk-2.patch')
+        drv = self.driver(ia_patch=str(bad))
+        delattr(drv.module('build'), 'preflight')
+        self.assertEqual(drv.run(), 10)
+        self.assertTrue(self.lines[-1].startswith('take_release: STOP build (CL step 3): the instruments patch '
+                                                  f'ia-hunk-2.patch does not apply to {self.i0[:9]} (1 hunk rejected: '
+                                                  'CvGameCoreDLL_Expansion2/b.cpp hunk #1'), self.lines[-1])
+        st = self.state()
+        self.assertEqual((st['lock']['status'], st['build']['status']), ('ok', 'stop'))
+        self.assertEqual(self.called('build_vp_clang'), [])
+        self.assertEqual(self.called('build_server') + self.called('build_all'), [])
+
+    def test_ia_preflight_is_left_out_with_skip_ia_and_for_a_run_without_build(self):
+        bad = self.hunk_patch('ia-hunk-3.patch')
+        self.assertEqual(self.driver(ia_patch=str(bad), ia=False).run(), 0, self.lines[-3:])
+        self.lines.clear()
+        self.assertEqual(self.driver(ia_patch=str(bad)).run(only='survey'), 0, self.lines[-3:])
+        self.assertFalse(any('patch check' in ln for ln in self.lines), self.lines)
 
     # issue 0310: with no --ia-patch the -ia patch is chosen by the i0 commit's base (build.py IA_PATCHES). Here the
     # "5.4.8" row's base is the release tag and the "master" row's base is a later commit; the i0 pin contains the
@@ -423,8 +485,9 @@ class TestStages(StageFixture):
     def test_ia_patch_by_base_with_no_known_base_is_a_stop(self):
         rows = [{'name': 'x', 'base': '0123456789' * 4, 'base_name': 'unknown', 'patch': str(self.ia_patch)}]
         self.assertEqual(self.driver(ia_patch='by-base', ia_patches=rows).run(), 10)
-        self.assertTrue(self.lines[-1].startswith('take_release: STOP build (CL step 3): no instruments patch for the '
-                                                  f'-ia build: the i0 commit {self.i0[:9]} contains none'))
+        self.assertTrue(self.lines[-1].startswith('take_release: STOP build (CL step 3): preflight: no instruments '
+                                                  f'patch for the -ia build: the i0 commit {self.i0[:9]} contains '
+                                                  'none'), self.lines[-1])
 
     def test_ia_patch_given_wins_over_the_base(self):
         rows = self.by_base_rows(self.i0)

@@ -513,9 +513,22 @@ struct CombatParams {
     // sampler, 18.29.3 (1)]). A rider home from its walk before the fight's end waits there
     // without a request and refaces (1000) in the fight's last step, so no run stop at home comes before the end (stock
     // [L]: W151's stock arms hear none before End although W91's sampler has riders reach 7 0.1-0.7 s before the
-    // removal; stock's reason is open, 18.48 [I]). Foot attackers keep R4 (stock ends the simulation before their walk home ends, 18.29.3 T1 [I]). Off:
+    // removal; stock's reason is open, 18.48 [I]). Foot attackers are 0849's (type2_foot_end_after_dying). Off:
     // the rule before 5072 (riders finished in the step of the last landing), byte for byte. A parity fix; on by default.
     bool type2_end_after_dying = true;
+    // 0849 (W192; unit-combat-server.md 18.29.3 (1), 18.50): stock releases both sides of a type 2 fight together after
+    // the last dying figure's death and removes the simulation at the last arrival home. W91's 24 type 2 fights [L,
+    // server/evidence/0042/0849/w192/stock192.txt]: attacker minus defender release +0.000 to +0.034 s in every foot
+    // fight, release -> removal 0.667 s [0.633-0.767], removal minus the last arrival +0.033. Route S finished a foot
+    // attacker (no RushAttackFormation) at the last landing (5053's R1 hold leaves the attacker out, 5072 holds only its
+    // riders), 0.817 s (median) before the defender's release at the last removal, so its walk window was 1.23 s on W91's
+    // cases. On: in a type 2 fight the attacker's standing figures of a member without RushAttackFormation (not an
+    // aircraft) are held too while any figure of the fight is Dying (they keep their state and request and stand: no
+    // look, no strike, stock's 0x10; one arriving from a move stops in combat ready) and are finished (victory draw, walk
+    // home) in the step the last dying figure is removed; no wait at home (5072's home_wait is the riders' run stop). Off:
+    // the rule before 0849 (foot attackers finished in the step after the last landing), byte for byte. A parity fix; on
+    // by default.
+    bool type2_foot_end_after_dying = true;
     // 0743 (W137; unit-combat-server.md 18.44): stock's melee reach. Stock's target step (old build [C]) sends a melee
     // figure (no HasShortRangedAttack) whose target is a figure to strike (state 10) once its distance to that figure is
     // within the striker's AttackRadius plus the target's AttackRadius (8 + 8 = 16 world units by default), and keeps it
@@ -544,6 +557,46 @@ struct CombatParams {
     // strikes from where it stands, byte for byte the rule before 5061.
     bool defender_step = true;
     float defender_step_slack = 1.0f;   // world units [I: keeps a stepped figure from shuffling at its reach's edge]
+    // 5073 (W197, design W194, ticket 5073 Design 1-10): stock's phase 3 of a type 2 fight for the defender of a mounted
+    // attack. As the riders start their charge, stock lays the defender's figures out in two wings either side of the
+    // riders' lane (a 12-slot table in the attack frame, the same in W91's 12 mounted fights within about 1 unit [L]);
+    // every planned death but one takes bombard defend (0xE, 1280) [L 12 of 12; C the R-read: the figures on the riders'
+    // paths], every other figure the nearest free slot, and it runs there (0xC, 1120) when the slot lies ahead along the
+    // defender's facing, stopping within MoveRadius of it [C] (live 12.8-14.3 units short: the calibrated stop below
+    // [L]); 2-4 runners per non-kill fight, forward median 3.5, p90 14.9 units [L]. Route S held them in Wait until the
+    // first landing (5057 (B)). On: in a type 2 fight whose attacker has a rush member, both sides placed, in the step the
+    // first rider enters its charge (1120): (b) the doomed figures but the last by LastFirst order (the lowest index: the
+    // damage rule removes from the last) of land members with BombardDefend take Defend with 1280 (4750's stance first
+    // when the machine is idle) and look again from the first landing; (a) every other standing land figure of a member
+    // without RushAttackFormation that is not doomed takes a place of the table (rush_defender_makes_way_match; entries
+    // 0..n-1 for a smaller unit [I]) and runs there (the attacker's clip rule: 1120 with RunCharge and its art, else
+    // 1400; the 1450 shuffle inside ShortMoveRadius) when the place lies ahead along the defender's facing (to the
+    // attacker's centroid) and its run, the distance less max(MoveRadius, rush_defender_makes_way_stop), exceeds
+    // rush_defender_makes_way_min (cut to rush_defender_makes_way_max); it then waits as before (5057 (B)) and steps in
+    // from the first landing (5061). Which figures stock runs is [I] (the R-read's path test is not ported: route S has
+    // none). Foot attackers, cities, ships, flyers and ranged fights are unchanged. Off: byte for byte the rule before
+    // 5073. A parity fix; on by default (D255: no player key).
+    bool rush_defender_makes_way = true;
+    // 5073 step 2d (W201, unit-combat-server.md 18.55; replaces W198's step 2b pick: same side 0, ahead 0, stop 20): the
+    // defaults below are the pick on the LIVE facings of the 4779 cases (every unit created at facing 2, the defender 120
+    // degrees off its attacker; there route S's figures start where stock's do per index [L]) against W91's stock runs
+    // [L]: own index, the same-side test (stock's best single predictor of who runs [L, 8 non-kill fights]), a place up to
+    // 1 unit behind counts as ahead, stop 14, runs cut at 19.5 (stock's longest run). Every death equals the knob-off
+    // arm's at all six defender facings; W198's pick lost kn_kill's attacker death with the defender turned 60 degrees.
+    // _stop: world units short of the place (stock's live stop against stock's own starts [L: 13 of 30 runs, 12.8-14.3]).
+    float rush_defender_makes_way_stop = 14.0f;
+    float rush_defender_makes_way_min = 1.0f;     // world units: a shorter run is not made (reform_min_move's) [I]
+    // _match: 0 = the nearest free place in figure order (W197's first form), 1 = the place of the figure's own index
+    // (stock's phase-3 target of figure i is entry i of the table in all 12 live fights [L W91, p3layout]), 2 = the
+    // pairing of the figures with the free places with the least longest distance (5069's leastLongest).
+    // _ahead: the place must lie more than this far ahead of the figure along the defender's facing (0: ahead at all;
+    // -1: a place level with the figure within 1 unit counts too).
+    // _same_side: 1 = a figure runs only when its place lies on its own side of the riders' lane (the defender's
+    // facing through its centroid) [L W201: stock's runners, 8 non-kill fights]; 0 = either side.
+    int rush_defender_makes_way_match = 1;
+    float rush_defender_makes_way_ahead = -1.0f;
+    int rush_defender_makes_way_same_side = 1;
+    float rush_defender_makes_way_max = 19.5f;   // world units: a longer run is cut to this length (0: no cut) [L: 19.5]
     // 5069 (W177; unit-combat-server.md 18.50): stock's survivors walk home to the nearest place of their unit's
     // formation. W91's live sampler [L, re-read in 18.50] records each figure's target: at the release stock writes the
     // target of every survivor of a side at once, a fresh layout of the survivors' places, and the pairing of survivors
@@ -578,6 +631,18 @@ struct CombatParams {
     // 0.30 s after it, median [L 18.49]; a 10 unit close-in at run speed lasts about 0.2 s). 0: at once, which left the
     // defender's step-in less to do (5061's defender strike p95 12.0 -> 11.5 on W91's cases, 18.49)
     float attacker_step_close_wait = 0.1f;
+    // 0883 (unit-combat-server.md 18.57): stock's attacking figures keep their ranks when they close in. At the walk home
+    // W91's live foot fights [L] have 64 of 113 walkers with an own figure 9.8 units (median) in front, within 60
+    // degrees of the way to the nearest defender figure, and 47 of 113 more than 20 units from that figure; route S's
+    // close-in after the first landing put every figure at the reach (16.0 units, 8 of 124 with an own figure within 12
+    // in front), so the survivors left from one line and the side's longest walk home was 46.5 units against stock's
+    // 34.5. On (with attacker_step): after the first landing a figure without a strike that has a standing own figure
+    // (not walking home) within attacker_step_hold_ahead in front, within 60 degrees of its way to the nearest standing
+    // defender figure, keeps the reach plus attacker_step_rank, as before the first landing. Off: 5068's close-in, byte
+    // for byte. A parity fix; on by default.
+    bool attacker_step_hold = true;
+    float attacker_step_hold_ahead = 14.0f;   // world units [L: stock's own figure in front, median 9.8, p75 13.3]
+    float attacker_step_hold_cone = 60.0f;    // degrees either side of the way [L: stock's stops, 18.49]
     // 5063 (W187; unit-combat-server.md 18.38, 18.51): a city defender answers a melee attack with its own volley. Stock
     // fires the defending city owner era's CITY_BOMBARD_* VisEffect at the attacker's dying figures, one volley, at a
     // class-fixed time 0.63-0.73 s before the attacker's throw; the deaths fall at its landings, before the throw; a
@@ -590,6 +655,66 @@ struct CombatParams {
     // planned death or an empty city_effect: no answer. Off: byte for byte the rule before 5063 (the deaths at that hit).
     bool city_answer = true;
     double city_answer_delay = 0.0;   // s after part 0's first strike start on the city [I: 18.51; the live pair's knob]
+    // 0886 step 2 (W202; unit-combat-server.md 18.54): stock's types 1 and 4 for an attacker that can answer. Stock types
+    // a melee fight by its sides' HasShortRangedAttack members (18.15 [C]); with one on the attacker's side (type 1: the
+    // defender has one too; type 4: it has none) the attacker's figures strike from where they stand in phase 5, with no
+    // approach state [C 18.15], seen live: 23 of 23 type 1 melee attackers did not move [L 18.15.1], and the Iron
+    // Chariot (VP's melee chariot with the ranged chariots' art) shoots from its own plot while the defending Warriors
+    // run to it, their first run charge sound 1.31-1.35 s after RunCombatSim, before the chariots' first shot at
+    // 1.88-1.91 s [L impl-0886's Miles log, ticket 0886]. Route S ran such an attacker up to the defender under
+    // melee_reach, and the Iron Chariot's re-approaches of no length held every fight to the 12 s limit (the owner's
+    // "runs in place"). On, with melee_reach and positions: an attacking figure melee_reach would run up (a land member
+    // without RushAttackFormation in a melee attack on a unit, not air) of a side with Part::can_answer makes no
+    // approach and strikes from where it stands (the reform still re-lays it in place); in type 4 (the defender cannot
+    // answer, land sides) the defender's land figures without RushAttackFormation come to it from their first look, as
+    // defender_step's figures do in type 2 (the run to the two AttackRadius values of the nearest attacker figure, then
+    // the strike; without a strike the step-in), whatever defender_step says. Type 1 defenders strike from where they
+    // stand, as before. Off: byte for byte the rule before 0886. A parity fix (D255); on by default.
+    bool answerer_holds = true;
+    // 0972 (W204; ticket 0972's research: stock's seven city melees measured by W91's sampler, laptop job
+    // 20261130-052707-ee0d): stock's class timing of a melee attack on a city. Stock's attacking figures stand in phase
+    // 2's 0xF for 0.63 s (the Swordsman's and the Spearman's NULL TurnRate rows: a floor) or 0.86 s (the Horseman's
+    // TurnRateMax 0.75), then enter the strike state together with the city's figures, and the city's volley leaves then,
+    // about 0.17 s before the attack clip starts; a reforming attacker's figures (0xD) each start their run 0.22 s after
+    // phase 1 begins [L]. On, for a melee attack on a city (part 1 a city, not ranged; part 0 not a city or an aircraft):
+    // (1) 5050 (b)'s attacker stance lasts city_stance_s / min(1, TurnRateMax) instead of attack_stance_s [I: the
+    // TurnRate scaling fits one facing]; (2) 5063's answer is due when that stance ends (city_answer_delay after it), not
+    // at the strike's start; (3) the attacker's reform runs (4745) start reform_start_s after the phase starts. Off: byte
+    // for byte the rule before 0972. A parity fix (D255); on by default.
+    bool city_stock_timing = true;
+    double city_stance_s = 0.65;    // stock: 0xF 0.631 s + two frames to the strike entry (0.665-0.698 s from phase 2)
+    double reform_start_s = 0.22;   // stock: each 0xD ends at 0.22 s + distance / (ShortMoveRate x 64) (8 figures)
+    // 0985 (W210; unit-combat-server.md 18.61: three stock Spearman runs, 36 figures, from 0972's recorded tables): a
+    // figure that reformed (0xD) on a city leaves 0xF city_reform_stand_s after its OWN arrival (0.595-0.601 s, 35 of
+    // 36), whenever its 0xF began, and every figure enters the strike state together at phase 2's end, so the early ones
+    // stand combat ready and attack at once (the attack clip about 0.02 s after the strike entry) [L]. On, with
+    // city_stock_timing, for a part 0 figure of a reform on a city (a figure that did not move counts as arriving
+    // reform_start_s after the phase began, stock's formula at distance 0): its 5050 (b) stance ends (1600) at
+    // max(the stance's start + 0.15 s, its arrival + city_reform_stand_s), and its strike waits for the common stance's
+    // end (city_stance_s, where 5063's answer is due), so it strikes there once its stop-shuffle (attack_ready_s) is
+    // over. Off: byte for byte the rule before 0985. A parity fix (D255); on by default.
+    bool city_reform_strike = true;
+    double city_reform_stand_s = 0.60;   // stock: 0xF ends 0.600 s (0.595-0.601) after the figure's 0xD end
+    // 5077 (W206 / W207; unit-combat-server.md 18.59): stock's riders leave their run by the shuffle. Stock's per-figure
+    // request sender holds a stand request (1000, 1600) of a figure that has not reached its facing and, when the
+    // figure's last sent request was a run (1400) or a run charge (1120) and its member enables Walk, sends 1450 (the
+    // shuffle) in its place; the mounted machine switches its run loop to the shuffle (0.20-0.23 s), the held stand
+    // request then goes out and the machine leaves by the silent stop-shuffle (no 1440, no 1600 entry); the teardown sends
+    // every request still pending at once [C the sender and the teardown, build 4390913; L W206's stock row S34 u0,
+    // 2026-11-30]. So stock's rider home early shuffles in place and stands (no held gallop), and no rider plays its run
+    // stop at the line before End; only the last rider home (snapped in the simulation's last frame) leaves its run by the
+    // 1440 after End. On: in a type 2 fight, an attacking rider (a rush member, not a flyer) whose member enables Walk and
+    // has a 1450 clip, asked to stand while its last request is 1400 or 1120 (5057's stop after a ride, 5071's stop after
+    // a held ride-on, the walk home's arrival), requests 1450 and keeps the stand request pending; the pending request is
+    // sent rider_stand_switch_s later (live: once the controller says the machine plays the shuffle and takes the request,
+    // rider_stand_wait_s at most after that), and a rider stopping at the line looks again attack_ready_s after it (the
+    // stop-shuffle, not the 1440). A walk home's arrival takes its shuffle after the step's end test: a rider home in the
+    // fight's last step refaces with 1000 straight from its run (stock's teardown), and the end sends every pending
+    // stand request. 5072's home wait gives way to it (stock answers the open item of 18.48). Off: byte for byte the rule
+    // before 5077. A parity fix (D255); on by default.
+    bool rider_stand_by_shuffle = true;
+    double rider_stand_switch_s = 0.20;   // s: stock's switch of the run loop to the shuffle, 0.20-0.23 s [L W206]
+    double rider_stand_wait_s = 0.50;     // s: live, the longest the core waits past the switch for the machine [I]
 };
 
 // ---------------------------------------------------------------------------------------------- the output

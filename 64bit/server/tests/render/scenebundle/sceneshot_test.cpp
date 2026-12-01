@@ -1886,6 +1886,36 @@ void CaseRefusals(Dev& dv)
 		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_walk_home_nearest=0"}));
 		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units walk_home_nearest 0"),
 		      "[%s] units gap with the 5069 key = 0: exit %d", dv.name, rc);
+		// ticket 0849 (rule A): without render_units_type2_foot_end_after_dying (recorded before 0849) the type 2 foot
+		// attacker walks home after the last landing; "1" it waits for the last dying figure; "0" the rule before again
+		CHECK(Has("sceneshot: render_config: units type2_foot_end_after_dying 0"), "[%s] units gap: the 0849 key absent",
+		      dv.name);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_type2_foot_end_after_dying=1"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units type2_foot_end_after_dying 1"),
+		      "[%s] units gap with the 0849 key = 1: exit %d", dv.name, rc);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_type2_foot_end_after_dying=0"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units type2_foot_end_after_dying 0"),
+		      "[%s] units gap with the 0849 key = 0: exit %d", dv.name, rc);
+		// ticket 5073 (rule A): without render_units_rush_defender_makes_way (recorded before 5073) a mounted attack's
+		// defender waits for the first landing; "1" it makes way in phase 3; "0" the rule before again
+		CHECK(Has("sceneshot: render_config: units rush_defender_makes_way 0"), "[%s] units gap: the 5073 key absent",
+		      dv.name);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_rush_defender_makes_way=1"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units rush_defender_makes_way 1"),
+		      "[%s] units gap with the 5073 key = 1: exit %d", dv.name, rc);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_rush_defender_makes_way=0"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units rush_defender_makes_way 0"),
+		      "[%s] units gap with the 5073 key = 0: exit %d", dv.name, rc);
+		// ticket 5077 (rule A): without render_units_rider_stand_by_shuffle (recorded before 5077) a type 2 rider stands
+		// straight from its run; "1" it leaves its run by the shuffle; "0" the rule before again
+		CHECK(Has("sceneshot: render_config: units rider_stand_by_shuffle 0"), "[%s] units gap: the 5077 key absent",
+		      dv.name);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_rider_stand_by_shuffle=1"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units rider_stand_by_shuffle 1"),
+		      "[%s] units gap with the 5077 key = 1: exit %d", dv.name, rc);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_rider_stand_by_shuffle=0"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units rider_stand_by_shuffle 0"),
+		      "[%s] units gap with the 5077 key = 0: exit %d", dv.name, rc);
 		// ticket 5068 (rule A): without render_units_attacker_step (recorded before 5068) only the strikers move; "1" stock's
 		// type 2 attacker step; "0" the rule before again
 		CHECK(Has("sceneshot: render_config: units attacker_step 0"), "[%s] units gap: the 5068 key absent", dv.name);
@@ -1895,6 +1925,30 @@ void CaseRefusals(Dev& dv)
 		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_attacker_step=0"}));
 		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units attacker_step 0"),
 		      "[%s] units gap with the 5068 key = 0: exit %d", dv.name, rc);
+		// ticket 0883 (rule A): without render_units_attacker_step_hold (recorded before 0883) every figure without a
+		// strike closes in to the reach; "1" stock's rank hold; "0" the rule before again
+		CHECK(Has("sceneshot: render_config: units attacker_step_hold 0"), "[%s] units gap: the 0883 key absent", dv.name);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_attacker_step_hold=1"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units attacker_step_hold 1"),
+		      "[%s] units gap with the 0883 key = 1: exit %d", dv.name, rc);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_attacker_step_hold=0"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units attacker_step_hold 0"),
+		      "[%s] units gap with the 0883 key = 0: exit %d", dv.name, rc);
+		// ticket 0886 (rule A): without render_units_answerer_holds (recorded before 0886) an answering attacker runs up;
+		// "1" stock's hold; "0" the rule before again
+		CHECK(Has("sceneshot: render_config: units answerer_holds 0"), "[%s] units gap: the 0886 key absent", dv.name);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_answerer_holds=1"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units answerer_holds 1"),
+		      "[%s] units gap with the 0886 key = 1: exit %d", dv.name, rc);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_answerer_holds=0"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units answerer_holds 0"),
+		      "[%s] units gap with the 0886 key = 0: exit %d", dv.name, rc);
+		// ticket 5079 (rule A): without render_units_unplaced_from_table (recorded before 5079) a culled fight side has no
+		// start positions; "1" its table input
+		CHECK(Has("sceneshot: render_config: units unplaced_from_table 0"), "[%s] units gap: the 5079 key absent", dv.name);
+		rc = Play(Args(bu, out, {"--dumped", "--adapter", dv.adapterArg, "--set", "render_units_unplaced_from_table=1"}));
+		CHECK(rc == sceneshot::kUnsupported && Has("sceneshot: render_config: units unplaced_from_table 1"),
+		      "[%s] units gap with the 5079 key = 1: exit %d", dv.name, rc);
 
 		// ticket 5070: without render_units_positions / render_units_ready_hold_ms (recorded before 4753) own and the default
 		// hold; a bundle recorded with exe replays with the EXE's positions (before 5070 the player stayed at own whatever the

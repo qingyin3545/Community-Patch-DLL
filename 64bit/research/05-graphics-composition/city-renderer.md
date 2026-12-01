@@ -825,7 +825,7 @@ else one `shell: [Renderer] ServerCities = 1: ...` line says why. No compositor 
 `render_models_source` (exe | own: `own` is an empty scene with its reason, the bits never set; 4880 / 4881 parked),
 `render_models_no_frame_ms` (16..600000), `render_models_hold_ms` (1..600000), `render_models_install_ms`
 (0..3600000), `render_models_open_stall_ms` (0..3600000, default 60000) and `render_models_open_max_ms` (0..3600000,
-default 600000) (ticket 4885, 11.13; 0 = none), `render_models_pair_wait_ms` (0..100, R1: 11.8), `render_test_models_draw_all` (TEST ONLY). The module draws **only the records the compositor
+default 0 = none since ticket 0947, was 600000) (ticket 4885, 11.13), `render_models_pair_wait_ms` (0..100, R1: 11.8), `render_test_models_draw_all` (TEST ONLY). The module draws **only the records the compositor
 DROPPED** (`VPMTAP_DRAW_DROPPED`), i.e. exactly what is missing from the EXE's picture, so a bit not latched draws
 nothing twice; `draw_all` draws every resolved record (frames made offline from a capture carry no DROPPED flag).
 Draw place: after the trees, before the units (stock's pass B: Forest, City, Unit), into the scene's colour and depth;
@@ -2198,7 +2198,7 @@ after 0584". The list below is 4879's, kept as written.)
 
 - That the live block-program key was the walls' mesh (inferred in 13.7: walls given free by the Great Wall; its
   texture names were not logged; P4_w1 offline, 13.6, is the walls' evidence); a city with real walls only; a road or rail
-  bridge live; walls of other culture sets; a pillaged route's bridge.
+  bridge live; walls of other culture sets. *(A pillaged route's bridge: verified live by 0893, 2026-11-29, 13.13.)*
 - The release rule over a long game (18,000 Presents unnamed), the LRU when the 32 MB section fills (many walled cities on
   a huge map), the 4,096-record table's 3/4 bound; the cost on oldpc (P7, 4878).
 - The draw order: CPU-built items are drawn after the files' items; material 3 blends, which is the likely cause of the
@@ -2308,7 +2308,8 @@ tech of the run's database; `IsBridgeBuilding` true after it):
   city about 105 KB and 2 entries, so the entry bound (256 meshes) comes before the data bound]. Reading `model_geom_kb` (a
   1,024 KB section) would make the full path testable on the Tiny save.
 - Which pass names the CPU-built meshes off screen (d1); the per-key texture names (not logged); the two keys of the rail
-  step; walls of other culture sets; a pillaged route's bridge; pontoon bridges.
+  step; walls of other culture sets; pontoon bridges. *(A pillaged route's bridge: verified live by 0893, 2026-11-29,
+  13.13; removed from this list.)*
 
 (Updated 2026-11-20 by ticket 0597, 13.10: `model_geom_kb` is read now, the full section was reached live on the Tiny
 with a 1,024 KB section, and the huge t350 game was counted against the bounds.)
@@ -2743,6 +2744,143 @@ What it shows:
 **Not verified (13.12.1):** a picture of the double on a blended mesh (the counters show it was drawn, not how it looked);
 the hole's cost with the hold off live (only the model and the counter's test); R5's remaining one-frame hand-over double
 for other keys and the freeing-frame double are unchanged and not measured here.
+
+### 13.13 A pillaged route's bridge (ticket 0893, impl-0893, account B, 2026-11-29)
+
+The report (players of 0.1b5h1, relayed by the owner, no picture, save or options) [reworded for privacy]: on a pillaged road
+with a bridge, the bridge often moves away from its crossing, sometimes to places that make no sense. Branch
+`task-0893-pillaged-bridge-misplaced`. Marks: `[C]` code read, `[L]` the live runs below, `[I]` inferred.
+
+**Driver** `server/evidence/0893/b0893.sh` + `crossing.lua` (0806's crossing picker with an operation): for each of the
+first N crossings (a river crossing with the same route on both plots, visible to the active team), with the camera
+centred on the crossing's first plot p after 4 zoom-in steps and 8 s settling before each shot: **a** intact; **b** p's route
+pillaged on screen (`p:SetRoutePillaged(true)`, the DLL's `setLayoutDirty`); **c** a look 12 plots away for 4 s and back;
+**d** repaired; then for each crossing again **e** pillaged while the camera looks 12 plots away, then looked at (then
+repaired). One hidden client; pictures in Visual Checks, issue 0893, DIAGNOSTIC (local copies
+`F:/c5-64bit-work/impl-0893/live/shots`, crops `.../crops`, not committed).
+
+**Stock [L, 2026-11-29 01:24-01:39 EST]:** c5h-new-a (mods548, EXE 26577625, VP 5.4.8 cp,vp,eui, Vibrant Textures), a copy
+`C5H-0893-HUGE_0350` of the instance's `C5H-VP8P-HUGE_0350` (huge, turn 350, the active team has bridge building), removed
+after by hash; MC-B #21944. Crossings picked: 1 rail NE (101,24)-(101,25) and 3 rail E (101,25)-(102,25) at the capital
+(under the city, not judged), 2 rail NE (97,34)-(97,35), 4 rail E (95,34)-(96,34), 5 road SE (101,37)-(102,36),
+6 rail SE (100,30)-(100,29). Every Lua step answered, no box, stop exit 0.
+- **The EXE re-lays on every route change of a plot.** After b, c, d and e the decks at crossings 2, 4 and 5 lie on the
+  same river edges but with another bend and a slightly other span, and the improvement pieces of the pillaged plot and
+  its neighbours (a lumber mill's sheds, a mine's tower) stand elsewhere: the route curves, bridges and improvement layout
+  of the changed plot and its neighbours are made again, at random (as each session's layout, extras.md X0, 0806).
+- **The pillaged route's curve leaves the picture only when the tile is baked again.** Pillaged on screen (b) and after a
+  4-s look away and back (c), the road and the rails on p are drawn as before; pillaged while out of view (e), p shows no
+  route curve at all at crossings 2 (rail) and 5 (road): the bridge decks stay over the river and end on a bank with no
+  track or road, and at crossing 4 a re-laid rail runs across the river beside a deck instead of over it.
+- So in stock a pillage moves a bridge only within its crossing (another bend of the re-lay), never to another place;
+  what can look wrong is a deck ending on a pillaged bank with no route, and a re-laid curve crossing the river beside
+  its deck. This is the reference for the product arms.
+
+**Product [L, 2026-11-29 01:50-02:26 EST]:** c5h-55-c (mods55, EXE 26577625, VP 5.5 cp,vp,eui), a copy
+`C5H-0893-HUGE_0350` of `VP55-HUGE_0350-B` (87fbdfec..., turn 350, bridge building true), removed after by hash; main's
+server (`server/build_server.py` against `keep/pins-5.5-8459e414d`, this worktree at main 0f19063ee, no source change;
+server.exe `0fa2d7c7...`) and shell build (composite `c04f91c6...`) on F:, laid by lay.py with the beta's
+`[Renderer]` set (ServerRenderer, ServerUnits, ServerCities, ServerLandmarks, ServerFarmFields, ServerCombat = 1),
+restored by hash, verify ok; MC-B #21944, #22005. Arm **base** (RoadLayout 0, the default) and arm **roads**
+(`EnableVisualAdditions = 1`, `RoadLayout = 1`), the same driver and steps; crossings 1 road NE (90,56)-(90,57),
+2 road NE (86,54)-(86,55), 3 rail NE (86,56)-(86,57), 4 road E (90,56)-(91,56) (q (91,56) already pillaged in the save),
+5 road E (86,54)-(87,54), 6 rail E (97,65)-(98,65). Every Lua step answered, no box, both stops exit 0.
+- **RoadLayout 0: the same as stock.** The EXE re-lays the changed plot and its neighbours (decks of crossings 1 and 2 bend
+  and span differently after b, c, d and e, on the same river edges); the server draws the EXE's re-laid bridges where the
+  EXE puts them. Differences from stock are the decal tap's, not the bridges': the pillaged plot shows the EXE's narrow
+  dark pillaged trail at once (b) and in e, where stock kept the old curve until a re-bake (b, c) and showed none in e
+  [L, by eye; extras.md / terrain-decals.md: the server re-bakes a changed tile within about 0.6 s]. Decks lying along the
+  river bank (bent along an EXE curve that follows the bank) are in the intact pictures (a) too: the session's random
+  layout, not the pillage.
+- **RoadLayout 1: the placer holds the bridges on our crossings through pillage and repair.** At crossings 2, 3 and 5 the
+  deck stays on our straight road or rail across the edge in a-e (only the EXE's bend changes); crossing 1's NE edge is not
+  joined by the tidy layout, so its bridge is dropped before and after. render.log: 5 placers in force (one per
+  production: the load and each change), ` bridges seen=129253 moved=62605 dropped=64645 kept=2003 dup=0 fitfail=0 nobuf=0
+  max_shift=13.2 max_turn=25.0`; 120 detail lines (24 per placer, the budget used up by moved and dropped lines): 62 moved,
+  58 dropped, none kept. Our pillaged road is the plain band (0892's gap).
+- **The store's ghosts are one frame.** Each re-lay removes EXE meshes; the store draws a removed instance once more (R3's
+  one frame late, model-store.md 1): ` still_bridged=95` (base) / `98` (roads) frames over the run, LOUD notes of 41-402
+  absent instances at a still camera, the first at the load; `removed=2115` / `2074`. Not visible in the pictures (8 s
+  after each step). CPU-built keys grew 7 -> 85 (base) as the re-laid bridges' new meshes joined (0791 keeps the old ones).
+- **The only product-side lead [L, not pillage]:** in the roads arm the placer **kept** one bridge (`kept=2003`, about 60
+  per second) in each of the four looks at (102,56) (the "away" camera of crossings 1 and 4, 12 plots east): a bridge whose
+  centre is more than 20 iso samples from every hex edge middle (`kBridgeEdgeReach`), so it is drawn where the EXE put it,
+  off our roads. Which bridge and why is open (the detail budget was used up; no picture of that view).
+
+**Follow-up at (102,56) [L, 2026-11-29 03:14-03:21 EST]:** c5h-55-c again (the same build, lay and save copy, MC-B
+#22093), one launch with RoadLayout 1, the camera on (102,56) first (so the placer's 24 detail lines name what is there),
+`server/evidence/0893/b0893.sh spot` + `area.lua` (read only). The area: owner 2's land, fogged for the active team, no
+pillaged route, 10 river crossings between route plots within 6 (mixed road / rail pairs among them). **The kept bridge
+did not come back:** `kept=0`, 20 detail lines (10 moved, 10 dropped) at edge distances 0.3-15.0; the picture shows
+every deck on our straight routes (Visual Checks, DIAGNOSTIC). Over the 258 detail lines of both roads launches the
+EXE's deck centres lay a median 4.3, p90 7.5, max 15.0 iso samples from the nearest edge middle; a kept bridge is one
+farther than `kBridgeEdgeReach` (20) from every edge middle (adjacent middles are 32 apart, so such a centre lies inside
+a plot, away from every river edge): it is the EXE's random layout of that session [I: the first roads launch had one
+at (102,56) in all four looks; the second launch, a new random layout, none].
+
+**Root cause [L for the behaviour, I for the reports]:** not reproduced as a product fault. On both layouts a pillage (and
+a repair) changes a bridge only within its crossing, exactly as stock: the EXE re-lays the changed plot and its
+neighbours at random (`setLayoutDirty` from the DLL's `SetRoutePillaged`), so the deck gets another bend and span; a deck
+can end on a pillaged bank with no route; a re-laid curve can cross the river beside its deck; decks bent along a bank
+lie along the river. The likeliest product-side contributor, only with `RoadLayout` 1 or 2 (a visual addition, off by
+default): every re-lay is a new random draw, and a deck whose centre falls more than 20 iso samples from every hex edge
+middle is **kept** at the EXE's place while our routes lie elsewhere (0808's `Keep`), which a player sees as a bridge
+"in a place that makes no sense"; seen once in four launches, not tied to a pillage in our runs. (Fixed by ticket 0913,
+2026-11-30: such a deck is fitted by its deck ends or dropped, never kept; 13.13.1.) The reporters' options are
+unknown (thread 0893). Fix candidates, for a ticket of their own (files: `render/src/extras/roads.cpp` `placeBridge`,
+`render/src/extras/c5r/extras/roads.h` `kBridgeEdgeReach`, `render/tests/extras/roads_test.cpp`; the log in
+`server/src/render/landmarks/srv_model_layer_c5r.cpp` `placeBridges`): (a) under RoadLayout drop a bridge with no edge in
+reach instead of keeping it (our layout draws no road there either), or fit it by the mesh's two deck ends (one on each
+bank) rather than its centre; (b) always log a kept bridge's detail line (the 24-line budget per placer hid the one
+kept bridge of the first launch). The pillaged look itself is 0891 / 0892's (the D255 key `[Extras]
+FixPillageAtOnce`, default 1 since D328 (0 = stock's timing): under RoadLayout 0 the product shows the EXE's pillaged trail at once,
+stock at the next bake).
+
+#### 13.13.1 A far deck is fitted by its deck ends or dropped, never kept (ticket 0913, impl-0913, account A, 2026-11-30)
+
+Branch `task-0913-bridge-far-from-edges`. Only under `RoadLayout` 1 or 2 (no placer exists with 0).
+
+**The choice: fit by the deck ends, and drop when the ends name no edge** [C, code and tests]. `placeBridge`
+(`render/src/extras/roads.cpp`): when the mesh's centre is farther than `kBridgeEdgeReach` (20 iso samples) from every
+edge middle of its nearest plot, the two ends of its long axis (`BridgeFit` centre +- length / 2 along the axis, the
+instance rows applied) are each given their nearest plot centre; if those two plots are neighbours, that edge is the
+bridge's edge and the usual rule follows (Move onto our crossing if our network joins the two plots, Drop if not);
+otherwise (both ends on one plot, or on plots that are not neighbours) the bridge is dropped. `BridgePlacement::byEnds`
+(and `BridgePlaceResult::byEnds` in `server/src/extras/srv_extras.h`) says the end rule decided. `Keep` is left only for
+a bridge that cannot be placed at all (off the map, non-finite rows, a network of another map); a mesh with no long axis
+is still kept as before (`fitfail`). Why not drop alone: the far centre is a property of the EXE's random bend and span
+(13.13: centres 0.3-15.0 from the middle in 258 lines, the far one an outlier of one session), not proof that no river
+crossing is there; a long deck whose two ends lie on the two plots of an edge spans that edge, and where our road
+crosses it a dropped deck would leave our road running through the river with no bridge. Why not fit by the ends
+always: within reach the centre rule is the one 0808 and 0893 checked live (8 of 8 and 6 of 6 crossings joined); the end
+rule is a fallback for the outliers only. The ends' nearest plots use the same nearest-centre rule as the centre (the
+column unwrapped, so a wrap copy stays a wrap copy); an end past a map edge without wrap falls to the edge plot.
+
+**The log** (`server/src/render/landmarks/srv_model_layer_c5r.cpp` `placeBridges`): a kept, dropped (both kinds, and
+the second bridge on an edge) or end-fitted bridge always writes its `models: bridge vb ...` line, outside the 24-line
+budget per placer that plain moves keep; once per (vertex buffer, target, outcome) over the session, up to 4096 lines
+(then one note, the totals still count). The line now names the placer (`placer N`) and the reason: `moved (its centre
+far from every edge middle; fitted by its deck ends)`, `dropped (its centre far from every edge middle; its ends span
+this edge, which our layout does not join)`, `dropped (its centre far from every edge middle; its ends span no hex
+edge)`, `kept (not placeable: off the map or not finite)` (was `kept (not at a hex edge)`).
+
+**Tests** [C]: `render/tests/extras/roads_test.cpp` `bridge_far_from_every_edge_middle` (a 58-long deck centred 21 from
+the E edge's middle is moved onto our crossing of that edge, from either plot; turned along the edge: dropped; spanning
+an edge our road does not join: dropped with that edge's key; ends on plots that are not neighbours: dropped; within
+reach: the centre rule, `byEnds` false; at a map edge without wrap: dropped; off the map: kept) and
+`bridge_dropped_or_kept` (a short deck at a plot's centre is now dropped, not kept). c5r_extras_roads 35 run, 0 failed;
+render ctest 110/110; test_extras 176, test_roads_producer 206 (2026-11-30).
+
+**Live [L, 2026-11-30 11:01-11:09 EST]:** c5h-55-c (EXE 26577625, VP 5.5 cp,vp,eui), a copy of `VP55-HUGE_0350-B`,
+this branch's server.exe `b81d3e39...` and composite `2a9db942...`, the beta's `[Renderer]` set with
+`EnableVisualAdditions = 1`, `RoadLayout = 1`; driver `server/evidence/0913/b0913.sh` (0893's crossing run). Crossings
+road NE (90,56)-(90,57), road NE (86,54)-(86,55), rail NE (86,56)-(86,57), each intact, pillaged on screen, after a look
+away, repaired, pillaged out of view: every deck on our route at its crossing in every picture (Visual Checks issue
+0913, DIAGNOSTIC, sheet `vc-20261130-111213-workstation-8434`). render.log: 13 placers, `bridges seen=58734
+moved=30607 dropped=28127 kept=0 fitfail=0 max_shift=17.5 max_turn=36.2`; 29 dropped lines written outside the budget,
+no far-deck line: this session's random layout had no far deck, so the end rule ran only in the tests.
+Not verified live: a far deck (one in four launches before; the end rule's Move and Drop), RoadLayout 2, the
+43-civ layout.
 
 ## 14. The model pass's cost on the server (ticket 4884, worker-4884, 2026-11-19)
 
@@ -3807,3 +3945,17 @@ Result: the patch does not move the garrison flag or its ring; the offset was no
 UI scale on either arm. Not checked: the reporter's own resolution and UI scale (not known), and other flag states
 (a damaged unit, a selected unit, an embarked or air unit in the city). Ticket 0679 proposed closed as not reproduced
 and not the patch's; a new report should name the resolution, UI scale and the unit.
+
+## 21. Ticket 0947 (2026-11-29): the open's total-time ceiling is off by default
+
+Fault [L, 0922's cold arm c5h-55-mpk2 on a slow F:, 2026-11-29 17:38, report-fixcold1b]: the server ended the game (code
+render-models) 600004 ms after the model layer's open began, beyond `render_models_open_max_ms=600000`, while the longest
+time without progress was 2608 ms. A slow disk (SetActiveDLCandMods alone took 661 s) made a healthy, progressing open
+longer than the ceiling. Correction of 11.13 and its table row (the ceiling was default 600000): the freeze guard of the open
+is the no-progress bound `render_models_open_stall_ms` (60000, cycle count of the open's worker thread, unchanged); the
+ceiling `render_models_open_max_ms` now defaults to 0 (none) in `srv_models_mode.h` (`kModelsOpenMaxMsDefault`) and
+`ModelsOptions::openMaxMs` (`srv_models_scene.h`), and still bounds the open when a server.cfg sets it (0..3600000).
+Risk accepted: an open whose worker spins for ever with cycles growing is not ended; no such case is known.
+Tests [C]: `models_test` mode_open case: a progressing open of 1500 s is not ended (default) and ends normally; with the
+ceiling set to 600000 it still ends at 601 s; the frozen open's stall case unchanged; models suite 39 passed.
+Not verified: the live cold arm (needs instance grants from MC-B). `srv_render_host.cpp`'s comment at line 149 still says 600000.

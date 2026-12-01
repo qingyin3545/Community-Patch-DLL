@@ -1,20 +1,20 @@
 {
  "generated_by": "proxy/gen/extract_lua.py",
- "generated_at": "2026-11-29T15:21:24-05:00",
+ "generated_at": "2026-11-30T12:53:26-05:00",
  "source": {
-  "fork_path": "C:/c5-64bit-work/0939/src-x64-79e4e8100",
-  "commit": "79e4e810066d7a0c12007f0427eb7b93e28e54f0"
+  "fork_path": "C:/c5-64bit-work/0981/src-x64-126d6de1a",
+  "commit": "126d6de1a5a19f3cd556a7045314a57be31c8ffa"
  },
  "counts": {
-  "raw_grep_Method_tokens": 3491,
-  "raw_grep_Method_tokens_at_line_start": 3473,
-  "compiled_registrations_x86": 3473,
-  "compiled_registrations_x64": 3473,
+  "raw_grep_Method_tokens": 3492,
+  "raw_grep_Method_tokens_at_line_start": 3474,
+  "compiled_registrations_x86": 3474,
+  "compiled_registrations_x64": 3474,
   "compiled_registrations_x86_by_library": {
    "Area": 25,
    "City": 616,
    "Deal": 61,
-   "Game": 380,
+   "Game": 381,
    "League": 61,
    "Map": 38,
    "Player": 1275,
@@ -27,7 +27,7 @@
    "Area": 25,
    "City": 616,
    "Deal": 61,
-   "Game": 380,
+   "Game": 381,
    "League": 61,
    "Map": 38,
    "Player": 1275,
@@ -42,7 +42,7 @@
    "Deal": 61,
    "Exe": 11,
    "Fractal": 5,
-   "Game": 380,
+   "Game": 381,
    "League": 61,
    "Map": 38,
    "Player": 1274,
@@ -57,7 +57,7 @@
    "Deal": 61,
    "Exe": 11,
    "Fractal": 5,
-   "Game": 380,
+   "Game": 381,
    "League": 61,
    "Map": 38,
    "Player": 1274,
@@ -66,9 +66,9 @@
    "TeamTech": 21,
    "Unit": 537
   },
-  "distinct_methods_x86": 3488,
-  "distinct_methods_x64": 3488,
-  "methods_total_in_json": 3488,
+  "distinct_methods_x86": 3489,
+  "distinct_methods_x64": 3489,
+  "methods_total_in_json": 3489,
   "only_x86": [],
   "only_x64": [],
   "reconciliation_by_kind": {
@@ -248,68 +248,68 @@
    "tus": [
     [
      "CvLuaArea.cpp",
-     186784561,
-     109624
+     186791726,
+     109644
     ],
     [
      "CvLuaCity.cpp",
-     192200156,
-     110924
+     192207321,
+     110944
     ],
     [
      "CvLuaDeal.cpp",
-     188098635,
-     111292
+     188105800,
+     111312
     ],
     [
      "CvLuaExe.cpp",
-     186581691,
-     109550
+     186588856,
+     109570
     ],
     [
      "CvLuaFractal.cpp",
-     186603338,
-     109554
+     186610503,
+     109574
     ],
     [
      "CvLuaGame.cpp",
-     190559362,
-     110656
+     190594181,
+     110678
     ],
     [
      "CvLuaLeague.cpp",
-     188241858,
-     110091
+     188249023,
+     110111
     ],
     [
      "CvLuaMap.cpp",
-     186872176,
-     109653
+     186879341,
+     109673
     ],
     [
      "CvLuaPlayer.cpp",
-     208480427,
-     115916
+     208483696,
+     115925
     ],
     [
      "CvLuaPlot.cpp",
-     189502721,
-     110132
+     189509886,
+     110152
     ],
     [
      "CvLuaTeam.cpp",
-     187976487,
-     109938
+     187983652,
+     109958
     ],
     [
      "CvLuaTeamTech.cpp",
-     186841745,
-     109618
+     186848910,
+     109638
     ],
     [
      "CvLuaUnit.cpp",
-     191872756,
-     111810
+     191879921,
+     111830
     ]
    ],
    "note": "x86 configuration only; clang text AST streamed, not stored; [TU, AST bytes, methods in TU]"
@@ -827,8 +827,8 @@
    "lua_global": "Game (global full userdata; metatable __index = the function table; CvLuaStaticInstance)",
    "self_arg": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "methods_x86": 380,
-   "methods_x64": 380,
+   "methods_x86": 381,
+   "methods_x64": 381,
    "other_functions": []
   },
   {
@@ -49305,7 +49305,7 @@
    "cfunc": "CvLuaGame::lAddPlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:253"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:254"
    ],
    "compiled": {
     "x86": true,
@@ -49314,7 +49314,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1861,
+   "line": 1911,
    "wrapper": "CvGame::addPlayer",
    "calls": [
     {
@@ -49370,7 +49370,7 @@
    "cfunc": "CvLuaGame::lAddReformation",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:385"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:386"
    ],
    "compiled": {
     "x86": true,
@@ -49379,7 +49379,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3139,
+   "line": 3189,
    "wrapper": null,
    "calls": [
     {
@@ -49482,7 +49482,7 @@
    "cfunc": "CvLuaGame::lAddUIAddinToMPMP",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:513"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:514"
    ],
    "compiled": {
     "x86": true,
@@ -49491,7 +49491,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4301,
+   "line": 4351,
    "wrapper": "CvGame::AddUIAddinToMPMP",
    "calls": [
     {
@@ -49543,7 +49543,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasAnyNaturalWonder",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:463"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:464"
    ],
    "compiled": {
     "x86": true,
@@ -49552,7 +49552,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3933,
+   "line": 3983,
    "wrapper": null,
    "calls": [
     {
@@ -49598,7 +49598,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasAnyReligion",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:471"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:472"
    ],
    "compiled": {
     "x86": true,
@@ -49607,7 +49607,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3987,
+   "line": 4037,
    "wrapper": null,
    "calls": [
     {
@@ -49653,7 +49653,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasAnyWonder",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:458"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:459"
    ],
    "compiled": {
     "x86": true,
@@ -49662,7 +49662,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3899,
+   "line": 3949,
    "wrapper": null,
    "calls": [
     {
@@ -49708,7 +49708,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasBelief",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:455"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:456"
    ],
    "compiled": {
     "x86": true,
@@ -49717,7 +49717,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3878,
+   "line": 3928,
    "wrapper": null,
    "calls": [
     {
@@ -49770,7 +49770,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasBuilding",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:456"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:457"
    ],
    "compiled": {
     "x86": true,
@@ -49779,7 +49779,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3885,
+   "line": 3935,
    "wrapper": null,
    "calls": [
     {
@@ -49832,7 +49832,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasBuildingClass",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:457"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:458"
    ],
    "compiled": {
     "x86": true,
@@ -49841,7 +49841,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3892,
+   "line": 3942,
    "wrapper": null,
    "calls": [
     {
@@ -49894,7 +49894,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasIdeology",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:468"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:469"
    ],
    "compiled": {
     "x86": true,
@@ -49903,7 +49903,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3967,
+   "line": 4017,
    "wrapper": null,
    "calls": [
     {
@@ -49956,7 +49956,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasNaturalWonder",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:464"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:465"
    ],
    "compiled": {
     "x86": true,
@@ -49965,7 +49965,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3939,
+   "line": 3989,
    "wrapper": null,
    "calls": [
     {
@@ -50018,7 +50018,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasPantheon",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:470"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:471"
    ],
    "compiled": {
     "x86": true,
@@ -50027,7 +50027,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3981,
+   "line": 4031,
    "wrapper": null,
    "calls": [
     {
@@ -50073,7 +50073,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasPolicy",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:465"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:466"
    ],
    "compiled": {
     "x86": true,
@@ -50082,7 +50082,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3946,
+   "line": 3996,
    "wrapper": null,
    "calls": [
     {
@@ -50135,7 +50135,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasPolicyBranch",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:467"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:468"
    ],
    "compiled": {
     "x86": true,
@@ -50144,7 +50144,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3960,
+   "line": 4010,
    "wrapper": null,
    "calls": [
     {
@@ -50197,7 +50197,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasProject",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:469"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:470"
    ],
    "compiled": {
     "x86": true,
@@ -50206,7 +50206,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3974,
+   "line": 4024,
    "wrapper": null,
    "calls": [
     {
@@ -50259,7 +50259,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasReachedEra",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:462"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:463"
    ],
    "compiled": {
     "x86": true,
@@ -50268,7 +50268,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3926,
+   "line": 3976,
    "wrapper": null,
    "calls": [
     {
@@ -50321,7 +50321,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasReligion",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:472"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:473"
    ],
    "compiled": {
     "x86": true,
@@ -50330,7 +50330,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3993,
+   "line": 4043,
    "wrapper": null,
    "calls": [
     {
@@ -50383,7 +50383,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasTech",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:474"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:475"
    ],
    "compiled": {
     "x86": true,
@@ -50392,7 +50392,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4008,
+   "line": 4058,
    "wrapper": null,
    "calls": [
     {
@@ -50445,7 +50445,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasTenet",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:466"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:467"
    ],
    "compiled": {
     "x86": true,
@@ -50454,7 +50454,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3953,
+   "line": 4003,
    "wrapper": null,
    "calls": [
     {
@@ -50507,7 +50507,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasUnit",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:475"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:476"
    ],
    "compiled": {
     "x86": true,
@@ -50516,7 +50516,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4015,
+   "line": 4065,
    "wrapper": null,
    "calls": [
     {
@@ -50569,7 +50569,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasUnitClass",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:476"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:477"
    ],
    "compiled": {
     "x86": true,
@@ -50578,7 +50578,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4022,
+   "line": 4072,
    "wrapper": null,
    "calls": [
     {
@@ -50631,7 +50631,7 @@
    "cfunc": "CvLuaGame::lAnyoneHasWonder",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:459"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:460"
    ],
    "compiled": {
     "x86": true,
@@ -50640,7 +50640,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3905,
+   "line": 3955,
    "wrapper": null,
    "calls": [
     {
@@ -50693,7 +50693,7 @@
    "cfunc": "CvLuaGame::lAnyoneIsInEra",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:461"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:462"
    ],
    "compiled": {
     "x86": true,
@@ -50702,7 +50702,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3919,
+   "line": 3969,
    "wrapper": null,
    "calls": [
     {
@@ -50755,7 +50755,7 @@
    "cfunc": "CvLuaGame::lBeliefIsInReligion",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:375"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:376"
    ],
    "compiled": {
     "x86": true,
@@ -50764,7 +50764,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2994,
+   "line": 3044,
    "wrapper": null,
    "calls": [
     {
@@ -50839,7 +50839,7 @@
    "cfunc": "CvLuaGame::lCalculateOptionsChecksum",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:244"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:245"
    ],
    "compiled": {
     "x86": true,
@@ -50848,7 +50848,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1715,
+   "line": 1765,
    "wrapper": "CvGame::calculateOptionsChecksum",
    "calls": [
     {
@@ -50887,7 +50887,7 @@
    "cfunc": "CvLuaGame::lCalculateSyncChecksum",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:243"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:244"
    ],
    "compiled": {
     "x86": true,
@@ -50896,7 +50896,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1709,
+   "line": 1759,
    "wrapper": "CvGame::calculateSyncChecksum",
    "calls": [
     {
@@ -50935,7 +50935,7 @@
    "cfunc": "CvLuaGame::lCanDoControl",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:264"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:265"
    ],
    "compiled": {
     "x86": true,
@@ -50944,7 +50944,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1909,
+   "line": 1959,
    "wrapper": "CvGame::canDoControl",
    "calls": [
     {
@@ -50990,7 +50990,7 @@
    "cfunc": "CvLuaGame::lCanFoundCorporation",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:479"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:480"
    ],
    "compiled": {
     "x86": true,
@@ -50999,7 +50999,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4038,
+   "line": 4088,
    "wrapper": null,
    "calls": [
     {
@@ -51075,7 +51075,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 521,
+   "line": 522,
    "wrapper": null,
    "calls": [
     {
@@ -51136,13 +51136,13 @@
    }
   },
   {
-   "id": "Game.CanTrainNukes",
+   "id": "Game.CanHandleActions",
    "library": "Game",
-   "name": "CanTrainNukes",
-   "cfunc": "CvLuaGame::lCanTrainNukes",
+   "name": "CanHandleActions",
+   "cfunc": "CvLuaGame::lCanHandleActions",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:78"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:44"
    ],
    "compiled": {
     "x86": true,
@@ -51151,7 +51151,105 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 759,
+   "line": 539,
+   "wrapper": null,
+   "calls": [
+    {
+     "fn": "CvGlobals::getNumActionInfos",
+     "sig": "int () __attribute__((thiscall))",
+     "const": false,
+     "static": false,
+     "effect": "read",
+     "rule": "nonconst_getter_by_name[I]"
+    },
+    {
+     "fn": "CvGame::canHandleAction",
+     "sig": "bool (int, CvPlot *, bool, ActionTestCache *) __attribute__((thiscall))",
+     "const": false,
+     "static": false,
+     "effect": "read",
+     "rule": "nonconst_getter_by_name[I]"
+    },
+    {
+     "fn": "CvGlobals::getActionInfo",
+     "sig": "CvActionInfo *(int) __attribute__((thiscall))",
+     "const": false,
+     "static": false,
+     "effect": "read",
+     "rule": "nonconst_getter_by_name[I]"
+    },
+    {
+     "fn": "CvActionInfo::isVisible",
+     "sig": "bool () __attribute__((thiscall)) const",
+     "const": true,
+     "static": false,
+     "effect": "read",
+     "rule": "const_member[C]"
+    }
+   ],
+   "shape_rule": "textual_body_parse[I]",
+   "args": [
+    {
+     "pos": 1,
+     "accessor": "CvLuaPlot::GetInstance",
+     "kind": "instance",
+     "instance": "Plot",
+     "optional": true
+    },
+    {
+     "pos": 2,
+     "accessor": "luaL_optbool",
+     "kind": "boolean",
+     "optional": true
+    },
+    {
+     "pos": 3,
+     "accessor": "lua_istable",
+     "kind": "table",
+     "optional": false
+    }
+   ],
+   "results": {
+    "counts": [
+     1
+    ],
+    "computed_count": false,
+    "table_elements": [
+     "boolean"
+    ],
+    "kinds": [
+     "table"
+    ]
+   },
+   "access": "read",
+   "access_rule": "getters(const or by name)[I]:CvGlobals::getNumActionInfos,CvGame::canHandleAction,CvGlobals::getActionInfo",
+   "special": [
+    "table_arg",
+    "table_result",
+    "variable_args"
+   ],
+   "depends_on": [],
+   "cacheable": false,
+   "pure_of_args": false,
+   "traffic": {}
+  },
+  {
+   "id": "Game.CanTrainNukes",
+   "library": "Game",
+   "name": "CanTrainNukes",
+   "cfunc": "CvLuaGame::lCanTrainNukes",
+   "registration": "Method",
+   "registered_at": [
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:79"
+   ],
+   "compiled": {
+    "x86": true,
+    "x64": true
+   },
+   "instance_type": "CvGame",
+   "self": false,
+   "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
+   "line": 809,
    "wrapper": "CvGame::canTrainNukes",
    "calls": [
     {
@@ -51190,7 +51288,7 @@
    "cfunc": "CvLuaGame::lChangeActivePlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:157"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:158"
    ],
    "compiled": {
     "x86": true,
@@ -51199,7 +51297,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1221,
+   "line": 1271,
    "wrapper": null,
    "calls": [
     {
@@ -51268,7 +51366,7 @@
    "cfunc": "CvLuaGame::lChangeMaxTurns",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:104"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:105"
    ],
    "compiled": {
     "x86": true,
@@ -51277,7 +51375,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 904,
+   "line": 954,
    "wrapper": "CvGame::changeMaxTurns",
    "calls": [
     {
@@ -51321,7 +51419,7 @@
    "cfunc": "CvLuaGame::lChangeMinorPlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:254"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:255"
    ],
    "compiled": {
     "x86": true,
@@ -51330,7 +51428,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1867,
+   "line": 1917,
    "wrapper": "CvGame::changeMinorPlayer",
    "calls": [
     {
@@ -51380,7 +51478,7 @@
    "cfunc": "CvLuaGame::lChangeNoNukesCount",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:143"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:144"
    ],
    "compiled": {
     "x86": true,
@@ -51389,7 +51487,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1101,
+   "line": 1151,
    "wrapper": null,
    "calls": [
     {
@@ -51448,7 +51546,7 @@
    "cfunc": "CvLuaGame::lChangeNukesExploded",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:145"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:146"
    ],
    "compiled": {
     "x86": true,
@@ -51457,7 +51555,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1120,
+   "line": 1170,
    "wrapper": null,
    "calls": [
     {
@@ -51516,7 +51614,7 @@
    "cfunc": "CvLuaGame::lChangeNumVotesForTeam",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:209"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:210"
    ],
    "compiled": {
     "x86": true,
@@ -51525,7 +51623,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1502,
+   "line": 1552,
    "wrapper": "CvGame::ChangeNumVotesForTeam",
    "calls": [
     {
@@ -51575,7 +51673,7 @@
    "cfunc": "CvLuaGame::lChangePlotExtraCost",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:257"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:258"
    ],
    "compiled": {
     "x86": true,
@@ -51584,7 +51682,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1879,
+   "line": 1929,
    "wrapper": "CvGame::changePlotExtraCost",
    "calls": [
     {
@@ -51640,7 +51738,7 @@
    "cfunc": "CvLuaGame::lCityPurchaseBuilding",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:55"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:56"
    ],
    "compiled": {
     "x86": true,
@@ -51649,7 +51747,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 639,
+   "line": 689,
    "wrapper": null,
    "calls": [
     {
@@ -51705,7 +51803,7 @@
    "cfunc": "CvLuaGame::lCityPurchaseProject",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:56"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:57"
    ],
    "compiled": {
     "x86": true,
@@ -51714,7 +51812,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 650,
+   "line": 700,
    "wrapper": null,
    "calls": [
     {
@@ -51770,7 +51868,7 @@
    "cfunc": "CvLuaGame::lCityPurchaseUnit",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:54"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:55"
    ],
    "compiled": {
     "x86": true,
@@ -51779,7 +51877,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 628,
+   "line": 678,
    "wrapper": null,
    "calls": [
     {
@@ -51835,7 +51933,7 @@
    "cfunc": "CvLuaGame::lCityPushOrder",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:53"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:54"
    ],
    "compiled": {
     "x86": true,
@@ -51844,7 +51942,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 611,
+   "line": 661,
    "wrapper": null,
    "calls": [
     {
@@ -51942,7 +52040,7 @@
    "cfunc": "CvLuaGame::lContinueDeferredLayout",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:182"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:183"
    ],
    "compiled": {
     "x86": true,
@@ -51951,7 +52049,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1337,
+   "line": 1387,
    "wrapper": null,
    "calls": [
     {
@@ -51989,7 +52087,7 @@
    "cfunc": "CvLuaGame::lCopyModDataToMPMP",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:512"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:513"
    ],
    "compiled": {
     "x86": true,
@@ -51998,7 +52096,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4300,
+   "line": 4350,
    "wrapper": "CvGame::CopyModDataToMPMP",
    "calls": [
     {
@@ -52056,7 +52154,7 @@
    "cfunc": "CvLuaGame::lCountCivPlayersAlive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:64"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:65"
    ],
    "compiled": {
     "x86": true,
@@ -52065,7 +52163,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 687,
+   "line": 737,
    "wrapper": "CvGame::countCivPlayersAlive",
    "calls": [
     {
@@ -52104,7 +52202,7 @@
    "cfunc": "CvLuaGame::lCountCivPlayersEverAlive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:65"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:66"
    ],
    "compiled": {
     "x86": true,
@@ -52113,7 +52211,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 693,
+   "line": 743,
    "wrapper": "CvGame::countCivPlayersEverAlive",
    "calls": [
     {
@@ -52152,7 +52250,7 @@
    "cfunc": "CvLuaGame::lCountCivTeamsAlive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:66"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:67"
    ],
    "compiled": {
     "x86": true,
@@ -52161,7 +52259,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 699,
+   "line": 749,
    "wrapper": "CvGame::countCivTeamsAlive",
    "calls": [
     {
@@ -52200,7 +52298,7 @@
    "cfunc": "CvLuaGame::lCountCivTeamsEverAlive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:67"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:68"
    ],
    "compiled": {
     "x86": true,
@@ -52209,7 +52307,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 705,
+   "line": 755,
    "wrapper": "CvGame::countCivTeamsEverAlive",
    "calls": [
     {
@@ -52248,7 +52346,7 @@
    "cfunc": "CvLuaGame::lCountHumanPlayersAlive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:68"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:69"
    ],
    "compiled": {
     "x86": true,
@@ -52257,7 +52355,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 711,
+   "line": 761,
    "wrapper": "CvGame::countHumanPlayersAlive",
    "calls": [
     {
@@ -52296,7 +52394,7 @@
    "cfunc": "CvLuaGame::lCountHumanPlayersEverAlive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:69"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:70"
    ],
    "compiled": {
     "x86": true,
@@ -52305,7 +52403,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 717,
+   "line": 767,
    "wrapper": "CvGame::countHumanPlayersEverAlive",
    "calls": [
     {
@@ -52344,7 +52442,7 @@
    "cfunc": "CvLuaGame::lCountKnownTechNumTeams",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:73"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:74"
    ],
    "compiled": {
     "x86": true,
@@ -52353,7 +52451,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 735,
+   "line": 785,
    "wrapper": "CvGame::countKnownTechNumTeams",
    "calls": [
     {
@@ -52399,7 +52497,7 @@
    "cfunc": "CvLuaGame::lCountNumHumanGameTurnActive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:136"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:137"
    ],
    "compiled": {
     "x86": true,
@@ -52408,7 +52506,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1065,
+   "line": 1115,
    "wrapper": "CvGame::countNumHumanGameTurnActive",
    "calls": [
     {
@@ -52447,7 +52545,7 @@
    "cfunc": "CvLuaGame::lCountTotalCivPower",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:71"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:72"
    ],
    "compiled": {
     "x86": true,
@@ -52456,7 +52554,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 723,
+   "line": 773,
    "wrapper": "CvGame::countTotalCivPower",
    "calls": [
     {
@@ -52495,7 +52593,7 @@
    "cfunc": "CvLuaGame::lCountTotalNukeUnits",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:72"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:73"
    ],
    "compiled": {
     "x86": true,
@@ -52504,7 +52602,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 729,
+   "line": 779,
    "wrapper": "CvGame::countTotalNukeUnits",
    "calls": [
     {
@@ -52543,7 +52641,7 @@
    "cfunc": "CvLuaGame::lCreateGreatWork",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:411"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:412"
    ],
    "compiled": {
     "x86": true,
@@ -52552,7 +52650,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3365,
+   "line": 3415,
    "wrapper": null,
    "calls": [
     {
@@ -52639,7 +52737,7 @@
    "cfunc": "CvLuaGame::lCreateMPMP",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:510"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:511"
    ],
    "compiled": {
     "x86": true,
@@ -52648,7 +52746,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4298,
+   "line": 4348,
    "wrapper": "CvGame::CreateMPMP",
    "calls": [
     {
@@ -52687,7 +52785,7 @@
    "cfunc": "CvLuaGame::lCycleCities",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:46"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:47"
    ],
    "compiled": {
     "x86": true,
@@ -52696,7 +52794,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 546,
+   "line": 596,
    "wrapper": "CvGame::cycleCities",
    "calls": [
     {
@@ -52746,7 +52844,7 @@
    "cfunc": "CvLuaGame::lCyclePlotUnits",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:48"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:49"
    ],
    "compiled": {
     "x86": true,
@@ -52755,7 +52853,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 558,
+   "line": 608,
    "wrapper": null,
    "calls": [
     {
@@ -52819,7 +52917,7 @@
    "cfunc": "CvLuaGame::lCycleUnits",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:47"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:48"
    ],
    "compiled": {
     "x86": true,
@@ -52828,7 +52926,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 552,
+   "line": 602,
    "wrapper": "CvGame::cycleUnits",
    "calls": [
     {
@@ -52884,7 +52982,7 @@
    "cfunc": "CvLuaGame::lDeleteCSV",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:499"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:500"
    ],
    "compiled": {
     "x86": true,
@@ -52893,7 +52991,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4232,
+   "line": 4282,
    "wrapper": null,
    "calls": [
     {
@@ -52936,7 +53034,7 @@
    "cfunc": "CvLuaGame::lDeleteMPMP",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:509"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:510"
    ],
    "compiled": {
     "x86": true,
@@ -52945,7 +53043,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4297,
+   "line": 4347,
    "wrapper": "CvGame::DeleteMPMP",
    "calls": [
     {
@@ -52984,7 +53082,7 @@
    "cfunc": "CvLuaGame::lDoControl",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:265"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:266"
    ],
    "compiled": {
     "x86": true,
@@ -52993,7 +53091,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1915,
+   "line": 1965,
    "wrapper": "CvGame::doControl",
    "calls": [
     {
@@ -53037,7 +53135,7 @@
    "cfunc": "CvLuaGame::lDoEnactResolution",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:399"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:400"
    ],
    "compiled": {
     "x86": true,
@@ -53046,7 +53144,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3262,
+   "line": 3312,
    "wrapper": null,
    "calls": [
     {
@@ -53143,7 +53241,7 @@
    "cfunc": "CvLuaGame::lDoFromUIDiploEvent",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:164"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:165"
    ],
    "compiled": {
     "x86": true,
@@ -53152,7 +53250,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1259,
+   "line": 1309,
    "wrapper": "CvGame::DoFromUIDiploEvent",
    "calls": [
     {
@@ -53214,7 +53312,7 @@
    "cfunc": "CvLuaGame::lDoMinorBullyAnnex",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:273"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:274"
    ],
    "compiled": {
     "x86": true,
@@ -53223,7 +53321,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1986,
+   "line": 2036,
    "wrapper": null,
    "calls": [
     {
@@ -53280,7 +53378,7 @@
    "cfunc": "CvLuaGame::lDoMinorBullyGold",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:271"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:272"
    ],
    "compiled": {
     "x86": true,
@@ -53289,7 +53387,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1959,
+   "line": 2009,
    "wrapper": null,
    "calls": [
     {
@@ -53354,7 +53452,7 @@
    "cfunc": "CvLuaGame::lDoMinorBullyUnit",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:272"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:273"
    ],
    "compiled": {
     "x86": true,
@@ -53363,7 +53461,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1973,
+   "line": 2023,
    "wrapper": null,
    "calls": [
     {
@@ -53428,7 +53526,7 @@
    "cfunc": "CvLuaGame::lDoMinorBuyout",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:274"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:275"
    ],
    "compiled": {
     "x86": true,
@@ -53437,7 +53535,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1996,
+   "line": 2046,
    "wrapper": null,
    "calls": [
     {
@@ -53494,7 +53592,7 @@
    "cfunc": "CvLuaGame::lDoMinorGiftGold",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:269"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:270"
    ],
    "compiled": {
     "x86": true,
@@ -53503,7 +53601,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1943,
+   "line": 1993,
    "wrapper": "CvGame::DoMinorGiftGold",
    "calls": [
     {
@@ -53553,7 +53651,7 @@
    "cfunc": "CvLuaGame::lDoMinorGiftTileImprovement",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:270"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:271"
    ],
    "compiled": {
     "x86": true,
@@ -53562,7 +53660,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1949,
+   "line": 1999,
    "wrapper": "CvGame::DoMinorGiftTileImprovement",
    "calls": [
     {
@@ -53632,7 +53730,7 @@
    "cfunc": "CvLuaGame::lDoMinorGoldGift",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:268"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:269"
    ],
    "compiled": {
     "x86": true,
@@ -53641,7 +53739,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1937,
+   "line": 1987,
    "delegates_to": "CvLuaGame::lDoMinorGiftGold",
    "wrapper": "CvGame::DoMinorGiftGold",
    "calls": [
@@ -53692,7 +53790,7 @@
    "cfunc": "CvLuaGame::lDoMinorMarriage",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:275"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:276"
    ],
    "compiled": {
     "x86": true,
@@ -53701,7 +53799,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2004,
+   "line": 2054,
    "wrapper": null,
    "calls": [
     {
@@ -53758,7 +53856,7 @@
    "cfunc": "CvLuaGame::lDoMinorPledgeProtection",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:267"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:268"
    ],
    "compiled": {
     "x86": true,
@@ -53767,7 +53865,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1921,
+   "line": 1971,
    "wrapper": null,
    "calls": [
     {
@@ -53838,7 +53936,7 @@
    "cfunc": "CvLuaGame::lDoRepealResolution",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:400"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:401"
    ],
    "compiled": {
     "x86": true,
@@ -53847,7 +53945,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3276,
+   "line": 3326,
    "wrapper": null,
    "calls": [
     {
@@ -53936,7 +54034,7 @@
    "cfunc": "CvLuaGame::lDoSpawnFreeCity",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:497"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:498"
    ],
    "compiled": {
     "x86": true,
@@ -53945,7 +54043,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4223,
+   "line": 4273,
    "wrapper": null,
    "calls": [
     {
@@ -54003,7 +54101,7 @@
    "cfunc": "CvLuaGame::lDoUpdateContracts",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:483"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:484"
    ],
    "compiled": {
     "x86": true,
@@ -54012,7 +54110,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4055,
+   "line": 4105,
    "wrapper": null,
    "calls": [
     {
@@ -54064,7 +54162,7 @@
    "cfunc": "CvLuaGame::lEnhancePantheon",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:382"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:383"
    ],
    "compiled": {
     "x86": true,
@@ -54073,7 +54171,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3094,
+   "line": 3144,
    "wrapper": null,
    "calls": [
     {
@@ -54158,7 +54256,7 @@
    "cfunc": "CvLuaGame::lEnhanceReligion",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:384"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:385"
    ],
    "compiled": {
     "x86": true,
@@ -54167,7 +54265,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3127,
+   "line": 3177,
    "wrapper": null,
    "calls": [
     {
@@ -54250,7 +54348,7 @@
    "cfunc": "CvLuaGame::lExitLeaderScreen",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:437"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:438"
    ],
    "compiled": {
     "x86": true,
@@ -54259,7 +54357,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3733,
+   "line": 3783,
    "wrapper": null,
    "calls": [
     {
@@ -54295,7 +54393,7 @@
    "cfunc": "CvLuaGame::lFoundCorporation",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:478"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:479"
    ],
    "compiled": {
     "x86": true,
@@ -54304,7 +54402,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4029,
+   "line": 4079,
    "wrapper": null,
    "calls": [
     {
@@ -54376,7 +54474,7 @@
    "cfunc": "CvLuaGame::lFoundPantheon",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:381"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:382"
    ],
    "compiled": {
     "x86": true,
@@ -54385,7 +54483,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3084,
+   "line": 3134,
    "wrapper": null,
    "calls": [
     {
@@ -54450,7 +54548,7 @@
    "cfunc": "CvLuaGame::lFoundReligion",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:383"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:384"
    ],
    "compiled": {
     "x86": true,
@@ -54459,7 +54557,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3111,
+   "line": 3161,
    "wrapper": null,
    "calls": [
     {
@@ -54561,7 +54659,7 @@
    "cfunc": "CvLuaGame::lGameplayDiplomacyAILeaderMessage",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:283"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:284"
    ],
    "compiled": {
     "x86": true,
@@ -54570,7 +54668,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2036,
+   "line": 2086,
    "wrapper": null,
    "calls": [
     {
@@ -54633,7 +54731,7 @@
    "cfunc": "CvLuaGame::lGetAIAutoPlay",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:155"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:156"
    ],
    "compiled": {
     "x86": true,
@@ -54642,7 +54740,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1211,
+   "line": 1261,
    "wrapper": "CvGame::getAIAutoPlay",
    "calls": [
     {
@@ -54681,7 +54779,7 @@
    "cfunc": "CvLuaGame::lGetActiveCivilizationType",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:85"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:86"
    ],
    "compiled": {
     "x86": true,
@@ -54690,7 +54788,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 792,
+   "line": 842,
    "wrapper": "CvGame::getActiveCivilizationType",
    "calls": [
     {
@@ -54731,7 +54829,7 @@
    "cfunc": "CvLuaGame::lGetActiveContract",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:488"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:489"
    ],
    "compiled": {
     "x86": true,
@@ -54740,7 +54838,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4102,
+   "line": 4152,
    "wrapper": null,
    "calls": [
     {
@@ -54801,7 +54899,7 @@
    "cfunc": "CvLuaGame::lGetActiveContractUnitList",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:495"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:496"
    ],
    "compiled": {
     "x86": true,
@@ -54810,7 +54908,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4180,
+   "line": 4230,
    "wrapper": null,
    "calls": [
     {
@@ -54902,7 +55000,7 @@
    "cfunc": "CvLuaGame::lGetActiveLeague",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:398"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:399"
    ],
    "compiled": {
     "x86": true,
@@ -54911,7 +55009,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3255,
+   "line": 3305,
    "wrapper": null,
    "calls": [
     {
@@ -54970,7 +55068,7 @@
    "cfunc": "CvLuaGame::lGetActivePlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:181"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:182"
    ],
    "compiled": {
     "x86": true,
@@ -54979,7 +55077,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1355,
+   "line": 1405,
    "wrapper": "CvGame::getActivePlayer",
    "calls": [
     {
@@ -55037,7 +55135,7 @@
    "cfunc": "CvLuaGame::lGetActiveTeam",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:84"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:85"
    ],
    "compiled": {
     "x86": true,
@@ -55046,7 +55144,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 786,
+   "line": 836,
    "wrapper": "CvGame::getActiveTeam",
    "calls": [
     {
@@ -55104,7 +55202,7 @@
    "cfunc": "CvLuaGame::lGetAdjustedLandPercent",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:59"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:60"
    ],
    "compiled": {
     "x86": true,
@@ -55113,7 +55211,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 667,
+   "line": 717,
    "wrapper": "CvGame::getAdjustedLandPercent",
    "calls": [
     {
@@ -55159,7 +55257,7 @@
    "cfunc": "CvLuaGame::lGetAdjustedPopulationPercent",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:58"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:59"
    ],
    "compiled": {
     "x86": true,
@@ -55168,7 +55266,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 661,
+   "line": 711,
    "wrapper": "CvGame::getAdjustedPopulationPercent",
    "calls": [
     {
@@ -55214,7 +55312,7 @@
    "cfunc": "CvLuaGame::lGetAdvisorCounsel",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:298"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:299"
    ],
    "compiled": {
     "x86": true,
@@ -55223,7 +55321,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2169,
+   "line": 2219,
    "wrapper": null,
    "calls": [
     {
@@ -55293,7 +55391,7 @@
    "cfunc": "CvLuaGame::lGetAllowRClickMovementWhileScrolling",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:133"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:134"
    ],
    "compiled": {
     "x86": true,
@@ -55302,7 +55400,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1051,
+   "line": 1101,
    "wrapper": null,
    "calls": [
     {
@@ -55340,7 +55438,7 @@
    "cfunc": "CvLuaGame::lGetArtifactName",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:423"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:424"
    ],
    "compiled": {
     "x86": true,
@@ -55349,7 +55447,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3518,
+   "line": 3568,
    "wrapper": null,
    "calls": [
     {
@@ -55403,7 +55501,7 @@
    "cfunc": "CvLuaGame::lGetAvailableBonusBeliefs",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:367"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:368"
    ],
    "compiled": {
     "x86": true,
@@ -55412,7 +55510,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2911,
+   "line": 2961,
    "wrapper": null,
    "calls": [
     {
@@ -55484,7 +55582,7 @@
    "cfunc": "CvLuaGame::lGetAvailableEnhancerBeliefs",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:366"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:367"
    ],
    "compiled": {
     "x86": true,
@@ -55493,7 +55591,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2890,
+   "line": 2940,
    "wrapper": null,
    "calls": [
     {
@@ -55565,7 +55663,7 @@
    "cfunc": "CvLuaGame::lGetAvailableFollowerBeliefs",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:365"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:366"
    ],
    "compiled": {
     "x86": true,
@@ -55574,7 +55672,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2869,
+   "line": 2919,
    "wrapper": null,
    "calls": [
     {
@@ -55646,7 +55744,7 @@
    "cfunc": "CvLuaGame::lGetAvailableFounderBeliefs",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:364"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:365"
    ],
    "compiled": {
     "x86": true,
@@ -55655,7 +55753,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2848,
+   "line": 2898,
    "wrapper": null,
    "calls": [
     {
@@ -55727,7 +55825,7 @@
    "cfunc": "CvLuaGame::lGetAvailablePantheonBeliefs",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:363"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:364"
    ],
    "compiled": {
     "x86": true,
@@ -55736,7 +55834,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2828,
+   "line": 2878,
    "wrapper": null,
    "calls": [
     {
@@ -55812,7 +55910,7 @@
    "cfunc": "CvLuaGame::lGetAvailableReformationBeliefs",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:368"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:369"
    ],
    "compiled": {
     "x86": true,
@@ -55821,7 +55919,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2932,
+   "line": 2982,
    "wrapper": null,
    "calls": [
     {
@@ -55893,7 +55991,7 @@
    "cfunc": "CvLuaGame::lGetBaseUnitUpgradeCost",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:507"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:508"
    ],
    "compiled": {
     "x86": true,
@@ -55902,7 +56000,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4282,
+   "line": 4332,
    "wrapper": null,
    "calls": [
     {
@@ -55969,7 +56067,7 @@
    "cfunc": "CvLuaGame::lGetBasicNeedsMedianModifierBuilding",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:323"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:324"
    ],
    "compiled": {
     "x86": true,
@@ -55978,7 +56076,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2394,
+   "line": 2444,
    "wrapper": null,
    "calls": [
     {
@@ -56031,7 +56129,7 @@
    "cfunc": "CvLuaGame::lGetBasicNeedsMedianModifierBuildingGlobal",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:328"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:329"
    ],
    "compiled": {
     "x86": true,
@@ -56040,7 +56138,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2484,
+   "line": 2534,
    "wrapper": null,
    "calls": [
     {
@@ -56093,7 +56191,7 @@
    "cfunc": "CvLuaGame::lGetBeliefsInReligion",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:373"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:374"
    ],
    "compiled": {
     "x86": true,
@@ -56102,7 +56200,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2971,
+   "line": 3021,
    "wrapper": null,
    "calls": [
     {
@@ -56181,7 +56279,7 @@
    "cfunc": "CvLuaGame::lGetBestGreatPeoplePlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:279"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:280"
    ],
    "compiled": {
     "x86": true,
@@ -56190,7 +56288,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2026,
+   "line": 2076,
    "wrapper": "CvGame::GetBestGreatPeoplePlayer",
    "calls": [
     {
@@ -56229,7 +56327,7 @@
    "cfunc": "CvLuaGame::lGetBestLandUnit",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:190"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:191"
    ],
    "compiled": {
     "x86": true,
@@ -56238,7 +56336,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1403,
+   "line": 1453,
    "wrapper": "CvGame::getBestLandUnit",
    "calls": [
     {
@@ -56277,7 +56375,7 @@
    "cfunc": "CvLuaGame::lGetBestLandUnitCombat",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:191"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:192"
    ],
    "compiled": {
     "x86": true,
@@ -56286,7 +56384,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1409,
+   "line": 1459,
    "wrapper": "CvGame::getBestLandUnitCombat",
    "calls": [
     {
@@ -56325,7 +56423,7 @@
    "cfunc": "CvLuaGame::lGetBestPoliciesPlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:278"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:279"
    ],
    "compiled": {
     "x86": true,
@@ -56334,7 +56432,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2020,
+   "line": 2070,
    "wrapper": "CvGame::GetBestPoliciesPlayer",
    "calls": [
     {
@@ -56373,7 +56471,7 @@
    "cfunc": "CvLuaGame::lGetBestWondersPlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:277"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:278"
    ],
    "compiled": {
     "x86": true,
@@ -56382,7 +56480,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2014,
+   "line": 2064,
    "wrapper": "CvGame::GetBestWondersPlayer",
    "calls": [
     {
@@ -56421,7 +56519,7 @@
    "cfunc": "CvLuaGame::lGetBorderPromiseDuration",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:335"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:336"
    ],
    "compiled": {
     "x86": true,
@@ -56430,7 +56528,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2606,
+   "line": 2656,
    "wrapper": null,
    "calls": [
     {
@@ -56492,7 +56590,7 @@
    "cfunc": "CvLuaGame::lGetBuildingClassCreatedCount",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:227"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:228"
    ],
    "compiled": {
     "x86": true,
@@ -56501,7 +56599,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1620,
+   "line": 1670,
    "wrapper": "CvGame::getBuildingClassCreatedCount",
    "calls": [
     {
@@ -56547,7 +56645,7 @@
    "cfunc": "CvLuaGame::lGetBuildingCorporateGPChange",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:322"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:323"
    ],
    "compiled": {
     "x86": true,
@@ -56556,7 +56654,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2578,
+   "line": 2628,
    "wrapper": null,
    "calls": [
     {
@@ -56609,7 +56707,7 @@
    "cfunc": "CvLuaGame::lGetBuildingYieldChange",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:320"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:321"
    ],
    "compiled": {
     "x86": true,
@@ -56618,7 +56716,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2358,
+   "line": 2408,
    "wrapper": null,
    "calls": [
     {
@@ -56685,7 +56783,7 @@
    "cfunc": "CvLuaGame::lGetBuildingYieldModifier",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:321"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:322"
    ],
    "compiled": {
     "x86": true,
@@ -56694,7 +56792,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2376,
+   "line": 2426,
    "wrapper": null,
    "calls": [
     {
@@ -56761,7 +56859,7 @@
    "cfunc": "CvLuaGame::lGetCalendar",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:212"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:213"
    ],
    "compiled": {
     "x86": true,
@@ -56770,7 +56868,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1514,
+   "line": 1564,
    "wrapper": "CvGame::getCalendar",
    "calls": [
     {
@@ -56809,7 +56907,7 @@
    "cfunc": "CvLuaGame::lGetCivilizationPlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:460"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:461"
    ],
    "compiled": {
     "x86": true,
@@ -56818,7 +56916,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3912,
+   "line": 3962,
    "wrapper": null,
    "calls": [
     {
@@ -56871,7 +56969,7 @@
    "cfunc": "CvLuaGame::lGetCombatPrediction",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:355"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:356"
    ],
    "compiled": {
     "x86": true,
@@ -56880,7 +56978,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2783,
+   "line": 2833,
    "wrapper": null,
    "calls": [
     {
@@ -56941,7 +57039,7 @@
    "cfunc": "CvLuaGame::lGetContractUnits",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:493"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:494"
    ],
    "compiled": {
     "x86": true,
@@ -56950,7 +57048,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4128,
+   "line": 4178,
    "wrapper": null,
    "calls": [
     {
@@ -57009,7 +57107,7 @@
    "cfunc": "CvLuaGame::lGetCorporationFounder",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:336"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:337"
    ],
    "compiled": {
     "x86": true,
@@ -57018,7 +57116,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2613,
+   "line": 2663,
    "wrapper": null,
    "calls": [
     {
@@ -57080,7 +57178,7 @@
    "cfunc": "CvLuaGame::lGetCorporationHeadquarters",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:337"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:338"
    ],
    "compiled": {
     "x86": true,
@@ -57089,7 +57187,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2621,
+   "line": 2671,
    "wrapper": null,
    "calls": [
     {
@@ -57177,7 +57275,7 @@
    "cfunc": "CvLuaGame::lGetCultureMedianModifierBuilding",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:326"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:327"
    ],
    "compiled": {
     "x86": true,
@@ -57186,7 +57284,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2448,
+   "line": 2498,
    "wrapper": null,
    "calls": [
     {
@@ -57239,7 +57337,7 @@
    "cfunc": "CvLuaGame::lGetCultureMedianModifierBuildingGlobal",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:331"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:332"
    ],
    "compiled": {
     "x86": true,
@@ -57248,7 +57346,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2538,
+   "line": 2588,
    "wrapper": null,
    "calls": [
     {
@@ -57301,7 +57399,7 @@
    "cfunc": "CvLuaGame::lGetCurrentEra",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:80"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:81"
    ],
    "compiled": {
     "x86": true,
@@ -57310,7 +57408,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 765,
+   "line": 815,
    "wrapper": "CvGame::getCurrentEra",
    "calls": [
     {
@@ -57349,7 +57447,7 @@
    "cfunc": "CvLuaGame::lGetCustomModOption",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:443"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:444"
    ],
    "compiled": {
     "x86": true,
@@ -57358,7 +57456,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3769,
+   "line": 3819,
    "wrapper": null,
    "calls": [
     {
@@ -57403,7 +57501,7 @@
    "cfunc": "CvLuaGame::lGetCustomOption",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:312"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:313"
    ],
    "compiled": {
     "x86": true,
@@ -57412,7 +57510,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2305,
+   "line": 2355,
    "wrapper": null,
    "calls": [
     {
@@ -57459,7 +57557,7 @@
    "cfunc": "CvLuaGame::lGetDateString",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:99"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:100"
    ],
    "compiled": {
     "x86": true,
@@ -57468,7 +57566,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 873,
+   "line": 923,
    "wrapper": null,
    "calls": [
     {
@@ -57545,7 +57643,7 @@
    "cfunc": "CvLuaGame::lGetDealDuration",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:345"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:346"
    ],
    "compiled": {
     "x86": true,
@@ -57554,7 +57652,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2676,
+   "line": 2726,
    "wrapper": "CvGame::GetDealDuration",
    "calls": [
     {
@@ -57593,7 +57691,7 @@
    "cfunc": "CvLuaGame::lGetDeferredLayoutProgress",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:183"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:184"
    ],
    "compiled": {
     "x86": true,
@@ -57602,7 +57700,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1344,
+   "line": 1394,
    "wrapper": null,
    "calls": [
     {
@@ -57640,7 +57738,7 @@
    "cfunc": "CvLuaGame::lGetDiploResponse",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:82"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:83"
    ],
    "compiled": {
     "x86": true,
@@ -57649,7 +57747,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 771,
+   "line": 821,
    "wrapper": null,
    "calls": [
     {
@@ -57708,7 +57806,7 @@
    "cfunc": "CvLuaGame::lGetDllGuid",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:439"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:440"
    ],
    "compiled": {
     "x86": true,
@@ -57717,7 +57815,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3741,
+   "line": 3791,
    "wrapper": null,
    "calls": [
     {
@@ -57763,7 +57861,7 @@
    "cfunc": "CvLuaGame::lGetElapsedGameTurns",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:101"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:102"
    ],
    "compiled": {
     "x86": true,
@@ -57772,7 +57870,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 886,
+   "line": 936,
    "wrapper": "CvGame::getElapsedGameTurns",
    "calls": [
     {
@@ -57811,7 +57909,7 @@
    "cfunc": "CvLuaGame::lGetEstimateEndTurn",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:111"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:112"
    ],
    "compiled": {
     "x86": true,
@@ -57820,7 +57918,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 946,
+   "line": 996,
    "wrapper": "CvGame::getEstimateEndTurn",
    "calls": [
     {
@@ -57859,7 +57957,7 @@
    "cfunc": "CvLuaGame::lGetExpansionPromiseDuration",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:334"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:335"
    ],
    "compiled": {
     "x86": true,
@@ -57868,7 +57966,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2600,
+   "line": 2650,
    "wrapper": null,
    "calls": [
     {
@@ -57930,7 +58028,7 @@
    "cfunc": "CvLuaGame::lGetFaithCost",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:193"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:194"
    ],
    "compiled": {
     "x86": true,
@@ -57939,7 +58037,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1415,
+   "line": 1465,
    "wrapper": null,
    "calls": [
     {
@@ -58000,7 +58098,7 @@
    "cfunc": "CvLuaGame::lGetFoundYear",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:390"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:391"
    ],
    "compiled": {
     "x86": true,
@@ -58009,7 +58107,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3196,
+   "line": 3246,
    "wrapper": null,
    "calls": [
     {
@@ -58070,7 +58168,7 @@
    "cfunc": "CvLuaGame::lGetFounder",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:387"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:388"
    ],
    "compiled": {
     "x86": true,
@@ -58079,7 +58177,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3165,
+   "line": 3215,
    "wrapper": null,
    "calls": [
     {
@@ -58146,7 +58244,7 @@
    "cfunc": "CvLuaGame::lGetFounderBenefitsReligion",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:379"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:380"
    ],
    "compiled": {
     "x86": true,
@@ -58155,7 +58253,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3076,
+   "line": 3126,
    "wrapper": null,
    "calls": [
     {
@@ -58216,7 +58314,7 @@
    "cfunc": "CvLuaGame::lGetGameSpeedType",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:214"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:215"
    ],
    "compiled": {
     "x86": true,
@@ -58225,7 +58323,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1526,
+   "line": 1576,
    "wrapper": "CvGame::getGameSpeedType",
    "calls": [
     {
@@ -58264,7 +58362,7 @@
    "cfunc": "CvLuaGame::lGetGameState",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:198"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:199"
    ],
    "compiled": {
     "x86": true,
@@ -58273,7 +58371,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1444,
+   "line": 1494,
    "wrapper": "CvGame::getGameState",
    "calls": [
     {
@@ -58312,7 +58410,7 @@
    "cfunc": "CvLuaGame::lGetGameTurn",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:94"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:95"
    ],
    "compiled": {
     "x86": true,
@@ -58321,7 +58419,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 834,
+   "line": 884,
    "wrapper": "CvGame::getGameTurn",
    "calls": [
     {
@@ -58360,7 +58458,7 @@
    "cfunc": "CvLuaGame::lGetGameTurnYear",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:97"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:98"
    ],
    "compiled": {
     "x86": true,
@@ -58369,7 +58467,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 852,
+   "line": 902,
    "wrapper": "CvGame::getGameTurnYear",
    "calls": [
     {
@@ -58408,7 +58506,7 @@
    "cfunc": "CvLuaGame::lGetGoldMedianModifierBuilding",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:324"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:325"
    ],
    "compiled": {
     "x86": true,
@@ -58417,7 +58515,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2412,
+   "line": 2462,
    "wrapper": null,
    "calls": [
     {
@@ -58470,7 +58568,7 @@
    "cfunc": "CvLuaGame::lGetGoldMedianModifierBuildingGlobal",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:329"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:330"
    ],
    "compiled": {
     "x86": true,
@@ -58479,7 +58577,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2502,
+   "line": 2552,
    "wrapper": null,
    "calls": [
     {
@@ -58532,7 +58630,7 @@
    "cfunc": "CvLuaGame::lGetGreatWorkArtist",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:416"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:417"
    ],
    "compiled": {
     "x86": true,
@@ -58541,7 +58639,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3429,
+   "line": 3479,
    "wrapper": null,
    "calls": [
     {
@@ -58612,7 +58710,7 @@
    "cfunc": "CvLuaGame::lGetGreatWorkClass",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:415"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:416"
    ],
    "compiled": {
     "x86": true,
@@ -58621,7 +58719,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3416,
+   "line": 3466,
    "wrapper": null,
    "calls": [
     {
@@ -58692,7 +58790,7 @@
    "cfunc": "CvLuaGame::lGetGreatWorkController",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:421"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:422"
    ],
    "compiled": {
     "x86": true,
@@ -58701,7 +58799,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3492,
+   "line": 3542,
    "wrapper": null,
    "calls": [
     {
@@ -58772,7 +58870,7 @@
    "cfunc": "CvLuaGame::lGetGreatWorkCreator",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:420"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:421"
    ],
    "compiled": {
     "x86": true,
@@ -58781,7 +58879,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3479,
+   "line": 3529,
    "wrapper": null,
    "calls": [
     {
@@ -58852,7 +58950,7 @@
    "cfunc": "CvLuaGame::lGetGreatWorkCurrentThemingBonus",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:422"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:423"
    ],
    "compiled": {
     "x86": true,
@@ -58861,7 +58959,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3505,
+   "line": 3555,
    "wrapper": null,
    "calls": [
     {
@@ -58932,7 +59030,7 @@
    "cfunc": "CvLuaGame::lGetGreatWorkEra",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:417"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:418"
    ],
    "compiled": {
     "x86": true,
@@ -58941,7 +59039,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3441,
+   "line": 3491,
    "wrapper": null,
    "calls": [
     {
@@ -59012,7 +59110,7 @@
    "cfunc": "CvLuaGame::lGetGreatWorkEraAbbreviation",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:418"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:419"
    ],
    "compiled": {
     "x86": true,
@@ -59021,7 +59119,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3453,
+   "line": 3503,
    "wrapper": null,
    "calls": [
     {
@@ -59092,7 +59190,7 @@
    "cfunc": "CvLuaGame::lGetGreatWorkEraShort",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:419"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:420"
    ],
    "compiled": {
     "x86": true,
@@ -59101,7 +59199,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3466,
+   "line": 3516,
    "wrapper": null,
    "calls": [
     {
@@ -59172,7 +59270,7 @@
    "cfunc": "CvLuaGame::lGetGreatWorkName",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:413"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:414"
    ],
    "compiled": {
     "x86": true,
@@ -59181,7 +59279,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3391,
+   "line": 3441,
    "wrapper": null,
    "calls": [
     {
@@ -59252,7 +59350,7 @@
    "cfunc": "CvLuaGame::lGetGreatWorkTooltip",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:412"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:413"
    ],
    "compiled": {
     "x86": true,
@@ -59261,7 +59359,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3378,
+   "line": 3428,
    "wrapper": null,
    "calls": [
     {
@@ -59338,7 +59436,7 @@
    "cfunc": "CvLuaGame::lGetGreatWorkType",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:414"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:415"
    ],
    "compiled": {
     "x86": true,
@@ -59347,7 +59445,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3403,
+   "line": 3453,
    "wrapper": null,
    "calls": [
     {
@@ -59418,7 +59516,7 @@
    "cfunc": "CvLuaGame::lGetGreatestPlayerResourceMonopoly",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:341"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:342"
    ],
    "compiled": {
     "x86": true,
@@ -59427,7 +59525,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2661,
+   "line": 2711,
    "wrapper": null,
    "calls": [
     {
@@ -59480,7 +59578,7 @@
    "cfunc": "CvLuaGame::lGetHandicapType",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:211"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:212"
    ],
    "compiled": {
     "x86": true,
@@ -59489,7 +59587,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1508,
+   "line": 1558,
    "wrapper": "CvGame::getHandicapType",
    "calls": [
     {
@@ -59528,7 +59626,7 @@
    "cfunc": "CvLuaGame::lGetHolyCityForReligion",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:377"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:378"
    ],
    "compiled": {
     "x86": true,
@@ -59537,7 +59635,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3024,
+   "line": 3074,
    "wrapper": null,
    "calls": [
     {
@@ -59616,7 +59714,7 @@
    "cfunc": "CvLuaGame::lGetImprovementUpgradeTime",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:77"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:78"
    ],
    "compiled": {
     "x86": true,
@@ -59625,7 +59723,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 753,
+   "line": 803,
    "wrapper": "CvGame::getImprovementUpgradeTime",
    "calls": [
     {
@@ -59678,7 +59776,7 @@
    "cfunc": "CvLuaGame::lGetInactiveContract",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:489"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:490"
    ],
    "compiled": {
     "x86": true,
@@ -59687,7 +59785,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4112,
+   "line": 4162,
    "wrapper": null,
    "calls": [
     {
@@ -59748,7 +59846,7 @@
    "cfunc": "CvLuaGame::lGetInactiveContractUnitList",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:494"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:495"
    ],
    "compiled": {
     "x86": true,
@@ -59757,7 +59855,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4137,
+   "line": 4187,
    "wrapper": null,
    "calls": [
     {
@@ -59849,7 +59947,7 @@
    "cfunc": "CvLuaGame::lGetInitLand",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:149"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:150"
    ],
    "compiled": {
     "x86": true,
@@ -59858,7 +59956,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1145,
+   "line": 1195,
    "wrapper": "CvGame::getInitLand",
    "calls": [
     {
@@ -59897,7 +59995,7 @@
    "cfunc": "CvLuaGame::lGetInitPopulation",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:148"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:149"
    ],
    "compiled": {
     "x86": true,
@@ -59906,7 +60004,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1139,
+   "line": 1189,
    "wrapper": "CvGame::getInitPopulation",
    "calls": [
     {
@@ -59945,7 +60043,7 @@
    "cfunc": "CvLuaGame::lGetInitTech",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:150"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:151"
    ],
    "compiled": {
     "x86": true,
@@ -59954,7 +60052,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1151,
+   "line": 1201,
    "wrapper": "CvGame::getInitTech",
    "calls": [
     {
@@ -59993,7 +60091,7 @@
    "cfunc": "CvLuaGame::lGetInitWonders",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:151"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:152"
    ],
    "compiled": {
     "x86": true,
@@ -60002,7 +60100,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1157,
+   "line": 1207,
    "wrapper": "CvGame::getInitWonders",
    "calls": [
     {
@@ -60041,7 +60139,7 @@
    "cfunc": "CvLuaGame::lGetLeague",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:397"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:398"
    ],
    "compiled": {
     "x86": true,
@@ -60050,7 +60148,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3246,
+   "line": 3296,
    "wrapper": null,
    "calls": [
     {
@@ -60114,7 +60212,7 @@
    "cfunc": "CvLuaGame::lGetLongestCityConnectionPlots",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:427"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:428"
    ],
    "compiled": {
     "x86": true,
@@ -60123,7 +60221,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3534,
+   "line": 3584,
    "wrapper": null,
    "calls": [
     {
@@ -60228,7 +60326,7 @@
    "cfunc": "CvLuaGame::lGetMaxCityElimination",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:105"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:106"
    ],
    "compiled": {
     "x86": true,
@@ -60237,7 +60335,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 910,
+   "line": 960,
    "wrapper": "CvGame::getMaxCityElimination",
    "calls": [
     {
@@ -60276,7 +60374,7 @@
    "cfunc": "CvLuaGame::lGetMaxPopulation",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:147"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:148"
    ],
    "compiled": {
     "x86": true,
@@ -60285,7 +60383,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1133,
+   "line": 1183,
    "wrapper": "CvGame::getMaxPopulation",
    "calls": [
     {
@@ -60324,7 +60422,7 @@
    "cfunc": "CvLuaGame::lGetMaxTurns",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:102"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:103"
    ],
    "compiled": {
     "x86": true,
@@ -60333,7 +60431,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 892,
+   "line": 942,
    "wrapper": "CvGame::getMaxTurns",
    "calls": [
     {
@@ -60372,7 +60470,7 @@
    "cfunc": "CvLuaGame::lGetMaximumVassalTax",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:450"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:451"
    ],
    "compiled": {
     "x86": true,
@@ -60381,7 +60479,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3847,
+   "line": 3897,
    "wrapper": null,
    "calls": [
     {
@@ -60419,7 +60517,7 @@
    "cfunc": "CvLuaGame::lGetMilitaryPromiseDuration",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:333"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:334"
    ],
    "compiled": {
     "x86": true,
@@ -60428,7 +60526,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2593,
+   "line": 2643,
    "wrapper": null,
    "calls": [
     {
@@ -60466,7 +60564,7 @@
    "cfunc": "CvLuaGame::lGetMinimumFaithNextPantheon",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:359"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:360"
    ],
    "compiled": {
     "x86": true,
@@ -60475,7 +60573,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2804,
+   "line": 2854,
    "wrapper": null,
    "calls": [
     {
@@ -60529,7 +60627,7 @@
    "cfunc": "CvLuaGame::lGetMinimumVassalLiberateTurns",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:451"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:452"
    ],
    "compiled": {
     "x86": true,
@@ -60538,7 +60636,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3853,
+   "line": 3903,
    "wrapper": null,
    "calls": [
     {
@@ -60592,7 +60690,7 @@
    "cfunc": "CvLuaGame::lGetMinimumVassalTax",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:449"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:450"
    ],
    "compiled": {
     "x86": true,
@@ -60601,7 +60699,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3841,
+   "line": 3891,
    "wrapper": null,
    "calls": [
     {
@@ -60639,7 +60737,7 @@
    "cfunc": "CvLuaGame::lGetMinimumVassalTaxTurns",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:452"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:453"
    ],
    "compiled": {
     "x86": true,
@@ -60648,7 +60746,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3859,
+   "line": 3909,
    "wrapper": null,
    "calls": [
     {
@@ -60702,7 +60800,7 @@
    "cfunc": "CvLuaGame::lGetMinimumVassalTurns",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:446"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:447"
    ],
    "compiled": {
     "x86": true,
@@ -60711,7 +60809,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3829,
+   "line": 3879,
    "wrapper": null,
    "calls": [
     {
@@ -60765,7 +60863,7 @@
    "cfunc": "CvLuaGame::lGetMinimumVoluntaryVassalTurns",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:448"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:449"
    ],
    "compiled": {
     "x86": true,
@@ -60774,7 +60872,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3823,
+   "line": 3873,
    "wrapper": null,
    "calls": [
     {
@@ -60828,7 +60926,7 @@
    "cfunc": "CvLuaGame::lGetMinutesPlayed",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:114"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:115"
    ],
    "compiled": {
     "x86": true,
@@ -60837,7 +60935,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 964,
+   "line": 1014,
    "wrapper": "CvGame::getMinutesPlayed",
    "calls": [
     {
@@ -60876,7 +60974,7 @@
    "cfunc": "CvLuaGame::lGetName",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:241"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:242"
    ],
    "compiled": {
     "x86": true,
@@ -60885,7 +60983,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1691,
+   "line": 1741,
    "wrapper": null,
    "calls": [],
    "shape_rule": "textual_body_parse[I]",
@@ -60913,7 +61011,7 @@
    "cfunc": "CvLuaGame::lGetNoNukesCount",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:141"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:142"
    ],
    "compiled": {
     "x86": true,
@@ -60922,7 +61020,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1089,
+   "line": 1139,
    "wrapper": "CvGame::getNoNukesCount",
    "calls": [
     {
@@ -60961,7 +61059,7 @@
    "cfunc": "CvLuaGame::lGetNukesExploded",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:144"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:145"
    ],
    "compiled": {
     "x86": true,
@@ -60970,7 +61068,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1114,
+   "line": 1164,
    "wrapper": "CvGame::getNukesExploded",
    "calls": [
     {
@@ -61009,7 +61107,7 @@
    "cfunc": "CvLuaGame::lGetNumActiveContracts",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:484"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:485"
    ],
    "compiled": {
     "x86": true,
@@ -61018,7 +61116,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4062,
+   "line": 4112,
    "wrapper": null,
    "calls": [
     {
@@ -61072,7 +61170,7 @@
    "cfunc": "CvLuaGame::lGetNumActiveLeagues",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:395"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:396"
    ],
    "compiled": {
     "x86": true,
@@ -61081,7 +61179,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3234,
+   "line": 3284,
    "wrapper": null,
    "calls": [
     {
@@ -61135,7 +61233,7 @@
    "cfunc": "CvLuaGame::lGetNumArchaeologySites",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:434"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:435"
    ],
    "compiled": {
     "x86": true,
@@ -61144,7 +61242,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3721,
+   "line": 3771,
    "wrapper": null,
    "calls": [
     {
@@ -61190,7 +61288,7 @@
    "cfunc": "CvLuaGame::lGetNumAvailableContracts",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:486"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:487"
    ],
    "compiled": {
     "x86": true,
@@ -61199,7 +61297,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4074,
+   "line": 4124,
    "wrapper": null,
    "calls": [
     {
@@ -61253,7 +61351,7 @@
    "cfunc": "CvLuaGame::lGetNumAvailableCorporations",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:339"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:340"
    ],
    "compiled": {
     "x86": true,
@@ -61262,7 +61360,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2647,
+   "line": 2697,
    "wrapper": null,
    "calls": [
     {
@@ -61316,7 +61414,7 @@
    "cfunc": "CvLuaGame::lGetNumCities",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:137"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:138"
    ],
    "compiled": {
     "x86": true,
@@ -61325,7 +61423,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1071,
+   "line": 1121,
    "wrapper": "CvGame::getNumCities",
    "calls": [
     {
@@ -61364,7 +61462,7 @@
    "cfunc": "CvLuaGame::lGetNumCitiesFollowing",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:371"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:372"
    ],
    "compiled": {
     "x86": true,
@@ -61373,7 +61471,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2962,
+   "line": 3012,
    "wrapper": null,
    "calls": [
     {
@@ -61434,7 +61532,7 @@
    "cfunc": "CvLuaGame::lGetNumCitiesPolicyCostMod",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:316"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:317"
    ],
    "compiled": {
     "x86": true,
@@ -61443,7 +61541,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2325,
+   "line": 2375,
    "wrapper": null,
    "calls": [
     {
@@ -61531,7 +61629,7 @@
    "cfunc": "CvLuaGame::lGetNumCitiesTechCostMod",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:317"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:318"
    ],
    "compiled": {
     "x86": true,
@@ -61540,7 +61638,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2345,
+   "line": 2395,
    "wrapper": null,
    "calls": [
     {
@@ -61628,7 +61726,7 @@
    "cfunc": "CvLuaGame::lGetNumCitiesTourismCostMod",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:318"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:319"
    ],
    "compiled": {
     "x86": true,
@@ -61637,7 +61735,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2339,
+   "line": 2389,
    "wrapper": null,
    "calls": [
     {
@@ -61691,7 +61789,7 @@
    "cfunc": "CvLuaGame::lGetNumCivCities",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:138"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:139"
    ],
    "compiled": {
     "x86": true,
@@ -61700,7 +61798,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1077,
+   "line": 1127,
    "wrapper": "CvGame::getNumCivCities",
    "calls": [
     {
@@ -61739,7 +61837,7 @@
    "cfunc": "CvLuaGame::lGetNumCorporationsFounded",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:338"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:339"
    ],
    "compiled": {
     "x86": true,
@@ -61748,7 +61846,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2640,
+   "line": 2690,
    "wrapper": null,
    "calls": [
     {
@@ -61794,7 +61892,7 @@
    "cfunc": "CvLuaGame::lGetNumFollowers",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:370"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:371"
    ],
    "compiled": {
     "x86": true,
@@ -61803,7 +61901,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2953,
+   "line": 3003,
    "wrapper": null,
    "calls": [
     {
@@ -61864,7 +61962,7 @@
    "cfunc": "CvLuaGame::lGetNumFreePolicies",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:425"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:426"
    ],
    "compiled": {
     "x86": true,
@@ -61873,7 +61971,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3527,
+   "line": 3577,
    "wrapper": null,
    "calls": [
     {
@@ -61918,7 +62016,7 @@
    "cfunc": "CvLuaGame::lGetNumGameTurnActive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:135"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:136"
    ],
    "compiled": {
     "x86": true,
@@ -61927,7 +62025,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1059,
+   "line": 1109,
    "wrapper": "CvGame::getNumGameTurnActive",
    "calls": [
     {
@@ -61966,7 +62064,7 @@
    "cfunc": "CvLuaGame::lGetNumHiddenArchaeologySites",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:435"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:436"
    ],
    "compiled": {
     "x86": true,
@@ -61975,7 +62073,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3727,
+   "line": 3777,
    "wrapper": null,
    "calls": [
     {
@@ -62021,7 +62119,7 @@
    "cfunc": "CvLuaGame::lGetNumHumanPlayers",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:92"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:93"
    ],
    "compiled": {
     "x86": true,
@@ -62030,7 +62128,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 822,
+   "line": 872,
    "wrapper": "CvGame::getNumHumanPlayers",
    "calls": [
     {
@@ -62069,7 +62167,7 @@
    "cfunc": "CvLuaGame::lGetNumInactiveContracts",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:485"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:486"
    ],
    "compiled": {
     "x86": true,
@@ -62078,7 +62176,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4068,
+   "line": 4118,
    "wrapper": null,
    "calls": [
     {
@@ -62132,7 +62230,7 @@
    "cfunc": "CvLuaGame::lGetNumLeaguesEverFounded",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:396"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:397"
    ],
    "compiled": {
     "x86": true,
@@ -62141,7 +62239,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3240,
+   "line": 3290,
    "wrapper": null,
    "calls": [
     {
@@ -62195,7 +62293,7 @@
    "cfunc": "CvLuaGame::lGetNumReligionsFounded",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:376"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:377"
    ],
    "compiled": {
     "x86": true,
@@ -62204,7 +62302,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3017,
+   "line": 3067,
    "wrapper": null,
    "calls": [
     {
@@ -62265,7 +62363,7 @@
    "cfunc": "CvLuaGame::lGetNumReligionsStillToFound",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:374"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:375"
    ],
    "compiled": {
     "x86": true,
@@ -62274,7 +62372,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3009,
+   "line": 3059,
    "wrapper": null,
    "calls": [
     {
@@ -62341,7 +62439,7 @@
    "cfunc": "CvLuaGame::lGetNumReplayMessages",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:248"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:249"
    ],
    "compiled": {
     "x86": true,
@@ -62350,7 +62448,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1842,
+   "line": 1892,
    "wrapper": "CvGame::getNumReplayMessages",
    "calls": [
     {
@@ -62389,7 +62487,7 @@
    "cfunc": "CvLuaGame::lGetNumResourceRequiredForBuilding",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:290"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:291"
    ],
    "compiled": {
     "x86": true,
@@ -62398,7 +62496,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2099,
+   "line": 2149,
    "wrapper": null,
    "calls": [
     {
@@ -62465,7 +62563,7 @@
    "cfunc": "CvLuaGame::lGetNumResourceRequiredForImprovement",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:292"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:293"
    ],
    "compiled": {
     "x86": true,
@@ -62474,7 +62572,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2118,
+   "line": 2168,
    "wrapper": null,
    "calls": [
     {
@@ -62541,7 +62639,7 @@
    "cfunc": "CvLuaGame::lGetNumResourceRequiredForRoute",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:293"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:294"
    ],
    "compiled": {
     "x86": true,
@@ -62550,7 +62648,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2136,
+   "line": 2186,
    "wrapper": null,
    "calls": [
     {
@@ -62617,7 +62715,7 @@
    "cfunc": "CvLuaGame::lGetNumResourceRequiredForUnit",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:289"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:290"
    ],
    "compiled": {
     "x86": true,
@@ -62626,7 +62724,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2081,
+   "line": 2131,
    "wrapper": null,
    "calls": [
     {
@@ -62688,7 +62786,7 @@
    "cfunc": "CvLuaGame::lGetNumResourceTotalRequiredForUnit",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:287"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:288"
    ],
    "compiled": {
     "x86": true,
@@ -62697,7 +62795,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2063,
+   "line": 2113,
    "wrapper": null,
    "calls": [
     {
@@ -62759,7 +62857,7 @@
    "cfunc": "CvLuaGame::lGetNumSequentialHumans",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:93"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:94"
    ],
    "compiled": {
     "x86": true,
@@ -62768,7 +62866,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 828,
+   "line": 878,
    "wrapper": "CvGame::getNumSequentialHumans",
    "calls": [
     {
@@ -62814,7 +62912,7 @@
    "cfunc": "CvLuaGame::lGetNumTurnsBetweenVassals",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:447"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:448"
    ],
    "compiled": {
     "x86": true,
@@ -62823,7 +62921,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3835,
+   "line": 3885,
    "wrapper": null,
    "calls": [
     {
@@ -62877,7 +62975,7 @@
    "cfunc": "CvLuaGame::lGetNumUnavailableContracts",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:487"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:488"
    ],
    "compiled": {
     "x86": true,
@@ -62886,7 +62984,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4080,
+   "line": 4130,
    "wrapper": null,
    "calls": [
     {
@@ -62940,7 +63038,7 @@
    "cfunc": "CvLuaGame::lGetNumVictoryVotesTallied",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:204"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:205"
    ],
    "compiled": {
     "x86": true,
@@ -62949,7 +63047,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1472,
+   "line": 1522,
    "wrapper": "CvGame::GetNumVictoryVotesTallied",
    "calls": [
     {
@@ -62988,7 +63086,7 @@
    "cfunc": "CvLuaGame::lGetNumVotesForTeam",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:207"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:208"
    ],
    "compiled": {
     "x86": true,
@@ -62997,7 +63095,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1490,
+   "line": 1540,
    "wrapper": "CvGame::GetNumVotesForTeam",
    "calls": [
     {
@@ -63043,7 +63141,7 @@
    "cfunc": "CvLuaGame::lGetNumWorldWonders",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:152"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:153"
    ],
    "compiled": {
     "x86": true,
@@ -63052,7 +63150,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1163,
+   "line": 1213,
    "wrapper": null,
    "calls": [
     {
@@ -63130,7 +63228,7 @@
    "cfunc": "CvLuaGame::lGetNumYieldTypes",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:506"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:507"
    ],
    "compiled": {
     "x86": true,
@@ -63139,7 +63237,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4276,
+   "line": 4326,
    "wrapper": null,
    "calls": [
     {
@@ -63177,7 +63275,7 @@
    "cfunc": "CvLuaGame::lGetObserverUIOverridePlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:185"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:186"
    ],
    "compiled": {
     "x86": true,
@@ -63186,7 +63284,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1367,
+   "line": 1417,
    "wrapper": "CvGame::getObserverUIOverridePlayer",
    "calls": [
     {
@@ -63225,7 +63323,7 @@
    "cfunc": "CvLuaGame::lGetPausePlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:187"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:188"
    ],
    "compiled": {
     "x86": true,
@@ -63234,7 +63332,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1379,
+   "line": 1429,
    "wrapper": "CvGame::getPausePlayer",
    "calls": [
     {
@@ -63273,7 +63371,7 @@
    "cfunc": "CvLuaGame::lGetPeaceDuration",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:347"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:348"
    ],
    "compiled": {
     "x86": true,
@@ -63282,7 +63380,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2686,
+   "line": 2736,
    "wrapper": "CvGame::GetPeaceDuration",
    "calls": [
     {
@@ -63321,7 +63419,7 @@
    "cfunc": "CvLuaGame::lGetPitbossTurnTime",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:172"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:173"
    ],
    "compiled": {
     "x86": true,
@@ -63330,7 +63428,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1295,
+   "line": 1345,
    "wrapper": "CvGame::getPitbossTurnTime",
    "calls": [
     {
@@ -63369,7 +63467,7 @@
    "cfunc": "CvLuaGame::lGetPlayerRank",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:216"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:217"
    ],
    "compiled": {
     "x86": true,
@@ -63378,7 +63476,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1538,
+   "line": 1588,
    "wrapper": "CvGame::getPlayerRank",
    "calls": [
     {
@@ -63424,7 +63522,7 @@
    "cfunc": "CvLuaGame::lGetPlayerScore",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:217"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:218"
    ],
    "compiled": {
     "x86": true,
@@ -63433,7 +63531,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1544,
+   "line": 1594,
    "wrapper": "CvGame::getPlayerScore",
    "calls": [
     {
@@ -63479,7 +63577,7 @@
    "cfunc": "CvLuaGame::lGetPreviousVoteCast",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:206"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:207"
    ],
    "compiled": {
     "x86": true,
@@ -63488,7 +63586,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1484,
+   "line": 1534,
    "wrapper": "CvGame::GetPreviousVoteCast",
    "calls": [
     {
@@ -63534,7 +63632,7 @@
    "cfunc": "CvLuaGame::lGetProjectCreatedCount",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:230"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:231"
    ],
    "compiled": {
     "x86": true,
@@ -63543,7 +63641,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1632,
+   "line": 1682,
    "wrapper": "CvGame::getProjectCreatedCount",
    "calls": [
     {
@@ -63589,7 +63687,7 @@
    "cfunc": "CvLuaGame::lGetRankPlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:215"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:216"
    ],
    "compiled": {
     "x86": true,
@@ -63598,7 +63696,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1532,
+   "line": 1582,
    "wrapper": "CvGame::getRankPlayer",
    "calls": [
     {
@@ -63644,7 +63742,7 @@
    "cfunc": "CvLuaGame::lGetRankTeam",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:218"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:219"
    ],
    "compiled": {
     "x86": true,
@@ -63653,7 +63751,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1550,
+   "line": 1600,
    "wrapper": "CvGame::getRankTeam",
    "calls": [
     {
@@ -63699,7 +63797,7 @@
    "cfunc": "CvLuaGame::lGetRelationshipDuration",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:346"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:347"
    ],
    "compiled": {
     "x86": true,
@@ -63708,7 +63806,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2681,
+   "line": 2731,
    "wrapper": "CvGame::GetRelationshipDuration",
    "calls": [
     {
@@ -63747,7 +63845,7 @@
    "cfunc": "CvLuaGame::lGetReligionName",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:378"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:379"
    ],
    "compiled": {
     "x86": true,
@@ -63756,7 +63854,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3048,
+   "line": 3098,
    "wrapper": null,
    "calls": [
     {
@@ -63843,7 +63941,7 @@
    "cfunc": "CvLuaGame::lGetReligiousUnrestModifierBuilding",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:327"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:328"
    ],
    "compiled": {
     "x86": true,
@@ -63852,7 +63950,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2466,
+   "line": 2516,
    "wrapper": null,
    "calls": [
     {
@@ -63905,7 +64003,7 @@
    "cfunc": "CvLuaGame::lGetReligiousUnrestModifierBuildingGlobal",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:332"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:333"
    ],
    "compiled": {
     "x86": true,
@@ -63914,7 +64012,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2556,
+   "line": 2606,
    "wrapper": null,
    "calls": [
     {
@@ -63967,7 +64065,7 @@
    "cfunc": "CvLuaGame::lGetRenewDeal",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:349"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:350"
    ],
    "compiled": {
     "x86": true,
@@ -63976,7 +64074,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2691,
+   "line": 2741,
    "wrapper": null,
    "calls": [
     {
@@ -64051,7 +64149,7 @@
    "cfunc": "CvLuaGame::lGetRenewDealGoldPerTurn",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:350"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:351"
    ],
    "compiled": {
     "x86": true,
@@ -64060,7 +64158,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2710,
+   "line": 2760,
    "wrapper": null,
    "calls": [
     {
@@ -64149,7 +64247,7 @@
    "cfunc": "CvLuaGame::lGetRenewDealResourceCount",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:351"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:352"
    ],
    "compiled": {
     "x86": true,
@@ -64158,7 +64256,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2731,
+   "line": 2781,
    "wrapper": null,
    "calls": [
     {
@@ -64253,7 +64351,7 @@
    "cfunc": "CvLuaGame::lGetReplayInfo",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:249"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:250"
    ],
    "compiled": {
     "x86": true,
@@ -64262,7 +64360,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1848,
+   "line": 1898,
    "wrapper": null,
    "calls": [],
    "shape_rule": "textual_body_parse[I]",
@@ -64290,7 +64388,7 @@
    "cfunc": "CvLuaGame::lGetReplayMessage",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:246"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:247"
    ],
    "compiled": {
     "x86": true,
@@ -64299,7 +64397,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1720,
+   "line": 1770,
    "wrapper": null,
    "calls": [
     {
@@ -64417,7 +64515,7 @@
    "cfunc": "CvLuaGame::lGetReplayMessages",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:247"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:248"
    ],
    "compiled": {
     "x86": true,
@@ -64426,7 +64524,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1779,
+   "line": 1829,
    "wrapper": null,
    "calls": [
     {
@@ -64535,7 +64633,7 @@
    "cfunc": "CvLuaGame::lGetResearchAgreementCost",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:310"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:311"
    ],
    "compiled": {
     "x86": true,
@@ -64544,7 +64642,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2285,
+   "line": 2335,
    "wrapper": null,
    "calls": [
     {
@@ -64611,7 +64709,7 @@
    "cfunc": "CvLuaGame::lGetResourceUsageType",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:285"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:286"
    ],
    "compiled": {
     "x86": true,
@@ -64620,7 +64718,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2047,
+   "line": 2097,
    "wrapper": null,
    "calls": [
     {
@@ -64682,7 +64780,7 @@
    "cfunc": "CvLuaGame::lGetScienceMedianModifierBuilding",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:325"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:326"
    ],
    "compiled": {
     "x86": true,
@@ -64691,7 +64789,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2430,
+   "line": 2480,
    "wrapper": null,
    "calls": [
     {
@@ -64744,7 +64842,7 @@
    "cfunc": "CvLuaGame::lGetScienceMedianModifierBuildingGlobal",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:330"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:331"
    ],
    "compiled": {
     "x86": true,
@@ -64753,7 +64851,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2520,
+   "line": 2570,
    "wrapper": null,
    "calls": [
     {
@@ -64806,7 +64904,7 @@
    "cfunc": "CvLuaGame::lGetSpyThreshold",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:340"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:341"
    ],
    "compiled": {
     "x86": true,
@@ -64815,7 +64913,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2654,
+   "line": 2704,
    "wrapper": null,
    "calls": [
     {
@@ -64861,7 +64959,7 @@
    "cfunc": "CvLuaGame::lGetStartEra",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:213"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:214"
    ],
    "compiled": {
     "x86": true,
@@ -64870,7 +64968,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1520,
+   "line": 1570,
    "wrapper": "CvGame::getStartEra",
    "calls": [
     {
@@ -64909,7 +65007,7 @@
    "cfunc": "CvLuaGame::lGetStartTurn",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:107"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:108"
    ],
    "compiled": {
     "x86": true,
@@ -64918,7 +65016,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 922,
+   "line": 972,
    "wrapper": "CvGame::getStartTurn",
    "calls": [
     {
@@ -64957,7 +65055,7 @@
    "cfunc": "CvLuaGame::lGetStartYear",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:109"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:110"
    ],
    "compiled": {
     "x86": true,
@@ -64966,7 +65064,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 934,
+   "line": 984,
    "wrapper": "CvGame::getStartYear",
    "calls": [
     {
@@ -65005,7 +65103,7 @@
    "cfunc": "CvLuaGame::lGetSteamStat",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:407"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:408"
    ],
    "compiled": {
     "x86": true,
@@ -65014,7 +65112,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3225,
+   "line": 3275,
    "wrapper": null,
    "calls": [
     {
@@ -65067,7 +65165,7 @@
    "cfunc": "CvLuaGame::lGetTargetScore",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:115"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:116"
    ],
    "compiled": {
     "x86": true,
@@ -65076,7 +65174,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 970,
+   "line": 1020,
    "wrapper": "CvGame::getTargetScore",
    "calls": [
     {
@@ -65115,7 +65213,7 @@
    "cfunc": "CvLuaGame::lGetTeamRank",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:219"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:220"
    ],
    "compiled": {
     "x86": true,
@@ -65124,7 +65222,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1556,
+   "line": 1606,
    "wrapper": "CvGame::getTeamRank",
    "calls": [
     {
@@ -65170,7 +65268,7 @@
    "cfunc": "CvLuaGame::lGetTeamScore",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:220"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:221"
    ],
    "compiled": {
     "x86": true,
@@ -65179,7 +65277,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1562,
+   "line": 1612,
    "wrapper": "CvGame::getTeamScore",
    "calls": [
     {
@@ -65225,7 +65323,7 @@
    "cfunc": "CvLuaGame::lGetTimeString",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:357"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:358"
    ],
    "compiled": {
     "x86": true,
@@ -65234,7 +65332,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2793,
+   "line": 2843,
    "wrapper": null,
    "calls": [
     {
@@ -65312,7 +65410,7 @@
    "cfunc": "CvLuaGame::lGetTimeStringForYear",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:504"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:505"
    ],
    "compiled": {
     "x86": true,
@@ -65321,7 +65419,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4263,
+   "line": 4313,
    "wrapper": null,
    "calls": [
     {
@@ -65398,7 +65496,7 @@
    "cfunc": "CvLuaGame::lGetTotalPopulation",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:139"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:140"
    ],
    "compiled": {
     "x86": true,
@@ -65407,7 +65505,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1083,
+   "line": 1133,
    "wrapper": "CvGame::getTotalPopulation",
    "calls": [
     {
@@ -65446,7 +65544,7 @@
    "cfunc": "CvLuaGame::lGetTradeRoute",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:429"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:430"
    ],
    "compiled": {
     "x86": true,
@@ -65455,7 +65553,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3587,
+   "line": 3637,
    "wrapper": null,
    "calls": [
     {
@@ -65673,7 +65771,7 @@
    "cfunc": "CvLuaGame::lGetTurnSlice",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:113"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:114"
    ],
    "compiled": {
     "x86": true,
@@ -65682,7 +65780,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 958,
+   "line": 1008,
    "wrapper": "CvGame::getTurnSlice",
    "calls": [
     {
@@ -65721,7 +65819,7 @@
    "cfunc": "CvLuaGame::lGetTurnString",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:98"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:99"
    ],
    "compiled": {
     "x86": true,
@@ -65730,7 +65828,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 858,
+   "line": 908,
    "wrapper": null,
    "calls": [
     {
@@ -65808,7 +65906,7 @@
    "cfunc": "CvLuaGame::lGetTurnYear",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:96"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:97"
    ],
    "compiled": {
     "x86": true,
@@ -65817,7 +65915,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 846,
+   "line": 896,
    "wrapper": "CvGame::getTurnYear",
    "calls": [
     {
@@ -65863,7 +65961,7 @@
    "cfunc": "CvLuaGame::lGetTurnsBetweenMinorCivElections",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:392"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:393"
    ],
    "compiled": {
     "x86": true,
@@ -65872,7 +65970,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3206,
+   "line": 3256,
    "wrapper": null,
    "calls": [
     {
@@ -65918,7 +66016,7 @@
    "cfunc": "CvLuaGame::lGetTurnsUntilMinorCivElection",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:393"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:394"
    ],
    "compiled": {
     "x86": true,
@@ -65927,7 +66025,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3212,
+   "line": 3262,
    "wrapper": null,
    "calls": [
     {
@@ -65973,7 +66071,7 @@
    "cfunc": "CvLuaGame::lGetTutorialLevel",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:125"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:126"
    ],
    "compiled": {
     "x86": true,
@@ -65982,7 +66080,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1013,
+   "line": 1063,
    "wrapper": null,
    "calls": [
     {
@@ -66028,7 +66126,7 @@
    "cfunc": "CvLuaGame::lGetUnitClassCreatedCount",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:225"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:226"
    ],
    "compiled": {
     "x86": true,
@@ -66037,7 +66135,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1608,
+   "line": 1658,
    "wrapper": "CvGame::getUnitClassCreatedCount",
    "calls": [
     {
@@ -66083,7 +66181,7 @@
    "cfunc": "CvLuaGame::lGetUnitCreatedCount",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:224"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:225"
    ],
    "compiled": {
     "x86": true,
@@ -66092,7 +66190,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1602,
+   "line": 1652,
    "wrapper": "CvGame::getUnitCreatedCount",
    "calls": [
     {
@@ -66138,7 +66236,7 @@
    "cfunc": "CvLuaGame::lGetUnitUpgradesTo",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:353"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:354"
    ],
    "compiled": {
     "x86": true,
@@ -66147,7 +66245,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2754,
+   "line": 2804,
    "wrapper": null,
    "calls": [
     {
@@ -66227,7 +66325,7 @@
    "cfunc": "CvLuaGame::lGetUnitedNationsCountdown",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:61"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:62"
    ],
    "compiled": {
     "x86": true,
@@ -66236,7 +66334,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 673,
+   "line": 723,
    "wrapper": "CvGame::GetUnitedNationsCountdown",
    "calls": [
     {
@@ -66275,7 +66373,7 @@
    "cfunc": "CvLuaGame::lGetVariableCitySizeFromPopulation",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:308"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:309"
    ],
    "compiled": {
     "x86": true,
@@ -66284,7 +66382,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2276,
+   "line": 2326,
    "wrapper": null,
    "calls": [
     {
@@ -66337,7 +66435,7 @@
    "cfunc": "CvLuaGame::lGetVassalageEnabledEra",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:453"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:454"
    ],
    "compiled": {
     "x86": true,
@@ -66346,7 +66444,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3865,
+   "line": 3915,
    "wrapper": null,
    "calls": [
     {
@@ -66400,7 +66498,7 @@
    "cfunc": "CvLuaGame::lGetVictory",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:196"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:197"
    ],
    "compiled": {
     "x86": true,
@@ -66409,7 +66507,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1431,
+   "line": 1481,
    "wrapper": "CvGame::getVictory",
    "calls": [
     {
@@ -66448,7 +66546,7 @@
    "cfunc": "CvLuaGame::lGetVoteCast",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:205"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:206"
    ],
    "compiled": {
     "x86": true,
@@ -66457,7 +66555,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1478,
+   "line": 1528,
    "wrapper": "CvGame::GetVoteCast",
    "calls": [
     {
@@ -66503,7 +66601,7 @@
    "cfunc": "CvLuaGame::lGetVotesNeededForDiploVictory",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:201"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:202"
    ],
    "compiled": {
     "x86": true,
@@ -66512,7 +66610,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1460,
+   "line": 1510,
    "wrapper": "CvGame::GetVotesNeededForDiploVictory",
    "calls": [
     {
@@ -66551,7 +66649,7 @@
    "cfunc": "CvLuaGame::lGetWinner",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:195"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:196"
    ],
    "compiled": {
     "x86": true,
@@ -66560,7 +66658,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1425,
+   "line": 1475,
    "wrapper": "CvGame::getWinner",
    "calls": [
     {
@@ -66599,7 +66697,7 @@
    "cfunc": "CvLuaGame::lGetWinningTurn",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:108"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:109"
    ],
    "compiled": {
     "x86": true,
@@ -66608,7 +66706,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 928,
+   "line": 978,
    "wrapper": "CvGame::GetWinningTurn",
    "calls": [
     {
@@ -66647,7 +66745,7 @@
    "cfunc": "CvLuaGame::lGetWorldNumCitiesUnhappinessPercent",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:343"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:344"
    ],
    "compiled": {
     "x86": true,
@@ -66656,7 +66754,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2670,
+   "line": 2720,
    "wrapper": null,
    "calls": [
     {
@@ -66710,7 +66808,7 @@
    "cfunc": "CvLuaGame::lGoldenAgeLength",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:75"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:76"
    ],
    "compiled": {
     "x86": true,
@@ -66719,7 +66817,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 741,
+   "line": 791,
    "wrapper": "CvGame::goldenAgeLength",
    "calls": [
     {
@@ -66765,7 +66863,7 @@
    "cfunc": "CvLuaGame::lHandleAction",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:44"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:45"
    ],
    "compiled": {
     "x86": true,
@@ -66774,7 +66872,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 532,
+   "line": 582,
    "wrapper": null,
    "calls": [
     {
@@ -66817,7 +66915,7 @@
    "cfunc": "CvLuaGame::lHasAdvisorMessageBeenSeen",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:127"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:128"
    ],
    "compiled": {
     "x86": true,
@@ -66826,7 +66924,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1019,
+   "line": 1069,
    "wrapper": null,
    "calls": [
     {
@@ -66879,7 +66977,7 @@
    "cfunc": "CvLuaGame::lIsAchievementUnlocked",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:406"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:407"
    ],
    "compiled": {
     "x86": true,
@@ -66888,7 +66986,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3218,
+   "line": 3268,
    "wrapper": null,
    "calls": [
     {
@@ -66941,7 +67039,7 @@
    "cfunc": "CvLuaGame::lIsBeliefValid",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:401"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:402"
    ],
    "compiled": {
     "x86": true,
@@ -66950,7 +67048,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3295,
+   "line": 3345,
    "wrapper": null,
    "calls": [
     {
@@ -67046,7 +67144,7 @@
    "cfunc": "CvLuaGame::lIsBuildingClassMaxedOut",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:228"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:229"
    ],
    "compiled": {
     "x86": true,
@@ -67055,7 +67153,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1626,
+   "line": 1676,
    "wrapper": "CvGame::isBuildingClassMaxedOut",
    "calls": [
     {
@@ -67107,7 +67205,7 @@
    "cfunc": "CvLuaGame::lIsBuildingEverActive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:262"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:263"
    ],
    "compiled": {
     "x86": true,
@@ -67116,7 +67214,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1903,
+   "line": 1953,
    "wrapper": "CvGame::isBuildingEverActive",
    "calls": [
     {
@@ -67162,7 +67260,7 @@
    "cfunc": "CvLuaGame::lIsBuildingRecommended",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:302"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:303"
    ],
    "compiled": {
     "x86": true,
@@ -67171,7 +67269,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2239,
+   "line": 2289,
    "wrapper": null,
    "calls": [
     {
@@ -67238,7 +67336,7 @@
    "cfunc": "CvLuaGame::lIsCircumnavigated",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:161"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:162"
    ],
    "compiled": {
     "x86": true,
@@ -67247,7 +67345,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1247,
+   "line": 1297,
    "wrapper": "CvGame::isCircumnavigated",
    "calls": [
     {
@@ -67286,7 +67384,7 @@
    "cfunc": "CvLuaGame::lIsCivEverActive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:259"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:260"
    ],
    "compiled": {
     "x86": true,
@@ -67295,7 +67393,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1885,
+   "line": 1935,
    "wrapper": "CvGame::isCivEverActive",
    "calls": [
     {
@@ -67341,7 +67439,7 @@
    "cfunc": "CvLuaGame::lIsCombatWarned",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:295"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:296"
    ],
    "compiled": {
     "x86": true,
@@ -67350,7 +67448,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2155,
+   "line": 2205,
    "wrapper": null,
    "calls": [
     {
@@ -67396,7 +67494,7 @@
    "cfunc": "CvLuaGame::lIsContractActive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:490"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:491"
    ],
    "compiled": {
     "x86": true,
@@ -67405,7 +67503,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4086,
+   "line": 4136,
    "wrapper": null,
    "calls": [
     {
@@ -67466,7 +67564,7 @@
    "cfunc": "CvLuaGame::lIsContractAvailable",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:491"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:492"
    ],
    "compiled": {
     "x86": true,
@@ -67475,7 +67573,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4094,
+   "line": 4144,
    "wrapper": null,
    "calls": [
     {
@@ -67536,7 +67634,7 @@
    "cfunc": "CvLuaGame::lIsCorporationFounded",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:480"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:481"
    ],
    "compiled": {
     "x86": true,
@@ -67545,7 +67643,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4047,
+   "line": 4097,
    "wrapper": null,
    "calls": [
     {
@@ -67606,7 +67704,7 @@
    "cfunc": "CvLuaGame::lIsCustomModOption",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:442"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:443"
    ],
    "compiled": {
     "x86": true,
@@ -67615,7 +67713,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3762,
+   "line": 3812,
    "wrapper": null,
    "calls": [
     {
@@ -67660,7 +67758,7 @@
    "cfunc": "CvLuaGame::lIsDebugMode",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:166"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:167"
    ],
    "compiled": {
     "x86": true,
@@ -67669,7 +67767,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1265,
+   "line": 1315,
    "wrapper": "CvGame::isDebugMode",
    "calls": [
     {
@@ -67717,7 +67815,7 @@
    "cfunc": "CvLuaGame::lIsEverAttackedTutorial",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:281"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:282"
    ],
    "compiled": {
     "x86": true,
@@ -67726,7 +67824,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2031,
+   "line": 2081,
    "wrapper": "CvGame::IsEverAttackedTutorial",
    "calls": [
     {
@@ -67765,7 +67863,7 @@
    "cfunc": "CvLuaGame::lIsEverRightClickMoved",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:120"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:121"
    ],
    "compiled": {
     "x86": true,
@@ -67774,7 +67872,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 991,
+   "line": 1041,
    "wrapper": "CvGame::IsEverRightClickMoved",
    "calls": [
     {
@@ -67813,7 +67911,7 @@
    "cfunc": "CvLuaGame::lIsFinalInitialized",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:179"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:180"
    ],
    "compiled": {
     "x86": true,
@@ -67822,7 +67920,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1331,
+   "line": 1381,
    "wrapper": "CvGame::isFinalInitialized",
    "calls": [
     {
@@ -67861,7 +67959,7 @@
    "cfunc": "CvLuaGame::lIsGameMultiPlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:87"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:88"
    ],
    "compiled": {
     "x86": true,
@@ -67870,7 +67968,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 804,
+   "line": 854,
    "wrapper": "CvGame::isGameMultiPlayer",
    "calls": [
     {
@@ -67909,7 +68007,7 @@
    "cfunc": "CvLuaGame::lIsHideOpinionTable",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:314"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:315"
    ],
    "compiled": {
     "x86": true,
@@ -67918,7 +68016,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2318,
+   "line": 2368,
    "wrapper": null,
    "calls": [
     {
@@ -67980,7 +68078,7 @@
    "cfunc": "CvLuaGame::lIsHost",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:503"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:504"
    ],
    "compiled": {
     "x86": true,
@@ -67989,7 +68087,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4257,
+   "line": 4307,
    "wrapper": null,
    "calls": [
     {
@@ -68035,7 +68133,7 @@
    "cfunc": "CvLuaGame::lIsHotSeat",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:174"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:175"
    ],
    "compiled": {
     "x86": true,
@@ -68044,7 +68142,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1307,
+   "line": 1357,
    "wrapper": "CvGame::isHotSeat",
    "calls": [
     {
@@ -68083,7 +68181,7 @@
    "cfunc": "CvLuaGame::lIsInSomeReligion",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:362"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:363"
    ],
    "compiled": {
     "x86": true,
@@ -68092,7 +68190,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2817,
+   "line": 2867,
    "wrapper": null,
    "calls": [
     {
@@ -68159,7 +68257,7 @@
    "cfunc": "CvLuaGame::lIsLeaderEverActive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:260"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:261"
    ],
    "compiled": {
     "x86": true,
@@ -68168,7 +68266,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1891,
+   "line": 1941,
    "wrapper": "CvGame::isLeaderEverActive",
    "calls": [
     {
@@ -68214,7 +68312,7 @@
    "cfunc": "CvLuaGame::lIsMPOption",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:223"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:224"
    ],
    "compiled": {
     "x86": true,
@@ -68223,7 +68321,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1596,
+   "line": 1646,
    "wrapper": "CvGame::isMPOption",
    "calls": [
     {
@@ -68269,7 +68367,7 @@
    "cfunc": "CvLuaGame::lIsNetworkMultiPlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:86"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:87"
    ],
    "compiled": {
     "x86": true,
@@ -68278,7 +68376,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 798,
+   "line": 848,
    "wrapper": "CvGame::isNetworkMultiPlayer",
    "calls": [
     {
@@ -68317,7 +68415,7 @@
    "cfunc": "CvLuaGame::lIsNoNukes",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:142"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:143"
    ],
    "compiled": {
     "x86": true,
@@ -68326,7 +68424,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1095,
+   "line": 1145,
    "wrapper": "CvGame::isNoNukes",
    "calls": [
     {
@@ -68365,7 +68463,7 @@
    "cfunc": "CvLuaGame::lIsNukesValid",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:237"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:238"
    ],
    "compiled": {
     "x86": true,
@@ -68374,7 +68472,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1673,
+   "line": 1723,
    "wrapper": "CvGame::isNukesValid",
    "calls": [
     {
@@ -68413,7 +68511,7 @@
    "cfunc": "CvLuaGame::lIsOption",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:221"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:222"
    ],
    "compiled": {
     "x86": true,
@@ -68422,7 +68520,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1569,
+   "line": 1619,
    "wrapper": null,
    "calls": [
     {
@@ -68475,7 +68573,7 @@
    "cfunc": "CvLuaGame::lIsPaused",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:189"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:190"
    ],
    "compiled": {
     "x86": true,
@@ -68484,7 +68582,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1397,
+   "line": 1447,
    "wrapper": "CvGame::isPaused",
    "calls": [
     {
@@ -68523,7 +68621,7 @@
    "cfunc": "CvLuaGame::lIsPbem",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:175"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:176"
    ],
    "compiled": {
     "x86": true,
@@ -68532,7 +68630,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1313,
+   "line": 1363,
    "wrapper": "CvGame::isPbem",
    "calls": [
     {
@@ -68571,7 +68669,7 @@
    "cfunc": "CvLuaGame::lIsPitboss",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:176"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:177"
    ],
    "compiled": {
     "x86": true,
@@ -68580,7 +68678,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1319,
+   "line": 1369,
    "wrapper": "CvGame::isPitboss",
    "calls": [
     {
@@ -68619,7 +68717,7 @@
    "cfunc": "CvLuaGame::lIsPitbossHost",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:502"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:503"
    ],
    "compiled": {
     "x86": true,
@@ -68628,7 +68726,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4251,
+   "line": 4301,
    "wrapper": null,
    "calls": [
     {
@@ -68674,7 +68772,7 @@
    "cfunc": "CvLuaGame::lIsProcessingMessages",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:409"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:410"
    ],
    "compiled": {
     "x86": true,
@@ -68683,7 +68781,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3359,
+   "line": 3409,
    "wrapper": null,
    "calls": [
     {
@@ -68729,7 +68827,7 @@
    "cfunc": "CvLuaGame::lIsProjectMaxedOut",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:231"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:232"
    ],
    "compiled": {
     "x86": true,
@@ -68738,7 +68836,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1638,
+   "line": 1688,
    "wrapper": "CvGame::isProjectMaxedOut",
    "calls": [
     {
@@ -68790,7 +68888,7 @@
    "cfunc": "CvLuaGame::lIsProjectRecommended",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:303"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:304"
    ],
    "compiled": {
     "x86": true,
@@ -68799,7 +68897,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2249,
+   "line": 2299,
    "wrapper": null,
    "calls": [
     {
@@ -68866,7 +68964,7 @@
    "cfunc": "CvLuaGame::lIsResolutionPassed",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:473"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:474"
    ],
    "compiled": {
     "x86": true,
@@ -68875,7 +68973,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4000,
+   "line": 4050,
    "wrapper": null,
    "calls": [
     {
@@ -68934,7 +69032,7 @@
    "cfunc": "CvLuaGame::lIsScoreDirty",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:159"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:160"
    ],
    "compiled": {
     "x86": true,
@@ -68943,7 +69041,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1235,
+   "line": 1285,
    "wrapper": "CvGame::isScoreDirty",
    "calls": [
     {
@@ -68982,7 +69080,7 @@
    "cfunc": "CvLuaGame::lIsSimultaneousTeamTurns",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:177"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:178"
    ],
    "compiled": {
     "x86": true,
@@ -68991,7 +69089,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1325,
+   "line": 1375,
    "wrapper": "CvGame::isSimultaneousTeamTurns",
    "calls": [
     {
@@ -69030,7 +69128,7 @@
    "cfunc": "CvLuaGame::lIsSpecialUnitValid",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:235"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:236"
    ],
    "compiled": {
     "x86": true,
@@ -69039,7 +69137,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1661,
+   "line": 1711,
    "wrapper": "CvGame::isSpecialUnitValid",
    "calls": [
     {
@@ -69085,7 +69183,7 @@
    "cfunc": "CvLuaGame::lIsStaticTutorialActive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:118"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:119"
    ],
    "compiled": {
     "x86": true,
@@ -69094,7 +69192,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 981,
+   "line": 1031,
    "wrapper": "CvGame::IsStaticTutorialActive",
    "calls": [
     {
@@ -69133,7 +69231,7 @@
    "cfunc": "CvLuaGame::lIsTeamGame",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:88"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:89"
    ],
    "compiled": {
     "x86": true,
@@ -69142,7 +69240,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 810,
+   "line": 860,
    "wrapper": "CvGame::isTeamGame",
    "calls": [
     {
@@ -69181,7 +69279,7 @@
    "cfunc": "CvLuaGame::lIsTechRecommended",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:306"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:307"
    ],
    "compiled": {
     "x86": true,
@@ -69190,7 +69288,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2267,
+   "line": 2317,
    "wrapper": null,
    "calls": [
     {
@@ -69257,7 +69355,7 @@
    "cfunc": "CvLuaGame::lIsTutorialDebugging",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:124"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:125"
    ],
    "compiled": {
     "x86": true,
@@ -69266,7 +69364,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1007,
+   "line": 1057,
    "wrapper": null,
    "calls": [
     {
@@ -69304,7 +69402,7 @@
    "cfunc": "CvLuaGame::lIsTutorialLogging",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:123"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:124"
    ],
    "compiled": {
     "x86": true,
@@ -69313,7 +69411,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1001,
+   "line": 1051,
    "wrapper": null,
    "calls": [
     {
@@ -69351,7 +69449,7 @@
    "cfunc": "CvLuaGame::lIsUnitClassMaxedOut",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:226"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:227"
    ],
    "compiled": {
     "x86": true,
@@ -69360,7 +69458,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1614,
+   "line": 1664,
    "wrapper": "CvGame::isUnitClassMaxedOut",
    "calls": [
     {
@@ -69412,7 +69510,7 @@
    "cfunc": "CvLuaGame::lIsUnitEverActive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:261"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:262"
    ],
    "compiled": {
     "x86": true,
@@ -69421,7 +69519,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1897,
+   "line": 1947,
    "wrapper": "CvGame::isUnitEverActive",
    "calls": [
     {
@@ -69467,7 +69565,7 @@
    "cfunc": "CvLuaGame::lIsUnitRecommended",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:301"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:302"
    ],
    "compiled": {
     "x86": true,
@@ -69476,7 +69574,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2229,
+   "line": 2279,
    "wrapper": null,
    "calls": [
     {
@@ -69543,7 +69641,7 @@
    "cfunc": "CvLuaGame::lIsUnitedNationsActive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:202"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:203"
    ],
    "compiled": {
     "x86": true,
@@ -69552,7 +69650,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1466,
+   "line": 1516,
    "wrapper": "CvGame::IsUnitedNationsActive",
    "calls": [
     {
@@ -69591,7 +69689,7 @@
    "cfunc": "CvLuaGame::lIsVictoryValid",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:233"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:234"
    ],
    "compiled": {
     "x86": true,
@@ -69600,7 +69698,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1644,
+   "line": 1694,
    "wrapper": "CvGame::isVictoryValid",
    "calls": [
     {
@@ -69646,7 +69744,7 @@
    "cfunc": "CvLuaGame::lIsWorldWonderClass",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:153"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:154"
    ],
    "compiled": {
     "x86": true,
@@ -69655,7 +69753,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1194,
+   "line": 1244,
    "wrapper": null,
    "calls": [
     {
@@ -69708,7 +69806,7 @@
    "cfunc": "CvLuaGame::lMakeCircumnavigated",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:162"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:163"
    ],
    "compiled": {
     "x86": true,
@@ -69717,7 +69815,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1253,
+   "line": 1303,
    "wrapper": "CvGame::makeCircumnavigated",
    "calls": [
     {
@@ -69754,7 +69852,7 @@
    "cfunc": "CvLuaGame::lMakeNukesValid",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:238"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:239"
    ],
    "compiled": {
     "x86": true,
@@ -69763,7 +69861,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1679,
+   "line": 1729,
    "wrapper": "CvGame::makeNukesValid",
    "calls": [
     {
@@ -69807,7 +69905,7 @@
    "cfunc": "CvLuaGame::lMakeSpecialUnitValid",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:236"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:237"
    ],
    "compiled": {
     "x86": true,
@@ -69816,7 +69914,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1667,
+   "line": 1717,
    "wrapper": "CvGame::makeSpecialUnitValid",
    "calls": [
     {
@@ -69860,7 +69958,7 @@
    "cfunc": "CvLuaGame::lMouseoverUnit",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:432"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:433"
    ],
    "compiled": {
     "x86": true,
@@ -69869,7 +69967,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3711,
+   "line": 3761,
    "wrapper": null,
    "calls": [
     {
@@ -69927,7 +70025,7 @@
    "cfunc": "CvLuaGame::lRand",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:242"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:243"
    ],
    "compiled": {
     "x86": true,
@@ -69936,7 +70034,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1698,
+   "line": 1748,
    "wrapper": null,
    "calls": [
     {
@@ -69989,7 +70087,7 @@
    "cfunc": "CvLuaGame::lReloadCustomModOptions",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:441"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:442"
    ],
    "compiled": {
     "x86": true,
@@ -69998,7 +70096,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3755,
+   "line": 3805,
    "wrapper": null,
    "calls": [
     {
@@ -70034,7 +70132,7 @@
    "cfunc": "CvLuaGame::lReloadGameDataDefines",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:440"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:441"
    ],
    "compiled": {
     "x86": true,
@@ -70043,7 +70141,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3748,
+   "line": 3798,
    "wrapper": null,
    "calls": [
     {
@@ -70079,7 +70177,7 @@
    "cfunc": "CvLuaGame::lReviveActivePlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:90"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:91"
    ],
    "compiled": {
     "x86": true,
@@ -70088,7 +70186,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 816,
+   "line": 866,
    "wrapper": "CvGame::ReviveActivePlayer",
    "calls": [
     {
@@ -70125,7 +70223,7 @@
    "cfunc": "CvLuaGame::lSaveReplay",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:251"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:252"
    ],
    "compiled": {
     "x86": true,
@@ -70134,7 +70232,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1855,
+   "line": 1905,
    "wrapper": "CvGame::saveReplay",
    "calls": [
     {
@@ -70171,7 +70269,7 @@
    "cfunc": "CvLuaGame::lScoreBelief",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:402"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:403"
    ],
    "compiled": {
     "x86": true,
@@ -70180,7 +70278,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3317,
+   "line": 3367,
    "wrapper": null,
    "calls": [
     {
@@ -70289,7 +70387,7 @@
    "cfunc": "CvLuaGame::lScorePolicy",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:403"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:404"
    ],
    "compiled": {
     "x86": true,
@@ -70298,7 +70396,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3340,
+   "line": 3390,
    "wrapper": null,
    "calls": [
     {
@@ -70365,7 +70463,7 @@
    "cfunc": "CvLuaGame::lScorePolicyBranch",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:404"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:405"
    ],
    "compiled": {
     "x86": true,
@@ -70374,7 +70472,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3349,
+   "line": 3399,
    "wrapper": null,
    "calls": [
     {
@@ -70441,7 +70539,7 @@
    "cfunc": "CvLuaGame::lSelectedCitiesGameNetMessage",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:52"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:53"
    ],
    "compiled": {
     "x86": true,
@@ -70450,7 +70548,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 596,
+   "line": 646,
    "wrapper": null,
    "calls": [
     {
@@ -70535,7 +70633,7 @@
    "cfunc": "CvLuaGame::lSelectedUnit_SpeculativePopupTradeRoute_Display",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:430"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:431"
    ],
    "compiled": {
     "x86": true,
@@ -70544,7 +70642,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3684,
+   "line": 3734,
    "wrapper": null,
    "calls": [
     {
@@ -70621,7 +70719,7 @@
    "cfunc": "CvLuaGame::lSelectedUnit_SpeculativePopupTradeRoute_Hide",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:431"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:432"
    ],
    "compiled": {
     "x86": true,
@@ -70630,7 +70728,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3699,
+   "line": 3749,
    "wrapper": null,
    "calls": [
     {
@@ -70701,7 +70799,7 @@
    "cfunc": "CvLuaGame::lSelectionListGameNetMessage",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:51"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:52"
    ],
    "compiled": {
     "x86": true,
@@ -70710,7 +70808,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 581,
+   "line": 631,
    "wrapper": null,
    "calls": [
     {
@@ -70789,7 +70887,7 @@
    "cfunc": "CvLuaGame::lSelectionListMove",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:50"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:51"
    ],
    "compiled": {
     "x86": true,
@@ -70798,7 +70896,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 571,
+   "line": 621,
    "wrapper": null,
    "calls": [
     {
@@ -70848,7 +70946,7 @@
    "cfunc": "CvLuaGame::lSetAIAutoPlay",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:156"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:157"
    ],
    "compiled": {
     "x86": true,
@@ -70857,7 +70955,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1217,
+   "line": 1267,
    "wrapper": "CvGame::setAIAutoPlay",
    "calls": [
     {
@@ -70907,7 +71005,7 @@
    "cfunc": "CvLuaGame::lSetActivePlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:184"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:185"
    ],
    "compiled": {
     "x86": true,
@@ -70916,7 +71014,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1361,
+   "line": 1411,
    "wrapper": "CvGame::setActivePlayer",
    "calls": [
     {
@@ -70972,7 +71070,7 @@
    "cfunc": "CvLuaGame::lSetAdvisorBadAttackInterrupt",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:130"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:131"
    ],
    "compiled": {
     "x86": true,
@@ -70981,7 +71079,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1035,
+   "line": 1085,
    "wrapper": null,
    "calls": [
     {
@@ -71032,7 +71130,7 @@
    "cfunc": "CvLuaGame::lSetAdvisorCityAttackInterrupt",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:131"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:132"
    ],
    "compiled": {
     "x86": true,
@@ -71041,7 +71139,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1043,
+   "line": 1093,
    "wrapper": null,
    "calls": [
     {
@@ -71092,7 +71190,7 @@
    "cfunc": "CvLuaGame::lSetAdvisorMessageHasBeenSeen",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:128"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:129"
    ],
    "compiled": {
     "x86": true,
@@ -71101,7 +71199,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1027,
+   "line": 1077,
    "wrapper": null,
    "calls": [
     {
@@ -71158,7 +71256,7 @@
    "cfunc": "CvLuaGame::lSetAdvisorRecommenderCity",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:299"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:300"
    ],
    "compiled": {
     "x86": true,
@@ -71167,7 +71265,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2221,
+   "line": 2271,
    "wrapper": null,
    "calls": [
     {
@@ -71227,7 +71325,7 @@
    "cfunc": "CvLuaGame::lSetAdvisorRecommenderTech",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:305"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:306"
    ],
    "compiled": {
     "x86": true,
@@ -71236,7 +71334,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2259,
+   "line": 2309,
    "wrapper": null,
    "calls": [
     {
@@ -71295,7 +71393,7 @@
    "cfunc": "CvLuaGame::lSetCombatWarned",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:296"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:297"
    ],
    "compiled": {
     "x86": true,
@@ -71304,7 +71402,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2162,
+   "line": 2212,
    "wrapper": null,
    "calls": [
     {
@@ -71355,7 +71453,7 @@
    "cfunc": "CvLuaGame::lSetContractUnits",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:492"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:493"
    ],
    "compiled": {
     "x86": true,
@@ -71364,7 +71462,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4120,
+   "line": 4170,
    "wrapper": null,
    "calls": [
     {
@@ -71427,7 +71525,7 @@
    "cfunc": "CvLuaGame::lSetDebugMode",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:167"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:168"
    ],
    "compiled": {
     "x86": true,
@@ -71436,7 +71534,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1271,
+   "line": 1321,
    "wrapper": "CvGame::setDebugMode",
    "calls": [
     {
@@ -71480,7 +71578,7 @@
    "cfunc": "CvLuaGame::lSetEstimateEndTurn",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:112"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:113"
    ],
    "compiled": {
     "x86": true,
@@ -71489,7 +71587,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 952,
+   "line": 1002,
    "wrapper": "CvGame::setEstimateEndTurn",
    "calls": [
     {
@@ -71533,7 +71631,7 @@
    "cfunc": "CvLuaGame::lSetEverRightClickMoved",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:121"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:122"
    ],
    "compiled": {
     "x86": true,
@@ -71542,7 +71640,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 996,
+   "line": 1046,
    "wrapper": "CvGame::SetEverRightClickMoved",
    "calls": [
     {
@@ -71586,7 +71684,7 @@
    "cfunc": "CvLuaGame::lSetFoundYear",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:389"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:390"
    ],
    "compiled": {
     "x86": true,
@@ -71595,7 +71693,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3186,
+   "line": 3236,
    "wrapper": null,
    "calls": [
     {
@@ -71660,7 +71758,7 @@
    "cfunc": "CvLuaGame::lSetFounder",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:388"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:389"
    ],
    "compiled": {
     "x86": true,
@@ -71669,7 +71767,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3176,
+   "line": 3226,
    "wrapper": null,
    "calls": [
     {
@@ -71734,7 +71832,7 @@
    "cfunc": "CvLuaGame::lSetGameState",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:199"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:200"
    ],
    "compiled": {
     "x86": true,
@@ -71743,7 +71841,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1450,
+   "line": 1500,
    "wrapper": null,
    "calls": [
     {
@@ -71794,7 +71892,7 @@
    "cfunc": "CvLuaGame::lSetGameTurn",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:95"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:96"
    ],
    "compiled": {
     "x86": true,
@@ -71803,7 +71901,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 840,
+   "line": 890,
    "wrapper": "CvGame::setGameTurn",
    "calls": [
     {
@@ -71847,7 +71945,7 @@
    "cfunc": "CvLuaGame::lSetHolyCity",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:386"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:387"
    ],
    "compiled": {
     "x86": true,
@@ -71856,7 +71954,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3155,
+   "line": 3205,
    "wrapper": null,
    "calls": [
     {
@@ -71922,7 +72020,7 @@
    "cfunc": "CvLuaGame::lSetHumanAIPath",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:168"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:169"
    ],
    "compiled": {
     "x86": true,
@@ -71931,7 +72029,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1277,
+   "line": 1327,
    "wrapper": "CvGame::setHumanAIPath",
    "calls": [
     {
@@ -71975,7 +72073,7 @@
    "cfunc": "CvLuaGame::lSetMaxCityElimination",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:106"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:107"
    ],
    "compiled": {
     "x86": true,
@@ -71984,7 +72082,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 916,
+   "line": 966,
    "wrapper": "CvGame::setMaxCityElimination",
    "calls": [
     {
@@ -72028,7 +72126,7 @@
    "cfunc": "CvLuaGame::lSetMaxTurns",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:103"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:104"
    ],
    "compiled": {
     "x86": true,
@@ -72037,7 +72135,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 898,
+   "line": 948,
    "wrapper": "CvGame::setMaxTurns",
    "calls": [
     {
@@ -72081,7 +72179,7 @@
    "cfunc": "CvLuaGame::lSetMinimumFaithNextPantheon",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:360"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:361"
    ],
    "compiled": {
     "x86": true,
@@ -72090,7 +72188,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 2811,
+   "line": 2861,
    "wrapper": null,
    "calls": [
     {
@@ -72149,7 +72247,7 @@
    "cfunc": "CvLuaGame::lSetName",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:240"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:241"
    ],
    "compiled": {
     "x86": true,
@@ -72158,7 +72256,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1685,
+   "line": 1735,
    "wrapper": "CvGame::setName",
    "calls": [
     {
@@ -72202,7 +72300,7 @@
    "cfunc": "CvLuaGame::lSetNumVotesForTeam",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:208"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:209"
    ],
    "compiled": {
     "x86": true,
@@ -72211,7 +72309,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1496,
+   "line": 1546,
    "wrapper": "CvGame::SetNumVotesForTeam",
    "calls": [
     {
@@ -72261,7 +72359,7 @@
    "cfunc": "CvLuaGame::lSetObserverUIOverridePlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:186"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:187"
    ],
    "compiled": {
     "x86": true,
@@ -72270,7 +72368,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1373,
+   "line": 1423,
    "wrapper": "CvGame::setObserverUIOverridePlayer",
    "calls": [
     {
@@ -72314,7 +72412,7 @@
    "cfunc": "CvLuaGame::lSetOption",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:222"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:223"
    ],
    "compiled": {
     "x86": true,
@@ -72323,7 +72421,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1584,
+   "line": 1634,
    "wrapper": null,
    "calls": [
     {
@@ -72380,7 +72478,7 @@
    "cfunc": "CvLuaGame::lSetPausePlayer",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:188"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:189"
    ],
    "compiled": {
     "x86": true,
@@ -72389,7 +72487,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1384,
+   "line": 1434,
    "wrapper": null,
    "calls": [
     {
@@ -72448,7 +72546,7 @@
    "cfunc": "CvLuaGame::lSetPitbossTurnTime",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:173"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:174"
    ],
    "compiled": {
     "x86": true,
@@ -72457,7 +72555,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1301,
+   "line": 1351,
    "wrapper": "CvGame::setPitbossTurnTime",
    "calls": [
     {
@@ -72501,7 +72599,7 @@
    "cfunc": "CvLuaGame::lSetPlotExtraYield",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:256"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:257"
    ],
    "compiled": {
     "x86": true,
@@ -72510,7 +72608,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1873,
+   "line": 1923,
    "wrapper": "CvGame::setPlotExtraYield",
    "calls": [
     {
@@ -72572,7 +72670,7 @@
    "cfunc": "CvLuaGame::lSetScoreDirty",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:160"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:161"
    ],
    "compiled": {
     "x86": true,
@@ -72581,7 +72679,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1241,
+   "line": 1291,
    "wrapper": "CvGame::setScoreDirty",
    "calls": [
     {
@@ -72625,7 +72723,7 @@
    "cfunc": "CvLuaGame::lSetStartYear",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:110"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:111"
    ],
    "compiled": {
     "x86": true,
@@ -72634,7 +72732,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 940,
+   "line": 990,
    "wrapper": "CvGame::setStartYear",
    "calls": [
     {
@@ -72678,7 +72776,7 @@
    "cfunc": "CvLuaGame::lSetStaticTutorialActive",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:119"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:120"
    ],
    "compiled": {
     "x86": true,
@@ -72687,7 +72785,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 986,
+   "line": 1036,
    "wrapper": "CvGame::SetStaticTutorialActive",
    "calls": [
     {
@@ -72731,7 +72829,7 @@
    "cfunc": "CvLuaGame::lSetTargetScore",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:116"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:117"
    ],
    "compiled": {
     "x86": true,
@@ -72740,7 +72838,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 976,
+   "line": 1026,
    "wrapper": "CvGame::setTargetScore",
    "calls": [
     {
@@ -72784,7 +72882,7 @@
    "cfunc": "CvLuaGame::lSetUnitedNationsCountdown",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:62"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:63"
    ],
    "compiled": {
     "x86": true,
@@ -72793,7 +72891,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 679,
+   "line": 729,
    "wrapper": null,
    "calls": [
     {
@@ -72844,7 +72942,7 @@
    "cfunc": "CvLuaGame::lSetVictoryValid",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:234"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:235"
    ],
    "compiled": {
     "x86": true,
@@ -72853,7 +72951,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1650,
+   "line": 1700,
    "wrapper": null,
    "calls": [
     {
@@ -72910,7 +73008,7 @@
    "cfunc": "CvLuaGame::lSetWinner",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:197"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:198"
    ],
    "compiled": {
     "x86": true,
@@ -72919,7 +73017,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1437,
+   "line": 1487,
    "wrapper": "CvGame::setWinner",
    "calls": [
     {
@@ -72969,7 +73067,7 @@
    "cfunc": "CvLuaGame::lSpewTestEvents",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:444"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:445"
    ],
    "compiled": {
     "x86": true,
@@ -72978,7 +73076,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 3776,
+   "line": 3826,
    "wrapper": null,
    "calls": [
     {
@@ -73061,7 +73159,7 @@
    "cfunc": "CvLuaGame::lToggleDebugMode",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:169"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:170"
    ],
    "compiled": {
     "x86": true,
@@ -73070,7 +73168,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1283,
+   "line": 1333,
    "wrapper": "CvGame::toggleDebugMode",
    "calls": [
     {
@@ -73107,7 +73205,7 @@
    "cfunc": "CvLuaGame::lUpdateFOW",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:170"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:171"
    ],
    "compiled": {
     "x86": true,
@@ -73116,7 +73214,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 1289,
+   "line": 1339,
    "wrapper": "CvGame::setFOW",
    "calls": [
     {
@@ -73160,7 +73258,7 @@
    "cfunc": "CvLuaGame::lUpdateScore",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:45"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:46"
    ],
    "compiled": {
     "x86": true,
@@ -73169,7 +73267,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 540,
+   "line": 590,
    "wrapper": "CvGame::updateScore",
    "calls": [
     {
@@ -73213,7 +73311,7 @@
    "cfunc": "CvLuaGame::lVictoryDelay",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:76"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:77"
    ],
    "compiled": {
     "x86": true,
@@ -73222,7 +73320,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 747,
+   "line": 797,
    "wrapper": "CvGame::victoryDelay",
    "calls": [
     {
@@ -73268,7 +73366,7 @@
    "cfunc": "CvLuaGame::lWriteCSV",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:500"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:501"
    ],
    "compiled": {
     "x86": true,
@@ -73277,7 +73375,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4241,
+   "line": 4291,
    "wrapper": null,
    "calls": [
     {
@@ -73326,7 +73424,7 @@
    "cfunc": "CvLuaGame::lWriteMPMP",
    "registration": "Method",
    "registered_at": [
-    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:511"
+    "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp:512"
    ],
    "compiled": {
     "x86": true,
@@ -73335,7 +73433,7 @@
    "instance_type": "CvGame",
    "self": false,
    "file": "CvGameCoreDLL_Expansion2/Lua/CvLuaGame.cpp",
-   "line": 4299,
+   "line": 4349,
    "wrapper": "CvGame::WriteMPMP",
    "calls": [
     {
@@ -238075,7 +238173,7 @@
    "Deal": 61,
    "Exe": 11,
    "Fractal": 5,
-   "Game": 380,
+   "Game": 381,
    "League": 61,
    "Map": 38,
    "Player": 1274,
@@ -238086,13 +238184,13 @@
   },
   "by_access": {
    "mixed": 51,
-   "read": 2836,
+   "read": 2837,
    "unknown": 13,
    "write": 588
   },
   "by_access_rule": {
    "const_members_only[C]": 1892,
-   "getters(const or by name)[I]": 900,
+   "getters(const or by name)[I]": 901,
    "net": 3,
    "no_game_calls": 44,
    "ui": 10,
@@ -238105,9 +238203,9 @@
    "returns_closure": 4,
    "returns_iterator": 4,
    "returns_new_instance": 5,
-   "table_arg": 8,
-   "table_result": 63,
-   "variable_args": 13,
+   "table_arg": 9,
+   "table_result": 64,
+   "variable_args": 14,
    "variable_results": 14
   },
   "by_depends_on": {
@@ -238122,7 +238220,7 @@
   "pure_of_args_definition": "cacheable and no call to an active-player / UI-state / RNG source; the result still depends on game state, so a cache is valid only until the next state change",
   "callee_effects": {
    "net": 3,
-   "read": 6413,
+   "read": 6417,
    "ui": 12,
    "unknown": 23,
    "write": 646

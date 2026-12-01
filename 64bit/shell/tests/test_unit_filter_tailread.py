@@ -91,7 +91,9 @@ def cpu_level(mf):
 def test_model_tail_stream_levels_same_bytes(mf, key, cache):
     """Each level in the composite: the drops and records of the direct path, the driver's buffers as written, every record
     read equal to the direct path's copy (cache=verify), and with key verify every tail run equal to memcpy's read."""
-    kv = dict(model_map_cache=cache)
+    # ticket 0980 (D340): model_capture_staging is 1 by default since beta 6, which forwards the tail instead of reading
+    # it; these cases test 0758's read, the route with the key 0
+    kv = dict(model_map_cache=cache, model_capture_staging="0")
     if key:
         kv["model_tail_stream"] = key
     mf.run.set_ini(**kv)

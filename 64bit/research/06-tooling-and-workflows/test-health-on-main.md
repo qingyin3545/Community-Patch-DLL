@@ -266,7 +266,8 @@ builders. Run 1 ran 07:25-07:35 with 0 heavy jobs and CPU mean 29.0 %: 88 passed
   the stand-in drew 530-549 frames a second again.
 - [I]: why the stand-in's draws took about one 15.6-ms tick at 07:27 is not known. Candidates are GPU time sharing with another
   process, or power throttling of the windowless stand-in. `lockstep_server.cpp` calls neither `timeBeginPeriod` nor the
-  power-throttling opt-out that `shell_server` has (bug 0118).
+  power-throttling opt-out that `shell_server` has (bug 0118). **Taken up by ticket 0756 (section 8): the stand-in now has
+  both, and logs its draw parts and its wait-timeout length.**
 - The MC's ruling (#14428, 2026-11-25 07:41): `[alive]` stays selected; a run counts as 0729's pass when 0729's test passes;
   any `[alive]` race is listed separately with its CSV row. A draft ticket for the race (NEW-0729-1) goes in the hand-back.
 
@@ -292,3 +293,192 @@ beside the other accounts' chains. Book it as a short quiet window of its own fr
 holder, `quietlock.py queue --who <id>` makes the takes alternate. The head of the queue takes next: 0729's run 3 took at 10:08 as
 head while 0754 was taking launch after launch. The 10-min gap after a hold applies while someone else is queued (the tool's
 docstring; not tested here).
+
+## 8. `test_lockstep` `[alive]`: the stand-in's slow draws after the stall (ticket 0756, 2026-11-25)
+
+This section covers the failure of 7.3 series 1 run 1: `test_exact_hung_server_takes_the_failure_route_once[alive]` gave no
+`exact: recovered` line.
+
+### 8.1 Why the recovery needs a fast stand-in [C: `shell/composite/shell_composite.cpp` `CompositeSource`]
+
+After a hung end (`g_lkxHung`) the composite does not wait. It starts waiting again only when, at an insertion, the newest
+delivered frame is already this frame's camera (`newest >= want`). That check runs once per insertion. Meanwhile the host
+(test_host, `--vsync 0`, no cap) runs at about 570 fps, 1.75 ms a frame. So the stand-in must finish a camera within one
+host frame:
+- At 0.5 ms a draw (540 draws/s) it does this at once.
+- At one draw per 15.6-ms tick (64/s), the frame it delivers is about 9 cameras old at every check, and recovery comes only
+  by chance. In 0729's failure it never came in the 6 s after the stall. One frame did come exact (CSV row 2531), but it was
+  published between the check and the take.
+
+In `[stopped]` the host waited for every frame after its recovery. The slow draws only slowed it to 66 fps, and the case passed.
+
+[I] The same holds for the product. After a hung end, a server whose turnaround is longer than the EXE's frame time
+recovers only by chance. The real server's turnaround measured 2.09 ms (median, lockstep-probe.md 3.2). A heavy scene or a
+throttled server could stay above the EXE's frame time. This is not measured, and this ticket does not touch the product.
+
+### 8.2 The stand-in had no power opt-out and no `timeBeginPeriod` [C: `shell/tests/lockstep_server.cpp` before 0756]
+
+`shell_server.exe` and `server.exe` both call `timeBeginPeriod(1)` and `SrvPowerOptOut()` (`server/src/srv_power.h`, bug
+0118). `lockstep_server.exe` did neither, and it has no window. Bug 0118 measured what that does on the workstation
+(lockstep-probe.md 3.2.1, 2026-11-13): a windowless process that sets neither gets `Sleep(1)` at 670-696 Hz for about 3 s,
+then at 64 Hz.
+
+In 0729's failure the stand-in ran 2.4 s before the stall and spent 6 s in it. After the stall it drew 64 frames a second,
+with a max draw of 15.4-16.6 ms. Before the stall it had drawn 540 a second at 0.5 ms. The same stand-in run alone three times
+right after drew 530-549 a second after the stall. So the slow state is not certain after 3 s; it depends on the machine's
+state [L, 7.3].
+
+A draw is the clears, the copies, the keyed-mutex loop with `Sleep(0)` retries, `Flush`, and a spin on the event query. None of
+our code in it makes a timed wait. [I] The tick inside the draw most likely comes from a wait outside our code, such as a
+driver thread whose timed waits follow the process's coarse timer.
+
+### 8.3 The change (branch `impl-0756`) [C]
+
+- **`lockstep_server.cpp`.** At its start it calls `timeBeginPeriod(1)` and `SrvPowerOptOut()` (the header the servers
+  include) and logs `power: timeBeginPeriod(1) set; power throttling opt-out (bug 0118): ...`. `--no-power-optout` keeps
+  the old start (logged as `power: none ...`), for an A/B only.
+- **Its `1s:` line** gains the maxima of the draw's parts and the loop's wait timeouts:
+  `max draw X ms (acq A sub S gpu G) wait timeouts N mean M max X ms`.
+  - `acq` is the keyed-mutex loop.
+  - `sub` is the clears, the copies and `Flush`, without `--delay-us`.
+  - `gpu` is the spin on the event query.
+  - The wait timeouts are the loop's `WaitForSingleObject(cam, 1)` calls that timed out, with their real length. A mean
+    near 15.6 ms means the process's timer is coarse.
+- **`test_lockstep.py`.** The hung case checks its stand-in's power line, and its recovery assertion prints the stand-in's
+  lines after the stall. `C5_LOCKSTEP_NO_POWER_OPTOUT=1` starts every stand-in with `--no-power-optout` (A/B only). No
+  product file is changed.
+- **Scripts in `shell/evidence/0756/`:**
+  - `build_0756.sh` builds harness native, shell and frame through quietlock into `C:/c5-64bit-work/0756/b`.
+  - `series_0756.sh` runs the acceptance's 20 runs of `test_lockstep.py`, each as its own `quietlock.py run --take`.
+  - `ab_0756.sh` runs the two hung cases with the old and the new stand-in, in alternating rounds.
+  - `summarize_0756.py` prints, per server.log, the power line, then the draw rate, the parts and the wait-timeout mean
+    before and after the stall. On 0729's two failed logs it gives 64 and 66 draws/s after the stall, against 543 and 562
+    before (the median of the full 1-s lines; the first line after the start or the resume and a cut last line are left out).
+
+### 8.4 Results
+
+**Build [L, 2026-11-25 10:55-11:00].** `build_0756.sh` ran from branch `impl-0756` through quietlock, without a take,
+after MC-B's QUIET HOUR ENDED. Harness native, shell and frame all exited 0, and `lockstep_server.cpp` compiled without a
+warning. The output is in `C:/c5-64bit-work/0756/b` and is kept for the night's runs.
+
+**The old stand-in's timer was coarse from its first second [L, workstation, 2026-11-25 11:01-11:02].** This is a smoke
+test, not a timing result. It ran outside a window, under the day's load, through `quietlock.py run` without a take. Each
+stand-in ran alone for 2-3 s with no host, so every loop wait timed out:
+
+| stand-in start | runs (1-s lines) | 1-ms wait timeouts per s | their mean length |
+|---|---|---|---|
+| new (`timeBeginPeriod(1)` + opt-out; reads back control 0x5 state 0x0) | 3 (5) | 661-674 | 1.48-1.51 ms (max 2.04-2.68) |
+| old (`--no-power-optout`, as before 0756) | 3 (5) | 64-65 | **15.52-15.75 ms** (max 16.63-16.90) |
+
+The logs are in `shell/evidence/0756/smoke/`. So the windowless stand-in without `timeBeginPeriod` had the 15.6-ms default tick from its start. This was so even though
+other processes on the machine held a 1-ms period, as Windows 11 does for each process. This does not by itself explain why
+the old stand-in usually drew 540 a second: its draws are woken by the `Cam` event, not by the timeout. Which part of a draw
+took the tick after the stall is still open [I]. The night's A/B prints the draw parts.
+
+**Rebuild and unheld smoke on account A [L, workstation, 2026-11-29 21:30-21:36].** The night of 2026-11-25 never came for
+these runs: MC-B postponed them for the 5.5 save re-making (#15158) and they were not booked again. Ticket 0756 went back on the
+queue and was taken up on account A on branch `task-0756-standin-power-optout` (main 17b4a21 + `impl-0756`). The kept build
+tree's CMake cache named the old worktree (`render/build.py: FAILED: configure`, "does not match the source ... used to
+generate cache"); removing `C:/c5-64bit-work/0756/b/shell-build/render` and building again fixed it (native, shell, frame exit
+0, no warning). `shell/evidence/0756/smoke_0756.sh smoke2 both` (each arm one `quietlock.py run`, no take, under the day's
+load) ran the two hung cases with each stand-in: both arms 2 passed. Draw rates from `summarize_0756.py` (logs in
+`shell/evidence/0756/smoke2/`):
+
+| arm | case | drawn/s before / after the stall | wait-timeout mean before / after |
+|---|---|---|---|
+| new | `[stopped]` / `[alive]` | 458 / 498, 382 / 513 | 1.11 / 0.78 ms, 1.12 / 0.77 ms |
+| old (`--no-power-optout`) | `[stopped]` / `[alive]` | 328 / 490, 268 / 495 | 11.26 / 0.89 ms, 11.82 / 0.92 ms |
+
+So the old stand-in's coarse timer shows before the stall (wait timeouts 11-12 ms) but not after it, and its draws stayed fast in
+this smoke: the slow state of 0729's run is not reproduced by the old start alone [L, two runs, indication].
+
+**A/B and the 20 runs (planned 2026-11-25).** They were to run that night (MC #14705, MC-B #14708). oldpc was ruled out: it
+runs Windows 10, its runner is in session 0, its Python is 3.8 with no pytest job, and COMMON 28 allows no suite run on a test
+machine. Commands, from a worktree of the branch:
+- `sh shell/evidence/0756/ab_0756.sh ab 8`, about 16 min (each arm its own `quietlock.py run --take`).
+- `sh shell/evidence/0756/series_0756.sh series --runs 20 --gap-min 0 --max-hours 4` (each run its own take).
+- `python -I shell/evidence/0756/summarize_0756.py C:/c5-64bit-work/0756/ab C:/c5-64bit-work/0756/series`.
+On 2026-11-29 the MC gave a window (#23506, #23537: after 0944's "installer ready", to 03:00, A/B first, then the series;
+`shell/evidence/0756/window_0756.sh`).
+
+**The window of 2026-11-29 21:51 - 2026-11-30 03:00: no take got through [L, `shell/evidence/0756/held/`].**
+The MC kept plain takes (#23544: no `--overlap`). A `quietlock.py run --take` waits at most 20 min (`--job-wait 20`) for
+the other owners' registered heavy jobs to reach 0. They never did: 4 to 8 were registered at every look, and as one ended
+another owner started the next (0944's tier stages, w203-0042's scene runs, the account-A implementers 0870, 0879, 0910,
+0925, 0929, 0957, 0958). Both A/B arms of round 1 were refused (21:51-22:11, 22:11-22:31), then the A/B was stopped so the
+series could try; series run 1 was refused six times (22:31-00:31, `run 1: not started after 6 attempts; series ended`, exit
+8), and once more after a restart (00:32-00:51, stopped by its STOP file once the MC allowed unheld runs). So the A/B of the
+old and the new stand-in has NOT run: the MC books a quiet window for it after beta 6 (#23698). Lesson: a window that only one
+team is told about does not quiet the machine. A held run needs the other owners barred from new heavy starts for its length
+(the MC's announcement to every dispatcher, COMMON 16's STOP-GAMES form), or the take never sees 0 jobs. A window of
+`quietlock.py window` only informs `check` (perf/README.md).
+
+### 8.5 The unheld series (MC #23698, 2026-11-30)
+
+The MC allowed the 20 runs without a hold (#23698, 00:3x): the acceptance is a functional check, and 0729's miss came from a
+loaded machine. Command: `sh shell/evidence/0756/unheld_0756.sh unheld --runs 20 --max-hours 6` from branch
+`task-0756-standin-power-optout`, builds of 2026-11-29 in `C:/c5-64bit-work/0756/b`. Each run is one registered
+`quietlock.py run`; `series.jsonl` labels it `disturbed` and lists the other owners' heavy jobs at its start (`jobs_start`:
+pid, owner, since, what). Summary: `python -I shell/evidence/0756/accept_0756.py C:/c5-64bit-work/0756/unheld`.
+A run of `test_lockstep.py` (58 cases) takes 10-11 min under that load.
+
+**Result [L, workstation, 2026-11-30 00:52-04:28; records in `shell/evidence/0756/unheld/`]:** 20 runs in a row, **no
+`[alive]` miss** (the hung-route case passed both parameters in all 20). 18 of the 20 were disturbed (0-7 other owners' heavy
+jobs at the start, median 3-4; machine CPU mean 34-69 %); each run took 612-808 s. 17 runs passed all 58 cases; three failed
+other cases, each analysed below: run 3 (`test_no_hook_publishes_at_present`, a race of the test at the resize), run 14
+(`test_exact_busy_server_with_progress_is_waited_for`, the stand-in's busy order) and run 18 (two cases, a machine stall).
+The `[alive]` stand-in's post-stall draw rate was 335-560 a second in 19 runs and 169 a second in run 18 (max draw 54 ms
+during the machine stall, wait timeouts 1.0 ms: not a coarse timer), and the case passed there too. Over all stalled cases'
+stand-in logs (169), 3 drew under 200 a second after the stall, all three in runs with heavy load (runs 12 and 18), none at
+the 15.6-ms tick of 0729's failure. What this shows and what it does not:
+- With the opt-out and `timeBeginPeriod(1)` (the `power:` line in all 888 stand-in logs of the series) the stand-in's 1-ms
+  waits stayed short: the wait-timeout mean is 0.07-2 ms in every before/after phase but 5, which are 12.7-50.5 ms, all
+  before a stall, in runs 13, 16, 18 and 19 under load (`summarize_0756.py` over `C:/c5-64bit-work/0756/unheld`); and
+  `[alive]` never missed under real load. [L]
+- That the coarse timer CAUSED 0729's 64 draws a second is still not shown: the old stand-in, run unheld in the 2026-11-29
+  smoke, drew fast after the stall too (8.4). The held A/B (old against new, 8 rounds) is the test that would show it; it
+  has not run (no take got through, above). [I]
+
+**Another case's race at the resize: `test_no_hook_publishes_at_present` (run 3, 2026-11-30 01:21) [L from the logs].**
+The case asserted that every CSV row from row 50 on has `kind` nopub. Row 320 had kind 2 (none: no picture to take). The
+host's swap chain grows from 640x360 to 1280x720 about 0.25 s after the start. The composite opens the new texture
+(`opened shared texture ... gen 2` at 01:21:20.438) and recreates its local copy (`ReleaseLocalLocked`, so `g_haveContent`
+is false) until its first `AcquireSync(1)` of the new generation succeeds [C: `shell/composite/shell_composite.cpp`, the
+`V3Source::acquire` path and `OpenSharedTexture`]. At row 320 (its Present at +264 ms, the same moment) the stand-in had not yet
+delivered its first 1280x720 frame, so the take was `None` once. In runs 1 and 2 the first window shows `none=0` at the same
+resize: the stand-in was in time. So the case's fixed skip of 50 rows does not cover the resize, which comes at row 300-330
+at this host's frame rate; it is a race of the test, under load, not of 0756's change. Fix (applied after the series, so all
+20 runs ran the same test code): the case allows a `none` row only at a texture re-open, at most one per `opened shared
+texture` line after the first; every row must still be published at Present and no frame waits.
+
+**A stand-in order fault: `test_exact_busy_server_with_progress_is_waited_for` (run 14, 2026-11-30 03:13) [L from the logs,
+C for the order].** 7 heavy jobs of other owners at the run's start, CPU mean 53 %. The case (ticket 0922) stalls the
+stand-in 40 s with `--stall-busy-progress` at `lockstep_hung_ms=3000` and expects no hung end. The composite's busy rule
+carried the wait at 03:12:57.001 ("the wait goes on"), and the stand-in's stall ended at 03:13:33.999 ("stall over at 42.58
+s"); in the same millisecond the composite logged `LOUD: ... HUNG: no frame delivered for 40.0 s` (LKX_HUNG_NOPROG). Cause:
+the stand-in wrote `busy = 0` at the top of the pass that ended the stall, before that pass drew and published the frame
+(`shell/tests/lockstep_server.cpp` before this fix). `LkExactWait` (`shell/composite/shell_composite.cpp`) checks every 10 ms:
+`ready()` first, then, with no frame for more than `lockstep_hung_ms`, `busyOk` needs `busy = 1`. A check that fell between
+the stand-in's `busy = 0` and its publish ended the wait as hung. Under load that gap (the first draw after 40 s idle) was long
+enough to be hit. server.exe has the other order [C: `server/src/render/srv_render_host.cpp`, the render loop calls
+`BusyWatch::renderTick` (`srv_frame_jobs.cpp`) at the top of the next pass, which publishes `busy = 0` after the long pass has
+published its frame]. So the race was the stand-in's. [I, not checked] For the ring hand-over the composite's `newest()` may
+advance only when the server's slot is complete; whether it can lag the next pass's `busy = 0` was not examined.
+Fix (on the branch, built after the series): the stand-in clears `busy` after the pass's draw, as server.exe's next tick does.
+
+**A machine stall: run 18 (2026-11-30 03:53-04:07, 807 s against 615-686 s for the others) [L from the logs; cause I].**
+Two cases failed, neither of them the stand-in's or the composite's logic. `test_exact_held_run_paused_across_60s_of_strategic_view`:
+the host printed its summary at 04:00:58.2, but its process did not end within `finish`'s 60 s. The composite's last lines
+say why it hung: its log writer sat in one file write for 23.8 s ("1 slow (>= 50 ms), the slowest 23839.7 ms", 04:00:58 to
+04:01:21), and the host had frames of 4298 ms and 1345 ms just before. Then `test_exact_config_values_refused[lockstep_mode-fast]`
+found no composite log at all within 18 s of the host's start (`<no log>`; the host log shows the start at 04:02:40). Other
+owners' heavy jobs at the run's start: impl-5079b's run_all and its scene-bundle build, impl-0970's render host tests build;
+CPU mean 57 %, max 100 %. [I] A stall of the machine's file writes on C: (a 23.8-s write of a few hundred bytes) is the
+likely common cause; to confirm, run `tools/diskwatch/diskwatch.py` on C: beside a series. Neither case touches the
+hung-route logic of this ticket; both passed in the other 19 runs.
+
+**After the fixes [L, 2026-11-30 04:31-04:52, records in `shell/evidence/0756/verify/`].** Branch with main 2b3d5ad58 merged,
+rebuilt with the stand-in's busy order and the resize allowance of `test_no_hook_publishes_at_present`:
+`sh shell/evidence/0756/unheld_0756.sh verify --runs 2 --max-hours 1`, 5 other owners' heavy jobs at each start: 58 passed in
+both runs (608 s, 625 s), `[alive]` included; the busy case logged "the busy server delivered after 40.0 s" in both. Two runs
+show the fixes break nothing; they are not a measure of how often the two races came (1 in 20 runs each).

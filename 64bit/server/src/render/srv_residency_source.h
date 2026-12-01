@@ -244,6 +244,21 @@ struct ResidencySourceConfig
 	// kIdleAfterLoadRestHoldDefaultMs (0). The host's server.cfg key render_idle_bake_after_load_hold_ms sets it.
 	int idleBakeAfterLoadHoldMs = -1;
 
+	// ticket 0882 (terrain-bake-residency.md 10): the post-load bake-ahead inside the frame budget. 0867 found the first ~80
+	// s after a Huge load 1.5-1.9 ms a frame slower on the laptop (uncapped): every idle slice made one 4.6-4.9-ms bake while
+	// the slack between two cameras was 1.4-2.5 ms, so 99 % of the slices ended with a camera waiting. From a new load's
+	// first drawn frame until its bake-ahead ends (the residency's aheadDone; at the latest kPostLoadFitMaxMs), every live
+	// idle() slice is fitted between cameras as 0703's mode 2 (whatever bakeFit says; 0749's cap and 0822's hold still
+	// come first), and in mode 1 the pipeline's prep-ahead worker (0712) makes the next bakes' CPU products during the
+	// period only (requestPrep), so a bake leaves about its GPU and copy steps on the render thread. The bytes are the same
+	// (prepCpu is the one code path, 9.1); only when a background bake runs moves. settle() never opens a period, so the
+	// offline players bake as before (rule A). srv_bake_idle.h holds the period's state (PostLoadBakeAhead).
+	//   0: off (the slices before 0882). 1 (the default): the fit and prep ahead. 2: the fit only (an A/B arm).
+	// -1 = the environment variable C5_RENDER_POST_LOAD_FIT (0, 1 or 2; a TEST ONLY switch as C5_RENDER_BAKE_FIT), else
+	// kPostLoadFitDefault. No server.cfg or options key (MC #21333). Needs the host's yield as the fit does; prep ahead needs
+	// the pipeline baker (the stand-in has none: mode 1 runs the fit only there).
+	int postLoadFit = -1;
+
 	// ticket 0712 (research/05-graphics-composition/terrain-bake-residency.md 9): prep ahead. The pipeline's worker computes
 	// a bake's CPU products (layer list, slope classes, blend vertices and indices, grid normals: about 2.1 of a 3-4 ms bake)
 	// for the tiles the residency expects to bake next (Residency::nextBakes: the near pairs' next up-res beyond this frame's
@@ -345,6 +360,13 @@ public:
 	// ---- ticket 0749: the idle bakes after a load (ResidencySourceConfig::idleBakeAfterLoadMs) ----
 	// The window in force (0: off), the cap and the hold; windows opened, idle() calls inside a window and those capped.
 	const IdleAfterLoadWindow& idleAfterLoad() const { return m_ial; }
+
+	// ---- ticket 0882: the post-load bake-ahead inside the frame budget (ResidencySourceConfig::postLoadFit) ----
+	// The period's state (mode in force, periods opened, the last one's length and why it closed). Lines: init's
+	// "residency: post-load bake-ahead: mode N (...)", and per load "residency: post-load bake-ahead of load seq S: fitted
+	// between cameras from the first drawn frame (ticket 0882)" and "... ended (<why>) after T ms: B idle bakes, fit admitted
+	// A cut C deferred D forced F; prep worker W ms (P % of one core), hits H of B; ..." (render.log and server.log).
+	const PostLoadBakeAhead& postLoadBakeAhead() const { return m_plf; }
 
 	// ---- ticket 0712: prep ahead (ResidencySourceConfig::prepAhead) and the bakes' step times per kind ----
 	// prepJoin: every writer of the grid's samples or material bytes (Scene::tapPoll's new field, loadField, a live
@@ -503,6 +525,7 @@ private:
 		double pct(double p) const;   // the p-th percentile (0..1) of the samples held, -1 when empty
 	};
 	FitRing m_gaps, m_bakeTimes;
+	FitRing m_idleBakeTimes;                  // ticket 0882: the idle bakes alone (the post-load period's estimate)
 	int64_t m_bc1Bakes = 0;                   // bakes through DecalBaker (every BC1 bake: idle, before the draw, held)
 	double m_fitReadyMs = -1;                 // the pass's end of the last drawn frame (-1: no draw yet)
 	bool m_fitGapOpen = false, m_fitGapDeferred = false;
@@ -513,7 +536,22 @@ private:
 	double m_fitLineMs = -1;                  // the last "residency fit 1s:" line
 	BakeFitCounters m_fitLast;                // the counters at that line
 	bool m_fitLineDue = false;                // idle() had a budget since that line
-	void fitIdle(ID3D11DeviceContext* ctx, double budgetMs);
+	void fitIdle(ID3D11DeviceContext* ctx, double budgetMs, int mode);   // ticket 0882: mode = the fit's mode for this call
+	// ticket 0882: the post-load period, the residency's aheadDone / stopped read after the field (at most every 100 ms,
+	// pollStats shares pending()'s cache), and the numbers at the period's start for its closing line
+	PostLoadBakeAhead m_plf;
+	bool m_plfBadEnv = false, m_plfActive = false;
+	bool m_aheadDoneSeen = false, m_stoppedSeen = false;
+	void pollStats();
+	struct PlfMark
+	{
+		BakeFitCounters fit;
+		int64_t idleBakes = 0, hits = 0, waits = 0, bc1 = 0;
+		double workerMs = 0;
+		double firstDrawMs = 0;   // the field's first drawn frame
+	} m_plfAt;
+	double m_firstDrawMs = 0;     // the last field's first drawn frame (QPC ms)
+	void plfNote(PostLoadBakeAhead::Event e, double nowMs);
 	// ticket 0749: the window (its settings read at construction) and the log lines of its events
 	IdleAfterLoadWindow m_ial;
 	char m_ialSource[96] = {};                // what set the window (for init's line)

@@ -3441,4 +3441,102 @@ pointed at it (both backed up by hash and put back before the removal). `HI-0580
 - A first try on c5h-new-mpk (the modpack form) could not load the save: it is a mods-form save ("CanLoadSavedGame = 4,
   the save needs mods that are not installed" in Lua.log); nothing was installed there.
 
+## 22. An obelisk on flood plains drawn half with its plaza and half without (ticket 0887)
+
+Ticket 0887 (the owner's report on 0.1b5h1, 2026-11-28): the flood-plains plot right of Thebes, holding Egypt's obelisk
+(`IMPROVEMENT_OBELISK`, VP's Egyptian unique improvement, built by workers, `BUILD_OBELISK`, tech Mining, Time 600), drawn
+"half and half"; it corrected itself after an unknown time. Written by the 0887 implementer (account B, branch
+`task-0887-flood-plains-obelisk`), 2026-11-29. Scripts: `server/evidence/0887/` (`decal_stack.py`, `live_0887.sh`,
+`live_0887.py`, `acceptance.md`).
+
+### 22.1 The picture [L, read only, 2026-11-29]
+
+The owner's picture (filed by the MC outside git, D83 / COMMON 27): the plot's upper half shows the obelisk's plaza
+(`Landmark_Decal_AFR_D/H/S.dds`, priority 0, a round opaque plaza with a diamond pattern, 16.4 / 17.3) under the obelisk
+model; the lower half, below a sharp, near-horizontal line that cuts through the plaza's pattern, shows the flood plains'
+green ground and a dark patch with stones under the obelisk. Neighbouring obelisks (north-east and south-west of the
+city) show their whole plaza.
+
+### 22.2 Not the decal order of a fresh bake [L offline]
+
+`decal_stack.py` (a top-down picture of every decal of the pass around each plaza in the draw's order, priority then list
+order, textures from the install, 64-sample tile lines drawn over it) on 0366's huge recording
+(`F:/c5-64bit-work/0366/ref/C5H-0366-HUGE_0350/armS/decals/load0003.dtap`, 23 plazas, 22 AFR around Thebes and
+Pi-Ramesses): on the five plazas whose rectangle meets a flood-plains decal (`floodplains_D[_Endcap]`, priority 0.4,
+drawn after the plaza) that decal is a thin streaky strip along the river bank, with riverbank pieces; it never covers a
+half of the plaza. City ground (`CityBase_Diff_anc`, priority 0) is tan blocks, not green. So the green half is not a decal
+of the plaza's own fresh bake; the green is the blend's flood-plains ground with no plaza over it. A straight cut through
+one decal is the seam between two rows of 64-sample residency tiles: the tile row under the cut was drawn from a bake made
+before the plaza existed [I: by the shape; the dark patch is most likely the improvement's under-construction ground,
+the HB_* decals of this file's model grounds, e.g. `HB_Fort_MOD_Decal_D` on the huge save; the obelisk's own was not
+looked up].
+
+### 22.3 Live: an obelisk set by Lua is drawn whole [L, 2026-11-29 02:54-03:11, workstation, c5h-a]
+
+Setup: EXE build 4390913, the shipped beta 5 payload `0.1b5-std-only-VP5.4.8` laid by lay.py (server.exe 607386af...,
+the h1 renderer: 0888's section 9.1 of `live-terrain-mountain-partial.md`), backup and restore by SHA-256, CP+VP+EUI 5.4.8,
+Vibrant Textures; a copy of `c5h-9029-tiny-t0008` (b2ceb663..., Polynesia, capital (51, 14)). `live_0887.sh run`:
+flood-plains plots picked by Lua nearest the capital; A (52, 14) right of the capital (as in the owner's picture) at the
+closest camera (wheel +8), B (52, 13) at a middle camera (+5). Per plot: `before`, build progress 1 (`hb`), then
+`Plot:SetImprovementType(IMPROVEMENT_OBELISK)`, stills 2 s and 30 s after, after wheel -12 (`far`) and back, and after a
+reload of the changed game. DIAGNOSTIC stills in `F:/c5-64bit-work/0887/b5/`, logs in
+`C:/c5-64bit-work/0887/b5/work/pp/logs/`.
+
+- **Both plots draw the plaza whole** at 2 s, 30 s, after the far camera and back, and after the reload; the live still
+  equals the reload still at the same camera.
+- **Each add is one EXE decal generation**, applied by the delta (19.2): generation 3 (+1 decal, 1 changed rectangle,
+  6 tiles raised, all 6 re-baked 25.5 ms after the publication) and generation 4 (4 tiles, re-baked 39.7 ms after).
+  No LOUD line in the run.
+- `Plot:ChangeBuildProgress(BUILD_OBELISK, 1, team)` shows nothing (`hb` equals `before`): the under-construction look
+  is not a function of the build progress alone. The owner's path (a worker's build over turns: the under-construction
+  landmark and its ground, then the built one at a turn end) is not what a Lua add exercises.
+
+### 22.4 Live: a worker's build, the under-construction ground replaced at completion [L, 2026-11-29 03:18-03:36]
+
+Same setup on c5h-a (label `b5w`, the same payload by hash), the same save copy, plot A (52, 14) at the closest camera.
+`live_0887.sh runw` (then `resumew` after three faults of the Lua call, each of which had already given the player one
+worker on the plot: the obelisk is Egypt-only, so a fort, `BUILD_FORT`, tech Engineering granted by Lua): MISSION_BUILD
+pushed (`PushMission(MISSION_BUILD, build, -1, 0, 0, 1, MISSION_BUILD, plot, unit)`: the boolean form is refused,
+`MissionAITypes` is nil in the InGame state), build progress set to 90 of 240; three turn ends; then
+`finish_0887.py` completed the build at once (`Plot:ChangeBuildProgress(BUILD_FORT, 1000, team)`, returns true, the plot
+then holds the fort). Stills and logs: `F:/c5-64bit-work/0887/b5w/`, `C:/c5-64bit-work/0887/b5w/work/pp/logs/`.
+
+- **The under-construction stage is drawn by a pushed build mission**: 3 s after the push the plot shows the fort's
+  half-built ground (`HB_Fort_MOD_Decal`) whole; the turn ends add the under-construction fort model. EXE generation 3
+  (03:29:01, +1 decal, 6 tiles raised, re-baked 22 ms after the raise). The workers did not advance the build in three
+  turn ends (progress stayed 90; why was not looked into).
+- **The completion is one EXE generation with both rectangles**: generation 8 (03:32:24, 2 changed rectangles: the
+  half-built ground out, the fort's ground in), 6 tiles raised and re-baked 22.4 ms after the raise. No LOUD line, no
+  failed bake. The stills after completion (2 s, 10 s, 30 s) show no seam; the plot is crowded by the stacked workers
+  and the tooltip, so the stills are weaker evidence than the log lines.
+- **Not reproduced.** In both runs every EXE decal change of the plot reached the residency as one generation and every
+  raised tile was re-baked within 40 ms; nothing stayed stale.
+
+### 22.5 What was checked in the code, and the bound [C, I]
+
+The paths that could leave one tile row with an older bake were read and found to re-bake it:
+- the tap's changed block is a diff by content hash against the last acknowledged generation (`decal_tap.cpp` B_DIFF),
+  so a remove and an add in one generation both list their rectangles (also when the EXE reuses a slot with equal batch
+  counters, `terrain-decals-walk.md` 1);
+- `ResidencySource::decalChanges` raises every tile of `tilesForRects` (the query square), and `Residency::raiseTile`
+  also bumps the near pair's content generation (`NearCaches::onContentChanged`);
+- a visible held near pair whose content moved asks for a re-bake (request 2, sorted first) and, with the 512 pool full,
+  is re-baked in place (0667, `nearcache.cpp`); a BC1 re-bake of a visible tile happens in `idle()` in ring order (the
+  visible tiles first), and a failed bake is logged (`residency: bake of tile ... failed`).
+- Not excluded: a near pair held by a tile the EXE's up-res list does not walk (`nearFrame` walks only class-3 tiles in
+  the frustum; the draw uses any held pair: a held pair whose tile leaves that list is not asked to re-bake after a
+  content change until the tile is listed again), and conditions of the owner's game that the Tiny runs do not have (VP
+  5.5 and h1 itself, a larger map, AI turns, a camera moving during the turn, an obelisk's own under-construction
+  ground). The self-correction the owner saw fits a stale tile fixed by a later re-bake (a zoom, the camera's return, or
+  the next decal change on the tile).
+
+**Bound and closing reason (2026-11-29 03:37, within D187's 2 h: 02:31-03:37).** Tried: the picture against the
+knowledge base and a fresh-bake decal stack (22.1-22.2); two live runs on the h1 renderer (22.3-22.4): an obelisk added
+on two flood-plains plots at two cameras, and a worker's under-construction stage completed. Not reproduced; no fault in
+the code paths read. Closing reason: not reproduced on the h1 renderer; the cause is a tile bake older than the plot's
+decals (22.2) by an unknown trigger. If it is seen again, the cheapest evidence is the render.log of that session (the
+`decals: generation N` lines and the `near 1s` lines around the time) and a picture before and after a zoom. Files of a
+fix, should a cause be found: `render/src/bakeresidency/nearcache.cpp` (the held pair outside the up-res list),
+`render/src/bakeresidency/residency.cpp` (`nearFrame`), `server/src/render/srv_residency_source.cpp` (`decalChanges`).
+
 

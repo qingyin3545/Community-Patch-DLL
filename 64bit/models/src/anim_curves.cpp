@@ -307,24 +307,17 @@ void eval_curve(const DecodedCurve& c, float t, bool quaternion, float* out) {
         // past Duration)
         if (t < 0) t = 0;
         if (t > c.knots[n - 1]) t = c.knots[n - 1];
-        // padded knot vector T = [0, K0 .. K(n-1)] with T[1..k] = 0 and K(n-1) appended k times
-        float T[256 + 8];
-        std::vector<float> big;
-        float* tv = T;
+        // padded knot vector T = [0, K0 .. K(n-1)] with T[1..k] = 0 and K(n-1) appended k times, read in place
+        // (ticket 0909: the copy of all n + k + 1 values on every call was most of a long clip's evaluation): T[x] is
+        // 0 for x <= k, K(x-1) for k < x <= n, K(n-1) above n; the same floats as the copy, so the same results
+        const float* kn = c.knots.data();
+        const auto tv = [kn, n, k](size_t x) -> float { return x <= k ? 0.0f : (x <= n ? kn[x - 1] : kn[n - 1]); };
         const size_t len = n + k + 1;
-        if (len > sizeof(T) / sizeof(T[0])) {
-            big.resize(len);
-            tv = big.data();
-        }
-        tv[0] = 0.0f;
-        for (size_t j = 0; j < n; ++j) tv[j + 1] = c.knots[j];
-        for (size_t j = 1; j <= k; ++j) tv[j] = 0.0f;
-        for (size_t j = 0; j < k; ++j) tv[n + 1 + j] = c.knots[n - 1];
         // span: the last i with T[i] <= t, searched from k, at most len - k - 2 (= n - 1)
         size_t lo = k, hi = len - k - 1;   // first index with T[i] > t lies in [lo, hi]
         while (lo < hi) {
             size_t mid = (lo + hi) / 2;
-            if (tv[mid] <= t) lo = mid + 1;
+            if (tv(mid) <= t) lo = mid + 1;
             else hi = mid;
         }
         const size_t i = lo - 1;
@@ -333,8 +326,8 @@ void eval_curve(const DecodedCurve& c, float t, bool quaternion, float* out) {
             for (size_t m = 0; m < dim; ++m) d[j][m] = c.controls[(j + i - k) * dim + m];
         for (size_t r = 1; r <= k; ++r)
             for (size_t j = k; j >= r; --j) {
-                const float den = tv[j + 1 + i - r] - tv[j + i - k];
-                const float al = den != 0 ? (t - tv[j + i - k]) / den : (quaternion ? 1.0f : 0.0f);
+                const float den = tv(j + 1 + i - r) - tv(j + i - k);
+                const float al = den != 0 ? (t - tv(j + i - k)) / den : (quaternion ? 1.0f : 0.0f);
                 if (quaternion) {
                     nlerp4(d[j - 1], d[j], al, d[j]);
                 } else {

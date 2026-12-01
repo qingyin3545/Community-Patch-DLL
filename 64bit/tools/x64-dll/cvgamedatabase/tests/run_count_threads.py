@@ -1,16 +1,17 @@
-"""Two-thread test of Database::Connection::Count (issue 0165): build count_threads.cpp against a built
-CvGameDatabase library and run it for some rounds.
+"""Multi-thread test of Database::Connection::Count (issue 0165; a requirement of the clean-room specification of
+ticket 0931: Count, ClearCountCache and Close are called from several threads on one Connection): build
+count_threads.cpp against a built CvGameDatabase library and run it for some rounds.
 
     python -I tools/x64-dll/cvgamedatabase/tests/run_count_threads.py --lib-dir DIR --src FORK --out DIR
-        [--arch x64] [--config release] [--threads 4] [--ms 2000] [--rounds 5] [--expect pass|fail]
+        [--arch x64|x86] [--config release|debug] [--threads 4] [--ms 2000] [--rounds 5] [--expect pass|fail]
 
---lib-dir holds CvGameDatabase_<arch>.lib and .dll (made by build_db.py --out DIR). --src is the fork (headers),
-checked against deps/dll.lock as every --src here. Each round runs count_threads.exe on a fresh scratch database in
---out; a round passes when the program exits 0 (every Count returned the row count). A crash (0xC0000005, the dump of
-queue ticket 0153) or a wrong count fails the round.
+--lib-dir holds CvGameDatabase_<arch>.lib and .dll (made by build_db.py --out DIR, or by ab/run_ab.py in
+<out>/lib-<arch>). --src is the fork (headers), checked against deps/dll.lock as every --src here. Each round runs
+count_threads.exe on a fresh scratch database in --out; a round passes when the program exits 0 (every Count returned
+the row count). A crash (for example 0xC0000005) or a wrong count fails the round. Put --out on a fixed internal drive.
 
---expect pass (default): exit 0 when every round passed, 1 otherwise. --expect fail (the negative check on a library
-built from the code before the fix): exit 0 when at least one round failed, 1 when all passed. Exit 2: build or usage
+--expect pass (default): exit 0 when every round passed, 1 otherwise. --expect fail (a negative check on a library
+without the thread guarantee): exit 0 when at least one round failed, 1 when all passed. Exit 2: build or usage
 error. The summary line "run_count_threads: RESULT ..." names the rounds and the exit code of each.
 """
 import argparse

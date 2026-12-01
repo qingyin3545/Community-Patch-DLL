@@ -104,6 +104,8 @@
 
 #include "proxy_hags.h"  // proxy/src, header only (ticket 0869: the HAGS line)
 #include "../../shell/common/vp_overlays.h"  // header only, by path (ticket 0877: RTSS and the known overlays)
+#include "../../shell/common/vp_adapters.h"  // header only, by path (ticket 0942: the DXGI adapters; dxgi.dll by name)
+#include "../../shell/common/vp_build_origin.h"  // header only, by path (ticket 0953: the DLL build's origin)
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -118,7 +120,7 @@ namespace
 {
 const wchar_t* const kTitle = L"Vox Populi 64-bit patch: error report";
 const wchar_t* const kDefaultHandin =
-	L"Hand it in as a new issue with the report attached: https://github.com/LoneGazebo/Community-Patch-DLL/issues/new";
+	L"Hand it in as a new issue with the report attached: https://github.com/artemigkh/Community-Patch-DLL/issues/new";
 const wchar_t* const kPublic =
 	L"Issues there are public: look the report over before you attach it, and leave out anything you do not want to share.";
 const wchar_t* const kDefaultSummary =
@@ -713,11 +715,14 @@ std::string ManifestProxySha(const std::wstring& manifest)
 }
 
 // Every CvGameCore_Expansion2.dll in dir and its sub-folders down to depth levels (no links followed), except in the
-// folder skip; at most 32.
-void FindGameDlls(const std::wstring& dir, int depth, const std::wstring& skip, std::vector<std::wstring>* out)
+// folders of skip (full paths; ticket 0903: the helper's folder and the pack's x64 folder); at most 32.
+void FindGameDlls(const std::wstring& dir, int depth, const std::vector<std::wstring>& skip, std::vector<std::wstring>* out)
 {
 	if (out->size() >= 32) return;
-	if (_wcsicmp(FullPath(dir).c_str(), skip.c_str()) != 0 && FileThere(dir + L"\\" + kGameDll))
+	const std::wstring full = FullPath(dir);
+	bool skipped = false;
+	for (size_t i = 0; i < skip.size() && !skipped; ++i) skipped = _wcsicmp(full.c_str(), skip[i].c_str()) == 0;
+	if (!skipped && FileThere(dir + L"\\" + kGameDll))
 		out->push_back(dir + L"\\" + kGameDll);
 	if (depth <= 0) return;
 	std::vector<std::wstring> subs;
@@ -734,6 +739,8 @@ void FindGameDlls(const std::wstring& dir, int depth, const std::wstring& skip, 
 	for (size_t i = 0; i < subs.size(); ++i) FindGameDlls(dir + L"\\" + subs[i], depth - 1, skip, out);
 }
 
+std::wstring ResolveW(const std::wstring& base, const std::wstring& p);  // below, beside the report verb
+
 struct GameDll
 {
 	std::vector<std::wstring> lines;  // what was found, one fact per line
@@ -741,12 +748,17 @@ struct GameDll
 	GameDll() {}
 };
 
-// self: the helper's folder (the proxy's); cfg: config.ini (its folder holds MODS); patchOn: config.ini holds the
-// patch's settings (on or partial), the only state in which a DLL that is not the proxy draws the grey world.
-GameDll CheckGameDll(const std::wstring& self, const std::wstring& cfg, bool patchOn)
+// self: the helper's folder (the proxy's); cfg: config.ini (its folder holds MODS); ini: vpproxy.ini (its x64_dir=,
+// default VP64 beside the helper, holds the patch's own 64-bit CvGameCore_Expansion2.dll, which the game never loads
+// and which is not "another game DLL": ticket 0903); patchOn: config.ini holds the patch's settings (on or partial),
+// the only state in which a DLL that is not the proxy draws the grey world.
+GameDll CheckGameDll(const std::wstring& self, const std::wstring& cfg, const std::wstring& ini, bool patchOn)
 {
 	GameDll g;
 	const std::wstring here = FullPath(self);
+	std::string xv;
+	const std::wstring x64Dir =
+	    FullPath(ResolveW(here, IniGet(ini, "x64_dir", &xv) && !xv.empty() ? Widen(xv) : std::wstring(L"VP64")));
 	const std::wstring dll = here + L"\\" + kGameDll;
 	const std::wstring kept = here + L"\\CvGameCore_Expansion2_x86.dll";
 	std::string dllSha, keptSha;
@@ -783,7 +795,10 @@ GameDll CheckGameDll(const std::wstring& self, const std::wstring& cfg, bool pat
 		if (k != std::wstring::npos) mods = FullPath(cfg.substr(0, k) + L"\\MODS");
 	}
 	std::vector<std::wstring> others;
-	if (!mods.empty() && IsDir(mods)) FindGameDlls(mods, 2, here, &others);
+	std::vector<std::wstring> skip;
+	skip.push_back(here);
+	skip.push_back(x64Dir);
+	if (!mods.empty() && IsDir(mods)) FindGameDlls(mods, 2, skip, &others);
 	for (size_t i = 0; i < others.size(); ++i)
 	{
 		std::string s;
@@ -829,6 +844,18 @@ struct OverlayCheck
 OverlayCheck CheckOverlays(const std::wstring& compositeLog);
 std::wstring CompositeLogPath(const std::wstring& self, const std::wstring& cfg);
 
+// ---- ticket 0875 (epic 0686 F1): the frame hand-over's sync of the last game -------------------------------------------
+// A driver that refuses the shared fence moves the ring to CPU sync (about +2.8 ms a frame on NVIDIA); the compositor then
+// writes a "LOUD: ring sync:" line with the failing step and its HRESULT (shell/frame/ring_source.cpp). The report names
+// the last generation's line, the ring_* keys of the last "pacing totals:" line, and up to 3 distinct LOUD lines.
+struct RingSyncCheck
+{
+	std::string generation;         // the last "ring source: generation ... opened: ..." line, from "generation"
+	std::string totals;             // "ring_sync=... ring_sync_why=... ring_cpu_fallbacks=..." of the last pacing totals
+	std::vector<std::string> loud;  // distinct "LOUD: ring sync:" lines
+};
+RingSyncCheck CheckRingSync(const std::wstring& compositeLog);
+
 int CmdStatus(const std::wstring& cfg, const std::wstring& ini, const std::wstring& opt)
 {
 	cfgini::Result d;
@@ -860,7 +887,7 @@ int CmdStatus(const std::wstring& cfg, const std::wstring& ini, const std::wstri
 		Out(L"status: failed: " + (IniGet(ini, "failed", &failed) ? Widen(failed) : std::wstring(L"(not set)")));
 	}
 	// ticket 0872: the DLL the game would load (K15's grey world); lines only, the exit code stays the switch's
-	const GameDll g = CheckGameDll(ExeDir(), cfg, cst == cfgini::State::On || cst == cfgini::State::Partial);
+	const GameDll g = CheckGameDll(ExeDir(), cfg, ini, cst == cfgini::State::On || cst == cfgini::State::Partial);
 	for (size_t i = 0; i < g.lines.size(); ++i) Out(L"status: " + g.lines[i]);
 	if (!g.warning.empty()) Out(L"status: WARNING: " + g.warning);
 	// ticket 0877: overlays (lines only, the exit code stays the switch's)
@@ -1668,6 +1695,47 @@ OverlayCheck CheckOverlays(const std::wstring& compositeLog)
 	return c;
 }
 
+RingSyncCheck CheckRingSync(const std::wstring& compositeLog)
+{
+	RingSyncCheck c;
+	std::string text;
+	bool cut = false;
+	DWORD rerr = 0;
+	if (!ReadForReport(compositeLog, &text, &cut, &rerr)) return c;
+	struct L
+	{
+		static std::string At(const std::string& t, size_t at)
+		{
+			size_t e = t.find_first_of("\r\n", at);
+			if (e == std::string::npos) e = t.size();
+			return t.substr(at, std::min<size_t>(e - at, 400));
+		}
+	};
+	const size_t g = text.rfind("ring source: generation ");
+	if (g != std::string::npos) c.generation = L::At(text, g + strlen("ring source: "));
+	const size_t p = text.rfind("pacing totals: ");
+	if (p != std::string::npos)
+	{
+		const std::string line = L::At(text, p);
+		const char* keys[3] = {"ring_sync=", "ring_sync_why=", "ring_cpu_fallbacks="};
+		for (int k = 0; k < 3; ++k)
+		{
+			const size_t at = line.find(std::string(" ") + keys[k]);
+			if (at == std::string::npos) continue;
+			const size_t e = line.find(' ', at + 1);
+			c.totals += (c.totals.empty() ? "" : " ") + line.substr(at + 1, (e == std::string::npos ? line.size() : e) - at - 1);
+		}
+	}
+	size_t at = 0;
+	while (c.loud.size() < 3 && (at = text.find("LOUD: ring sync:", at)) != std::string::npos)
+	{
+		const std::string l = L::At(text, at);
+		if (std::find(c.loud.begin(), c.loud.end(), l) == c.loud.end()) c.loud.push_back(l);
+		at += l.size();
+	}
+	return c;
+}
+
 // ---- a stored (uncompressed) zip of the report's files: no compression library, no new import (GitHub issues take a
 // .zip, not a folder)
 unsigned long Crc32(const std::string& d)
@@ -1979,7 +2047,7 @@ int CmdReport(const std::wstring& cfg, const std::wstring& ini, const std::wstri
 		r += "vpproxy.ini mode: " + (IniGet(ini, "mode", &mode) ? mode : std::string("(not set)")) + "\n";
 		r += "vpproxy.ini failed: " + (IniGet(ini, "failed", &failed) ? failed : std::string("(not set)")) + "\n";
 		// ticket 0872: the DLL the game would load (K15's grey world)
-		const GameDll g = CheckGameDll(self, cfg, cst == cfgini::State::On || cst == cfgini::State::Partial);
+		const GameDll g = CheckGameDll(self, cfg, ini, cst == cfgini::State::On || cst == cfgini::State::Partial);
 		r += "\n[game DLL] (ticket 0872: is the game's DLL the patch's?)\n";
 		for (size_t i = 0; i < g.lines.size(); ++i) r += ToUtf8(g.lines[i]) + "\n";
 		// The EXE writes config.ini early in its front end at every start, and nowhere else (release-driver.md W3c.2), and
@@ -2013,13 +2081,24 @@ int CmdReport(const std::wstring& cfg, const std::wstring& ini, const std::wstri
 		if (runs.size() > kRepRunsListed) r += FmtA("  (%u older)\n", (unsigned)(runs.size() - kRepRunsListed));
 	}
 	r += "shell_composite.log: " + ToUtf8(compositeLog) + "\n";
-	r += "\n[system]\n" + SystemLines();
+	r += "\n[system]\n" + ScrubText(VpBuildOrigin::FileLine(x64Dir + L"\\manifest.json")) + SystemLines();  // 0953
 	// ticket 0877: the compositor's overlay lines of the last game, and the warning (RTSS: fork issue #14's grey world)
 	const OverlayCheck oc = CheckOverlays(compositeLog);
 	r += "overlay lines of the last game (shell_composite.log): " +
 	     std::string(oc.shellLines.empty() ? "none\n" : FmtA("%u\n", (unsigned)oc.shellLines.size()));
 	for (size_t i = 0; i < oc.shellLines.size(); ++i) r += "  " + ScrubText(oc.shellLines[i]) + "\n";
 	if (!oc.warning.empty()) r += "WARNING: " + ToUtf8(oc.warning) + "\n";
+	// ticket 0875 (epic 0686 F1): the frame hand-over's sync of the last game, and its CPU-sync fallback lines
+	const RingSyncCheck rc = CheckRingSync(compositeLog);
+	r += "frame hand-over of the last game (shell_composite.log): " +
+	     (rc.generation.empty() ? std::string("no ring generation in the log") : ScrubText(rc.generation)) + "\n";
+	if (!rc.totals.empty()) r += "  its last pacing totals: " + rc.totals + "\n";
+	r += "  CPU-sync fallback lines (LOUD: ring sync): " +
+	     std::string(rc.loud.empty() ? "none\n" : FmtA("%u\n", (unsigned)rc.loud.size()));
+	for (size_t i = 0; i < rc.loud.size(); ++i) r += "  " + ScrubText(rc.loud[i]) + "\n";
+	// ticket 0942 (fork issue #14's hybrid-graphics case): the DXGI adapters now, and the adapter the EXE's composite
+	// device and the server's device were on in the last game (shell_composite.log, the newest run's server.log)
+	r += ScrubText(VpAdapters::Lines(compositeLog, runDir.empty() ? std::wstring() : runDir + L"\\server.log"));
 	r += "\n[attachments] (in this folder and in the zip)\n";
 	for (size_t i = 0; i < attached.size(); ++i) r += attached[i] + "\n";
 	if (attached.empty()) r += "(none)\n";

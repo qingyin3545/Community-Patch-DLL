@@ -63,10 +63,14 @@ static const char* kShader =
 	"struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
 	"V VS(uint id : SV_VertexID) { V o; o.uv = float2((id << 1) & 2, id & 2); o.pos = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1); return o; }\n"
 	"float4 PSLoad(V i) : SV_Target { float a = i.pos.x * 0.001 + i.pos.y * 0.0007; [loop] for (uint k = 0; k < iters; ++k) a = frac(a * 1.0001 + 0.1); return col + (a > 2.0 ? 1 : 0); }\n"
-	"float4 PSBlit(V i) : SV_Target { return tex.Sample(smp, i.uv); }\n";
+	"float4 PSBlit(V i) : SV_Target { return tex.Sample(smp, i.uv); }\n"
+	// ticket 0809: a triangle over the top-left corner, (0,0)-(W/4,0)-(0,H/4): its diagonal edge is what a multisampled
+	// world anti-aliases
+	"V VSEdge(uint id : SV_VertexID) { V o; o.uv = 0; o.pos = float4(id == 1 ? -0.5 : -1.0, id == 2 ? 0.5 : 1.0, 0, 1); return o; }\n";
 
 struct Gpu
 {
+	ID3D11VertexShader* vsEdge = nullptr;   // ticket 0809
 	ID3D11VertexShader* vs = nullptr;
 	ID3D11PixelShader* psLoad = nullptr;
 	ID3D11PixelShader* psBlit = nullptr;
@@ -77,15 +81,16 @@ struct Gpu
 	bool init(ID3D11Device* dev)
 	{
 		ID3DBlob* b = nullptr; ID3DBlob* e = nullptr;
-		struct { const char* entry; const char* target; } st[3] = { { "VS", "vs_4_0" }, { "PSLoad", "ps_4_0" }, { "PSBlit", "ps_4_0" } };
-		for (int i = 0; i < 3; ++i)
+		struct { const char* entry; const char* target; } st[4] = { { "VS", "vs_4_0" }, { "PSLoad", "ps_4_0" }, { "PSBlit", "ps_4_0" },
+			{ "VSEdge", "vs_4_0" } };
+		for (int i = 0; i < 4; ++i)
 		{
 			if (FAILED(D3DCompile(kShader, strlen(kShader), "standin", nullptr, nullptr, st[i].entry, st[i].target, 0, 0, &b, &e)))
 			{
 				if (e) { fprintf(stderr, "%s\n", (const char*)e->GetBufferPointer()); e->Release(); }
 				return false;
 			}
-			HRESULT hr = i == 0 ? dev->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &vs)
+			HRESULT hr = (i == 0 || i == 3) ? dev->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, i == 0 ? &vs : &vsEdge)
 				: dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, i == 1 ? &psLoad : &psBlit);
 			b->Release();
 			if (FAILED(hr)) return false;
@@ -124,6 +129,24 @@ struct Gpu
 		ctx->PSSetShader(psLoad, nullptr, 0);
 		ctx->PSSetConstantBuffers(0, 1, &cb);
 		for (int i = 0; i < passes; ++i) ctx->Draw(3, 0);
+		ctx->OMSetRenderTargets(0, nullptr, nullptr);
+	}
+	// Ticket 0809: the producer's --edge: transparent black (0,0,0,0) over VSEdge's corner triangle, no blending, no depth.
+	void edge(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, uint32_t w, uint32_t h)
+	{
+		const float zero[4] = { 0, 0, 0, 0 };
+		D3D11_MAPPED_SUBRESOURCE m;
+		if (SUCCEEDED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memset(m.pData, 0, 32); memcpy(m.pData, zero, 16); ctx->Unmap(cb, 0); }
+		D3D11_VIEWPORT vp = { 0, 0, (float)w, (float)h, 0, 1 };
+		ctx->OMSetRenderTargets(1, &rtv, nullptr);
+		ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+		ctx->RSSetViewports(1, &vp);
+		ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		ctx->IASetInputLayout(nullptr);
+		ctx->VSSetShader(vsEdge, nullptr, 0);
+		ctx->PSSetShader(psLoad, nullptr, 0);
+		ctx->PSSetConstantBuffers(0, 1, &cb);
+		ctx->Draw(3, 0);
 		ctx->OMSetRenderTargets(0, nullptr, nullptr);
 	}
 	// The composite's draw: the server picture over rtv with straight alpha (no copy: srv may be the slot itself).

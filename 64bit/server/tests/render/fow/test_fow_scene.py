@@ -55,7 +55,8 @@ CASES = ["all_visible_todays_picture", "one_plot_per_class", "snapshot_replaces_
          "field_hold_on_reload",   # ticket 0691 (cand4's reload deadlock, 2026-11-23)
          "units_plot_table_5052",   # ticket 5052 (T)
          "exe_whole_map_override", "exe_whole_map_order",   # ticket 0865
-         "exe_whole_map_load_reset"]   # ticket 0897
+         "exe_whole_map_load_reset",   # ticket 0897
+         "fowlevel0_cell_list", "fowlevel0_cells"]   # ticket 0870
 
 
 def exe():

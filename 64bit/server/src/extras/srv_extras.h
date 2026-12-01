@@ -101,6 +101,10 @@ struct RoadLayoutChoice
 	// railroads separately, RoadConnectionLook / RailConnectionLook's value 0..6 (ConnectionLookOf: 0 stock's connection
 	// band, 1-3 1.25x / 1.5x / 1.75x, 4-6 two lanes at 1x / 1.5x / 1.75x)
 	int roadConn = 0, railConn = 0;
+	// ticket 0892 (D328): [Extras] FixPillageAtOnce for our layout's pillaged plots. 1 (the default): a plot's band follows its
+	// pillaged state at once; 0: as stock, the pillaged state is the one the load's first production of the plot saw (a
+	// pillage or a repair in play shows from the next load on). Not read under RoadLayout 0 (the EXE's own decals).
+	int pillageAtOnce = 1;
 };
 inline RoadLayoutChoice& RoadLayoutChoiceSlot()
 {
@@ -138,6 +142,10 @@ struct RoadsChange
 // The plot table (the scene's MakeFeedPlotTable, or a recording's): a copy of every record, its generation and size.
 typedef std::function<void(std::vector<SrvFeed::PlotRecord>& out, uint32_t& generation, uint32_t& width, uint32_t& height)>
     RoadsTableFn;
+// Ticket 0979: reads a game file by name (the producer asks for the route albedo, RoadsandRails_new_D.dds) as the decal
+// pass reads it (the install with the mods' folders): its bytes and where it came from, or false with why. Called once, on
+// the producer's worker.
+typedef std::function<bool(const char* name, std::vector<uint8_t>& bytes, std::string& origin, std::string& why)> RoadsFileFn;
 struct SceneRoadsOptions
 {
 	bool threaded = true;          // produce on a worker thread (never on the render thread, as the farm's); false: in refresh()
@@ -153,6 +161,10 @@ public:
 	virtual void setLog(ExtrasLogFn log, void* ctx) = 0;
 	virtual void setOptions(const SceneRoadsOptions& o) = 0;
 	virtual void setTable(RoadsTableFn fn) = 0;   // null: no table (no roads of our own; the tap's set without route curves)
+	// Ticket 0979: the pillaged bands' rubble stamps masked by the silhouette of the albedo `read` gives (roads.h
+	// RubbleSilhouettes). Productions wait for the read (one file, on the worker); without it, or when it fails (LOUD), the
+	// stamps have the keep-outs alone. Null: nothing read.
+	virtual void loadRubbleFrom(RoadsFileFn read) = 0;
 	// The field of a load: the decals' world rectangle (0, 0, samples - 1), the plot grid's wrap and the cut grid's frame (the
 	// height field's ox / oy). A new loadSeq drops the roads in force and reads the table again.
 	virtual void setWorld(const float worldRect[4], uint32_t loadSeq, bool wrapX, float cutOx, float cutOy) = 0;
@@ -189,7 +201,8 @@ struct BridgePlaceResult
 {
 	BridgeMove move = BridgeMove::Keep;
 	bool fitFailed = false;   // the vertex buffer gave no bridge axis (kept as is)
-	uint64_t edgeKey = 0;     // the hex edge (plot * 6 + dir + 1 of its lower key; 0: none)
+	bool byEnds = false;      // ticket 0913: the deck's centre lay far from every edge middle; placed or dropped by its ends
+	uint64_t edgeKey = 0;    // the hex edge (plot * 6 + dir + 1 of its lower key; 0: none)
 	float edgeDist = 0, shift = 0, turnDeg = 0;   // iso samples from the edge's middle, moved, turned about z (degrees)
 	float rows[16] = {};      // Move: the new instance rows (row vectors, row 3 the origin)
 };

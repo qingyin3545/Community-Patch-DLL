@@ -18,7 +18,8 @@ import os
 import subprocess
 from pathlib import Path
 
-CASES = ["ice_drawn", "ice_refused_keeps_last_good", "ice_install_fatal_once", "ice_absent_bound", "bundle_round_trip"]
+CASES = ["ice_drawn", "ice_refused_keeps_last_good", "ice_install_fatal_once", "ice_absent_bound", "bundle_round_trip",
+         "ice_absent_progress"]   # ticket 0958
 
 
 def exe():

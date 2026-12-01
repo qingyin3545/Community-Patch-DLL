@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -48,6 +49,30 @@ def sha(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
 
+class FakeClock:
+    """Ticket 0957: stands in for the `time` module inside the driver's instance stage module (Fixture.clock), so the
+    stage's waits run on a virtual clock. monotonic() reads it; only sleep() moves it, by exactly the seconds asked; the
+    fake tools' run time does not count, so a slow claim under load cannot shorten or lengthen a wait. `on_sleep(clock)`
+    runs after each sleep (an event in place of a timer thread). Every other name is the real `time` module's."""
+
+    def __init__(self, on_sleep=None):
+        self.now = 0.0
+        self.slept = []
+        self.on_sleep = on_sleep
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, s):
+        self.slept.append(s)
+        self.now += max(0.0, s)
+        if self.on_sleep:
+            self.on_sleep(self)
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
 class Fixture(unittest.TestCase):
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()
@@ -72,6 +97,7 @@ class Fixture(unittest.TestCase):
         self.tiny.parent.mkdir(parents=True, exist_ok=True)
         self.tiny.write_bytes(b'tiny save')
         self.lines = []
+        self.clock = None   # a FakeClock: the instance stage's `time` (ticket 0957)
         self.seed_state()
 
     def tearDown(self):
@@ -148,6 +174,9 @@ class Fixture(unittest.TestCase):
                       tools=self.tools, out=self.lines.append)
         inst = d.module('instance')
         inst.TINY_SAVE, inst.TINY_SHA256 = self.tiny, sha(b'tiny save')
+        if self.clock is not None:   # the stage module is compiled afresh per driver: nothing to undo
+            inst.time = self.clock
+        self.inst = inst   # the driver's own instance module (not `from stages import instance`)
         return d
 
     def go(self, frm=None, only=None):
@@ -247,6 +276,9 @@ class WholeTier(Fixture):
         self.assertEqual(arms['huge']['verified'], 1234)
         self.assertIn('pack=1', ' '.join(self.called('arm')))
         self.assertTrue(json.loads((self.work / 'instance/ev/rel-huge/arm.json').read_text())['packed'])
+        for c in self.called('arm'):   # 0894: no idle window in either arm; no checklist skip outside VP 5.5
+            self.assertIn(' --idle 0', c)
+            self.assertNotIn('--checklist-skip', c)
         self.assertEqual(self.called('visualcheck'), [])   # D114: no picture from this stage
         self.assertNotIn('--shot', ' '.join(self.called('arm')))
         self.assertTrue(any(c.startswith('release c5h-t') for c in self.called('pool')))
@@ -497,24 +529,21 @@ class Instance(Fixture):
         self.assertEqual(self.state()['instance']['outputs']['instance'], 'c5h-t')
 
     def test_hold_file_waits_before_the_claim(self):
-        import threading
+        """Ticket 0957: the hold file goes at the stage's third poll (an event on the virtual clock), not after a
+        timer's 2 s of wall-clock time, which a slow start under load could outrun before the stage saw the file."""
         from stages import instance as I
-        I.HOLD_POLL_S = 0.2
         hold = self.work / I.HOLD_NAME
         hold.parent.mkdir(parents=True, exist_ok=True)
         hold.write_text('a window on the instances')
-        timer = threading.Timer(2.0, hold.unlink)
-        timer.start()
-        try:
-            self.assertEqual(self.go(only='instance'), 0, self.text())
-        finally:
-            timer.cancel()
+        self.clock = FakeClock(on_sleep=lambda c: hold.unlink() if len(c.slept) == 3 else None)
+        self.assertEqual(self.go(only='instance'), 0, self.text())
         self.assertIn('HOLD-INSTANCE present (a window on the instances)', self.text())
         self.assertIn('HOLD-INSTANCE removed; claiming', self.text())
+        self.assertEqual(self.clock.slept, [self.inst.HOLD_POLL_S] * 3)   # three polls, then the claim
+        self.assertEqual(len([c for c in self.called('pool') if c.startswith('claim')]), 1)
 
     def test_hold_file_and_stop_file_stop_without_a_claim(self):
         from stages import instance as I
-        I.HOLD_POLL_S = 0.2
         (self.work / I.HOLD_NAME).write_text('held')
         (self.work / 'STOP').write_text('stop')
         rc = self.go(only='instance')
@@ -523,12 +552,29 @@ class Instance(Fixture):
         self.assertFalse([c for c in self.called('pool') if c.startswith('claim')])
 
     def test_no_free_instance_waits_then_stops(self):
+        """Ticket 0957: on the virtual clock (FakeClock); with the real one, a first round of two claims slower than
+        the 3 s wait under load left no second round (2 claims, not 4)."""
+        self.clock = FakeClock()
         self.setenv(FAKE_POOL_NONE='1', C5_RELEASE_INSTANCE='c5h-x,c5h-t', C5_RELEASE_INSTANCE_WAIT='0.05')
         self.assertEqual(self.go(only='instance'), 10, self.text())
         claims = [c for c in self.called('pool') if c.startswith('claim')]
         self.assertEqual(len(claims), 4)          # two rounds over two names, 3 s apart
+        self.assertAlmostEqual(self.clock.now, 3.0)
         self.assertIn('waited 0 min', self.state()['instance']['stop']['what'])
         self.assertEqual(self.called('provision'), [])
+
+    def test_claim_wait_rounds_are_retry_seconds_apart(self):
+        """Ticket 0957: a 5 min wait on the virtual clock: rounds at 0, 120, 240 s (CLAIM_RETRY_S apart) and a last
+        one at the deadline, 300 s; the stop file is checked at least every 10 s in between."""
+        self.clock = FakeClock()
+        self.setenv(FAKE_POOL_NONE='1', C5_RELEASE_INSTANCE='c5h-x,c5h-t', C5_RELEASE_INSTANCE_WAIT='5')
+        self.assertEqual(self.go(only='instance'), 10, self.text())
+        claims = [c for c in self.called('pool') if c.startswith('claim')]
+        self.assertEqual(len(claims), 8)          # four rounds over two names
+        self.assertAlmostEqual(self.clock.now, 300.0)
+        self.assertLessEqual(max(self.clock.slept), 10)
+        self.assertEqual(self.text().count(f'next try in {self.inst.CLAIM_RETRY_S} s'), 3)
+        self.assertIn('waited 5 min', self.state()['instance']['stop']['what'])
 
     def test_mismatch_is_a_stop_and_restores(self):
         self.setenv(FAKE_ARM_MISMATCH='huge')

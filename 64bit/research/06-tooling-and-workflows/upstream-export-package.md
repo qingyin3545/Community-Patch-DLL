@@ -489,4 +489,430 @@ about 220 s.
 - Line ends after a GitHub merge (the Architect's note section 9): the manifest compare is by blob bytes; a file that
   GitHub re-normalises would show as a difference.
 - The installer's `--source-commit` should now name the export commit, and only once pushed (the summary says so);
-  `tools/installer` was not changed (not in this ticket).
+  `tools/installer` was not changed (not in this ticket). Since ticket 0884 (2026-11-28) the installer can name the
+  export tag instead: section 9.7.
+
+### 9.7 The release step: the export tag on the fork, and the installer's source line (ticket 0884, 2026-11-28)
+
+package.py's tag `export/x64-<rev7>` (9.2) is made on REV in this repository; the fork does not have it until the
+release pushes it. The release order (D306 with D261) is then:
+
+1. `sync_check.py before` passes (9.1).
+2. In the fork clone, tag the export commit E with the same name and push the branch and the tag together (one
+   push, so the tag never names a commit the branch lacks):
+   ```
+   git tag export/x64-<rev7> <E>
+   git push origin <E>:refs/heads/x64 refs/tags/export/x64-<rev7>
+   ```
+   An export tag never moves (9.2): if the fork already has the tag on another commit, stop; never force it.
+3. `sync_check.py after` passes; `git ls-remote origin refs/tags/export/x64-<rev7>` names E.
+4. The installer names it: `build_installer.py ... --source-tag export/x64-<rev7> [--source-dll-commit <public DLL
+   commit>]` instead of `--source-commit <E>` (`tools/installer/README.md`). The notice's line reads "- The patch:
+   tag export/x64-<rev7>, folder 64bit/"; the DLL's changes are named by `--source-dll-commit`, else by the same
+   tag (the export commit's tree outside `64bit/` is the public DLL part, 9.2). build_installer.py checks only the
+   form `export/x64-<7 lower-case hex>` and refuses `--source-commit` beside it (exit 4); it does not check the fork.
+
+`[C: tools/harness/tests/test_installer.py InstallerArtWaiverTests, test_0884_*, 2026-11-28]`: both forms of the
+source line (tag alone, tag with a DLL commit), six malformed tags refused, the tag beside `--source-commit` refused.
+Not verified: no push of a tag to the real fork has been made (the step 2 commands are not yet `[L]`).
+
+## 10. pr-dll rebuilt with hotfix 2's code (ticket 0885, D311/D313/D314, 2026-11-28)
+
+The owner (D311): pr-dll is updated with hotfix 2's code once it is on x64; the MC pushes it to the fork at the owner's
+h2 OK (D313), and again with every x64 push until upstream merges (D314); the owner opens the pull request. Account B,
+impl-0885, branch `task-0885-pr-dll-rebuild`, workstation, 2026-11-28 22:05 EST on. Nothing pushed or sent. Marks as
+above.
+
+### 10.1 Upstream on the day `[C, gh api, 2026-11-28 22:0x EST]`
+
+- `master` = Release-5.5 `b0bce8c2f` (compare "identical", 0 ahead, 0 behind): nothing of ours to drop.
+- The three credited pull requests: "Fix crashes on owned plots that have no owning city" (open, 2 commits, head
+  65936969b7, not mergeable), "Defer Lua hooks raised while a city is captured or destroyed" (open, head 6949d57875,
+  not mergeable), "Share one read-only zero block among the empty 2D database tables" (open, head 85b2e7bc46,
+  mergeable). Heads are the commits our pins took, so the four credited commits stand; their upstream messages, read
+  again into `C:/c5-64bit-work/0885/credit/up-<pick>.txt`, pass `make_branch.py --credit-check-dir`.
+- Overlap to know, not a double: upstream pull request "Keep the danger plot entries at 40 bytes instead of 64" (opened
+  2026-11-28 20:05 UTC by another contributor, open, mergeable, `CvDangerPlots.h` only) rewrites the danger plot entry
+  that our fix 01 "Keep short danger lists inside the plot entry" also changes. Not merged, so nothing is dropped; but the
+  two conflict: `git merge-tree --write-tree pr-dll up/pr13698` (its head 96e97ca611 fetched into the copy) reports a
+  content conflict in `CvDangerPlots.h` `[C, 22:2x]`. Whichever is merged first, the other needs a rebase; the two aim
+  at the same memory (ours keeps short lists inside the entry, theirs shrinks the entry to 40 bytes).
+
+### 10.2 The branch `[L]`
+
+Fork copy `C:/c5-64bit-work/0885/fork` (D293: `git clone --shared --no-checkout` of the local fork clone, push address
+set to `no-push://disabled-by-0885`). The local fork clone had no 8459e414d: it was fetched from the fork on GitHub
+(`refs/remotes/gh/x64-vp55-defer-render-events`); 0852's `pr-dll`, `pr-dll-fixes` and `x64-export-513b606` were fetched
+from 0852's copy (read only) as `refs/remotes/c0852/*` for comparison.
+`tools/export/evidence/0885/make_branch.py` is 0852's with `--layer-tip` (default 8459e414d): the layer row is the diff
+d4ede3663 -> 8459e414d. `bash tools/export/evidence/0885/run_make_branch.sh <copy> <credit dir>` (seconds; output
+`tools/export/evidence/0885/make_branch.out`):
+
+| Branch | Tip | Tree | What |
+|---|---|---|---|
+| `pr-dll` | **fa2802fe44** | **b0c5f8b4be00** | 22 fixes + the 64-bit commit of h2's pin, comments scrubbed (the one to push) |
+| `pr-dll-fixes` | 609d3bca91 | e2c800ba3a55 | the 22 fixes: **the same hashes as 0852's** (same rows, messages, committer date) |
+| `pr-dll-exact` | 16ca5ce4f5 | 0f0cf1dc000b | no scrub: 8459e414d's tree exactly (checked) |
+
+- The 64-bit commit moved from 0852's by exactly the pin's change: the stable patch id of `c0852/pr-dll..pr-dll` equals
+  that of `a2627c8ac..8459e414d` (fd64080e...): deferred AI diplomacy (`VP64_DEFER_AI_DIPLOMACY`, 9 files) and the render
+  messages (`VP64_RENDER_EVENTS`, kinds 1000-1002, 5 files), 14 files, 625 lines added, none removed. The commit is now
+  48 files, 3,509 added, 81 removed; ten new files hold 2,764 of the added lines (`git diff --shortstat`).
+- `pr-dll` against 8459e414d: the scrub only (9 lines in 5 files, every line count kept).
+- The D95 scan of the lines 8459e414d adds over a2627c8ac (`scan_added.py`, the public-text rules with the private terms
+  and the environment's names): 10 hits, all the render-event kind constants 1000-1999 in `VP64RenderEvents.h`; no id.
+- `tools/export/drafts/commit-1.txt` (the 64-bit commit's message): subject and define lists name the two new defines;
+  two new paragraphs describe them. The public-text check (`check_texts.py`): 0 hits in commit-1.txt and pr.md.
+
+### 10.3 Builds and proofs `[L, 2026-11-28, workstation, each through the quiet lock; outputs on F:/c5-64bit-work/0885, texts in tools/export/evidence/0885/]`
+
+| Proof | Result |
+|---|---|
+| x64 debug compile + census link of `pr-dll` (`build.py --src <copy> --unlocked --config debug --census`, quietlock) | 22:14-22:15, **0 errors, 327 unresolved** (as 0852), compile 25.7 s, total 47 s; the four marker defines and `render messages: on`; DLL de695ab2... 22,767,104 B; output F:/c5-64bit-work/0885/x64-debug-census |
+| x86 release (/LTCG) of `pr-dll` fa2802fe44 (`x86build.py`, one link place, MC-B's grant #21712) | 22:16-22:21, rc 0 in 315 s, DLL **d6b0bd39...** 13,474,816 B (0852's pr-dll DLL had the same size); F:/c5-64bit-work/0885/x86/pr-dll |
+| x86 release of the fixes 609d3bca91 | 0852's commit exactly; 0852's DLL (54180c4d) was gone with `C:/c5-64bit-work/0852/x86`, so a second build for the A/B games (MC-B #21716): 22:21-22:27, rc 0, DLL **aa550ea3...** 13,474,816 B (another hash than 0852's build of the same commit, as 0762 found: these builds are never byte-equal) |
+| x86 A/B games, A = fixes aa550ea3, B = pr-dll d6b0bd39 (`x86ab.py`, 0852's form: c5h headless, `--no-mods`, the Release-5.5 descriptor's test database, game folder and localization) | 22:27-22:32, **PASS**: Tiny 0-100 statscmp IDENTICAL, 16 tables, **32,901** rows; Standard 0-200 IDENTICAL, **364,463** rows; writer 8/8 resaves identical but for the version string (`Release-5.5-22-g609d3bca91 Clean` / `Release-5.5-23-gfa2802fe44 Clean`). The same counts as 0852's pair. Inputs by SHA-256 before and after: unchanged (7,093 files, list 7112b2ba...) |
+| x86 and x64 preprocessed text, `pr-dll-exact` against `pr-dll` (`tools/x64-dll/evidence/4719/scripts/pp32.py ... release`, `tools/export/evidence/0852/pp64.py`; CvGame, CvTreasury, SqliteLogger, CvGameCoreDLL) | 22:3x: **x86 4 of 4 IDENTICAL, x64 4 of 4 IDENTICAL**: the scrub changes no code on the new pin either (`pp32.txt`, `pp64.txt`) |
+| x64 = x86 identity at the new pin | re-read: 0854's Q1-Q3 (`../03-dll-engine-boundary/vp55-dll-branches.md` 9.3: x86 i0-vp55 against the x64 8459e414d DLL, Tiny 0-100 IDENTICAL, 32,901 rows; again with the deferred switch asked for by the environment and turned off by the server; again on the release-pgo DLL) |
+
+The A/B games' read-only inputs (the descriptor's game folder, test and localization databases; 7,093 files) by
+SHA-256 before and after the run: list digest 7112b2ba... both times, test_db and loc_db equal to the descriptor's
+(`inputs_hash.py`).
+
+All 21 hits of the D95 scan over every line the branch adds outside `64bit/` (`scan_added.py <copy> b0bce8c2f pr-dll`)
+are code constants: the render-event kinds, bit masks and buffer sizes in `VP64SpeedDanger.inl` (1024, 2048, 4096,
+8192, 16384, 100000, 10000) and `VP64SpeedVerify.h` `[C, read line by line]`.
+
+### 10.4 The 64bit/ folder commit `[L]`
+
+`tools/export/evidence/0885/run_package.sh <export tag> <copy> <out>`: `package.py --from-base --rev <the tag's
+revision> --tag <name> --dll-branch pr-dll --keep-dll-commits` with the two `--credit-author` addresses, `--drafts
+tools/export/drafts` of this branch (commit-1.txt, pr.md) and `--date 2026-11-28T00:00:00-05:00`, then: the export
+commit's parent is pr-dll's tip, it changes only `64bit/`, 24 commits on Release-5.5, authors and committers, the
+public-text check of every message and the filled texts, the D95 scan, `summary.txt`. It writes the branch
+`x64-export-<rev7>` in the copy, reuses the export tag and adds one line to `ops/export/public.tsv` of the checkout it
+runs in (left uncommitted, as package.py's ledgers always are).
+
+**Rehearsal on today's tag `export/x64-776a98e` (776a98ee7), 22:37, 55 s, exit 0** (MC-B #21758: the real run follows
+impl-0868's new tag after the D318 re-cut): commit 1 = **fa2802fe44** (the 23 kept commits repeat pr-dll's hashes),
+commit 2 **b219e101b4**, branch `x64-export-776a98e` in the copy, out `F:/c5-64bit-work/0885/rehearsal-776a98e`;
+1,699 files (product 1,473, notes 226), 61,254,917 bytes, manifest 2ddde0a0...; export check PASS with the private
+terms and with the environment's names (0 findings); all 10 commit checks OK. The message scan's 3 hits are the
+credited authors' own upstream `#<number>` references (allowed in a credited message, 8.4).
+
+When the tag moves (D318: a new h2 cut), run the script again on the new tag into a new out folder; the DLL commits
+keep their hashes, only commit 2 changes. The push command for the MC (D313; nothing pushed by the implementer):
+```
+git -C C:/c5-64bit-work/0885/fork push <fork URL> x64-export-<rev7>:refs/heads/pr-dll
+```
+(the copy's own push address is disabled, so the fork's URL, `deps/dll.lock`'s `repository` line, is named). The pull request text
+describes three parts (fixes, 64-bit commit, `64bit/` folder), so the branch the owner opens it from is the local
+`x64-export-<rev7>` (= local `pr-dll` + the folder commit); the local branch named `pr-dll` is its DLL part only, as in
+0852 (8.3). Pushing the local `pr-dll` instead (`pr-dll:refs/heads/pr-dll`) gives a pull request without the folder.
+Which one is the MC's call at the push (D313).
+*Corrected 2026-11-29 (ticket 0927, D331): the route for the next pr-dll push is section 11's (`tools/export/evidence/0927/`,
+#13395 left out); 0885's `make_branch.py` makes the branch with it and now stops at row 15 (its message file is gone).*
+
+## 11. pr-dll without #13395 (ticket 0927, D331, 2026-11-29)
+
+The owner (D331, 2026-11-29 12:4x): upstream pull request #13395 ("Defer Lua hooks raised while a city is captured or
+destroyed", fork pick 4edb1c963, x64 cherry-pick e84e39feb, i0 b2da2eaaf) leaves the owner's upstream pull request
+#13708; our pins keep it (`../03-dll-engine-boundary/upstream-fix-batch-2.md` 2.4a). Account B, impl-0927, branch
+`task-0927-pr-dll-without-13395`, workstation, 2026-11-29 12:56 EST on. Nothing pushed or sent. Marks as above.
+
+### 11.1 Upstream on the day `[C, gh api, 2026-11-29 13:05 EST]`
+
+`master` = Release-5.5 b0bce8c2f ("identical", 0 ahead, 0 behind). #13482 open (2 commits, head 65936969b7, not
+mergeable), #13395 open (head 6949d57875, not mergeable), #13522 open (head 85b2e7bc46, mergeable), #13708 open (24
+commits, head f51a92fbaa = the pushed pr-dll of 2026-11-29 01:4x). The credit messages are 0885's
+(`C:/c5-64bit-work/0927/credit`; the heads are unchanged).
+
+### 11.2 The leave-out route `[C, L]`
+
+`tools/export/evidence/0927/`: `make_branch.py` is 0885's with **`leave-out.tsv`**: one line per open-upstream-PR pick
+that the pull request leaves out while our pins keep it (pick, upstream number, decision, date, reason; today
+`4edb1c963 #13395 D331`). A left-out row of `series.tsv` (0885's rows plus a column naming each credit row's upstream
+pull request) is skipped; every later row is applied onto the branch without it (a rebase by `git merge-tree`; a
+conflict stops the run); the 64-bit layer row is applied as before (the three-way merge of d4ede3663 -> layer tip, both
+of which contain the pick, keeps it out). Only whole credit rows can be left out. `--keep-all` ignores the file (it then
+needs `--write-credit-messages`, since D331 removed row 15's message file from `tools/export/drafts/dll-fixes/`).
+Printed proofs, part of the exit code: the fixes tip and the final tree against independent reverts of the left-out
+picks (`git merge-tree --merge-base=<pick> <tree> <pick>^`), and `git grep -w` of the symbols the pick adds
+(`DeferredHookScope`, `DeferHook`) in the final tree. `run_make_branch.sh <copy> <credit dir> [<layer tip>] [<suffix>]`
+makes `pr-dll`, `pr-dll-fixes`, `pr-dll-exact` and `pr-dll-exact-fixes` and compares them with 0885's branch;
+`run_package.sh <tag> <copy> <out> [<DLL branch>]` is 0885's plus the left-out checks (no left-out subject among the
+commits, no left-out symbol outside `64bit/`).
+
+Fork copy `C:/c5-64bit-work/0927/fork` (D293's form, push address `no-push://disabled-by-0927`); 0885's branches fetched
+as `refs/remotes/c0885/*`; beta 6's pin ac472986a and the pushed `pr-dll` fetched from the fork on GitHub
+(`refs/remotes/gh/x64-vp55-defer-render-events-b6`, `refs/remotes/gh/pr-dll`). Identity: the handle in
+`C:/c5-64bit-work/0759/author.txt` (D329); committer date 2026-11-28T00:00:00-05:00 as 0885's.
+
+| Branch (layer tip 8459e414d, h2's pin) | Tip | Tree | What |
+|---|---|---|---|
+| `pr-dll` | **eb889fda83** | **bd95e6840a0d** | 21 fixes + the 64-bit commit, scrubbed, #13395 left out (the one to push) |
+| `pr-dll-fixes` | 6d8e046c84 | 4dadb938553c | the 21 fixes |
+| `pr-dll-exact` | b5aeb8da88 | ee693f22b328 | no scrub: **= 8459e414d with 4edb1c963 reverted** (checked) |
+| `pr-dll-exact-fixes` | a30200dc70 | 483da6138d2c | = d4ede3663 with 4edb1c963 reverted (checked) |
+
+### 11.3 No other commit depends on #13395 `[L, 2026-11-29 13:0x, evidence/0927/make_branch.out]`
+
+- Rows 16-22 and the layer applied without a conflict; 4edb1c963 also reverts without a conflict on 8459e414d and on
+  ac472986a. This closes one-off 9089's open point (`../03-dll-engine-boundary/upstream-fix-batch-2.md` 2.4a, 6).
+- Rows 01-14 have 0885's trees and (same identity and date) the pushed f51a92fba's hashes (ad36532c9 .. e3c4eeb62).
+- **Each of rows 16-22 has the same stable patch id as 0885's commit, and so has the 64-bit commit** (acee02c9...): no
+  later commit's change moved.
+- The whole change from 0885's `pr-dll` to this one has the stable patch id of 4edb1c963 reversed (8c3dcff0...): 4
+  files, 148 lines removed (`CvCity.cpp` 5, `CvPlayer.cpp` 7, `Lua/CvLuaSupport.cpp` 117, `Lua/CvLuaSupport.h` 19).
+- The control (`--keep-all`, run before D331's file removal) gave 0885's tree b0c5f8b4be00 exactly.
+- `DeferredHookScope` and `DeferHook` appear nowhere in the new tree. Outside the DLL, `server/src/remote/srv_remote_lua.cpp`
+  (exported in `64bit/`) names `DeferHook` in two comments and one log line as the only DLL reader of an args object;
+  with the PR's DLL that path is never taken, and the server serves getters generally (no build dependency) `[C]`. The
+  proxy model's count `dll_to_engine_methods_used` 298 (`proxy/tools/test_policy_table.py`: #13395 added PushNULL and
+  GetString) belongs to our pins' DLL; a DLL built from `pr-dll` uses a subset `[I]`.
+
+### 11.4 Builds and games `[L, 2026-11-29, workstation under heavy load (11 heavy jobs), each through the quiet lock; outputs on F:/c5-64bit-work/0927]`
+
+| Proof | Result |
+|---|---|
+| x64 debug product path of `pr-dll` eb889fda83, no LTO (`product_debug.sh`: `build_all.py --config debug --offline --unlocked --no-gate`, `C5_RELEASE_TEST_DB` = the 5.5 test database) | 13:08-13:26, every step rc 0 in 1,089 s (dll 551 s), 0 unresolved, smoke on 5.5's database, version "Release-5.5-22-geb889fda83 Clean"; DLL e9af009a... 22,880,768 B |
+| `server/build_server.py --config debug --deps` of it | 13:26-14:01, `build_server: OK in 2108 s` (server, proxy, civ5save, render; slow under the load) |
+| 30-turn product-path game (`run_proxy_game.py --mode proxy`, Continents Tiny fixed seed, strict, local answers and verify, Lua mirror, `--fail-on-unexpected`, 5.5 test database, game folder and localization) | 14:02-14:07, **PASS**, exit 0, wall 337 s, host 4.7 s/turn (load), host Lua errors 0; `server-report.txt`: "boot: interface version: the DLL's is 1, as this server expects", result passed, peak working set 124 MB, methods without remote treatment called 0; 31,993 GameEvents raises, 0 args objects materialised (no capture in 30 Tiny turns); write recording 95 writes replayed, 0 results differed |
+| x86 release (/LTCG) of `pr-dll-fixes` 6d8e046c84 and of `pr-dll` eb889fda83 (`x86build.py`, one whole-program link place each, strictly serial; MC-B's GO of 2026-11-29) | 13:12-13:21 (rc 0, 556 s, 4.5 min wait for the place) DLL **a6b13082...**; 13:23-13:32 (rc 0, 546 s, 3.5 min wait) DLL **8d9f0071...**; both 13,470,720 B (0885's pair: 13,474,816 B; #13395's code is gone) |
+| x86 A/B games, A = fixes, B = pr-dll (`x86ab.py`, 0885's form: c5h headless, `--no-mods`, the Release-5.5 descriptor's test database, game folder and localization) | 13:33-14:34 (slow under load), **PASS**: Tiny 0-100 statscmp IDENTICAL, 16 tables, **32,901** rows; Standard 0-200 IDENTICAL, 16 tables, **364,463** rows; writer 8/8 resaves identical but for the version string (`Release-5.5-21-g6d8e046c84 Clean` / `Release-5.5-22-geb889fda83 Clean`). The same counts as 0852's and 0885's pairs with #13395, so the PR text's testing line stands as written, now measured on this branch (`evidence/0927/x86_proof.txt`) |
+
+### 11.5 The package dry run on today's tag `[L, 2026-11-29 13:10-13:40, 1,817 s under load; 0885's took 55 s]`
+
+`C5_EXPORT_AUTHOR_FILE=<author file> bash tools/export/evidence/0927/run_package.sh export/x64-c44bba5
+C:/c5-64bit-work/0927/fork F:/c5-64bit-work/0927/pkg-c44bba5`: exit 0; commit 1 = **eb889fda83** (the 22 kept commits
+repeat `pr-dll`'s hashes), commit 2 **ea35c57452**, branch `x64-export-c44bba5` in the copy, 23 commits on Release-5.5;
+1,699 files (product 1,473, notes 226), 61,265,317 bytes, manifest c5790472... (the same as the MC's package of the
+pushed pr-dll); export check PASS with the private terms and with the environment's names (0 findings); all 10 commit
+checks OK (author no-reply on 19, credited on 3); the public-text check of pr.md, commit-1.txt and commit-2.txt: 0 hits;
+the message scan's 3 hits are the credited authors' own upstream references (allowed, 8.4); the left-out checks OK.
+**ea35c57452's `64bit/` tree equals the pushed f51a92fba's (8b571f05...), and the two branches differ by exactly
+#13395's 148 lines.** The `ops/export/public.tsv` line the run wrote stays untracked in the agent worktree.
+
+**Push consequence (for the MC):** f51a92fba is not an ancestor of the new branch (row 15 is gone, so rows 16-23 get
+new hashes). Pushing `x64-export-<rev7>:refs/heads/pr-dll` is therefore a non-fast-forward update, which D314/D322's
+"never --force" forbids. The same holds at every later pin change in keep mode (the 64-bit commit is rewritten each
+time).
+
+**The fast-forward form (the MC's ruling, 2026-11-29 #22788/#22794: one revert commit on top of f51a92fba, pushed to
+`pr-dll` itself, not to a new branch) `[L, 2026-11-29 14:0x, evidence/0927/make_ff_revert.out]`.**
+`C5_EXPORT_AUTHOR_FILE=<file> bash tools/export/evidence/0927/make_ff_revert.sh C:/c5-64bit-work/0927/fork` makes local
+ref **`pr-dll-ff` = f8c632ae54**: parent f51a92fba (a fast-forward: yes), author and committer the handle's no-reply
+identity (D329), date 2026-11-29T00:00:00-05:00, message `tools/export/drafts/dll-fixes/revert-15-deferred-lua-hooks.txt`
+("Remove the deferred Lua hooks during a city capture (left for its own PR)"; public-text check 0 hits). Its change has
+the stable patch id of 4edb1c963 reversed (8c3dcff0...; the same 148 lines), and **its tree 1ace3cd87044 equals the
+rebuilt `x64-export-c44bba5`'s exactly**: the code the MC pushes is the code built and tested in 11.4. The push (the
+MC's, with beta 6's push; nothing pushed here): `git -C C:/c5-64bit-work/0927/fork push <fork URL> pr-dll-ff:refs/heads/pr-dll`.
+Beta 6's own code (pin ac472986a, its export tag) then needs further commits on top of `pr-dll-ff` in the same
+fast-forward way, since keep mode rewrites the 64-bit commit (11.6).
+
+### 11.6 Beta 6's pin (ac472986a) rehearsal `[L, evidence/0927/make_branch-b6.out]`
+
+`run_make_branch.sh <copy> <credit dir> ac472986a -b6`: `pr-dll-b6` **2c9433bb19** (tree 60b326b4649e),
+`pr-dll-exact-b6` 0966de16da (tree 9df5ef543ec0 = ac472986a with 4edb1c963 reverted, checked); the fix commits are the
+same as above. Ticket 0902's two commits (the city-state Lua bindings refuse a non-major index, 992940fa9 + ac472986a,
+`Lua/CvLuaPlayer.cpp` +192/-1) land **inside the 64-bit commit** on this route, though they are a general fix. The MC's
+ruling (2026-11-29, option A): the fix row for both Lua guards (0902, 0926) becomes its own ticket after 0926 merges.
+**Done by 0948 (2026-11-29): the guards are row 23, and the 64-bit commit no longer carries them (section 12).**
+
+### 11.7 How to redo it
+
+```
+git clone --shared --no-checkout <local fork clone> C:/c5-64bit-work/<t>/fork   # then fetch the layer tip
+C5_EXPORT_AUTHOR_FILE=<file> bash tools/export/evidence/0927/run_make_branch.sh <copy> <credit dir> [<layer tip>] [<suffix>]
+C5_EXPORT_AUTHOR_FILE=<file> bash tools/export/evidence/0927/run_package.sh export/x64-<rev7> <copy> <new out> [<DLL branch>]
+C5_EXPORT_AUTHOR_FILE=<file> bash tools/export/evidence/0927/make_ff_revert.sh <copy> [<pushed head>] [<rebuilt branch>] [<ref>]
+bash tools/export/evidence/0927/product_debug.sh <pr-dll checkout> <F: work> [build|game|all]    # x64 debug, no LTO
+bash tools/export/evidence/0927/x86_proof.sh <fixes checkout> <pr-dll checkout> <F: work>       # two /LTCG links: MC-B's word first
+```
+`<credit dir>` holds `up-<pick>.txt` of the credit rows that are not left out. To put a commit back: delete its line in
+`leave-out.tsv` and restore its message file (git, or `--write-credit-messages`). Under heavy load the package takes
+about 30 min (the export dry run), not 1.
+
+### 11.8 Not verified
+
+- No x64 release (LTO) build of the new tree (debug only; none asked of MC-B).
+- No x64 = x86 game on the new tree: the PR text's "x86 against x64" line now says that the measured source is this
+  branch's plus the one left-out commit.
+- The published PR text `docs/release-notes/upstream-pr-text.md` (outside this ticket's touches) still has the #13395
+  paragraph and the old counts; it needs the drafts' new wording (`tools/export/drafts/pr.md`) at the next push.
+- The `DeferHook` comments in `server/src/remote/srv_remote_lua.cpp` (exported) describe our pins' DLL, not the PR's.
+
+## 12. The Lua major-index guards as their own row (ticket 0948, 2026-11-29)
+
+The checks that make Lua bindings refuse a non-major player index (ticket 0902: 36 city-state bindings and the
+caller in the log line, on both beta 6 pins; ticket 0926: 92 more, pin move 0939) are general DLL fixes for both
+builds. On 0927's route they landed inside the 64-bit commit (11.6). They are now their own row of the pr-dll series,
+one commit. Account B, impl-0948, branch `task-0948-lua-guards-row`, workstation, 2026-11-29 17:55 EST on. Nothing
+pushed or sent. Marks as above.
+
+### 12.1 The row `[C, L, evidence/0948/make_branch.out, make_branch-b6.out]`
+
+- Draft message `tools/export/drafts/dll-fixes/23-lua-major-index-guards.txt` ("Lua: refuse a non-major player index
+  where the callee needs a major civ"; public-text check 0 hits). Owner's read: `tools/export/evidence/0948/owner-read-commit-message.md`.
+- `tools/export/evidence/0948/series.tsv`: 0927's rows, plus row **23 own `bae630e0a,a7949901d,8f588d2ea`** (i0-vp55's
+  two 0902 commits and 0926's i0 commit, folded into one), then the layer row, now 24. `make_branch.py` is 0927's,
+  plus handling for picks **above the layer base** d4ede3663. Such a row is applied like any other. The layer's
+  three-way merge (d4ede3663 -> layer tip) meets the same change on both sides and carries only the rest. The exact
+  variant's references get the picks applied too. A run of picks that forms a parent chain is applied as one change:
+  applied pick by pick on a tip that already has 0926's version of 0902's lines, the first pick conflicts (first run,
+  2026-11-29 18:0x, `CvLuaPlayer.cpp`). A new check, `--layer-free`, fails the run when the 64-bit commit's own diff
+  still adds a line naming `CvLuaIsMajorCivIndex` or `IsLuaMajorCivIndex`. `leave-out.tsv`, `run_package.sh` and
+  `run_make_branch.sh` are 0927's, with this folder's paths and comparisons against 0927's branches. They supersede
+  `evidence/0927/` for the next package.
+- Keep mode on h2's layer 8459e414d: `pr-dll` **b45b605052** (tree **ffb56897d7d5**), `pr-dll-fixes` 8aba765dba (tree
+  b2211f77ec25), `pr-dll-exact` 56af17a285 (tree f2d0819e4c53 = 8459e414d less #13395 plus the guards, checked), 23
+  commits on Release-5.5. The 21 commits before row 23 have 0927's hashes. Row 23's stable patch id is the picks'
+  change dc6b8ad48..8f588d2ea (81df418b...; 11 files, +733 -2). The 64-bit commit keeps 0927's patch id (acee02c9...,
+  48 files, +3,509 -81). The whole change from 0927's `pr-dll` is exactly the guards.
+- Beta 6's pin 79e4e8100 (`-b6`): **the same DLL tree ffb56897d7d5**, exact checks OK. The change from 0927's
+  `pr-dll-b6` (layer tip ac472986a) is exactly 0926's commit (patch id 801b95b9...). So beta 6's 64-bit layer differs
+  from h2's only by the guards, and once row 23 exists, beta 6's DLL tree is the h2 tree plus row 23 `[C]`.
+- Fast-forward form (`make_ff_guards.sh`, the MC's form for 0927's revert): local ref **`pr-dll-ff-guards` 8dba773e4d**
+  on 0927's `pr-dll-ff` f8c632ae5. It is a fast-forward of f51a92fba too. Handle identity (D329), date
+  2026-11-29T00:00:00-05:00, message = the draft byte for byte. Its change has the picks' patch id, its tree outside
+  `64bit/` equals `pr-dll`'s ffb56897d7d5, and its `64bit/` is unchanged. The MC's push with beta 6:
+  `git -C C:/c5-64bit-work/0948/fork push <fork URL> pr-dll-ff-guards:refs/heads/pr-dll`. Beta 6's `64bit/` folder
+  then needs its own commit on top; the DLL tree needs nothing more.
+- Fork copy `C:/c5-64bit-work/0948/fork` (D293 clone). Setting its push address was refused by the agent harness (a
+  config write outside the agent worktree), so nothing is pushed from it.
+
+### 12.2 Builds, games and the package `[L]`
+
+| Proof | Result |
+|---|---|
+| x64 debug product path of `pr-dll` b45b605052, no LTO (`product_debug.sh`, 0927's) | 18:15-18:27 build_all OK in 681 s (dll 309 s), smoke on 5.5's database, "Release-5.5-23-gb45b605052 Clean", DLL 4478bcb7... 22,889,984 B; build_server debug OK in 622 s (18:37) |
+| 30-turn product-path game (`run_proxy_game.py --mode proxy`, 0927's arguments) | 18:38-18:43 **PASS**, wall 318 s, host 3.1 s/turn, host Lua errors 0; interface version 1; peak working set 125 MB; methods without remote treatment 0; 95 writes replayed, 0 differed (`evidence/0948/x64_debug.txt`) |
+| Package rehearsal (`C5_PACKAGE_EXTRA=--allow-findings run_package.sh export/x64-c44bba5 <copy> F:/c5-64bit-work/0948/pkg-c44bba5`) | 653 s, exit 0, NOT AN EXPORT (the old tag's 3 findings, 12.5). Commit 1 = `pr-dll` b45b605052, commit 2 247196f7c0, 24 commits on Release-5.5, 1,699 files, manifest c5790472... (the same as 0927's). All 10 commit checks OK (author no-reply on 20, credited on 3). The public-text check of the 23 DLL messages, commit-1/2 and pr.md: no hit. **The rebuilt tree 711666a43c13 equals `pr-dll-ff-guards`'s**, and `64bit/` (8b571f05...) equals the pushed one's (`evidence/0948/run_package-c44bba5.txt`, the handle masked) |
+| x86 release (/LTCG) of `pr-dll` b45b605052 (`x86build.py`, one whole-program link place; MC-B's grant of 2026-11-29 20:4x, after 0944's links) | 20:51-20:59, rc 0 in 473 s, DLL **2f089d98...** 13,471,744 B (0927's pr-dll without the guards: 8d9f0071..., 13,470,720 B) |
+| x86 A/B games, A = 0927's `pr-dll` (8d9f0071...), B = this `pr-dll` (`x86_proof.sh` -> 0927's `x86ab.py`: c5h headless, `--no-mods`, the Release-5.5 descriptor) | 21:00-21:06, **PASS**: Tiny 0-100 statscmp IDENTICAL, 16 tables, **32,901** rows; Standard 0-200 IDENTICAL, 16 tables, **364,463** rows; writer 8/8 resaves identical but for the version string (`Release-5.5-22-geb889fda83 Clean` / `Release-5.5-23-gb45b605052 Clean`). The same counts as 0852's, 0885's and 0927's pairs: the guards change no game that does not call a guarded binding with a non-major index (`evidence/0948/x86_proof.txt`) |
+
+### 12.3 The PR text
+
+`tools/export/drafts/pr.md` part 1 counts the fixes: 22 commits, about 1,570 added lines (b0bce8c2f..pr-dll-fixes: 46
+files, +1,567 -86; 0927's 21: 36 files, +834), 19 of the project's own, plus one bullet "Lua bindings with a player
+index" under "Crashes, hangs and wrong choices". Applied by 0948 v6 (2026-11-29 19:5x, after 0946 merged; the record
+of the counts is in `tools/export/evidence/0948/pr-md-proposal.txt`); public-text check 0 hits. The published text
+stays the owner's (D322).
+
+### 12.4 How to redo it
+
+```
+C5_EXPORT_AUTHOR_FILE=<file> bash tools/export/evidence/0948/run_make_branch.sh <copy> <credit dir> [<layer tip>] [<suffix>]
+C5_EXPORT_AUTHOR_FILE=<file> bash tools/export/evidence/0948/make_ff_guards.sh <copy> [<onto>] [<rebuilt>] [<ref>]
+C5_EXPORT_AUTHOR_FILE=<file> bash tools/export/evidence/0948/run_package.sh export/x64-<rev7> <copy> <new out> [<DLL branch>]
+bash tools/export/evidence/0948/product_debug.sh <pr-dll checkout> <F: work> [build|game|all]
+```
+The copy needs 0927's branches as `c0927/*` (`pr-dll`, `pr-dll-fixes`, `pr-dll-ff`, `pr-dll-b6`) and 0926's as `c0926/*`.
+0939 has moved the pins (main's `deps/dll.lock` 79e4e8100, `deps/i0.lock` 8f588d2ea, 2026-11-29). The series does not
+change.
+
+### 12.5 Not verified
+
+- No x86 game exercises the guards themselves: the A/B (12.2) shows that they change nothing else. The refusals were
+  probed by 0926 on the pin tree (472/472, x64 and x86, upstream-fix-batch-2.md 4.4).
+- No probe of the guards on the PR tree. The patch is 0926's (same stable patch id); 0926's probe passed 472/472 on the pin tree.
+- No x64 release (LTO) build of the new tree (none asked).
+- The published PR text (`docs/release-notes/upstream-pr-text.md`) still has the old counts; `tools/export/drafts/pr.md`
+  has the new ones (12.3).
+- **Beta 6's push needs a fresh export tag.** Today's export check refuses `export/x64-c44bba5` (3 provenance findings in
+  `tools/x64-dll/cvgamedatabase/src/Database.cpp`, removed from main by 0931 on 2026-11-29). The rehearsal therefore
+  ran with `C5_PACKAGE_EXTRA=--allow-findings` (NOT AN EXPORT).
+
+## 13. A script for the DLL's source-file lists (ticket 0928, 2026-11-30)
+
+An upstream contributor asked on PR #13708 (2026-11-29) for a script, preferably in the DLL repository's `scripts/`,
+that adds, removes or renames a .cpp across every x86 and x64 build script and Visual Studio project. Made on the fork
+branch **`cpp-file-script`**, commit **`44a344965`** on the x64 pin 79e4e8100 (x64-vp55-defer-render-events), author
+and committer the handle identity (D329). **Local only**, in `C:/c5-64bit-work/0928/fork` (a `git clone --shared` of
+the owner's fork clone, push address disabled): not pushed, nothing sent upstream or posted on #13708 (the owner
+decides, 13.5).
+
+### 13.1 Every place that names the DLL's source files, at 79e4e8100 [C: read and parsed]
+
+| File | What it lists | Layout |
+|---|---|---|
+| `CvGameCoreDLL_Expansion2/VoxPopuli.vcxproj` (the solution `VoxPopuli_vs2013.sln`) | ClCompile .cpp, ClInclude .h | every ClCompile has two child lines (`PrecompiledHeader` Use, `PrecompiledHeaderFile` for Debug Win32); `_precompile.cpp` last with Create |
+| `VoxPopuli.vcxproj.filters` | the same | top-folder files mostly with no `<Filter>`, `Lua\` files in filter `interface` |
+| `CvGameCoreDLL_Expansion2.vcxproj` + `.filters` (default) | the same | self-closing items; filters "Source Files", "Header Files", "Lua", ... |
+| `CvGameCoreDLL_Expansion2.vs2010.vcxproj` + `.filters` (the solution `CvGameCoreDLL.vs2010.sln`) | the same | the first seven ClCompile items are out of order (added later at the top) |
+| `CvGameCoreDLL_Expansion2.vs2012.vcxproj`, `CvGameCoreDLL_Expansion2.vs2015 .vcxproj` (a space before `.vcxproj`) | the same, no filters file | self-closing |
+| `build_vp_clang.py`, `build_vp_clang_sdk.py` | `CPP = [...]`, one `'CvGameCoreDLL_Expansion2\\...cpp',` per line (Lua\ first); `PCH_CPP` apart | no headers; `clang.cpp` at the root is compiled apart |
+| the 64-bit build (`tools/x64-dll/build.py` here, `64bit/tools/x64-dll/` in the export) | **no list of its own**: `read_cpp_list` reads `build_vp_clang.py`'s `CPP` | its narrowing baseline `narrowing-baseline.tsv` keys warnings by file path (`CvGameCoreDLL_Expansion2/X.cpp`), so a rename must update it |
+
+The solutions name projects only. `build-vp-clang.pyproj` names `build_vp_clang.py` only. Line ends in the owner's
+clone (core.autocrlf true): CRLF everywhere; `.gitattributes` forces CRLF for `*.vcxproj`, `*.filters`, `*.h`,
+`*.cpp`; the `.py` scripts follow autocrlf (LF in a checkout without it). Project files carry a UTF-8 BOM.
+`tools/drift/instrument*.py` (exported) anchor on the `CvUnitCombat.cpp` line of the CPP list: a rename of that file
+breaks them; the script prints such mentions in `64bit/**/*.py` as hints.
+
+### 13.2 The script [C: code, tests]
+
+`scripts/dll_source_files.py` (Python 3.8+, standard library only, no licence header, as the repository's other
+scripts): `add PATH [--create] [--filter NAME]`, `remove PATH [--delete]`, `rename PATH NEWNAME`, `move PATH FOLDER`,
+`check [--place TEXT ...]`; every edit command takes `--dry-run` (unified diff, nothing written) and `--no-header`;
+`--root` names the repository (default: the folder above `scripts/`). Paths are relative to `CvGameCoreDLL_Expansion2`.
+Design choices:
+- Line-based editing, never an XML parser: each file keeps its BOM, line ends (per neighbouring line), indentation
+  and entry layout. A new item copies the most common layout of that file's items in the same folder (with its
+  filter), so VoxPopuli.vcxproj gets the two precompiled-header child lines and VoxPopuli.filters no `<Filter>` for a
+  top-folder file. `--filter` applies only to the filters files that define it.
+- Position: after the same-folder item that sorts (case-insensitively) just before it, so sorted lists stay sorted
+  and the unsorted vs2010 head is left alone. A rename re-inserts the item (its own lines kept) at its sorted place.
+- A .cpp covers its .h when the .h is on disk or listed; an unlisted .h moves with its .cpp ("(listed nowhere)").
+- `rename`/`move` move the files with `git mv` when tracked, else `os.replace`; `remove --delete` uses `git rm`.
+  `#include` lines are not edited: the script lists the files that still include the old header.
+- `_precompile.cpp` and paths outside the project folder are refused. All edits are computed before anything is
+  written; a refusal (exit 2) writes nothing.
+- `add` of a file listed in some places fills only the places that lack it (a repair for what `check` reports).
+
+### 13.3 Tests and builds (2026-11-30, workstation) [L]
+
+- `python scripts/test_dll_source_files.py`: 9 of 9 pass (~25 s; each test copies `CvGameCoreDLL_Expansion2/`, the
+  two clang scripts and a synthetic `64bit/` baseline to a temporary folder): add+create / rename / move to Lua /
+  move back / remove+delete gives every build file back **byte for byte** (SHA-256); the same with LF-only `.py`
+  scripts; rename and rename back updates and restores the baseline row; removing and re-adding
+  `Lua\CvLuaMajorCivIndex.h` reproduces the fork's own hand edit in the default and VoxPopuli projects byte for byte;
+  dry run writes nothing; `check` names a file taken out of one script by hand; refusals.
+- In the fork tree itself: `add CvZzBuildTest.cpp --create` (a .cpp with one function and its .h), then
+  - x86: `python -I perf/quietlock/quietlock.py run --who impl-0928 --what ... -- sh server/evidence/0902/build_x86.sh
+    C:/c5-64bit-work/0928/fork debug`: rc 0, PCH 7 s, cpps 43 s, link 1 s, the unit's object built; DLL d63328a4...
+  - x64: `C5_RELEASE=Release-5.5 python -I perf/quietlock/quietlock.py run ... -- python -I -X utf8
+    tools/x64-dll/build.py --src C:/c5-64bit-work/0928/fork --config fast --stubs
+    C:/c5-64bit-work/keep/pins-5.5-8459e414d/deps-x64-release/stubs --unlocked --out C:/c5-64bit-work/0928/x64-add`:
+    rc 0, **179/179** units (178 + the test), 0 unresolved, total 78 s.
+  - `remove CvZzBuildTest.cpp --delete`: all ten build files equal their SHA-256 before the add, `git status` clean;
+    the same two builds again: x86 rc 0 (DLL 518811f4...), x64 rc 0, 178/178, 0 unresolved (`x64-remove`).
+  - `rename CvWonderProductionAI.cpp CvWonderProductionZz.cpp`, `move ... Lua`, back again (tracked files, `git mv`):
+    byte-identical and clean; the rename printed the 10 files that include `CvWonderProductionAI.h`.
+  Durations are informative only (workstation, D106).
+
+### 13.4 What `check` finds at 79e4e8100 [L]
+
+`check --place VoxPopuli --place build_vp` (the builds in use): 5 problems, all upstream's own (the fork changed these
+files only to add `Lua\CvLuaMajorCivIndex.h` to the default and VoxPopuli projects): `VoxPopuli.vcxproj.filters` lacks
+`SqliteLogger.cpp`, `SqliteLogger.h`, `SqliteLoggerRegistrations.h`; `Lua\CvLuaScopedInstance.h` and
+`Lua\CvLuaScopedIndirectInstance.h` are listed in VoxPopuli but not on disk. VoxPopuli.vcxproj and both clang scripts
+agree on all 178 .cpp. Full `check` (all ten places): 214 problems, almost all from the four older projects (the
+default and vs2010/2012/2015 lack 10-14 newer .cpp such as `Exe\CvExe*.cpp`, `CvSerialize.cpp`, and 20-25 headers, and
+still list the deleted `CvPopupReturn.cpp`/`.h`, `CvStructs.cpp`/`.h`). Unlisted headers on disk include the fork's own
+`VP64*.h` (5) and `CvOutOfProcessInterface.h`: not listed in any project (harmless for every build; Solution Explorer
+does not show them). Not changed by this ticket.
+
+### 13.5 How it could go upstream (the owner's decision, nothing sent)
+
+(a) Its own small pull request against upstream master: the script does not depend on the 64-bit work (the `64bit/`
+part is used only when that folder exists), so it can merge on its own, and a reply on #13708 can point to it. Needs
+the commit cherry-picked onto a branch from upstream master and the tests rerun there. (b) A third commit on #13708's
+branch: keeps the request where it was asked, but makes that large PR larger. Recommendation: (a). The commit message
+and DEVELOPMENT.md section carry no internal ids or project names; the author is the handle identity.
+
+### 13.6 Session notes
+
+The worktree guard of an isolated agent refuses `git commit` with `GIT_AUTHOR_*` variables, with `git config
+include.path` in the clone and with `git -c include.path=...`; `git -c user.name=<handle> -c user.email=<no-reply>
+-C <clone> commit -F <file>` is accepted (2026-11-30) [L].

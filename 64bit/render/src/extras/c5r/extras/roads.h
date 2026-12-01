@@ -23,6 +23,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include "c5r/decal/decal.h"
@@ -40,8 +41,8 @@ enum Band : uint8_t {
     kBandRail = 2,
     kBandRoadTrade = 3,      // a road carrying a trade route (route state 6)
     kBandRailTrade = 4,      // a railroad carrying a trade route (route state 7)
-    kBandRoadPillaged = 5,   // drawn with kBandRoad's band until the pillaged look is made (roads.md 5)
-    kBandRailPillaged = 6,
+    kBandRoadPillaged = 5,   // ticket 0892: stock's pillaged look, a broken road strip and rubble stamps (roads.md 1, 4k)
+    kBandRailPillaged = 6,   // a broken track strip and rubble stamps
     kBandCount = 7
 };
 bool isRail(Band b);
@@ -123,6 +124,7 @@ enum class Junction : uint8_t {
 const char* junctionName(Junction j);
 bool junctionFromName(const std::string& name, Junction& out);
 
+struct RubbleSilhouettes;   // ticket 0979, below
 struct LayoutOptions {
     Style style = Style::Spline;
     Connect connect = Connect::Tidy;    // the network produce() builds (layOut takes the network it is given)
@@ -146,6 +148,9 @@ struct LayoutOptions {
     // ([1]) separately. 1 and false (the defaults): the band's measured width, the output byte for byte as before.
     float connectionWidth[2] = {1.0f, 1.0f};   // the strip's half width times this (1 .. 2)
     bool connectionLanes[2] = {false, false};  // two strips with a gap between them, together as wide as the one strip
+    // Ticket 0979: the rubble pictures' silhouettes (RubbleSilhouettes, below), read from the player's albedo at load; null:
+    // the stamps drawn with the keep-outs alone (0892's look). Shared and never changed once made.
+    std::shared_ptr<const RubbleSilhouettes> rubble;
 };
 
 // Ticket 0807: the two-lane look. Each lane is the band's strip (its three v rows) of kLaneHalf x the drawn half width,
@@ -167,6 +172,80 @@ struct BandLook {
     float halfWidth;
 };
 const BandLook& bandLook(Band b);
+// Ticket 0892: the band whose look a pillaged band's plot keeps where only the route matters (kBandRoadPillaged ->
+// kBandRoad, kBandRailPillaged -> kBandRail; every other band itself). The trees' cut (RoadFootprint) uses its width, so
+// a pillage neither shows nor hides trees.
+Band intactBand(Band b);
+// The pillaged band of a route band (kBandRoad, kBandRoadTrade -> kBandRoadPillaged; kBandRail, kBandRailTrade ->
+// kBandRailPillaged; the pillaged bands and kBandNone themselves).
+Band pillagedBand(Band b);
+inline bool isPillaged(Band b) { return b == kBandRoadPillaged || b == kBandRailPillaged; }
+
+// Ticket 0892: the rubble stamp of a pillaged band (roads.md 4k), measured from stock's pillaged route curves
+// (server/evidence/0892/pillagefit.py on the huge bundle 140930: 37 single-stamp records): one texture region, a broken
+// piece of road or track with a scorch, laid along the piece's centre line as one repeat of `length` x 2 `halfWidth`
+// (iso samples), u from u0 to u1 along the direction of travel, v from v1 on the left (+normal) to v0 on the right (as
+// stock: the region's v axis 90 degrees counter-clockwise from its u axis, not mirrored). Placed centred kRubbleInset
+// along the piece from each of its ends that lies at a hex edge (farther than kRubbleEdgeEnd from the plot's centre), or
+// once at the piece's middle when neither end does (a stub, a spur into a ring); a piece shorter than `length` takes it
+// over its whole length.
+// keepOut (2026-11-30, live review of the first version): uv rectangles inside the region that the stamp leaves out, so it
+// shows the rubble picture alone. The region's box also holds pieces of the neighbouring pictures (a bit of track in the
+// road's box, two dark bars and a bit of road in the railroad's) and, at its top edge, rows that a sampler blends with the
+// picture above; a full rectangle drew them as a lattice of thin lines beside the strip (stock lays the region with a
+// cut-out mesh that misses them). The stamp is a grid of cells whose lines include every keep-out edge; the cells inside
+// one are not drawn. Measured on the player's texture by server/evidence/0892/keepout.py (roads.md 4k).
+const int kRubbleKeepOutMax = 6;
+struct RubbleLook {
+    float u0, u1, v0, v1;
+    float length, halfWidth;
+    int keepOuts;
+    float keepOut[kRubbleKeepOutMax][4];   // u0, u1, v0, v1 each
+};
+// null for a band without rubble (every band but the two pillaged ones)
+const RubbleLook* rubbleLook(Band b);
+const float kRubbleInset = 10.5f;     // stock: the stamp's centre a median 21.5 iso samples from the plot's centre (the
+                                      // edge's middle is 32 away)
+const float kRubbleEdgeEnd = 24.0f;   // an end this far from the plot's centre or farther is at a hex edge
+
+// Ticket 0979: the rubble picture's silhouette, read from the player's albedo (kRouteTextures[0]) at load. The decal draws
+// its height map (t1) by the height texture's own weight, not by the albedo's alpha (terrain-decals.md 4.1: target 1 moves
+// the height by |2 t1.g - 1|), and the route height texture carries a pattern over the whole rubble box, also where the
+// albedo is clear: a stamp over the whole box drew it as a faint light patch with a thin outline (0892's open item). With a
+// silhouette the stamp draws only the cells where the albedo is opaque enough (and not in a keep-out). The cells are squares
+// of `cellTexels` texels of the top mip on the texture's own grid (multiples of cellTexels from texel 0); a cell is filled
+// when any of its texels inside the region's box has alpha >= alphaMin. Nothing of the texture is kept but these bits (D83:
+// read at run time from the player's install).
+struct RubbleSilhouette {
+    uint32_t cols = 0, rows = 0;
+    float su0 = 0, sv0 = 0;      // uv of the first cell's top left corner (at or before the region's u0, v0)
+    float sdu = 0, sdv = 0;      // a cell's size in uv
+    std::vector<uint8_t> fill;   // rows x cols, row major: 1 = drawn
+    std::vector<float> uLines, vLines;   // the cell edges inside the box where some row (column) changes fill: the grid lines
+    bool filled(float u, float v) const;   // the cell holding (u, v), clamped to the grid
+};
+struct RubbleSilhouettes {
+    RubbleSilhouette band[2];   // [0] the road's rubble region, [1] the railroad's (kRubble's order)
+    uint32_t width = 0, height = 0;   // the texture's top mip
+    std::string format;               // "DXT3", "DXT5", "DXT1", "A8R8G8B8", ... (for the log line)
+};
+// The defaults, from the offline study of 2026-11-30 (extras.md X3.15, bundle 140930's pillaged railroad at (95,26)): cells
+// of 4 texels with alpha >= 9 (any texel not clear) left a light corner and short outline bits, alpha >= 34 or 68 at 4
+// texels and alpha >= 9 at 2 texels short lines; 2 texels with alpha >= 68 showed none. The texels below 68 are the picture's
+// faint fringe (9-10 % of its alpha mass, drawn at under 27 % opacity), where the height map draws at full weight: they
+// are the patch.
+const uint32_t kRubbleCellTexels = 2;
+const uint8_t kRubbleAlphaMin = 68;     // 4 of BC2's 15 alpha steps
+// From the top mip's alpha (width x height bytes, row major): both regions' silhouettes. BadLayout on a size of 0, a
+// cell size of 0 or a texture smaller than 8 x 8.
+Status rubbleSilhouettesFromAlpha(const uint8_t* alpha, uint32_t width, uint32_t height, RubbleSilhouettes& out,
+                                  uint32_t cellTexels = kRubbleCellTexels, uint8_t alphaMin = kRubbleAlphaMin);
+// From a whole .dds file in memory: its top mip's alpha decoded on the CPU, then rubbleSilhouettesFromAlpha. Formats: the
+// legacy header's DXT1 (BC1, the 1-bit alpha), DXT2/DXT3 (BC2), DXT4/DXT5 (BC3), 32-bit RGB with an alpha mask; the DX10
+// header's BC1, BC2, BC3, R8G8B8A8 and B8G8R8A8 (UNORM or SRGB). Truncated, BadMagic, BadLayout or Unsupported otherwise
+// (the caller then draws the stamps with the keep-outs alone).
+Status rubbleSilhouettesFromDds(const uint8_t* data, size_t size, RubbleSilhouettes& out,
+                                uint32_t cellTexels = kRubbleCellTexels, uint8_t alphaMin = kRubbleAlphaMin);
 
 // The route curves' textures (albedo, height, spec), resolved by c5r::gamefs as the tap's names are.
 extern const char* const kRouteTextures[3];
@@ -294,17 +373,26 @@ struct BridgeFit {
 Status fitBridgeMesh(const uint8_t* vb, size_t bytes, uint32_t stride, BridgeFit& out);
 
 enum class BridgeAction : uint8_t {
-    Keep = 0,   // not at a hex edge of the map (off the map, or farther than kBridgeEdgeReach from every edge middle): drawn as is
+    Keep = 0,   // not placeable: off the map, non-finite rows, a network of another map: drawn as is
     Move = 1,   // our road crosses this edge: rowsOut places the mesh on our crossing, along our heading
-    Drop = 2,   // our layout does not join the two plots of this edge: no road at either end, so no bridge
+    Drop = 2,   // our layout does not join the two plots of this edge (no road at either end, so no bridge), or (ticket
+                // 0913) the deck's centre is farther than kBridgeEdgeReach from every edge middle and its two ends do not lie
+                // on two neighbouring plots: no crossing to put it on
 };
-const float kBridgeEdgeReach = 20.0f;   // iso samples from an edge's middle (a hex edge is 36.9 long; adjacent middles 32 apart)
+// iso samples from an edge's middle (a hex edge is 36.9 long; adjacent middles 32 apart). Ticket 0913: a deck centred
+// farther than this from every edge middle (its centre inside a plot) is fitted by its deck ends instead: the two ends of
+// its long axis (BridgeFit's centre +- length / 2 along the axis) on two neighbouring plots name the edge (then Move or
+// Drop as above); otherwise it is dropped. Before 0913 such a deck was kept at the EXE's place, off our roads.
+const float kBridgeEdgeReach = 20.0f;
 struct BridgePlacement {
     BridgeAction action = BridgeAction::Keep;
+    bool byEnds = false;            // ticket 0913: the centre was farther than kBridgeEdgeReach from every edge middle, so
+                                    // the edge (or the drop) came from the deck's two ends
     uint32_t plot = 0;              // the edge's plot (the lower of the two plot*6+dir keys) and direction
     uint8_t dir = 0;
-    uint64_t edgeKey = 0;           // plot * 6 + dir + 1 (0: no edge, Keep)
-    float edgeDist = 0;             // the bridge's centre from the edge's middle (iso samples)
+    uint64_t edgeKey = 0;           // plot * 6 + dir + 1 (0: no edge: Keep, or a Drop by the ends with no edge between them)
+    float edgeDist = 0;             // the bridge's centre from the edge's middle (iso samples; byEnds without an edge: from
+                                    // the nearest edge middle)
     float shift = 0;                // Move: how far its centre moved (iso samples)
     float turnDeg = 0;              // Move: the turn about z (degrees, -90 .. 90)
     float deckScale = 1;            // Move (ticket 0807): the scale across our heading (a wider city connection: its drawn

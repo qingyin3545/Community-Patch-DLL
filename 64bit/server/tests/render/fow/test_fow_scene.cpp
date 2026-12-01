@@ -24,6 +24,7 @@
 #include <d3d11.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string>
@@ -3575,6 +3576,198 @@ bool CaseExeWholeMapLoad(std::string& why)
 	return CountLog("LOUD") == 0 ? true : (why = "a LOUD line", false);
 }
 
+// ---- ticket 0870: FOWLevel 0, FOW_System's prisms (fog-of-war.md 14) --------------------------------------------------
+// view x projection of a camera at (cx, cy, h) looking straight down, 90 degrees field of view, square (right-handed as
+// WriteCamera's)
+void TopDownViewProj(float cx, float cy, float h, float out[16])
+{
+	const float n = 1.0f, f = 1000.0f;
+	const float v[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -cx, -cy, -h, 1};
+	const float p[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, f / (n - f), -1, 0, 0, n * f / (n - f), 0};
+	for(int r = 0; r < 4; ++r)
+		for(int c = 0; c < 4; ++c)
+		{
+			float s = 0;
+			for(int k = 0; k < 4; ++k)
+				s += v[r * 4 + k] * p[k * 4 + c];
+			out[r * 4 + c] = s;
+		}
+}
+
+// fowlevel0_cell_list: FowCellRanges / FowCellList by stock's rule on a 10 x 8 map. The ranges: outer = (gxMin - 1, gyMin,
+// gxMax + 1, gyMax + 1), inner = (gxMin - 2, gyMin - 1, gxMax + 2, gyMax + 2) clamped to the map; a camera inside the map
+// draws only unexplored plots of [inX0 - 1, inX1] x [inY0 - 1, inY1] (y outer, stock's order), no off-map row; a camera
+// over the south edge adds every plot of the rows [outY0, 0); the cap counts the rest; bad inputs are refused.
+bool CaseFowLevel0CellList(std::string& why)
+{
+	const uint32_t W = 10, H = 8;
+	std::vector<cf::PlotState> st(W * H, cf::PlotState::Visible);
+	st[3 * W + 4] = cf::PlotState::Unexplored;   // (4, 3)
+	st[3 * W + 2] = cf::PlotState::Unexplored;   // (2, 3)
+	st[5 * W + 6] = cf::PlotState::Seen;         // (6, 5): not a prism
+	st[7 * W + 9] = cf::PlotState::Unexplored;   // (9, 7): outside the range below
+	cf::MapInput map;
+	map.states = st.data();
+	map.width = W;
+	map.height = H;
+	map.stateCount = st.size();
+	cf::nominalPlacement(map);
+	map.worldWidth = 64.0f * W;
+	map.worldHeight = 64.0f * 0.866f * (H + 4);
+	{
+		FowCellRange r;
+		r.inX0 = 1; r.inX1 = 5; r.inY0 = 2; r.inY1 = 4;   // plots x 0..5, y 1..4
+		r.outX0 = 2; r.outX1 = 4; r.outY0 = 3; r.outY1 = 3;
+		std::vector<int32_t> c;
+		uint32_t dropped = 0;
+		FowCellList(map, r, c, 100, dropped);
+		CHECK(c == std::vector<int32_t>({2, 3, 4, 3}) && dropped == 0, "inside the map: " + S((long long)c.size() / 2) + " cells");
+		// the south edge clamped: inY0 = 0 while outY0 = -2 -> rows -2 and -1, x [outX0, outX1) = 2, 3
+		r.inY0 = 0;
+		r.outY0 = -2;
+		c.clear();
+		FowCellList(map, r, c, 100, dropped);
+		CHECK(c == std::vector<int32_t>({2, 3, 4, 3, 2, -2, 3, -2, 2, -1, 3, -1}), "south rows: " + S((long long)c.size() / 2));
+		// the north edge clamped: inY1 = H while outY1 = H + 2 -> rows H, H + 1 (and row H - 1's unexplored (9, 7) is
+		// outside x [0, 5])
+		r.inY0 = 2;
+		r.outY0 = 3;
+		r.inY1 = (int32_t)H;
+		r.outY1 = (int32_t)H + 2;
+		c.clear();
+		FowCellList(map, r, c, 100, dropped);
+		CHECK(c == std::vector<int32_t>({2, 3, 4, 3, 2, 8, 3, 8, 2, 9, 3, 9}), "north rows: " + S((long long)c.size() / 2));
+		c.clear();
+		FowCellList(map, r, c, 3, dropped);
+		CHECK(c.size() == 6 && dropped == 3, "the cap: " + S((long long)c.size() / 2) + " kept, " + S(dropped) + " dropped");
+	}
+	{
+		// a camera straight down at the map's centre (world (0, 0), height 300, 90 degrees field of view): its footprint
+		// inside the map
+		float vp[16];
+		TopDownViewProj(0.0f, 0.0f, 300.0f, vp);
+		FowCellRange r;
+		CHECK(FowCellRanges(map, vp, r).ok(), "ranges refused");
+		CHECK(r.inX0 == std::max(0, r.outX0 - 1) && r.inX1 == std::min((int32_t)W, r.outX1 + 1) &&
+		          r.inY0 == std::max(0, r.outY0 - 1) && r.inY1 == std::min((int32_t)H, r.outY1 + 1),
+		      "inner from outer: in " + S(r.inX0) + ".." + S(r.inX1) + " x " + S(r.inY0) + ".." + S(r.inY1) + ", out " + S(r.outX0) +
+		          ".." + S(r.outX1) + " x " + S(r.outY0) + ".." + S(r.outY1));
+		CHECK(r.outX0 < r.outX1 && r.outY0 < r.outY1, "an empty footprint");
+		cf::View v;
+		memcpy(v.viewProj, vp, sizeof(vp));
+		int32_t mr[4];
+		CHECK(cf::plotRangeFromCamera(map, v, mr).ok() && mr[0] == r.inX0 && mr[1] == r.inX1 && mr[2] == r.outY0 - 1 && mr[3] == r.outY1,
+		      "against the mask's range: " + S(mr[0]) + " " + S(mr[1]) + " " + S(mr[2]) + " " + S(mr[3]));
+		// refusals
+		cf::MapInput empty = map;
+		empty.width = 0;
+		CHECK(!FowCellRanges(empty, vp, r).ok(), "an empty map accepted");
+		float bad[16];
+		memcpy(bad, vp, sizeof(bad));
+		bad[5] = std::numeric_limits<float>::quiet_NaN();
+		CHECK(!FowCellRanges(map, bad, r).ok(), "a camera with a NaN accepted");
+		cf::MapInput noWorld = map;
+		noWorld.worldWidth = 0;
+		CHECK(!FowCellRanges(noWorld, vp, r).ok(), "worldWidth 0 accepted");
+	}
+	return true;
+}
+
+// fowlevel0_cells: the real modules (C5R_EXE) at FOWLevel 0: the FOWCell programs start, no cloud plane is drawn, t5 is
+// black, unexplored plots carry prisms whose tops are stock's grey 0x20 (the camera looks straight down), the picture
+// differs from FOWLevel 1's, the scene's depth gets no zero, no LOUD line; with every plot visible the only prisms are
+// off-map ones; a module set without cells fails the install at FOWLevel 0 (fatal route, never a frame).
+bool Level0Run(int level, const std::vector<uint8_t>& bits, Rig& r, std::vector<uint8_t>& px, std::string& why)
+{
+	RigOpt ro;
+	ro.fakeFow = false;
+	ro.bits = bits;
+	if(!r.start(ro, why))
+		return false;
+	FowSceneOptions fo;
+	fo.on = true;
+	fo.level = level;
+	fo.exe = g_exe;
+	fo.gameDir = GameDir();
+	fo.installWaitMs = 300;
+	fo.freeze = true;
+	r.scene.fow().init(g_dev, fo);
+	for(int i = 0; i < 3; ++i)
+		CHECK(r.drawn(true), "level " + S(level) + " frame " + S(i) + " not drawn");
+	px = r.pixels();
+	return true;
+}
+
+bool CaseFowLevel0Cells(std::string& why)
+{
+	std::vector<uint8_t> bits(kPlots * kPlots, 3);
+	for(uint32_t i = 0; i < kPlots * kPlots; i += 2)
+		bits[i] = 0;
+	std::vector<uint8_t> lvl0, lvl1, vis;
+	g_log.clear();
+	{
+		Rig r;
+		if(!Level0Run(0, bits, r, lvl0, why))
+			return false;
+		FowScene& f = r.scene.fow();
+		const FowCellStats& cs = f.lastCellStats();
+		CHECK(f.state() == FowScene::kActive && f.cellDraws == 3 && f.cellErrors == 0 && f.cloudDraws == 0,
+		      "state " + std::string(FowScene::StateName(f.state())) + " cells " + S(f.cellDraws) + " errors " + S(f.cellErrors) +
+		          " clouds " + S(f.cloudDraws));
+		CHECK(cs.cells > cs.offMap && cs.draws >= 1 && cs.dropped == 0,
+		      "cells " + S(cs.cells) + " off map " + S(cs.offMap) + " draws " + S(cs.draws));
+		CHECK(f.blackBase() && f.terrainInputs().cloudBase == f.blackBase(), "t5 is not the black base");
+		CHECK(r.depthZeros() == 0, "the prisms wrote depth 0");
+		CHECK(CountLog("LOUD") == 0, "a LOUD line");
+		CHECK(CountLog("FOW_System's cells") == 1, "the level 0 note");
+		char line[1024];
+		f.secondLine(line, sizeof(line));
+		CHECK(strstr(line, " cells=") != nullptr, std::string("the second line has no cells: ") + line);
+		size_t top = 0;
+		for(size_t i = 0; i + 3 < lvl0.size(); i += 4)
+			top += lvl0[i] == 0x20 && lvl0[i + 1] == 0x20 && lvl0[i + 2] == 0x20;
+		CHECK(top > 100, "pixels of the prisms' top grey 0x20: " + S((long long)top));
+	}
+	g_log.clear();
+	{
+		Rig r;
+		if(!Level0Run(1, bits, r, lvl1, why))
+			return false;
+		FowScene& f = r.scene.fow();
+		CHECK(f.cellDraws == 0 && f.cloudDraws == 3 && f.blackBase() == nullptr, "level 1: cells " + S(f.cellDraws) + " clouds " +
+		                                                                                 S(f.cloudDraws));
+		CHECK(CountLog("fog: FOWLevel 1 (server.cfg render_fow_level): mask 512x512, cloud planes on") == 1, "the level 1 note");
+	}
+	CHECK(!lvl0.empty() && lvl0 != lvl1, "FOWLevel 0 draws as FOWLevel 1");
+	g_log.clear();
+	{
+		Rig r;
+		if(!Level0Run(0, std::vector<uint8_t>(kPlots * kPlots, 3), r, vis, why))
+			return false;
+		const FowCellStats& cs = r.scene.fow().lastCellStats();
+		CHECK(cs.cells == cs.offMap, "every plot visible: " + S(cs.cells) + " cells, " + S(cs.offMap) + " off the map");
+	}
+	// a module set without cells (the fakes): the install fails at FOWLevel 0, never a frame drawn
+	g_log.clear();
+	{
+		Rig r;
+		RigOpt ro;
+		ro.bits = bits;
+		if(!r.start(ro, why))
+			return false;
+		FowSceneOptions fo;
+		fo.on = true;
+		fo.level = 0;
+		fo.installWaitMs = 300;
+		r.scene.fow().init(g_dev, fo);
+		CHECK(r.drawUntilFailed(), "a frame drawn without the cells");
+		std::string t;
+		CHECK(r.scene.fow().failed(t) && t.find("FOWLevel-0 cells") != std::string::npos, "failure text: " + t);
+		CHECK(r.fow->clouds == 0, "the fakes' clouds drawn at FOWLevel 0");
+	}
+	return true;
+}
+
 const Case kCases[] = {
 	{"all_visible_todays_picture", CaseAllVisible},
 	{"one_plot_per_class", CaseOnePlotPerClass},
@@ -3616,6 +3809,8 @@ const Case kCases[] = {
 	{"exe_whole_map_override", CaseExeWholeMap},      // ticket 0865
 	{"exe_whole_map_order", CaseExeWholeMapOrder},
 	{"exe_whole_map_load_reset", CaseExeWholeMapLoad},   // ticket 0897
+	{"fowlevel0_cell_list", CaseFowLevel0CellList},   // ticket 0870
+	{"fowlevel0_cells", CaseFowLevel0Cells},
 #ifdef SRV_FOW_PARTICLE_STATE
 	{"particle_state", CaseParticleState},            // ticket 0403
 #endif

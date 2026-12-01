@@ -32,6 +32,8 @@ shader disassembly text, no bytes of the EXE or of the game's files. Marks: `[C]
 - *2026-11-28 (ticket 0865, fork issue #9): the server's fog also follows the EXE-side whole-map fog (`FOW_SetAll`: IGE+'s
   Reveal map / Cover map, the '~' debug panel's Reveal All), through the proxy's Lua bridge as an override layer over the
   DLL's plot states (section 13).*
+- *2026-11-29 (ticket 0870): at FOWLevel 0 the server draws stock's FOW_System look (opaque dark prisms over the
+  unexplored plots, t5 black, no clouds) instead of level 1's clouds (section 14).*
 
 ## 2. The stock frame: what draws the fog of war, from what (task 3951)
 
@@ -431,7 +433,8 @@ writes `0xD90F94`; that code is not a defined function in the project]).
   are built in `0x5BB6E0` ("FOW.cpp", material 0x32 = 50), and its render runs only when **FOWLevel == 0**. FOWCell's PS
   passes output the vertex colour with alpha 1 or 0.5. So P15 statically: at FOWLevel >= 1 FOW_System draws nothing;
   it is the low-quality fog that replaces FluidFOW's base layers at FOWLevel 0 [I purpose]. Corrects the inventory's
-  "FOWCell under FluidFOW".
+  "FOWCell under FluidFOW". *2026-11-29 (ticket 0870): what it draws (opaque prisms over the unexplored plots and the rows
+  past the map's edges) and the server's copy: section 14.*
 - **FOWDrawMask (52)**: pass 0-2 described in 3.3 (VS `0x0677A9F8`, PSs `0x0677DF08`, `0x0677E2F8`, `0x0677E6E8`);
   pass 3 FOW CULL (VS `0x0677B260`, PS `0x0677EAD8`); pass 4 the visualiser (VS `0x0677B8B8`, PS `0x0677ED60`). One
   draw object per hexagon set (`+0x948` set 0, `+0x950` set 1: 384 triangles = 24 hexagons, set 1 from index 1,152),
@@ -580,7 +583,8 @@ What stock draws for the fog of war has four parts; the server builds each from 
   hexagon meets the window, wrapped in x.
 - **Hex-to-world**: the server's own (`c5r::water` world_from_grid, the bake), which already equals the EXE's globals.
 - **FOWLevel**: from the player's `GraphicsSettingsDX11.ini` at server start (mask size 512 or 1024; cloud planes at
-  level 1-3; level 0 is FOW_System's FOWCell look, not built: decision 7).
+  level 1-3; level 0 is FOW_System's FOWCell look, not built: decision 7). *Built 2026-11-29 by ticket 0870 (section 14);
+  was "not built".*
 - **FOWAnim**: (k, k, -2 T, 0), k = floor(W x 0.002) / W with W the world width of the map, T the server's accumulated
   frame time while the map is drawn (the water's clock, `water-system.md` 10.7). Only the phase of T differs from stock.
 - **The art from the install** (D83, `c5r::gamefs`): `FogCloudTile_dif_01/02/03.dds` (EffectTextures.fpk), the
@@ -611,7 +615,8 @@ What stock draws for the fog of war has four parts; the server builds each from 
 
 ### 5.4 What stays different from stock (named, D81 point 5)
 
-- The cloud phase (T) from the server's clock; FOWLevel 0's FOWCell look. *Corrected 2026-11-16 by ticket 0340 (section
+- The cloud phase (T) from the server's clock; FOWLevel 0's FOWCell look (*drawn since 2026-11-29, ticket 0870, section
+  14*). *Corrected 2026-11-16 by ticket 0340 (section
   10): the particles at FOWLevel 3 are drawn, a look-alike of stock's FluidParticles (the same behaviour from its own
   seed; stock's `rand()` state and history are not reproducible), measured statistically against stock (10.3). Replaced:
   "the particles at FOWLevel 3 (decision 7)".*
@@ -645,7 +650,8 @@ What stock draws for the fog of war has four parts; the server builds each from 
 6. 0012 / 0073: superseded by D33 and this epic; close them at this epic's merge.
 7. (new) FOWLevel 3 particles: **not drawn**, an intended difference, with a follow-up ticket for a look-alike of the
    FluidParticles behaviour if the owner wants it; FOWLevel 0 drawn as level 1 (named). *The follow-up is ticket 0340
-   (2026-11-16, section 10): the look-alike is drawn at FOWLevel 3.*
+   (2026-11-16, section 10): the look-alike is drawn at FOWLevel 3. FOWLevel 0 is drawn as stock's since 2026-11-29
+   (ticket 0870, section 14).*
 
 ## 6. Open questions
 
@@ -887,6 +893,7 @@ Pictures (diagnostic, no terrain under the clouds): Visual Checks `vc-20261114-2
 - **No FOW CULL, no cloud planes** (both need FOWLevel >= 1, 3.5) and no particles.
 - **FOW_System draws FOWCell** (material 50) only at FOWLevel 0: its own cell geometry over each view's plot ranges with
   vertex colours, alpha 1 or 0.5 (two PS passes) (3.7); the colours and which cells get which alpha were not traced.
+- *(Superseded 2026-11-29 by ticket 0870, section 14: FOWCell traced and drawn; the paragraph below is the state before.)*
 - **The server drawing level 0 as level 1** (design 5.4, decision 7): the same 512 mask, but t5 = `_02` (unexplored
   ground shows the cloud texture, not black), FOW CULL and the three cloud planes over unexplored plots, and no FOWCell:
   where stock shows black ground under FOWCell cells, the server shows clouds. Making level 0 exact needs FOWCell traced
@@ -1571,8 +1578,11 @@ lasts up to the **slow-load bound, decalWaitMs x 6 = 120 s from the field**, wit
 Without an overlay source the wait counts from the field as before. The failure text names the time since the field and
 which start applied. The rule is not the fog's Present count: d1 shows the EXE presenting normally while the decal tap's
 builds restarted. Measured margins at the product's 20 s: T1100 9.0 s after the scene (d2), T650 [see below]. The per-Scene
-state lives in a static map inside `decalPoll` (0491 holds only that function; Scene's members are in
-`srv_render_scene.h`): to move into Scene when the header is next changed.
+state lived in a static map inside `decalPoll`; ticket 0958 moved it into Scene's members (2026-11-30).
+**Correction (ticket 0958, 2026-11-30):** both counts (the 20 s from the first map scene and the 120-s slow-load bound from
+the field) are no longer wall time but time without load progress (the EXE's reads, the decal tap's own changes; a stall
+of the server itself counts at most 1 s), after 0900's arm B ended a slow F: load at this bound while 17.7 s of the 20 s
+were a stall of the server: `terrain-bake-slow-first-use.md` 7.6. (Replaced: "decalWaitMs (20 s) counts from" wall time.)
 
 ### 7.7 The fog and overlay scene suites red from a unit extra's default (mc-red, 2026-11-22)
 
@@ -3260,3 +3270,110 @@ with a table, Cover and Reveal after the load's first frame, fowType 2 during a 
 updated. Live on c5h-55-c with the h2 layout and the fixed server.exe, a copy of HI-4506-LARGE-SCENE-55: the load's record
 1 ignored, "plot table 87x59 (generation 1, 2216 plots revealed)", installed after 6394 ms with 2216 revealed; an in-game
 reload's record 2 ignored, revealed 2216; no fatal (server/evidence/0897/acceptance.txt).
+
+## 14. FOWLevel 0: FOW_System's prisms (ticket 0870, 2026-11-29)
+
+Ticket 0870 (found by 0860's sweep, `video-settings-sweep.md` 1.5): at `FOWLevel = 0` the server drew level 1's clouds,
+stock draws a dark field of hexagonal cells. Static read 2026-11-29 21:30-21:45 EST by impl-0870: headless Ghidra 12.1.4,
+read only, on a copy of the analysed `civ5` project (**build 4390913**; runbook "A headless Ghidra read"), helpers
+`render/evidence/0168/3950/Dec3950.java` and Dec.java of 0337; output kept on `C:/c5-64bit-work/0870/out/` only (D83).
+Behaviour only below. Whether build 26577625's FOW_System is byte-equal was not checked [open: `layout_check.py`].
+
+### 14.1 What stock draws at FOWLevel 0 [C unless marked]
+
+- **FluidFOW** (sections 3.3-3.6): the mask is still drawn (512 x 512, as level 1) and read by the terrain, water and
+  models; **t5 is a 32 x 32 RGBA8 texture of zeros**, so the terrain fades unexplored ground to black; **no FOW CULL, no
+  cloud planes, no particles** (each needs FOWLevel >= 1).
+- **FOW_System** (`0xDAAA20`) draws, and only at FOWLevel 0 (its render `0x55B8B0` tests `[0xD90F94] == 0` and its own
+  flags `+0x9BC`, `+0x9C0`), in the frame among the world systems after the terrain and the water and before FluidFOW's
+  scene pass (3.5).
+- **The geometry** (start-up `0x5BB6E0`, "FOW.cpp", material 0x32 = FOWCell): one vertex buffer of 30 vertices (stride
+  40: position float3, the D3DCOLOR at byte 24) and one index buffer of 192 entries (R32). A **hexagonal prism**: top
+  corners (32, -21.3333), (32, 21.3333), (0, 42.6666), (-32, 21.3333), (-32, -21.3333), (0, -42.6666) (floats 0x42000000,
+  0x41AAAA99 = 21.3332996, 0x422AAA99 = 42.6665993) at **z = 45**, colour **0xFF202020**; per side i (corner i to i + 1)
+  four vertices (bottom i, bottom i + 1 at z 0; top i, top i + 1 at z 45) in **0xFF2C2C2C, 0xFF343434, 0xFF3C3C3C,
+  0xFF444444, 0xFF343434, 0xFF2C2C2C** for sides 0-5. Indices: the top's fan (5, 1, 0), (5, 4, 1), (1, 4, 2), (4, 3, 2),
+  then per side with b = 7 + 4i: (b + 1, b, b - 1), (b + 1, b + 2, b). Four draw objects on it: +0x14 all six sides
+  (16 triangles from index 0), +0x18 without side 5 (14 from 48), +0x1C without side 2 (14 from 90), +0x20 without sides
+  2 and 5 (12 triangles, start read as 90 by the decompile, which draws the same four sides). The corners are the
+  plot's hexagon before the y scale of 0.866 (rows are 55.4 world units apart, the prism 85.3 tall in y): neighbouring
+  prisms overlap; their tops are coplanar and of one colour, so the overlap does not show.
+- **The programs** (FOWCell, 50; dumps of task 2902): pass 0 VS `0x067789D8` = position x cb0 (one float4x4, 64 B); PS
+  `0x0677CE60` = the vertex colour, alpha 1. Pass 1 VS `0x06779038` scales z by 0.66 first; PS `0x0677D188` alpha 0.5.
+- **The per-view loop** (`0x55B8B0`), for each view v: cb0 = translation(HexToWorld(plot)) x g_View[v] x g_Proj (the view
+  snapshot's +0x50 + 0x40 v and +0x10, the snapshot of `landmark-renderer.md` 7.7.2). The translation is (hx, hy, -hx-hy)
+  x M_h2w of FOW_System's copy of the placement, then x + [+0x8F0], y [+0x918] + [+0x8F4], z + [+0x8F8]: HexToWorld's
+  x sx - ox, y sy - oy with sx = 1 [I: the offsets of the placement copy not traced to the GridHeightmap fields; z taken
+  as 0].
+  1. **Map plots**: y over [0xDA1BC4[v] - 1, 0xDA1BE4[v]], x over [0xDA1BC0[v] - 1, 0xDA1BE0[v]], both inclusive, y
+     outer; the cell function `0x736130` returns for a plot outside FOW_System's own grid (`+0xA58` x `+0xA5C`, x not
+     wrapped) or whose state is not the wanted one; the loop wants **2 = unexplored**, so only unexplored plots get a
+     prism, with draw object +0x14 (all sides) and **pass 0**. Its own state grid (`+0xA60`, column-major, 0 visible, 1
+     seen, 2 unexplored) is written by its own HexFOWStateChanged handler `0x619F50`, the same mapping as FluidFOW's (3.2:
+     3 -> 0, 1 -> 1, 0 -> 2, "all plots" honoured).
+  2. **Rows past the map's edges**, every plot whatever its state (the cell function `0x6D09F0`, object +0x14, pass 0):
+     y over [0xDA1BE4[v], 0xDA1C24[v]) and over [0xDA1C04[v], 0xDA1BC4[v]), x over [0xDA1C00[v], 0xDA1C20[v]).
+  - The seen-plot path of `0x736130` (wanted state 1: pass 1, z x 0.66, alpha 0.5, and the side-less objects chosen by
+    the west and east neighbours' states) has **no caller** in this build: the only call passes 2 [C, the listing].
+- **The ranges** (view footprint `0x5D0370`, completing 7.1): with gxMin, gyMin and gxMax, gyMax the grid plots of the
+  footprint's min and max corners (7.1's conversion), the raw globals are **0xDA1C00 = gxMin - 1, 0xDA1C04 = gyMin,
+  0xDA1C20 = gxMax + 1, 0xDA1C24 = gyMax + 1**, and the clamped ones **0xDA1BC0 = C00 - 1, 0xDA1BC4 = C04 - 1, 0xDA1BE0 =
+  C20 + 1, 0xDA1BE4 = C24 + 1**, x clamped to [0, [0xD911C4]], y to [0, [0xD911C8]] (map width and height [I]). So the
+  off-map loops run only where a range was clamped: rows [gyMin, 0) at the south edge, [height, gyMax + 1) at the north.
+  (This matches 7.1's X [gxMin - 2, gxMax + 2) clamped and Y up to gyMax + 1; 7.1's Y start gyMin - 1 is 0xDA1BC4 before
+  its clamp.)
+- Render states of material 50 (blend, depth, cull) were not traced [open]. Pass 0 writes alpha 1.
+
+What the player sees [L, 0860's stock arm `vc-20261128-135045-workstation-6ff7`]: every unexplored plot under a flat
+near-black top (0x20) with lighter grey walls where the prisms end at revealed ground; no clouds.
+
+### 14.2 The server (ticket 0870) [C code and tests]
+
+`srv_fow_scene.{h,cpp}`; D255: a parity fix, no options key.
+- At FOWLevel 0 the scene starts the cell module instead of the cloud module (FOWLevel 1-3 unchanged), makes the black
+  base (32 x 32 RGBA8 of zeros) and hands it as t5 (`terrainInputs().cloudBase`, so the terrain, the trees, the ice and
+  the models' t8 read it), draws no cloud plane, and in `afterWorld` draws the prisms. A module set without cells, or a
+  cell module that cannot start, fails the install (`fail("the FOWLevel-0 cells ...")`, the D118 route), as a cloud module
+  that cannot start does at 1-3.
+- `FowCellRanges` (the four globals' rule above, from `c5r::fow::footprintFromCamera` and 7.1's corner conversion) and
+  `FowCellList` (the loops above, at most 16,384 prisms a view, the rest counted) per view of the camera (`m_drawViews`,
+  0736). `FowCellRenderer`: the EXE's FOWCell pass 0 programs from the .shader section (`terrainsets` set "FOWCell"), the
+  prism above with the EXE's colours and indices, the vertices written in world (corner + HexToWorld(plot)) with cb0 = the
+  view's view x projection (the EXE's per-prism translation x VP gives the same positions to float rounding), 1,024 prisms
+  per vertex-buffer fill, opaque, cull none, depth LESS_EQUAL with write on **the scene's own depth** [I: stock's states;
+  the prisms stand in front of models behind them as any stock geometry would].
+- The fog's 1 s line at FOWLevel 0: ` cells=<all>/<off the map>/<dropped> cellerr=<n>`; the start line "fog: FOWLevel 0
+  (...): mask 512x512, FOW_System's cells (no cloud planes, t5 black; ticket 0870)".
+- Tests (`server/tests/render/fow/test_fow_scene.cpp`): `fowlevel0_cell_list` (the list and its order inside the map, the
+  south and north rows, the cap, the ranges against the mask's `plotRangeFromCamera`, refusals) and `fowlevel0_cells` (the
+  real modules on WARP: cells drawn, no cloud draw, t5 black, the top grey 0x20 on screen, the picture unlike level 1's,
+  no zero depth, no LOUD; all visible = off-map prisms only; the fakes without cells fail the install, no frame).
+
+### 14.3 Live pair against stock [L, 2026-11-29 22:28-23:10 EST]
+
+c5h-55-mpk (Goldberg, VP 5.5 modpack form, EXE 26577625), claim impl-0870; `GraphicsSettingsDX11.ini` FOWLevel = 0 only
+(0860's driver `server/evidence/0860/drv_0860.sh` phase `gfx fow0`, SHA-256 backup, put back by hash); save
+LOW0870-STD-T0019 (a copy of the kept MPK55-STD-T0019, removed by hash after). Stock arm: no installer, the instance's own
+32-bit DLL. Patch arm: the 0.1b5h3 installer laid (x64 DLL = main's pin 79e4e8100), server.exe af6d6421... and
+shell_composite.dll b5a42f0d... of this branch swapped in (built against an own plain copy of 79e4e8100, runbook 1.1),
+originals back by hash, the installer removed after. Scratch drivers `C:/c5-64bit-work/0870/{arm_live,patch_arm}.sh`
+around 0860's driver (not committed). Pictures DIAGNOSTIC in the Visual Checks feed under issue 0870.
+- The server: "fog: FOWLevel 0 (...): mask 512x512, FOW_System's cells (...); mask module ready, cell module ready
+  (60.2 ms)", every 1 s line `cells=245/0/0 cellerr=0`, no cloud plane, 0 LOUD lines in render.log.
+- The save's camera after the load, full size 2554 x 1411, the interface masked (top bar, unit panel, minimap):
+  **on stock's prism pixels (1,823,033 grey pixels <= 0x50) median 0, p95 0, 99.5 % within 16**; the same four values
+  dominate both pictures (0x20 tops about 1.60 M pixels in each, walls 0x2C, 0x34, 0x44). The rest of the map median 5,
+  p95 40 (terrain and trees as at any level; unit flags and icons that the patch arm's picture lacks, a PrintWindow
+  capture without the interface). The difference figure shows the prisms' outlines as one-pixel edges only.
+  (`C:/c5-64bit-work/0870/cmp.py`, `diff-t0.png`.) Before the fix the same camera showed level 1's clouds (0860 4.1:
+  428,273 pixels off by more than 15 at half scale). Visual Checks `vc-20261129-231433-workstation-54fd` (patch, stock
+  as reference, the difference figure). After the key pan and the zoom steps the two arms' cameras no longer match (key
+  pans are not exactly reversible), so those pairs (still 99.5 % of the prism pixels within 16) are not a measurement.
+- Not verified: material 50's render states (the picture agrees with opaque, depth written); models standing behind a
+  prism wall (none at this camera); a wrap view; build 26577625's FOW_System byte equality (the picture agrees).
+- Rule A (2026-11-29 23:14-23:46): offline-equals-live 17 passed, 1 failed = `C5H-0742-OVERTAKE_0009`, 0908's known gap
+  (`../06-tooling-and-workflows/offline-scene-harness.md` 45, the same pixel counts). **Gap:** the scene library holds no
+  bundle at FOWLevel 0 (every bundle is FOWLevel 3), so the prisms have no offline-equals-live check; a FOWLevel-0
+  bundle at the next library refresh would give one.
+
+Replaced, 2026-11-29: "level 0 is drawn as level 1" (decision 7, 5.2, 5.4, 7.2's FOWLevel 0 paragraph).

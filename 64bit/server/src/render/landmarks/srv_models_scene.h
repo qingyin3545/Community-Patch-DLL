@@ -59,7 +59,7 @@ struct ModelsOptions
 	double noFrameMs = 500, holdMs = 30000, installMs = 30000;   // _no_frame_ms, _hold_ms (= kModelsHoldMsDefault: 0641), _install_ms
 	// ticket 4885: the layer's open (srv_models_mode.h): no progress of the open's worker (its CPU cycles) this long, and
 	// its ceiling from its begin; 0 = none. render_models_open_stall_ms, render_models_open_max_ms
-	double openStallMs = 60000, openMaxMs = 600000;
+	double openStallMs = 60000, openMaxMs = 0;
 	std::wstring install;             // the game install (art, .gr2, textures), read-only
 	std::wstring exe;                 // CivilizationV_DX11.exe: the BuildingShader programs by digest (read-only)
 	std::vector<std::wstring> looseRoots;   // the active mods' folders above the install (ModFolders(); may be empty)
@@ -724,6 +724,9 @@ struct ModelsCounters
 	// R1 pairing (beginFrame): taps of the frame's own Present, found after a wait, one older, one newer, none
 	int64_t pairExact = 0, pairWaited = 0, pairOlder = 0, pairNewer = 0, pairNone = 0;
 	int64_t maxLagPresents = 0;
+	// ticket 0876 step 2: frames drawn from a tap two or more Presents older than the frame (the older and the cut-skip
+	// pairings), the Present of the newest such frame, and the first few logged (lag, Present, the history's newest)
+	int64_t pairLag2 = 0, lag2LastPresent = 0, lag2Logged = 0;
 	double maxPairWaitMs = 0;
 	// ticket 4882: scene passes drawn at the frame's camera, and the instances' screen shift that avoided, split by the
 	// pairing (the tap of the frame's own Present, or an older one)

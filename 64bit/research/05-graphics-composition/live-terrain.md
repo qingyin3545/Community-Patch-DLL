@@ -6508,6 +6508,12 @@ lt_producer_run --lib <install>/Resource/Common/TerrainPiecesLibrary.fxsb --bloc
   in-place re-bake, the next frame quiet, a failed in-place bake back to BC1, a pair short of its t8 given back;
   `c5r_bakeresidency_test` 42 run, 0 failed, 0 skipped with `C5R_EXE` = the pure_vp copy (build 4390913), workstation,
   2026-11-22 09:20.
+  *Added 2026-11-29 (ticket 0908, `live-terrain-mountain-partial.md` 10): the in-place rule runs only for a tile that
+  the up-res pass takes. At a middle camera (zoom 13-14.26) two tiles with an unmet size request (request 2, never set
+  back) can take both places every frame, so a changed tile is never taken and draws its old pair: the same look,
+  another cause, not fixed by 0667. Fixed by 0908 step 2 (branch `task-0908s2-uprez-changed-first`, until merged): a
+  tile whose content is behind goes first in the up-res order; live whole at 13 and 14.26 (`live-terrain-mountain-partial.md`
+  10.7).*
 - **Workaround until the fix ships [L]:** zooming out and back in draws the changed area right.
 - **Ordinary changes are hit too [L, oldpc job `20261122-092625-83d3`, 09:26-09:36 EST, the same candidate layout,
   save and checks; `server/evidence/0667/ordinary_job_0667.py`].** Camera on Honolulu (51,14) at zoom 11.0; through the

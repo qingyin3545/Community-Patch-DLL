@@ -4,8 +4,9 @@ Every folder `closedlib-stubs/<group>/` that holds *.cpp files is a group (disco
 only add a folder). Each group's *.cpp plus `common/*.cpp` (the stub logger) are compiled and archived into
 `<out>/<group>.lib`. The `common` folder and folders starting with `_` or `.` are not groups.
 
-The group `lua51` is special. Its own *.cpp (the FLua members, which are not Lua API) go into `<out>/lua51.lib`
-like any group. The real Lua 5.1.4 core and standard libraries are compiled as C from the official lua.org tarball
+The group `lua51` is special: it is always a group, with or without a folder. Since ticket 0933 (clean-room sources,
+D332) it has no *.cpp of its own (the FLua members are in `FLua/`), so `<out>/lua51.lib` holds only the stub logger
+(`--lua static` adds the Lua core to it). The real Lua 5.1.4 core and standard libraries are compiled as C from the official lua.org tarball
 (the tarball of `deps/third-party.lock`, found offline-first and SHA-256-checked by `tools/x64-dll/thirdparty.py`
 through `tools/x64-dll/lua51/fetch.py`, never committed; `--lua-tarball PATH` names it explicitly, otherwise the
 cache root $CV64_DEPS_CACHE is used, and a download happens only if it is missing there and $CV64_OFFLINE is not 1), with one change to luaconf.h for
@@ -142,8 +143,10 @@ def vcvars_env():
 
 def discover_groups(only=None, exclude=()):
     groups = []
-    for d in sorted(HERE.glob('*/')):
-        name = d.name
+    # `lua51` is a group even without a folder (git keeps no empty folder; ticket 0933 left it without sources).
+    names = {d.name for d in HERE.glob('*/')} | {'lua51'}
+    for name in sorted(names):
+        d = HERE / name
         if name == 'common' or name.startswith(('_', '.')):
             continue
         if not list(d.glob('*.cpp')) and name != 'lua51':

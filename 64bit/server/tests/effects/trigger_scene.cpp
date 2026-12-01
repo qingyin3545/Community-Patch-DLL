@@ -57,6 +57,39 @@
 //       a 1400 walk) and those before the end, their stops from the run (Wait 1000 after a 1120), the attacker's run
 //       stop sounds sent (SoundStart of ec 1440 / 2440: the sounds of a stop at the end come after it and are not sent)
 //       and each side's deaths)
+//       [--no-type2-foot-end-after-dying] (0849, CombatParams::type2_foot_end_after_dying, on by default: a type 2
+//       fight's foot attackers wait for the last dying figure too, then walk home with the defender; off: they walk home
+//       after the last landing, the rule before 0849. With the knob on a line `foot: type2FootEndAfterDying=1
+//       attRelease= lastRemoved= heldMoving= window= end=` gives the attacker's first finish step, the last removal, the
+//       attacker's figures that stopped in combat ready from a move after the last landing, and the walks' window (first
+//       start to last arrival, as `home:`); the environment variable C5_TRIGGER_SCENE_NO_0849=1 starts it off, for a
+//       runner's byte identity with a main build)
+//       [--no-rush-defender-makes-way] (5073, CombatParams::rush_defender_makes_way, on by default: a mounted attack's
+//       defender makes way in phase 3, the doomed but one in 1280, the others running to stock's phase-3 places; off: it
+//       waits for the first landing, the rule before 5073. With the knob on a line `makeway: rushDefenderMakesWay=1
+//       marked= movers= fwdMedian= fwdMax= attFirstLanding= attDeaths= defDeaths= end=` gives the defender's figures in
+//       Defend and those that moved before the attacker's first landing, their moves' forward components toward the
+//       attacker's start centroid and the deaths; the environment variable C5_TRIGGER_SCENE_NO_5073=1 starts it off, for
+//       a runner's byte identity with a main build)
+//       [--no-rider-stand-by-shuffle] (5077, CombatParams::rider_stand_by_shuffle, on by default: a type 2 rider asked to
+//       stand from its run requests the shuffle (1450) first and its stand request after the switch, so it leaves its
+//       run by the stop-shuffle; off: the stand straight from the run (the 1440), the rule before 5077. With the knob on a
+//       line `stand: riderStandByShuffle=1 shuffles= homeShuffles= lineShuffles= sent= heldRunAtHome= end=` gives the
+//       rider shuffles out of a run (at home, at the line), the stand requests sent after them before the end, and the
+//       longest time a rider stood at home with a run as its last request (the held gallop) and the run-stop triggers
+//       sent after the end; the environment variable C5_TRIGGER_SCENE_NO_5077=1 starts it and --no-run-stop-tail off, for
+//       a runner's byte identity with a main build)
+//       [--no-city-reform-strike] (0985, CombatParams::city_reform_strike, on by default: a figure that made a reform
+//       run on a city stands from city_reform_stand_s after its arrival and strikes at the common stance's end; off: the
+//       rule before 0985; the environment variable C5_TRIGGER_SCENE_NO_0985=1 starts it off, for a runner's byte identity
+//       with a main build)
+//       [--no-run-stop-tail] (5077, EmitterParams::runStopTail, on by default, its own switch: a unit's run-stop clip
+//       begun by its fight's Natural end + 0.15 s has its one-shots sent after the end, stock's teardown; off: dropped as
+//       noFight, the rule before 5077)
+//       [--makeway-stop U] [--makeway-min U] [--makeway-max U] [--makeway-ahead U] [--makeway-match 0|1|2] [--makeway-same-side 0|1]
+//       [--makeway-detail] (5073 step 2b, W198's calibration: CombatParams::rush_defender_makes_way_stop, _min, _ahead,
+//       _match, _same_side, the core's defaults when not given; --makeway-detail adds a line `makeway_move: figure=
+//       startFwd= startLeft= marked= run= fwd= t0=` per defender figure with the knob on)
 //       [--death-by-variant | --no-death-by-variant] [--end-after-dying | --no-end-after-dying] (5053,
 //       CombatParams::death_by_variant and end_after_dying, both the core's default (on since the MC's word of 2026-11-25): a dying
 //       figure lasts the death clip its machine plays (A 1200 or B 2200) / the standing figures wait for the dying and a
@@ -83,6 +116,14 @@
 //       attacking land figure charges in phase 3, those without a strike to a rank behind the strikers until the first
 //       landing; off: only the figures holding a strike move, the rule before 5068; a line `attstep: attackerStep=
 //       attStepMoves= attStepMovers= attMoversBeforeLanding= attFigures= attFirstLanding= end=`)
+//       [--attacker-step-hold | --no-attacker-step-hold] (0883, CombatParams::attacker_step_hold, on by default: after
+//       the first landing a type 2 attacking figure without a strike that has an own figure close in front keeps a rank
+//       behind; off: every such figure closes in to the reach, the rule before 0883; the environment variable
+//       C5_TRIGGER_SCENE_NO_0883=1 starts it off, for a runner's byte identity with a main build)
+//       [--answerer-holds | --no-answerer-holds] (0886, CombatParams::answerer_holds, on by default: an attacker that can
+//       answer, stock's types 1 and 4, strikes from where it stands and a type 4 defender's figures come to it; off: it
+//       runs up under melee_reach, the rule before 0886; the environment variable C5_TRIGGER_SCENE_NO_0886=1 starts it
+//       off, for a runner's byte identity with a main build)
 //       [--striker-weapon | --no-striker-weapon] (5052 (W), the product's TriggerStreamConfig::strikerWeapon, default
 //       ON since MC #10847: a defender that does not strike back (srv_trigger_emitter.h DefenderStrikes) takes the
 //       attacker's figure-0 weapon for $(WEAPON); --no-striker-weapon: its own, the rule before 5052)
@@ -588,6 +629,40 @@ int main(int argc, char** argv)
 	bool defenderWaits = CombatParams().defender_waits_first_landing;        // 5057 (B): --no-defender-waits
 	bool rideStrikesWhileHeld = CombatParams().ride_strikes_while_held;      // 5071: --no-ride-strikes
 	bool type2EndAfterDying = CombatParams().type2_end_after_dying;          // 5072: --no-type2-end-after-dying
+	bool type2FootEndAfterDying = CombatParams().type2_foot_end_after_dying; // 0849: --no-type2-foot-end-after-dying
+	// 0849 (W192): C5_TRIGGER_SCENE_NO_0849=1 starts the knob off (5053's pattern, for a runner's byte identity with a
+	// main build); the flag still wins
+	if(const char* no0849 = std::getenv("C5_TRIGGER_SCENE_NO_0849"))
+		if(no0849[0] == '1')
+			type2FootEndAfterDying = false;
+	bool rushDefenderMakesWay = CombatParams().rush_defender_makes_way;      // 5073: --no-rush-defender-makes-way
+	// 5073 (W197): C5_TRIGGER_SCENE_NO_5073=1 starts the knob off (0849's pattern); the flag still wins
+	if(const char* no5073 = std::getenv("C5_TRIGGER_SCENE_NO_5073"))
+		if(no5073[0] == '1')
+			rushDefenderMakesWay = false;
+	bool riderStandByShuffle = CombatParams().rider_stand_by_shuffle;      // 5077: --no-rider-stand-by-shuffle
+	bool runStopTailOn = EmitterParams().runStopTail > 0;                   // 5077: --no-run-stop-tail
+	// 5077 (W207): C5_TRIGGER_SCENE_NO_5077=1 starts both 5077 switches off (5073's pattern: the rule before 5077 for a
+	// runner's byte identity with a main build); the flags still win
+	if(const char* no5077 = std::getenv("C5_TRIGGER_SCENE_NO_5077"))
+		if(no5077[0] == '1')
+		{
+			riderStandByShuffle = false;
+			runStopTailOn = false;
+		}
+	bool cityReformStrike = CombatParams().city_reform_strike;             // 0985: --no-city-reform-strike
+	// 0985 (W210): C5_TRIGGER_SCENE_NO_0985=1 starts it off (5077's pattern); the flag still wins
+	if(const char* no0985 = std::getenv("C5_TRIGGER_SCENE_NO_0985"))
+		if(no0985[0] == '1')
+			cityReformStrike = false;
+	// 5073 step 2b (W198): the calibration's knobs, swept without a rebuild (the core's defaults when not given)
+	float mwStop = CombatParams().rush_defender_makes_way_stop;       // --makeway-stop U
+	float mwMin = CombatParams().rush_defender_makes_way_min;         // --makeway-min U
+	float mwAhead = CombatParams().rush_defender_makes_way_ahead;     // --makeway-ahead U
+	int mwMatch = CombatParams().rush_defender_makes_way_match;       // --makeway-match 0|1|2
+	int mwSameSide = CombatParams().rush_defender_makes_way_same_side;   // --makeway-same-side 0|1
+	float mwMax = CombatParams().rush_defender_makes_way_max;         // --makeway-max U
+	bool mwDetail = false;                                           // --makeway-detail: a makeway_move: line per move
 	bool deathByVariant = CombatParams().death_by_variant;                   // 5053 R2: --[no-]death-by-variant
 	bool endAfterDying = CombatParams().end_after_dying;                     // 5053 R1 + R3: --[no-]end-after-dying
 	// 5053 (W153): C5_TRIGGER_SCENE_NO_5053=1 starts both knobs off (the rules before 5053), so every runner's arm can be
@@ -605,6 +680,18 @@ int main(int argc, char** argv)
 		if(no5069[0] == '1')
 			walkHomeNearest = false;
 	bool attackerStep = CombatParams().attacker_step;                        // 5068: --[no-]attacker-step
+	bool attackerStepHold = CombatParams().attacker_step_hold;               // 0883: --[no-]attacker-step-hold
+	// 0883: C5_TRIGGER_SCENE_NO_0883=1 starts the knob off (0849's pattern, for a runner's byte identity with a main
+	// build); the flag still wins
+	if(const char* no0883 = std::getenv("C5_TRIGGER_SCENE_NO_0883"))
+		if(no0883[0] == '1')
+			attackerStepHold = false;
+	bool answererHolds = CombatParams().answerer_holds;                      // 0886: --[no-]answerer-holds
+	// 0886 (W202): C5_TRIGGER_SCENE_NO_0886=1 starts the knob off (5053's pattern, for a runner's byte identity with a
+	// main build); the flag still wins
+	if(const char* no0886 = std::getenv("C5_TRIGGER_SCENE_NO_0886"))
+		if(no0886[0] == '1')
+			answererHolds = false;
 	bool strikerWeapon = true;    // 5052 (W): --[no-]striker-weapon (the product's default, TriggerStreamConfig: on)
 	bool strikerMelee = true;     // 5055: --[no-]striker-melee (the product's default, TriggerStreamConfig: on)
 	bool cityEraOn = true;        // 5058: --no-city-era (the product's default, TriggerStreamConfig::cityEra: on)
@@ -789,6 +876,66 @@ int main(int argc, char** argv)
 			type2EndAfterDying = false;
 			continue;
 		}
+		if(a == "--no-type2-foot-end-after-dying")   // 0849: the foot attackers walk home after the last landing
+		{
+			type2FootEndAfterDying = false;
+			continue;
+		}
+		if(a == "--no-rush-defender-makes-way")   // 5073: a mounted attack's defender waits for the first landing
+		{
+			rushDefenderMakesWay = false;
+			continue;
+		}
+		if(a == "--no-rider-stand-by-shuffle")   // 5077: a type 2 rider stands straight from its run (the 1440)
+		{
+			riderStandByShuffle = false;
+			continue;
+		}
+		if(a == "--no-city-reform-strike")   // 0985: a reformed attacker on a city: the rule before 0985
+		{
+			cityReformStrike = false;
+			continue;
+		}
+		if(a == "--no-run-stop-tail")   // 5077: EmitterParams::runStopTail 0 (no run-stop sound after a fight's end)
+		{
+			runStopTailOn = false;
+			continue;
+		}
+		if(a == "--makeway-stop" && next(v))   // 5073 step 2b: CombatParams::rush_defender_makes_way_stop
+		{
+			mwStop = static_cast<float>(std::atof(v.c_str()));
+			continue;
+		}
+		if(a == "--makeway-min" && next(v))   // 5073 step 2b: rush_defender_makes_way_min
+		{
+			mwMin = static_cast<float>(std::atof(v.c_str()));
+			continue;
+		}
+		if(a == "--makeway-ahead" && next(v))   // 5073 step 2b: rush_defender_makes_way_ahead
+		{
+			mwAhead = static_cast<float>(std::atof(v.c_str()));
+			continue;
+		}
+		if(a == "--makeway-match" && next(v))   // 5073 step 2b: rush_defender_makes_way_match
+		{
+			mwMatch = std::atoi(v.c_str());
+			continue;
+		}
+		if(a == "--makeway-same-side" && next(v))   // 5073 step 2b: rush_defender_makes_way_same_side
+		{
+			mwSameSide = std::atoi(v.c_str());
+			continue;
+		}
+		if(a == "--makeway-max" && next(v))   // 5073 step 2b: rush_defender_makes_way_max
+		{
+			mwMax = static_cast<float>(std::atof(v.c_str()));
+			continue;
+		}
+		if(a == "--makeway-detail")   // 5073 step 2b: a makeway_move: line per phase-3 defender move
+		{
+			mwDetail = true;
+			continue;
+		}
 		if(a == "--death-by-variant" || a == "--no-death-by-variant")   // 5053 R2
 		{
 			deathByVariant = a == "--death-by-variant";
@@ -822,6 +969,16 @@ int main(int argc, char** argv)
 		if(a == "--attacker-step" || a == "--no-attacker-step")   // 5068: every type 2 attacking figure charges / strikers only
 		{
 			attackerStep = a == "--attacker-step";
+			continue;
+		}
+		if(a == "--attacker-step-hold" || a == "--no-attacker-step-hold")   // 0883: a rank held / every figure to the reach
+		{
+			attackerStepHold = a == "--attacker-step-hold";
+			continue;
+		}
+		if(a == "--answerer-holds" || a == "--no-answerer-holds")   // 0886: an answering attacker holds / runs up
+		{
+			answererHolds = a == "--answerer-holds";
 			continue;
 		}
 		if(a == "--no-attack-from-stance")   // 5050 (b): Ready requests 1600 at once (the rule before 5050)
@@ -1170,6 +1327,16 @@ int main(int argc, char** argv)
 	player.params.defender_waits_first_landing = defenderWaits;       // 5057 (B)
 	player.params.ride_strikes_while_held = rideStrikesWhileHeld;     // 5071
 	player.params.type2_end_after_dying = type2EndAfterDying;         // 5072
+	player.params.type2_foot_end_after_dying = type2FootEndAfterDying; // 0849
+	player.params.rush_defender_makes_way = rushDefenderMakesWay;      // 5073
+	player.params.rider_stand_by_shuffle = riderStandByShuffle;        // 5077
+	player.params.city_reform_strike = cityReformStrike;               // 0985
+	player.params.rush_defender_makes_way_stop = mwStop;              // 5073 step 2b
+	player.params.rush_defender_makes_way_min = mwMin;
+	player.params.rush_defender_makes_way_ahead = mwAhead;
+	player.params.rush_defender_makes_way_match = mwMatch;
+	player.params.rush_defender_makes_way_same_side = mwSameSide;
+	player.params.rush_defender_makes_way_max = mwMax;
 	player.params.death_by_variant = deathByVariant;                  // 5053 R2
 	player.params.end_after_dying = endAfterDying;                    // 5053 R1 + R3
 	player.params.victory_needs_word = victoryWord;                   // 5059
@@ -1177,6 +1344,8 @@ int main(int argc, char** argv)
 	player.params.defender_step = defenderStep;                       // 5061
 	player.params.walk_home_nearest = walkHomeNearest;                // 5069
 	player.params.attacker_step = attackerStep;                       // 5068
+	player.params.attacker_step_hold = attackerStepHold;              // 0883
+	player.params.answerer_holds = answererHolds;                     // 0886
 	// 5062 (the product's AnimRunner rule, unit-combat-server.md 18.37): a city's own strike names its projectile, the
 	// Eras.CityBombardEffectTag of its owner's era (--city-era ERA; not given: not known, no name); --no-city-shot: none
 	std::string cityShot;
@@ -1356,6 +1525,8 @@ int main(int argc, char** argv)
 	ep.loopsByFight = !loopsByInstance;
 	ep.tierGate = tierGate;   // 4737
 	ep.quickSounds = quickSounds;   // 0798
+	if(!runStopTailOn)
+		ep.runStopTail = 0;   // 5077: --no-run-stop-tail (EmitterParams::runStopTail, its own switch)
 	TriggerEmitter em(tee, ep);
 	em.setScripts(&scripts);
 	em.setSubstitutions(&subs);
@@ -1851,7 +2022,7 @@ int main(int argc, char** argv)
 						break;
 					}
 			}
-			if(s.state == FigState::Reface)
+			if(s.state == FigState::Reface && s.code != 1450)   // 5077: a rider's shuffle at home is not a second reface
 				++refaces;
 		}
 		int64_t endF = -1;
@@ -2366,6 +2537,166 @@ int main(int argc, char** argv)
 		            "runStops=%zu attStopSounds=%llu attDeaths=%zu defDeaths=%zu end=%.3f\n", type2EndAfterDying ? 1 : 0,
 		            attRelease, lastRemoved, homeStops, homeBeforeEnd, runStops, (unsigned long long)stopSounds, attDeaths,
 		            defDeaths, tr.end);
+	}
+	if(riderStandByShuffle)
+	{
+		// 5077: the riders' stand by the shuffle (CombatParams::rider_stand_by_shuffle): the attacker's shuffles out of a
+		// run (1450 after 1400 / 1120) at home (Reface) and at the line (Wait), the stand requests (1000 / 1600) that
+		// follow a shuffle before the end, and the longest time a figure home from its 1400 walk stood with the run as its
+		// last request (from its arrival to its next request, or the end)
+		const CombatResult& sr = player.run.result();
+		size_t shuffles = 0, homeShuffles = 0, lineShuffles = 0, sent = 0;
+		double heldRun = 0;
+		std::map<uint16_t, int32_t> prevS;
+		std::map<uint16_t, double> arrived;   // a figure home from its 1400 walk, waiting for its next request
+		for(const FigureStep& s : sr.steps)
+		{
+			if(!(s.player == A.player && s.id == A.id))
+				continue;
+			const auto it = prevS.find(s.figure);
+			const int32_t prev = it == prevS.end() ? 0 : it->second;
+			if(s.code != 0)
+			{
+				auto ar = arrived.find(s.figure);
+				if(ar != arrived.end())
+				{
+					if(s.time + 1e-9 >= ar->second)
+						heldRun = std::max(heldRun, s.time - ar->second);
+					arrived.erase(ar);
+				}
+			}
+			if(s.code == 1450 && (prev == 1400 || prev == 1120) &&
+			   (s.state == FigState::Reface || s.state == FigState::Wait))
+			{
+				++shuffles;
+				++(s.state == FigState::Reface ? homeShuffles : lineShuffles);
+			}
+			if((s.code == 1000 || s.code == 1600) && prev == 1450 && s.time + 1e-6 < sr.end)
+				++sent;
+			if(s.state == FigState::Done && s.code == 1400)
+				for(const FigureMove& m : sr.moves)
+					if(m.player == s.player && m.id == s.id && m.figure == s.figure && std::fabs(m.t0 - s.time) < 1e-6 &&
+					   m.code == 1400)
+						arrived[s.figure] = m.t1;
+			if(s.code != 0)
+				prevS[s.figure] = s.code;
+		}
+		for(const auto& ar : arrived)
+			if(sr.end + 1e-9 >= ar.second)
+				heldRun = std::max(heldRun, sr.end - ar.second);
+		std::printf("stand: riderStandByShuffle=1 shuffles=%zu homeShuffles=%zu lineShuffles=%zu sent=%zu "
+		            "heldRunAtHome=%.3f runStopTail=%llu end=%.3f\n", shuffles, homeShuffles, lineShuffles, sent, heldRun,
+		            (unsigned long long)em.counters().runStopTail, sr.end);
+	}
+	if(rushDefenderMakesWay)
+	{
+		// 5073: the mounted attack's defender in phase 3 (CombatParams::rush_defender_makes_way, ticket 5073 Design): the
+		// defender's figures in Defend before the attacker's first landing, those that moved before it (moves that are not
+		// a turn), each move's forward component toward the attacker's start centroid (from the defender's), and the
+		// deaths. Printed only with the knob on, so the off arm's output is a main build's byte for byte.
+		const CombatResult& mr = player.run.result();
+		double first = -1;
+		for(const CombatHit& h : mr.hits)
+			if(h.player == A.player && h.id == A.id && !h.city && (first < 0 || h.time < first))
+				first = h.time;
+		auto centroid = [](const CombatUnitFigures& u, double& x, double& y) {
+			x = y = 0;
+			for(size_t k = 0; k < u.x.size() && k < u.y.size(); ++k)
+			{
+				x += u.x[k];
+				y += u.y[k];
+			}
+			if(!u.x.empty())
+			{
+				x /= static_cast<double>(u.x.size());
+				y /= static_cast<double>(u.x.size());
+			}
+		};
+		double ax = 0, ay = 0, dx = 0, dy = 0;
+		centroid(fa, ax, ay);
+		centroid(fd, dx, dy);
+		double fx = ax - dx, fy = ay - dy;
+		const double fl = std::hypot(fx, fy);
+		if(fl > 0)
+		{
+			fx /= fl;
+			fy /= fl;
+		}
+		std::set<uint16_t> marked, movers;
+		std::vector<double> fwd;
+		for(const FigureStep& s : mr.steps)
+			if(s.player == D.player && s.id == D.id && s.state == FigState::Defend && first >= 0 && s.time < first - 1e-9)
+				marked.insert(s.figure);
+		for(const FigureMove& mv : mr.moves)
+			if(mv.player == D.player && mv.id == D.id && !mv.turn && first >= 0 && mv.t0 < first - 1e-9)
+			{
+				movers.insert(mv.figure);
+				fwd.push_back((mv.x1 - mv.x0) * fx + (mv.y1 - mv.y0) * fy);
+			}
+		if(mwDetail)   // 5073 step 2b: each defender figure's start in the attack frame (forward, left) and its phase-3 move
+			for(size_t k = 0; k < fd.x.size() && k < fd.y.size(); ++k)
+			{
+				const double sx = fd.x[k] - dx, sy = fd.y[k] - dy;
+				double run = 0, fw = 0, t0 = -1;
+				for(const FigureMove& mv : mr.moves)
+					if(mv.player == D.player && mv.id == D.id && !mv.turn && mv.figure == k && first >= 0 &&
+					   mv.t0 < first - 1e-9)
+					{
+						run = std::hypot(mv.x1 - mv.x0, mv.y1 - mv.y0);
+						fw = (mv.x1 - mv.x0) * fx + (mv.y1 - mv.y0) * fy;
+						t0 = mv.t0;
+					}
+				std::printf("makeway_move: figure=%zu startFwd=%.2f startLeft=%.2f marked=%d run=%.2f fwd=%.2f t0=%.3f\n", k,
+				            sx * fx + sy * fy, -sx * fy + sy * fx, marked.count(static_cast<uint16_t>(k)) ? 1 : 0, run, fw, t0);
+			}
+		std::sort(fwd.begin(), fwd.end());
+		size_t attDeaths = 0, defDeaths = 0;
+		for(const FigureStep& s : mr.steps)
+			if(s.state == FigState::Dying)
+				++(s.player == A.player && s.id == A.id ? attDeaths : defDeaths);
+		std::printf("makeway: rushDefenderMakesWay=1 marked=%zu movers=%zu fwdMedian=%.2f fwdMax=%.2f attFirstLanding=%.3f "
+		            "attDeaths=%zu defDeaths=%zu end=%.3f\n", marked.size(), movers.size(),
+		            fwd.empty() ? 0.0 : fwd[fwd.size() / 2], fwd.empty() ? 0.0 : fwd.back(), first, attDeaths, defDeaths,
+		            mr.end);
+	}
+	if(type2FootEndAfterDying)
+	{
+		// 0849: the type 2 foot attacker's release (CombatParams::type2_foot_end_after_dying, unit-combat-server.md 18.29.3
+		// (1)): its first finish step (Done or Victory) against the fight's last removal, its figures that stopped in combat
+		// ready from a move (Approach / Charge) after the last landing (the hold's arrival rule), and the walks' window
+		// (moves begun at a Done step: first start to last arrival, as `home:`). Printed only with the knob on, so the
+		// off arm's output is a main build's byte for byte.
+		const CombatResult& fr = player.run.result();
+		double attRelease = -1, lastRemoved = -1, lastLanding = -1, w0 = -1, w1 = -1;
+		for(const CombatHit& h : fr.hits)
+			lastLanding = std::max(lastLanding, h.time);
+		size_t heldMoving = 0;
+		std::map<uint16_t, FigState> prevS;
+		for(const FigureStep& s : fr.steps)
+		{
+			if(s.state == FigState::Removed)
+				lastRemoved = std::max(lastRemoved, s.time);
+			if(s.state == FigState::Done)
+				for(const FigureMove& mv : fr.moves)
+					if(!mv.turn && mv.player == s.player && mv.id == s.id && mv.figure == s.figure && mv.t0 == s.time)
+					{
+						if(w0 < 0 || mv.t0 < w0)
+							w0 = mv.t0;
+						w1 = std::max(w1, mv.t1);
+						break;
+					}
+			if(!(s.player == A.player && s.id == A.id))
+				continue;
+			if((s.state == FigState::Done || s.state == FigState::Victory) && (attRelease < 0 || s.time < attRelease))
+				attRelease = s.time;
+			const auto it = prevS.find(s.figure);
+			if(s.state == FigState::Ready && it != prevS.end() && s.time > lastLanding + 1e-9 &&
+			   (it->second == FigState::Approach || it->second == FigState::Charge))
+				++heldMoving;
+			prevS[s.figure] = s.state;
+		}
+		std::printf("foot: type2FootEndAfterDying=1 attRelease=%.3f lastRemoved=%.3f heldMoving=%zu window=%.3f end=%.3f\n",
+		            attRelease, lastRemoved, heldMoving, w0 < 0 ? 0.0 : w1 - w0, fr.end);
 	}
 	bool effectsOk = true;
 	if(routes)

@@ -418,6 +418,29 @@ stock sweep on the stage-laid `i0ia_dll` default path; a STOP during a live swee
 take a STOP into account beyond its copier (a stop there ends the comparison, recorded as an error, and the stage
 fails).
 
+### 5.1 The first sweep on VP 5.5 (0.1b5h2's intermediate tier on h2-cut2, ticket 0868, 2026-11-29 03:06-05:00) [L]
+
+The stage live on VP 5.5 for the first time (beta 5's take had no 5.5 kit): c5h-55-a, EXE 26577625, mods form cp,vp,eui,
+the kit save HI-KIT-MEDIEVAL-LARGE-55-T200 (699e9bde...), the cut's test installer laid by the stage; work
+`F:/c5-64bit-work/0868/std/inter-c2/sweep/`. Result: **FAIL on clause 1 only** ("everything ran"); clause 2 (no open
+product fault) held, 0 findings in either arm. The stock comparison ran (rule 8) and was WORSE than the product:
+- product (954 s): top_panel scanned (39 shown, 16 located, hover/right/left 5 ok); after step 7 (a right click on
+  `/InGame/TopPanel/CultureString` opens the Civilopedia on Culture) the restore's `contexts` read got no answer within
+  the judge's 8 s ("the request was never picked up"); the RESTORE path does not catch `Unavailable`, so the whole
+  sweep stopped (exit 4), where the SCAN path fails only its screen. The game was alive, no box; the channel answered
+  again at the harness stop, within about 60 s of the last good read.
+- stock (4,512 s, four sessions): top_panel and city_screen failed "the judge stopped answering during the scan ...:
+  channel silent" (hover scans, no Civilopedia); unit_panel "plot 27,14 is off screen (predicted 2265,-519)" (the known
+  sweeper step defect); tech_tree and game_menu "not in game after the load: load screen up, its Continue button is
+  shown" after 605-608 s each: the stock route's reload never pressed the load screen's Continue.
+- `sweep.py compare` therefore had no product-fault row, and `phase.py verdict --compare` stayed FAIL (clause 1).
+Reading [I]: the 8 s Lua budget is too short for VP 5.5's UI on this save (Civilopedia opening, hover scans), in both
+arms; a harness fault, not a product fault. Silence lengths are not recorded (the judge gives up at 8 s and logs no end):
+product one silence >= 8 s that ended within about 60 s, stock two of >= 8 s. Sweeper fixes named for the MC: a longer
+budget (or a retry) after a step that opens the Civilopedia and during scans; the restore path failing the screen, not
+the sweep; the stock reload pressing Continue. Posts #22237, #22357 (thread 0868). The MC's ruling #22360: the
+sweeper's fault, not a product fault, not an h3 candidate; the three faults are ticket 0916 (p8, before beta 6's cut).
+
 ## 6. The modpack-form smoke (ticket 5021)
 
 W2 (worker-5018, account B), 2026-11-22. Code: `tools/release/tiers/stages/modpack.py` (new; `DEPENDS` build,
@@ -996,7 +1019,8 @@ proofs in 9.4].
 - Files: `tools/release/tiers/stages/flash.py` (the stage; `execute()` is the one code path of `run(ctx)` and of the
   test-only entry point `flash.py run --test-only`), `flashscore.py` (the scorer), `flash_seam.lua` (the zoom case's
   plot), tests `tools/release/tests/test_tier_intermediate.py` classes `FlashPlan`, `FlashGate`, `FlashScore`,
-  `FlashScoreRecorded`, `FlashStage`; the committed reference numbers `server/evidence/0794/`.
+  `FlashScoreRecorded`, `FlashStage`, and the edge rule's `perf/flash/tests/test_flash_edge_0906.py` (0906, 9.6); the
+  committed reference numbers `server/evidence/0794/`.
 - **The scorer is a port, not an import** (lead-0673's choice, 2026-11-27): `flashscore.py` holds
   `server/evidence/0790/flash0790.py`'s functions from `grey` to `tip_masks` unchanged (motion, tile scores, the 0832
   tooltip mask) and computes g1, t1, t2, st as flash0790's `scan_case` does. A change to flash0790's scoring must be
@@ -1014,6 +1038,9 @@ proofs in 9.4].
   above max(stock's top t<k> on the same case, 6.0) + 0. 6.0 is flash0790's FLOOR (quiet tops 1.2-5.6); the literal
   rule fails on noise (stock 1.2, product 1.4 on 0736's fixed build). The fail names set, case and repeat, the frames
   `f<first>-f<last>`, the score, stock's top, the threshold, and every other run over it.
+- **Edges** (ticket 0906, 2026-11-29; section 9.6): a tile whose counterpart in A or in B, placed by the global motion,
+  has its centre outside that picture is not judged by t2/t3 (the world it shows is not in A or B). A fast zoom-out
+  brings ground and flags in at the frame's edges; 0868's zoom3x4_r1 failed twice on such tiles.
 - **Cuts** (corrected 2026-11-28 on lead-0673's review; it replaces "runs touching a cut are left out of t2/t3"): a run
   whose pictures A..B touch a cut (a whole-frame aligned difference above 25, CUT) is left out of t2/t3 ONLY when A and
   B differ as well (aligned difference A..B above CUT: a camera cut or a far jump's flight). With A and B alike (the
@@ -1095,7 +1122,104 @@ jump not gated, t2 21.80 / 25.37). Script and output: `C:/c5-64bit-work/0794/rej
 **Time** [L]: a zoom pair 19-20 min wall (jobs 7-8 min each, 90 s apart, fetch and scoring overlapped), the rest pair
 34 min: the default sets about 55 min (plans.py's minutes entry, [L] from these runs; was 45 [I]). Off the
 workstation's critical path while the laptop is free.
-**Not done (remaining):** a real tier take with `--only flash` (none exists, MC #20170: the first real run is the next intermediate tier (beta 6), not 0.1b5h1's hotfix tier,
-which has no flash stage; corrected by lead-0673 2026-11-28, was 'first 0.1b5h1's intermediate tier'); the AI-turn set live; VP 5.4.8 (instance tb1, TB-HUGE_0350: not run); the default sets in ONE run (the
+**Not done (remaining):** ~~a real tier take with `--only flash`~~ done 2026-11-28/29 by 0.1b5h2's intermediate tier
+(section 9.5; corrected 2026-11-29 by the 0868 continuation, was "none exists ... the first real run is the next
+intermediate tier (beta 6)"); the AI-turn set live; VP 5.4.8 (instance tb1, TB-HUGE_0350: not run); the default sets in ONE run (the
 proofs ran zoom and rest as separate entry-point runs, the rest proof re-judged offline after the cut and jump rules
 were added, from its recorded scores).
+
+### 9.5 The first real tier runs: 0.1b5h2's zoom3x4_r1 scorer case (ticket 0868, 2026-11-28/29; scorer fix ticket 0906)
+
+The first flash stage inside a real tier take was 0.1b5h2's intermediate tier (0868; laptop tb1-55, VP 5.5, save
+VP55-HUGE_0350-B, the default sets zoom0736 + rest0790, stock and product arms). Both runs FAILED on the SAME case and
+passed every other gated case [L]:
+
+| run | build | result | the seam case |
+|---|---|---|---|
+| tier stage, 2026-11-28 20:40-21:31 (`C:/c5-64bit-work/0868/std/inter/flash/report.md`) | first cut 776a98ee7 | FAIL: rest0790 zoom3x4_r1 f17-f19, a 3-frame run, 6.30 > 6.00 (stock's top 2.27) | crossed, fog in view |
+| `flash.py run --test-only` retake, 2026-11-29 01:30-02:20 (`C:/c5-64bit-work/0868/flash-retake/report.md`) | final build (h2-cut2 c44bba594, the shipped installer's files) | FAIL: rest0790 zoom3x4_r1 f18-f19, a 2-frame run, 7.44 > 6.00 (stock's top 2.43); t3 5.29; zoom0736 zoom1x6 t2 3.06 / t3 2.99 | crossed, fog in view |
+
+On main before (section 9.4's re-judged rest proof, 2026-11-28) the same case scored product t2 3.56, t3 4.74.
+
+**What the frames show [I: by eye, 560 x 360 strips, impl-0868 #22059].** In BOTH arms the case starts on an EXE popup
+over the map (a leader's diplomatic notification with the EUI message list). In the product the popup is gone at f16 and
+the zoom-out then draws one distinct step per frame (f16-f22: the city banner, flags and terrain shrink step by step); in
+stock the popup stays to f17 and stock's zoom then repeats frames (f19 = f20). No black, grey or white frame, no missing
+terrain, no cloud or fog jump in the product's frames. So the rule's "a run of 2-3 pictures unlike both neighbours"
+sees the product's even zoom cadence right after a popup closes, where stock's own repeats keep its score low: a
+SCORER case, not a picture flash. Not proven by a difference image (flashscore.py's own crops would settle it).
+(Corrected 2026-11-29 by ticket 0906, section 9.6: settled by flashscore.py's own crops. A scorer case, yes, but neither
+the popup nor the cadence is the cause: the scored tiles sit on the frame's edge, where a fast zoom-out brings in ground
+and flags that the picture before the run does not show. The popup is a leader tooltip, already masked by 0832's rule.)
+
+**Ruling [the MC, #22090, 2026-11-29 02:3x]:** a scorer case, not an h3 candidate, no third retake; the scorer fix is
+ticket 0906 (p5: leave out frames while an EXE popup covers the map, or compare cadence-normalised steps). The strips
+(`C:/c5-64bit-work/0868/flash-strip-zoom3x4-f15-21.png`, `flash-retake-strip-f15-22.png`,
+`flash-retake-stock-strip-f15-22.png`; local only, never in git) and both reports are kept for 0906. ~~Until 0906 lands, a
+tier's flash FAIL on zoom3x4_r1 alone, at the case's popup frames, is read against this section before it is called a
+regression.~~ 0906's edge rule (9.6) passes the case on both recorded runs; a FAIL there after 0906 is a finding.
+
+### 9.6 The edge rule: tiles without a counterpart in A or B are not judged (ticket 0906, 2026-11-29)
+
+Built by impl-0906 on `task-0906-flash-scorer-popup`. Inputs: 0868's kept zoom3x4_r1 frames of both runs, stock and
+product (`F:/c5-64bit-work/0868/flash/Release-5.5/{stock,product}-rest0790-<job>/zoom3x4_r1`, the 560 x 360 grey frames
+the stage fetched; jobs 20261128-204841-8cb7 / -211053-7ba5 of the tier run, 20261129-013930-4ac0 / -020119-db7a of
+the retake).
+
+**What flashscore.py's own crops show [C: the scorer's tiles and motions on the recorded frames, 2026-11-29].**
+- f16-f22 are camera steps in both arms. The global motion between consecutive pictures (motion(), the scale of a zoom
+  step) is, product tier run f16-f22: 1.04 (the popup goes, aligned difference 30.4), 1.10, 1.07, 1.15, 1.10, 1.07,
+  1.07; product retake: 1.04 (popup, 30.1), 1.04, 1.10, 1.15, 1.10, 1.10, 1.07; stock tier run from f15: 1.04 (popup,
+  30.0), 1.04, 1.10, 1.07, 1.10, 1.10, 1.07, 1.07; stock retake from f18: 1.04 (popup, 28.0), then f21 (f19, f20 are
+  repeats) 1.10, 1.07, 1.10, 1.10, 1.07, 1.07. The aligned difference per step is 6-13 (a zoom with interface that does
+  not scale), never a cut (25). Both arms take the same steps per picture; stock repeats frames in both runs (19 and 8
+  repeats) and so does the product (2 and 9): the cadence is not what differs. The product's largest step, 1.15 at
+  f18-f19 in both runs, is SCALES' top value (the true step may be larger); stock's largest is 1.10.
+- The popup is the EXE's leader tooltip (a portrait in a circle and a dark panel of text lines); 0832's text rule masks
+  it (168 of the 240 tiles in f10-f15, 156 in the picture it leaves); every run score there is about 0. The flagged runs
+  start one or two pictures after it has gone (tooltip tiles 0). Leaving out popup frames (the ticket's first option)
+  changes nothing; normalising the cadence (its second) has nothing to normalise.
+- The scored tiles: retake t2 f18-f19 (A f17, B f20): the top row at the city banner (row 0, columns 15-16: 8.10) and the
+  left column at two unit flags (row 8: 7.44, the TOPN-th; row 7 5.22). Tier run t3 f17-f19 (A f16, B f20): the top row at
+  the banner (column 8: 7.44) and the left column at the flags (rows 7-8: 6.30). In every one of them A shows nothing
+  there: under the motion F -> A the tile's place lies outside A (42 of the 240 tiles of f18 have their counterpart's
+  centre outside f17 or f20). The tile then matches the nearest window inside A (flat water at A's edge), and A's patch
+  matches B's equally flat place, so dAB is small and min(dA, dB) - dAB is large: a wrong match, not a flash. Crops in
+  the Visual Checks feed: vc-20261129-145819-laptop-9121 (retake), -145833-laptop-fc85 (tier run), -145834-laptop-39c0
+  (the retake's frames f16-f23 as recorded) (diagnostic, local only).
+
+**The rule [C: code and tests].** `flashscore.py` `outside_tile()`: a tile of a run picture Fi whose counterpart in A or
+in B (its place under the global motion, `_offset`) has its centre outside that picture (EDGE_OUT 0.5 of a tile) is not
+judged by the gate's scores: F1's such tiles are left out of the run, a later Fi's before its pooling. It changes rows'
+`r2` and `t3` (so the summary's t2 and t3, the gate's input); rows' `t1` and `t2` stay flash0790's (the port's equality
+tests pass unchanged). `--no-edge` scores the old way. A first form (a quarter tile, and a later picture's tiles grown as
+a tooltip's are) also dropped true flashes at the frame's left edge: 0794's C5 zoom flash f83-f84 11.90 -> 2.61, d5cb's
+f167-f168 47.11 -> 7.50 [C 2026-11-29]; the final form keeps C5's 11.90 and leaves d5cb at 28.84 (below).
+
+**Results** (the stage's gate on the recorded scores; floor 6.0) [C 2026-11-29]:
+
+| case | old rule (stock / product top) | edge rule (stock / product top) | gate |
+|---|---|---|---|
+| 0868 tier run zoom3x4_r1 t2 / t3 | 3.27 / 3.78; 2.27 / 6.30 (f17-f19) | 3.27 / 3.78; 2.27 / 1.60 | FAIL -> PASS |
+| 0868 retake zoom3x4_r1 t2 / t3 | 2.43 / 7.44 (f18-f19); 2.49 / 5.29 | 2.43 / 2.88; 2.49 / 3.35 | FAIL -> PASS |
+| 0794 C5 zoom0736 (true flash) t2 | 2.44 / 11.90 (zoom1x6_r1 f83-f84; also f175-f176 10.57) | 2.44 / 11.90 (the same two runs) | FAIL -> FAIL, same frames |
+| 0736 d5cb zoom1x6_r2 (true flash) t2 | - / 47.11 (f167-f168) | - / 28.84 (f167-f168) | still far over the floor |
+
+The d5cb flash covers the frame's top-left corner during a zoom-in step (F1 -> B scale 1.07: B shows less), so its corner
+tiles have no counterpart in B and are not judged (tile 0: 86.40 before); the TOPN-th tile falls from 47.11 to 28.84.
+Stock's tops do not move (no edge tile was its top). The numbers come from the tests' own scorings
+(`FLASH0906_SCORES=<file>`, one JSON line per scoring).
+
+Tests: `perf/flash/tests/test_flash_edge_0906.py` (synthetic: flags that come in at the frame's edge over flat water
+and stay score t3 7.83 on f8-f10 under the old rule and pass under the edge rule; the same pan with a two-picture fault
+in the middle and a fast zoom-out with one still fail, naming f8-f9; recorded, where the frames are: the four zoom3x4
+arms pass under the edge rule and fail under the old one with 0868's numbers, the C5 flash still fails at f83-f84, d5cb
+still scores above 20 at f167-f168). About 30 min with the recorded frames (each recorded case is scored alone);
+`tools/release/tests/test_tier_intermediate.py -k Flash`: 36 passed, unchanged (rows' t1/t2 are flash0790's).
+
+**Not covered.** The rule judges nothing where the camera brings in new world, or (zooming in) takes world out of the
+next picture: a flash in the outermost tiles of a fast pan or zoom is not seen there (d5cb's corner tiles); a flash that
+also covers inner tiles is (d5cb 28.84, C5 11.90). SCALES stops at 1.15: a faster zoom step
+is modelled as 1.15, so its edge tiles' counterparts are placed less far out than they are (the rule leaves out fewer
+tiles than it could). The other rest0790 cases were not re-scored (their frames were deleted by the stage); the rule
+only removes tiles, so their tops can only fall.

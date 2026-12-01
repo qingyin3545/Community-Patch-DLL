@@ -1022,6 +1022,198 @@ bool CaseIceAbsentBound(std::string& why)
 	return true;
 }
 
+// ---- ticket 0958: the install waits count only time without load progress (srv_render_scene.h LoadWaitClock) -------------
+// The clock and the marks on their own (simulated time, no scene): progress holds a wait of any length, a stall after it ends
+// the wait one hold plus the bound later, a stall of the server itself counts kLoadWaitStepCapMs.
+bool CaseLoadWaitClock(std::string& why)
+{
+	{   // the marks: the first sample is the base; a mark per kLoadProgressBytes; a smaller count (another pid) a new base
+		LoadProgress p;
+		if(p.sample(0, 1000) || p.sample(10, 1000 + kLoadProgressBytes - 1) || !p.sample(20, 1000 + kLoadProgressBytes) ||
+		   p.marks != 1 || p.lastMarkMs != 20 || p.sample(30, 5) || p.sample(40, 5 + kLoadProgressBytes - 1) ||
+		   !p.sample(50, 5 + kLoadProgressBytes) || p.marks != 2)
+		{
+			why = "LoadProgress marks";
+			return false;
+		}
+	}
+	{   // (a) a load that reads all along (a mark every 496 ms for 300 s, steps every 16 ms): nothing counts
+		LoadWaitClock c;
+		LoadProgress p;
+		c.start(0);
+		uint64_t bytes = 0;
+		p.sample(0, bytes);
+		p.mark(0);
+		for(double t = 16; t <= 300000; t += 16)
+		{
+			if(fmod(t, 496.0) < 16.0)
+				bytes += kLoadProgressBytes;
+			p.sample(t, bytes);
+			c.step(t, p.lastMarkMs);
+		}
+		if(c.countedMs > 0.001 || p.marks < 600)
+		{
+			why = "a reading load counted " + std::to_string(c.countedMs) + " ms (" + std::to_string(p.marks) + " marks)";
+			return false;
+		}
+		// (b) the reads stop at the last mark: the bound of 20000 ms is passed one hold plus 20 s later, not before
+		const double last = p.lastMarkMs;
+		double failAt = -1;
+		for(double t = 300016; t <= 400000 && failAt < 0; t += 16)
+			if(c.step(t, p.lastMarkMs) > 20000.0)
+				failAt = t;
+		if(failAt < last + kLoadProgressHoldMs + 20000.0 || failAt > last + kLoadProgressHoldMs + 20000.0 + 32.0)
+		{
+			why = "the stall after the reads ended the wait at " + std::to_string(failAt - last) + " ms after the last mark";
+			return false;
+		}
+	}
+	{   // (c) a stall of the server itself (0900 box1: 17669 ms between two loop iterations) counts kLoadWaitStepCapMs
+		LoadWaitClock c;
+		c.start(0);
+		c.step(16, -1);
+		c.step(16 + 17669, -1);
+		if(fabs(c.countedMs - (16 + kLoadWaitStepCapMs)) > 0.001 || fabs(c.stalledMs - (17669 - kLoadWaitStepCapMs)) > 0.001)
+		{
+			why = "a server stall counted " + std::to_string(c.countedMs) + " ms";
+			return false;
+		}
+	}
+	{   // (d) a mark inside a step: only the part after the hold counts
+		LoadWaitClock c;
+		c.start(0);
+		c.step(100, -1);
+		c.step(900, 200);   // the mark at 200 holds until 1200: nothing of 100..900 counts
+		c.step(1500, 200);  // 1200..1500 counts
+		if(fabs(c.countedMs - 400.0) > 0.001 || fabs(c.heldMs - 1100.0) > 0.001)
+		{
+			why = "a mark inside a step: counted " + std::to_string(c.countedMs) + " held " + std::to_string(c.heldMs);
+			return false;
+		}
+	}
+	why.clear();
+	return true;
+}
+
+// The calling process's own reads (the rig names this process as the EXE): a temp file read in 128 KiB chunks.
+struct OwnReads
+{
+	HANDLE f = INVALID_HANDLE_VALUE;
+	wchar_t path[MAX_PATH] = {};
+	bool open()
+	{
+		wchar_t dir[MAX_PATH];
+		if(!GetTempPathW(MAX_PATH, dir) || !GetTempFileNameW(dir, L"c58", 0, path))
+			return false;
+		f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
+		                nullptr);
+		if(f == INVALID_HANDLE_VALUE)
+			return false;
+		std::vector<char> b(128 * 1024, 'x');
+		DWORD w = 0;
+		return WriteFile(f, b.data(), (DWORD)b.size(), &w, nullptr) && w == b.size();
+	}
+	void read()
+	{
+		std::vector<char> b(128 * 1024);
+		DWORD n = 0;
+		SetFilePointer(f, 0, nullptr, FILE_BEGIN);
+		ReadFile(f, b.data(), (DWORD)b.size(), &n, nullptr);
+	}
+	~OwnReads()
+	{
+		if(f != INVALID_HANDLE_VALUE)
+			CloseHandle(f);
+	}
+};
+
+// One Absent wait (shadow or ice) with this process as the EXE: while it reads (3.2 MB/s) the 200-ms bound is held for 1.5 s;
+// once it stops the wait ends one hold plus the bound later, its text naming the time without progress. With
+// C5_RENDER_LOAD_PROGRESS_PID=0 (noReads) the reads are not counted and the bound ends the wait as before 0958.
+bool AbsentProgressCase(bool ice, bool noReads, std::string& why)
+{
+	SetEnvironmentVariableA("C5_RENDER_LOAD_PROGRESS_PID", noReads ? "0" : nullptr);
+	struct EnvBack
+	{
+		~EnvBack() { SetEnvironmentVariableA("C5_RENDER_LOAD_PROGRESS_PID", nullptr); }
+	} envBack;
+	OwnReads rd;
+	if(!rd.open())
+	{
+		why = "temp file";
+		return false;
+	}
+	Rig r;
+	RigOpts ro;
+	ro.fakeShadow = false;
+	ro.exePid = GetCurrentProcessId();
+	if(ice)
+	{
+		ro.install = true;
+		ro.ice = 1;
+		ro.shadow = 0;
+		ro.iceWaitMs = 200;
+	}
+	else
+	{
+		ro.ice = 0;
+		ro.shadowWaitMs = 200;
+	}
+	if(!r.start(ro, why))
+		return false;
+	auto failed = [&](std::string& fw) { return ice ? r.scene.iceFailed(fw) : r.scene.shadowFailed(fw); };
+	const char* want = ice ? "no ice tap section within 200 ms after the load" : "no shadow tap section within 200 ms after the load";
+	std::string fw;
+	const ULONGLONG t0 = GetTickCount64();
+	while(GetTickCount64() - t0 < 1500)
+	{
+		rd.read();
+		r.scene.poll();
+		if(failed(fw))
+			break;
+		Sleep(40);
+	}
+	const ULONGLONG readEnd = GetTickCount64();
+	if(noReads)
+	{
+		if(!failed(fw) || readEnd - t0 > 1000 || fw.find(want) == std::string::npos)
+		{
+			why = "C5_RENDER_LOAD_PROGRESS_PID=0: the reads must not hold the wait (" + std::to_string(readEnd - t0) + " ms): '" + fw + "'";
+			return false;
+		}
+		why.clear();
+		return true;
+	}
+	if(failed(fw))
+	{
+		why = "ended while the EXE read, after " + std::to_string(readEnd - t0) + " ms: " + fw;
+		return false;
+	}
+	if(CountLog("are the load's progress") != 1)
+	{
+		why = "no note naming the reads as the load's progress";
+		return false;
+	}
+	while(GetTickCount64() - readEnd < 6000 && !failed(fw))
+	{
+		r.scene.poll();
+		Sleep(20);
+	}
+	const ULONGLONG quiet = GetTickCount64() - readEnd;
+	if(!failed(fw) || quiet + 60 < (ULONGLONG)(kLoadProgressHoldMs + 200) || fw.find(want) == std::string::npos ||
+	   fw.find("ms of it without load progress") == std::string::npos || fw.find("ticket 0958") == std::string::npos)
+	{
+		why = "after the reads stopped (" + std::to_string(quiet) + " ms): '" + fw + "'";
+		return false;
+	}
+	why.clear();
+	return true;
+}
+
+bool CaseShadowAbsentProgress(std::string& why) { return AbsentProgressCase(false, false, why); }
+bool CaseShadowAbsentNoReads(std::string& why) { return AbsentProgressCase(false, true, why); }
+bool CaseIceAbsentProgress(std::string& why) { return AbsentProgressCase(true, false, why); }
+
 // ---- the bundle members (issue 4308): record forms, parse, file sources, play into the scene -----------------------------
 namespace sb = srvrender::scenebundle;
 
@@ -1318,6 +1510,10 @@ const Case kCases[] = {
 	{"shadow_off_loud_once", CaseShadowOffLoudOnce, false},
 	{"shadow_absent_bound", CaseAbsentBound, false},
 	{"options", CaseShadowOption, false},
+	{"load_wait_clock", CaseLoadWaitClock, false},              // ticket 0958
+	{"shadow_absent_progress", CaseShadowAbsentProgress, false},
+	{"shadow_absent_no_reads", CaseShadowAbsentNoReads, false},
+	{"ice_absent_progress", CaseIceAbsentProgress, true},
 	{"ice_drawn", CaseIceDrawn, true},
 	{"ice_refused_keeps_last_good", CaseIceRefusedKeepsLastGood, true},
 	{"ice_install_fatal_once", CaseIceInstallFatalOnce, true},

@@ -1486,6 +1486,158 @@ C5R_TEST(type_2_riders_wait_for_the_last_dying_figure) {
     CHECK_EQ(dump(e), dump(g));
 }
 
+// 5077 (CombatParams::rider_stand_by_shuffle, the comment there; unit-combat-server.md 18.59): stock's riders leave their
+// run (1400, 1120) by the shuffle: a stand request (1000, 1600) asked straight after a run is sent as 1450 first and goes
+// out after the switch, so no rider plays its run stop (1440) before the end. On (the default, a member with a 1450 clip):
+// in every seed and both shapes (a kill of riders 10 / spearmen 60; riders losing a figure 40 / 60) no rider asks 1000 or
+// 1600 straight after 1400 or 1120 before the fight's end; each such 1450 is followed by its stand request at least
+// rider_stand_switch_s later (or by nothing before the end); some rider shuffles at home before the end (no held gallop:
+// 5072's wait gave none); the deaths of each side equal the rule off. Off: some rider asks its stand straight from its
+// run before the end (the rule before 5077: the 1440 at the line). Without a 1450 clip, and a foot attacker: the same
+// fight on and off.
+C5R_TEST(riders_stand_through_the_shuffle) {
+    CHECK(CombatParams().rider_stand_by_shuffle);   // the default (a parity fix, D255)
+    const double sw = CombatParams().rider_stand_switch_s;
+    size_t runStandOff = 0, homeShuffles = 0, lineShuffles = 0, fights = 0;
+    // a rider's stand request straight after its run, before the end
+    auto runStands = [](const CombatResult& x, std::string& where) {
+        size_t n = 0;
+        std::map<uint16_t, int32_t> prev;
+        for (auto& s : x.steps) {
+            if (s.player != 0 || s.code == 0) continue;
+            if ((s.code == 1000 || s.code == 1600) && (prev[s.figure] == 1400 || prev[s.figure] == 1120) &&
+                s.time + 1e-9 < x.end) {
+                ++n;
+                where += " fig " + std::to_string(s.figure) + " " + std::to_string(prev[s.figure]) + "->" +
+                         std::to_string(s.code) + " at " + std::to_string(s.time) + " (end " + std::to_string(x.end) + ")";
+            }
+            prev[s.figure] = s.code;
+        }
+        return n;
+    };
+    for (uint64_t seed = 1; seed <= 8; ++seed)
+        for (int shape = 0; shape < 2; ++shape) {
+            CombatParams on, off;
+            on.seed = off.seed = seed;
+            off.rider_stand_by_shuffle = false;
+            Clips c1, c2;
+            for (Clips* c : {&c1, &c2}) {
+                c->t[1450] = Clips::timing(0.8f, {});
+                c->t[1440] = Clips::timing(1.0f, {});
+            }
+            const CombatInput in = shape == 0 ? melee(10, 60) : melee(40, 60);
+            CombatResult r = choreograph(in, riders(), spearmen(soldier("S", 8)), c1, on);
+            CombatResult q = choreograph(in, riders(), spearmen(soldier("S", 8)), c2, off);
+            CHECK(r.status.ok() && q.status.ok() && !r.at_limit && !q.at_limit);
+            CHECK_EQ(r.defender.died, q.defender.died);
+            CHECK_EQ(r.attacker.died, q.attacker.died);
+            ++fights;
+            std::string where;
+            if (runStands(r, where) != 0)
+                c5r::test::fail(__FILE__, __LINE__, "seed " + std::to_string(seed) + " shape " + std::to_string(shape) +
+                                                        ": a rider stands straight from its run:" + where + "\n" + dump(r));
+            std::string w2;
+            runStandOff += runStands(q, w2);
+            // each shuffle out of a run is followed by its stand request after the switch (or by nothing before the end)
+            std::map<uint16_t, int32_t> prev;
+            for (size_t i = 0; i < r.steps.size(); ++i) {
+                const FigureStep& s = r.steps[i];
+                if (s.player != 0 || s.code == 0) continue;
+                const int32_t before = prev[s.figure];
+                prev[s.figure] = s.code;
+                if (s.code != 1450 || (before != 1400 && before != 1120)) continue;
+                if (s.state != FigState::Wait && s.state != FigState::Reface) continue;
+                if (s.state == FigState::Reface && s.time + 1e-9 < r.end) ++homeShuffles;
+                if (s.state == FigState::Wait) ++lineShuffles;
+                for (size_t j = i + 1; j < r.steps.size(); ++j) {
+                    const FigureStep& x = r.steps[j];
+                    if (x.player != 0 || x.figure != s.figure || x.code == 0) continue;
+                    if (x.code == 1000 || x.code == 1600) CHECK(x.time + 1e-9 >= s.time + sw || x.time + 1e-9 >= r.end);
+                    break;
+                }
+            }
+        }
+    CHECK(fights > 0);
+    CHECK(runStandOff > 0);    // the rule before 5077: stands straight from the run (the 1440 at the line, at home)
+    CHECK(homeShuffles > 0);   // a rider home before the end shuffles in place (stock), not 5072's held gallop
+    CHECK(lineShuffles > 0);   // a rider stopping after its ride shuffles first (no 1440 at the line)
+    // without a 1450 clip (the default Clips) and a foot attacker: the same fight on and off
+    CombatParams on, off;
+    off.rider_stand_by_shuffle = false;
+    Clips c3, c4, c5, c6;
+    CombatResult a = choreograph(melee(40, 60), riders(), spearmen(soldier("S", 8)), c3, on);
+    CombatResult b = choreograph(melee(40, 60), riders(), spearmen(soldier("S", 8)), c4, off);
+    CHECK(a.status.ok() && b.status.ok());
+    CHECK_EQ(dump(a), dump(b));
+    c5.t[1450] = c6.t[1450] = Clips::timing(0.8f, {});
+    CombatUnitFigures foot = placed(0, 1, soldier("F", 3), {{0, 0}, {0, 12}, {0, 24}});
+    CombatResult e = choreograph(melee(40, 60), foot, spearmen(soldier("S", 8)), c5, on);
+    CombatResult g = choreograph(melee(40, 60), foot, spearmen(soldier("S", 8)), c6, off);
+    CHECK(e.status.ok() && g.status.ok());
+    CHECK_EQ(dump(e), dump(g));
+}
+
+// 0849 (CombatParams::type2_foot_end_after_dying, the comment there; unit-combat-server.md 18.29.3 (1)): stock releases
+// both sides of a type 2 fight together after the last death [L W91's 24 fights], so a foot attacker walks home with the
+// defender. On (the default): in every seed no attacker figure is finished (Done or Victory) before the fight's last
+// removal; the deaths of each side equal the rule off; the fight ends no earlier than the last removal. Off: some seed
+// finishes an attacker figure while a figure is still dying (the rule before 0849: at the last landing). Riders (5072's)
+// and a fight with a ranged defender (type 1) are the same fight on and off.
+C5R_TEST(type_2_foot_attackers_wait_for_the_last_dying_figure) {
+    CHECK(CombatParams().type2_foot_end_after_dying);   // the default (lead-0042 #20523)
+    auto lastRemoved = [](const CombatResult& x) {
+        double t = -1;
+        for (auto& s : x.steps)
+            if (s.state == FigState::Removed) t = std::max(t, s.time);
+        return t;
+    };
+    auto firstRelease = [](const CombatResult& x) {
+        double t = -1;
+        for (auto& s : x.steps)
+            if (s.player == 0 && (s.state == FigState::Done || s.state == FigState::Victory) && (t < 0 || s.time < t))
+                t = s.time;
+        return t;
+    };
+    size_t earlyOff = 0, fights = 0;
+    for (uint64_t seed = 1; seed <= 8; ++seed) {
+        CombatParams on, off;
+        on.seed = off.seed = seed;
+        off.type2_foot_end_after_dying = false;
+        Clips c1, c2;
+        CombatUnitFigures foot = placed(0, 1, soldier("F", 3), {{0, 0}, {0, 12}, {0, 24}});
+        CombatResult r = choreograph(melee(40, 60), foot, spearmen(soldier("S", 8)), c1, on);
+        CombatResult q = choreograph(melee(40, 60), foot, spearmen(soldier("S", 8)), c2, off);
+        CHECK(r.status.ok() && q.status.ok() && !r.at_limit && !q.at_limit);
+        CHECK_EQ(r.defender.died, q.defender.died);
+        CHECK_EQ(r.attacker.died, q.attacker.died);
+        const double rem = lastRemoved(r);
+        if (rem < 0) continue;   // nobody died: nothing to wait for
+        ++fights;
+        if (!(firstRelease(r) + 1e-9 >= rem))
+            c5r::test::fail(__FILE__, __LINE__, "seed " + std::to_string(seed) + ": a foot attacker finished at " +
+                                                    std::to_string(firstRelease(r)) + " before the last removal " +
+                                                    std::to_string(rem) + "\n" + dump(r));
+        CHECK(r.end + 1e-9 >= rem);
+        const double qrem = lastRemoved(q);
+        if (firstRelease(q) >= 0 && firstRelease(q) + 1e-9 < qrem) ++earlyOff;
+    }
+    CHECK(fights > 0);
+    CHECK(earlyOff > 0);   // the rule before 0849 releases foot attackers while a figure dies
+    // riders in a type 2 fight (5072's rule) and a type 1 fight (an archer defender): the same fight on and off
+    CombatParams on, off;
+    off.type2_foot_end_after_dying = false;
+    Clips c3, c4, c5, c6;
+    CombatResult a = choreograph(melee(40, 60), riders(), spearmen(soldier("S", 8)), c3, on);
+    CombatResult b = choreograph(melee(40, 60), riders(), spearmen(soldier("S", 8)), c4, off);
+    CHECK(a.status.ok() && b.status.ok());
+    CHECK_EQ(dump(a), dump(b));
+    CombatUnitFigures foot = placed(0, 1, soldier("F", 3), {{0, 0}, {0, 12}, {0, 24}});
+    CombatResult e = choreograph(melee(40, 60), foot, spearmen(archer("A", 8)), c5, on);
+    CombatResult g = choreograph(melee(40, 60), foot, spearmen(archer("A", 8)), c6, off);
+    CHECK(e.status.ok() && g.status.ok());
+    CHECK_EQ(dump(e), dump(g));
+}
+
 // 5057 (B) (CombatParams::defender_waits_first_landing, 18.15 phase 3 [C], 18.29): in fight type 2 (no ranged member on
 // either side) the defender strikes only from the attacker's first landing on. Shown with the ride-through off (the
 // riders then stand in combat ready for its entry before their first strike, so today's defender strikes first). A
@@ -1757,6 +1909,169 @@ C5R_TEST(a_type_2_defender_steps_in_at_the_first_landing) {
     }
 }
 
+// 5073 (CombatParams::rush_defender_makes_way; ticket 5073 Design 1-10): stock's defender of a mounted attack makes way in
+// phase 3, as the riders start their charge [L W91: 2-4 runners per fight, every planned death but one in 1280]. On (the
+// default): before the attacker's first landing some figures that do not die run toward the attacker (a forward run),
+// no figure that dies moves before it, some figures that die take bombard defend (Defend) before it, the lowest-index one
+// of them not; the deaths are the off arm's. Off (the rule before 5073): no defender move and no Defend before the first
+// landing, and rush_defender_makes_way_stop / _min are not read. A foot attack's fight is the same on and off.
+namespace {
+CombatUnitFigures fiveRiders() {
+    return placed(0, 1, rider("K", 5), {{0, 0}, {0, 10}, {0, 20}, {0, 30}, {0, 40}});
+}
+CombatUnitFigures twelveSpearmen() {   // figures 0-3 at the back (x 120), 8-11 in front (x 100): LastFirst dooms the front
+    std::vector<std::pair<int, int>> at;
+    for (int x : {120, 110, 100})
+        for (int y : {5, 15, 25, 35}) at.push_back(std::make_pair(x, y));
+    return placed(63, 2, soldier("S", 12), at);
+}
+}  // namespace
+
+C5R_TEST(a_mounted_attacks_defender_makes_way_in_phase_3) {
+    CombatParams on;
+    CHECK(on.rush_defender_makes_way);   // on by default (D255: a parity fix)
+    CHECK_NEAR(on.rush_defender_makes_way_stop, 14.0, 1e-6);   // 5073 step 2d: the live-facing pick (W201)
+    CHECK_EQ(on.rush_defender_makes_way_match, 1);
+    CHECK_EQ(on.rush_defender_makes_way_same_side, 1);
+    CHECK_NEAR(on.rush_defender_makes_way_ahead, -1.0, 1e-6);
+    CHECK_NEAR(on.rush_defender_makes_way_max, 19.5, 1e-6);
+    CombatParams off = on;
+    off.rush_defender_makes_way = false;
+    size_t runners = 0, marked = 0;
+    for (uint64_t seed = 1; seed <= 4; ++seed) {
+        on.seed = off.seed = seed;
+        Clips c1, c2;
+        const CombatUnitFigures A = fiveRiders(), D = twelveSpearmen();
+        CombatResult r = choreograph(melee(40, 60), A, D, c1, on);
+        CombatResult q = choreograph(melee(40, 60), A, D, c2, off);
+        CHECK(r.status.ok() && q.status.ok() && !r.at_limit && !q.at_limit);
+        const double firstLanding = firstHitOf(r, 0, -1), qFirst = firstHitOf(q, 0, -1);
+        CHECK(firstLanding > 0 && qFirst > 0);
+        std::set<uint16_t> died, defended;
+        for (auto& s : r.steps)
+            if (s.player == 63 && s.state == FigState::Dying) died.insert(s.figure);
+        CHECK(!died.empty());
+        for (auto& s : r.steps)
+            if (s.player == 63 && s.state == FigState::Defend && s.time < firstLanding - 1e-9) defended.insert(s.figure);
+        size_t run = 0;
+        for (auto& m : r.moves) {
+            if (m.player != 63 || m.turn || !(m.t0 < firstLanding - 1e-9)) continue;
+            CHECK(!died.count(m.figure));   // a figure that dies (a rider's target) never moves before the first landing
+            CHECK(m.x1 < m.x0);             // toward the attacker (the riders stand at x 0)
+            CHECK(std::hypot(m.x1 - m.x0, m.y1 - m.y0) <= on.rush_defender_makes_way_max + 1e-3);   // the cut (W198)
+            ++run;
+        }
+        CHECK(run > 0);
+        runners += run;
+        CHECK(!defended.empty());
+        for (uint16_t f : defended) {
+            CHECK(died.count(f));   // only planned deaths take 1280
+        }
+        uint16_t lowest = 0xFFFF;
+        for (uint16_t f : died) lowest = std::min(lowest, f);
+        CHECK(!defended.count(lowest));   // the last by LastFirst order is not marked
+        marked += defended.size();
+        // off: the defender stands until the first landing, as before 5073
+        for (auto& m : q.moves) {
+            CHECK(!(m.player == 63 && !m.turn && m.t0 < qFirst - 1e-9));
+        }
+        for (auto& s : q.steps) {
+            CHECK(!(s.player == 63 && s.state == FigState::Defend && s.time < qFirst - 1e-9));
+        }
+        CHECK_EQ(r.defender.died, q.defender.died);
+        CHECK_EQ(r.attacker.died, q.attacker.died);
+    }
+    CHECK(runners >= 4);
+    CHECK(marked >= 4);
+    // off: the stop and the minimum are not read (the fight before 5073, byte for byte)
+    {
+        CombatParams off2 = off;
+        off2.rush_defender_makes_way_stop = 0.0f;
+        off2.rush_defender_makes_way_min = 50.0f;
+        off2.rush_defender_makes_way_match = 2;   // W198: the calibration's knobs are not read either
+        off2.rush_defender_makes_way_ahead = 30.0f;
+        off2.rush_defender_makes_way_same_side = 1;
+        off2.rush_defender_makes_way_max = 0.5f;
+        Clips c1, c2;
+        CHECK_EQ(dump(choreograph(melee(40, 60), fiveRiders(), twelveSpearmen(), c1, off)),
+                 dump(choreograph(melee(40, 60), fiveRiders(), twelveSpearmen(), c2, off2)));
+    }
+    // a foot attack's type 2 fight (5061's figures) is the same on and off
+    {
+        Clips c1, c2;
+        CHECK_EQ(dump(choreograph(melee(30, 60), footAttackers(), footDefenders(soldier("D", 9)), c1, on)),
+                 dump(choreograph(melee(30, 60), footAttackers(), footDefenders(soldier("D", 9)), c2, off)));
+    }
+}
+
+// 5073 step 2d (W201, ticket 5073; unit-combat-server.md 18.55): the defender's figures on the live facings. In the 4779
+// sessions every unit is created at facing 2, so the defender stands 120 degrees off its attacker, and its figures start
+// where stock's do per index within about 1.5 units [L W91 p3layout against trigger_scene --attacker-turn 1
+// --defender-turn 4]. The twelve starts below are route S's wh_knight starts there (attack frame: forward to the attacker,
+// left of forward), placed with the riders at x 0, so forward is -x and left is -y. Stock runs 2-4 figures per such fight
+// [L W91]; W198's defaults (own index, stop 20, no side test) ran 6 here (W200's live row). On (the defaults): 2-4 runners,
+// each toward the attacker or across, none of them a planned death, deaths as the off arm's, every run within the cut.
+namespace {
+CombatUnitFigures liveFacingSpearmen() {
+    // route S's starts at the live facings, (forward, left) per figure 0-11, from trigger_scene's makeway_move lines
+    const double s[12][2] = {{-10.0, 8.9}, {-1.6, 13.5}, {-19.8, 1.5}, {10.3, 17.1}, {-5.5, -1.9}, {4.7, 2.6},
+                             {-14.2, -8.6}, {15.0, 7.6}, {0.8, -11.8}, {9.8, -6.7}, {-9.4, -18.5}, {20.0, -3.5}};
+    std::vector<std::pair<int, int>> at;
+    for (auto& p : s)
+        at.push_back(std::make_pair(static_cast<int>(std::lround(110 - p[0])), static_cast<int>(std::lround(20 - p[1]))));
+    return placed(63, 2, soldier("S", 12), at);
+}
+}  // namespace
+
+namespace {
+// the phase-3 runs (run > 2 units, as W91's sampler counts them) of the defender before the attacker's first landing
+std::set<uint16_t> liveFacingRunners(const CombatParams& p, bool checkEach) {
+    Clips c;
+    CombatResult r = choreograph(melee(20, 36), fiveRiders(), liveFacingSpearmen(), c, p);
+    CHECK(r.status.ok() && !r.at_limit);
+    const double firstLanding = firstHitOf(r, 0, -1);
+    CHECK(firstLanding > 0);
+    std::set<uint16_t> died, ran;
+    for (auto& s : r.steps)
+        if (s.player == 63 && s.state == FigState::Dying) died.insert(s.figure);
+    for (auto& m : r.moves) {
+        if (m.player != 63 || m.turn || !(m.t0 < firstLanding - 1e-9)) continue;
+        const double len = std::hypot(m.x1 - m.x0, m.y1 - m.y0);
+        if (checkEach) {
+            CHECK(!died.count(m.figure));
+            CHECK(len <= p.rush_defender_makes_way_max + 1e-3);
+            CHECK(m.x1 < m.x0 + 1.5);   // toward the attacker, or across (the -1 margin; stock's short runs)
+        }
+        if (len > 2.0) ran.insert(m.figure);
+    }
+    return ran;
+}
+}  // namespace
+
+C5R_TEST(a_mounted_attacks_defender_makes_way_on_the_live_facings) {
+    CombatParams on;
+    CombatParams off = on;
+    off.rush_defender_makes_way = false;
+    for (uint64_t seed = 1; seed <= 4; ++seed) {
+        on.seed = off.seed = seed;
+        const std::set<uint16_t> ran = liveFacingRunners(on, true);
+        CHECK(ran.size() >= 2 && ran.size() <= 4);   // stock: 2-4 per fight [L W91]
+        Clips c1, c2;
+        CombatResult r = choreograph(melee(20, 36), fiveRiders(), liveFacingSpearmen(), c1, on);
+        CombatResult q = choreograph(melee(20, 36), fiveRiders(), liveFacingSpearmen(), c2, off);
+        CHECK_EQ(r.defender.died, q.defender.died);
+        CHECK_EQ(r.attacker.died, q.attacker.died);
+    }
+    // the regression: W198's step 2b pick (same side 0, ahead 0, stop 20) runs more than stock's 4 here (6 in W200's
+    // live row and trigger_scene); the case fails on those defaults
+    CombatParams w198 = on;
+    w198.rush_defender_makes_way_same_side = 0;
+    w198.rush_defender_makes_way_ahead = 0.0f;
+    w198.rush_defender_makes_way_stop = 20.0f;
+    w198.seed = 1;
+    CHECK(liveFacingRunners(w198, false).size() > 4);
+}
+
 // 5068 (CombatParams::attacker_step, unit-combat-server.md 18.49): in stock's type 2 phase 3 all 12 attacking figures
 // charge [L W91 per figure: 144 of 144 enter 0xC at the phase-3 start; those without a strike stand about one rank behind
 // the strikers at the first landing and close to the reach in phase 4]. On (the default): every attacking figure moves
@@ -1788,6 +2103,9 @@ C5R_TEST(a_type_2_attacker_s_figures_all_charge_in_phase_3) {
     CHECK_NEAR(on.attacker_step_rank, 10.0, 1e-9);
     CHECK_NEAR(on.attacker_step_slack, 1.0, 1e-9);
     CHECK_NEAR(on.attacker_step_close_wait, 0.1, 1e-6);
+    // 0883: 5068's close-in to the reach, without the rank hold (in this grid the hold keeps every close-in a rank short;
+    // a_type_2_attacker_keeps_its_rank_when_it_closes_in checks the hold)
+    on.attacker_step_hold = false;
     CombatParams off = on;
     off.attacker_step = false;
     size_t closeIns = 0;
@@ -1851,6 +2169,73 @@ C5R_TEST(a_type_2_attacker_s_figures_all_charge_in_phase_3) {
                  dump(choreograph(melee(30, 60), twelveAttackers(), footDefenders(archer("R", 9)), c4, off)));
         CHECK_EQ(dump(choreograph(melee(30, 60), unit(0, 1, {soldier("A", 12)}), unit(63, 2, {soldier("D", 9)}), c5, on)),
                  dump(choreograph(melee(30, 60), unit(0, 1, {soldier("A", 12)}), unit(63, 2, {soldier("D", 9)}), c6, off)));
+    }
+}
+
+// 0883 (CombatParams::attacker_step_hold, unit-combat-server.md 18.57): stock's attacking figures keep their ranks when
+// they close in after the first landing [L W91: at the walk home 64 of 113 walkers have an own figure about one rank in
+// front]. On (the default): fewer figures close in to the reach after the first landing than off, the side's longest
+// walk home is shorter over seeds 1-4, and the deaths are the off arm's. Off (the rule before 0883):
+// attacker_step_hold_ahead is not read; with attacker_step off the knob is not read either.
+C5R_TEST(a_type_2_attacker_keeps_its_rank_when_it_closes_in) {
+    CombatParams on;
+    CHECK(on.attacker_step_hold);   // on by default
+    CHECK_NEAR(on.attacker_step_hold_ahead, 14.0, 1e-6);
+    CombatParams off = on;
+    off.attacker_step_hold = false;
+    auto longestWalk = [](const CombatResult& x) {
+        double w = 0;
+        for (auto& m : x.moves) {
+            if (m.player != 0) continue;
+            for (auto& s : x.steps)
+                if (s.player == 0 && s.figure == m.figure && s.state == FigState::Done && std::fabs(s.time - m.t0) < 1e-9)
+                    w = std::max(w, std::hypot(static_cast<double>(m.x1) - m.x0, static_cast<double>(m.y1) - m.y0));
+        }
+        return w;
+    };
+    size_t closeOn = 0, closeOff = 0;
+    double longOn = 0, longOff = 0;
+    for (uint64_t seed = 1; seed <= 4; ++seed) {
+        on.seed = off.seed = seed;
+        Clips c1, c2;
+        const CombatUnitFigures A = twelveAttackers(), D = footDefenders(soldier("D", 9));
+        CombatResult r = choreograph(melee(30, 60), A, D, c1, on);
+        CombatResult q = choreograph(melee(30, 60), A, D, c2, off);
+        CHECK(r.status.ok() && q.status.ok() && !r.at_limit && !q.at_limit);
+        CHECK_EQ(r.defender.died, q.defender.died);
+        CHECK_EQ(r.attacker.died, q.attacker.died);
+        for (int arm = 0; arm < 2; ++arm) {
+            const CombatResult& x = arm ? q : r;
+            const double landing = firstHitOf(x, 0, -1);
+            CHECK(landing > 0);
+            for (auto& m : x.moves) {
+                if (m.player != 0 || m.t0 < landing - 1e-9 || !isTargetlessStep(x, m)) continue;
+                std::vector<std::pair<double, double>> at;
+                standAt(x, D, m.t0, at);
+                double nearest = 1e30;
+                for (auto& p : at) nearest = std::min(nearest, std::hypot(p.first - m.x1, p.second - m.y1));
+                if (nearest <= 16.0 + 1e-3) ++(arm ? closeOff : closeOn);
+            }
+        }
+        longOn += longestWalk(r);
+        longOff += longestWalk(q);
+    }
+    if (!(closeOn < closeOff))
+        c5r::test::fail(__FILE__, __LINE__, "close-ins on " + std::to_string(closeOn) + ", off " + std::to_string(closeOff));
+    if (!(longOn < longOff))
+        c5r::test::fail(__FILE__, __LINE__, "longest walks on " + std::to_string(longOn) + ", off " + std::to_string(longOff));
+    // off: the distance is not read; attacker_step off: the knob is not read (the fight before 0883, byte for byte)
+    {
+        CombatParams off2 = off;
+        off2.attacker_step_hold_ahead = 50.0f;
+        CombatParams s0 = on, s1 = on;
+        s0.attacker_step = s1.attacker_step = false;
+        s1.attacker_step_hold = false;
+        Clips c1, c2, c3, c4;
+        CHECK_EQ(dump(choreograph(melee(30, 60), twelveAttackers(), footDefenders(soldier("D", 9)), c1, off)),
+                 dump(choreograph(melee(30, 60), twelveAttackers(), footDefenders(soldier("D", 9)), c2, off2)));
+        CHECK_EQ(dump(choreograph(melee(30, 60), twelveAttackers(), footDefenders(soldier("D", 9)), c3, s0)),
+                 dump(choreograph(melee(30, 60), twelveAttackers(), footDefenders(soldier("D", 9)), c4, s1)));
     }
 }
 

@@ -79,7 +79,8 @@ struct TriggerStreamConfig
 	// model-effect props of shell/common/vp_walk_effects.h drawn at the server's own figures (propsFrame), and the
 	// section's propsGen set so that the shell drops the EXE's copy of those names. Needs the effect routes' files and
 	// provider (the bones). The host's: render_units_props (internal, default 0 until the owner's D237 check; lead-0673
-	// #18177) and VP64Options.ini [Renderer] HideTreadEffect = 1. Off: nothing of 0795 runs, the section's propsGen
+	// #18177) alone since D316 (ticket 0896; it also needed VP64Options.ini [Renderer] HideTreadEffect = 1, a key that is gone:
+	// the tread filter is always on). Off: nothing of 0795 runs, the section's propsGen
 	// stays 0 (the shell keeps fallback C).
 	bool props = false;
 	PropParams propParams;

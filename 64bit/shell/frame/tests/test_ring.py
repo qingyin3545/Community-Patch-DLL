@@ -142,9 +142,13 @@ def test_every_frame_once_in_order(run, sync):
     assert r["sync"] == (1 if sync == "fence" else 2), r
     assert r["fence_waits"] == (300 if sync == "fence" else 0), r
     assert r["released"] == 300, r          # every use given back (event queries completed)
+    # ticket 0875: a configured mode is no fallback: no LOUD line on either side, the reason "configured" for cpu
+    assert r["cpu_fallbacks"] == 0 and r["sync_why"] == (0 if sync == "fence" else 1), r
     assert wait_exit(pr, 30) == 0
     m = re.search(r"done: busy_retried \d+ draws (\d+) busy (\d+) notready (\d+) errors (\d+)", text(pr))
     assert m and int(m.group(1)) == 300 and int(m.group(4)) == 0, text(pr)[-2000:]
+    assert "LOUD" not in text(co) and "LOUD" not in text(pr), (text(co)[-1500:], text(pr)[-1500:])
+    assert re.search(r"cpu_fallbacks 0 sync_why %d " % (0 if sync == "fence" else 1), text(pr)), text(pr)[-1000:]
 
 
 @pytest.mark.parametrize("sync,slots", [("fence", 3), ("cpu", 3), ("fence", 2)])
@@ -181,6 +185,44 @@ def test_generation_change_on_resize(run, sync):
     # this test still asked for 3 and failed from then on (found by 3306, 2026-11-13)
     assert re.search(r"generation \d+ of pid \d+ opened: 4 slots 800x450", text(co)), text(co)[-2000:]
     assert wait_exit(pr, 30) == 0
+
+
+@pytest.mark.parametrize("samples", [1, 2, 4, 8])
+def test_msaa_world_resolved_into_the_slots(run, samples):
+    """Ticket 0809: the consumer sends its scene's sample count with the request; the sink draws the frame at that count
+    into private multisampled targets and resolves it into the single-sampled slots: every frame still reads back exactly
+    (colour and depth), and the producer's transparent corner triangle (--edge) has anti-aliased texels only when
+    samples > 1, each carrying the frame's own colour (the alpha-weighted resolve) with a partial alpha."""
+    base = run.base()
+    pr = producer(run, base, "--edge")
+    co = consumer(run, base, "--samples", str(samples), "--frames", "200", "--verify", "--edge-check", "--bound-us", "500000")
+    assert wait_exit(co) == 0, text(co)[-3000:]
+    r = result(co)
+    assert r["exact"] == 200 and r["verify_fail"] == 0 and r["order_fail"] == 0, r
+    assert r["draw_samples"] == samples and r["edge_frames"] == 5 and r["edge_bad"] == 0, r
+    if samples == 1:
+        assert r["edge_partial"] == 0, r
+        assert "world drawn at" not in text(co), text(co)[-1500:]
+    else:
+        assert r["edge_partial"] >= 5, r   # the row crosses the 45-degree edge once: 1-2 partial texels a frame
+        assert re.search(r"opened: 4 slots 640x360 .*, world drawn at %d samples \(asked %d\)" % (samples, samples), text(co)), text(co)[-1500:]
+        assert "the world is drawn at %d samples and resolved" % samples in text(pr), text(pr)[-1500:]
+    assert wait_exit(pr, 30) == 0
+    assert re.search(r"draw_samples %d resolve_gpu_ms" % samples, text(pr)), text(pr)[-1000:]
+    assert "LOUD" not in text(co) and "LOUD" not in text(pr), (text(co)[-1500:], text(pr)[-1500:])
+
+
+def test_msaa_capped_by_the_server(run):
+    """Ticket 0809: render_msaa_max (the producer's --max-samples) caps the count; 1 = single-sampled as before 0809."""
+    base = run.base()
+    pr = producer(run, base, "--edge", "--max-samples", "1")
+    co = consumer(run, base, "--samples", "8", "--frames", "100", "--verify", "--edge-check", "--bound-us", "500000")
+    assert wait_exit(co) == 0, text(co)[-3000:]
+    r = result(co)
+    assert r["exact"] == 100 and r["verify_fail"] == 0 and r["draw_samples"] == 1 and r["edge_partial"] == 0 and r["edge_bad"] == 0, r
+    assert "world drawn at 1 samples (asked 8)" in text(co), text(co)[-1500:]
+    assert wait_exit(pr, 30) == 0
+    assert "the world is drawn at 1 samples" in text(pr), text(pr)[-1500:]
 
 
 def test_killed_producer_then_restart(run):
@@ -229,6 +271,9 @@ def test_killed_consumer_then_new_consumer(run):
     # fix of 2026-11-13 consumer2 read stale pictures here: every Wait passed at once).
     assert "fence completed 0xFFFFFFFFFFFFFFFF beyond the signalled" in text(pr), text(pr)[-2000:]
     assert r["fence_poisoned"] == 0, r
+    # ticket 0875: the regeneration for the dead consumer (its pid gone) is the end of that consumer, not a CPU-sync
+    # fallback: no LOUD line in the server's log (before the ProcessAlive check it wrote one at every game's end)
+    assert "LOUD" not in text(pr), text(pr)[-2000:]
 
 
 def test_close_and_reopen_in_the_same_process(run):
@@ -366,11 +411,14 @@ def test_unopenable_fence_handle_falls_back_to_cpu(run):
     try:
         co, r = neg_consumer(run, base)
         req_sync = struct.unpack_from("<I", fake.sec, PUB + 56)[0]
+        req_why, req_code = struct.unpack_from("<II", fake.sec, PUB + 184)
     finally:
         fake.close()
     assert r["none"] == 40, r
     assert re.search(r"fence 0x7ff0 for pid \d+ not opened \(0x[0-9A-F]{8}\): CPU sync requested", text(co)), text(co)
     assert req_sync == 2
+    # ticket 0875: the request names why (VPSYNCW_EXE_OPEN_FENCE) and the HRESULT (a failure code)
+    assert req_why == 4 and req_code & 0x80000000, (req_why, hex(req_code))
 
 
 def test_fence_handle_for_another_process_is_not_used(run):
@@ -445,8 +493,80 @@ def test_fence_requested_by_an_unknown_process_falls_back_to_cpu(run):
         assert struct.unpack_from("<I", sec, RING + 32)[0] == 2         # sync CPU
         assert struct.unpack_from("<I", sec, RING + 48)[0] == 0         # no handle published
         assert "fence handle not duplicated into pid" in text(pr), text(pr)
+        # ticket 0875: the answer names the step (VPSYNCW_SRV_DUPLICATE) with its GetLastError; a pid that names no live
+        # process is an EXE that ended (the game's end), not a fallback: a plain line, no LOUD line
+        why, code = struct.unpack_from("<II", sec, RING + 104)
+        assert why == 8 and code != 0, (why, code)
+        assert "CPU sync for this generation (that process has ended)" in text(pr), text(pr)
+        assert "LOUD" not in text(pr), text(pr)
     finally:
         sec.close()
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# ticket 0875 (epic 0686 F1): a fallback to CPU sync is LOUD on both sides, with the failing step and its HRESULT; the
+# hand-over itself is unchanged (every frame verified in CPU sync)
+
+_LOUD_SRV = r"LOUD: ring sync: generation \d+ runs CPU sync, not the fence: %s \(hr 0x%08X; %s\)"
+_LOUD_EXE = r"LOUD: ring sync: cpu, not the fence \(generation \d+ of pid \d+\): %s \(hr 0x%08X; %s\)"
+
+
+def test_refused_shared_fence_is_loud_on_both_sides(run):
+    """The server's CreateFence(SHARED) refused (a driver that refuses the shared fence, forced by the stand-in's test
+    switch): CPU sync, one LOUD line in the server's log and one in the composite's, each with the step and the HRESULT,
+    the reason in the ring block, the count in the results; a resize (a new generation, the same reason) adds no LOUD."""
+    base = run.base()
+    hr = 0x887A0004   # DXGI_ERROR_UNSUPPORTED
+    pr = producer(run, base, "--sync", "fence", "--test-refuse-fence", "%08X" % hr)
+    co = consumer(run, base, "--sync", "fence", "--frames", "250", "--verify", "--bound-us", "500000",
+                  "--resize-at", "100:800x450")
+    assert wait_exit(co) == 0, text(co)[-3000:]
+    r = result(co)
+    assert r["verify_fail"] == 0 and r["order_fail"] == 0 and r["exact"] >= 240, r   # no behaviour change
+    assert r["sync"] == 2 and r["fence_waits"] == 0, r
+    assert r["generations"] >= 2 and r["cpu_fallbacks"] == r["generations"], r
+    assert r["sync_why"] == 6 and int(r["sync_why_code"]) == hr, r
+    step = re.escape("the server's CreateFence(D3D11_FENCE_FLAG_SHARED) refused")
+    loud_exe = re.findall(_LOUD_EXE % (step, hr, re.escape("the server's step, from its answer")), text(co))
+    assert len(loud_exe) == 1, text(co)[-3000:]
+    assert len(re.findall("LOUD", text(co))) == 1, text(co)[-3000:]
+    assert wait_exit(pr, 30) == 0
+    loud_srv = re.findall(_LOUD_SRV % (step, hr, re.escape("the server's own step")), text(pr))
+    assert len(loud_srv) == 1, text(pr)[-3000:]
+    assert re.search(r"cpu_fallbacks [2-9]\d* sync_why 6 sync_why_code 0x%08X" % hr, text(pr)), text(pr)[-1000:]
+    assert re.search(r"generation \d+: 4 slots 800x450 sync cpu \(%s, hr 0x%08X\)" % (step, hr), text(pr)), text(pr)[-2000:]
+
+
+def test_exe_without_context4_is_loud_on_both_sides(run):
+    """The EXE's device answers no ID3D11DeviceContext4 (the stand-in's test switch): the request carries the reason to
+    the server, whose log names it LOUD as the EXE's; the composite's LOUD line names it as its own."""
+    base = run.base()
+    hr = 0x80004002   # E_NOINTERFACE
+    pr = producer(run, base, "--sync", "fence")
+    co = consumer(run, base, "--sync", "fence", "--frames", "150", "--verify", "--bound-us", "500000",
+                  "--test-no-ctx4", "%08X" % hr)
+    assert wait_exit(co) == 0, text(co)[-3000:]
+    r = result(co)
+    assert r["verify_fail"] == 0 and r["order_fail"] == 0 and r["exact"] >= 140, r
+    assert r["sync"] == 2 and r["sync_why"] == 2 and int(r["sync_why_code"]) == hr and r["cpu_fallbacks"] == 1, r
+    step = re.escape("the EXE's device has no ID3D11Device5/ID3D11DeviceContext4")
+    assert len(re.findall(_LOUD_EXE % (step, hr, "found in this process"), text(co))) == 1, text(co)[-3000:]
+    assert wait_exit(pr, 30) == 0
+    assert len(re.findall(_LOUD_SRV % (step, hr, re.escape("the EXE's request named it")), text(pr))) == 1, text(pr)[-3000:]
+
+
+def test_server_without_context4_is_loud(run):
+    base = run.base()
+    hr = 0x80004002
+    pr = producer(run, base, "--sync", "fence", "--test-no-ctx4", "%08X" % hr)
+    co = consumer(run, base, "--sync", "fence", "--frames", "100", "--verify", "--bound-us", "500000")
+    assert wait_exit(co) == 0, text(co)[-3000:]
+    r = result(co)
+    assert r["verify_fail"] == 0 and r["sync"] == 2 and r["sync_why"] == 5 and int(r["sync_why_code"]) == hr, r
+    step = re.escape("the server's device has no ID3D11Device5/ID3D11DeviceContext4")
+    assert len(re.findall(_LOUD_EXE % (step, hr, re.escape("the server's step, from its answer")), text(co))) == 1, text(co)
+    assert wait_exit(pr, 30) == 0
+    assert len(re.findall(_LOUD_SRV % (step, hr, re.escape("the server's own step")), text(pr))) == 1, text(pr)[-3000:]
 
 
 # ---------------------------------------------------------------------------------------------------------------------

@@ -191,8 +191,36 @@ size_t ApplyUnitXforms(c5r::units::FramePlan& plan, const std::map<int64_t, Unit
 // no position for kWalkQuietFrames drawn EXE frames (kWalkStartQuietFrames before its first one) is ended (`arrive`, the
 // unit at its plot) and counted; a teleport or a rebase (kinds 13 / 30: the controller's `place`) ends it too. Frames are
 // the composite's frame ids (the EXE's Present count), so the server and unitfeed count them alike.
+// Ticket 0974 (unit-server-scene.md 17.8): before the walk's first position the bound counts game turns, never frames
+// (0971's bound below): under AiSkipVisualDrain the EXE holds queue B, and with it an AI walk's first position, for a
+// whole AI phase (up to 245 frames), so a frame bound ended the walk with the unit at its new plot ahead of its flag. A
+// walk with no position is ended once a unit event of turn kHoldTeleportTurns or more after its newest kind 12 is taken;
+// kWalkStartQuietFrames is left only for a walk with no game turn known (none since the start or a load).
 const int64_t kWalkQuietFrames = 30;
 const int64_t kWalkStartQuietFrames = 120;
+// Ticket 0971 (pan-coherence.md 7.4 F-A, unit-server-scene.md 17.6): in mode exe a teleport or rebase (kinds 13 / 30) does
+// not move the figure before the EXE does. The unit stays at its newest position (its last EXE root) or, without one, at
+// the plot it stood on before the batch, until the EXE posts a position for it (the EXE moves its unit, and the flag with
+// it, only when it dispatches queue B: under AiSkipVisualDrain once per AI phase). The hold also ends at an arrival record,
+// the walk's F9 end, a creation, a removal and a load; a hide (kind 24, visible 0) and an embark or disembark (kind 21: no
+// boat drawn on land) end it only when ticket 0973's queue does not take them (below). A teleport is not held while the
+// unit is hidden at the teleport (ticket 0973: as drawn, the table before the batch with the batch's events before it; 0971
+// read the table after the batch), or after an embark until the unit's next position. The bound (a teleport the EXE never
+// shows) counts game turns, not frames: a hold ends once a unit event of turn kHoldTeleportTurns or more after its newest
+// teleport is taken (the unit then at its plot, as before 0971).
+const int32_t kHoldTeleportTurns = 2;
+// Ticket 0973 (unit-server-scene.md 17.7): in mode exe the unit's visual events wait behind its teleport hold, as the EXE's
+// queue B holds them behind the teleport records (under AiSkipVisualDrain for a whole AI phase). While a unit is held, a hide
+// or show (kind 24), an embark or disembark (21), a death in combat (15) or a removal (14) is queued, and so is every later
+// event of the unit (feed order) but a creation (11), a walk (12), a combat naming it (25 / 28) and a load (32), which give the
+// queue back first. While events wait the unit is drawn as the EXE has it: the visible, embarked and dead bits it had before
+// the first queued event, a removed unit from its last record (a "ghost", with its seed), its fade and embarked art unchanged;
+// the controller gets none of them. The EXE's positions give the queue back step by step: one position per teleport it
+// replays (the held teleports before the first queued event, then each queued teleport), each giving the events up to the
+// next queued teleport; an arrival record, the bound (kHoldTeleportTurns game turns after the newest held or queued event),
+// F9's end of a walk, a combat naming the unit and a kOverflow give the rest at once; a load drops it. Once a combat names a
+// unit its later visual events pass for the rest of that hold (the fights take them as before). Off (setHoldVisuals(false)):
+// 0971's rule, byte for byte.
 // SrvFeed::kUiMirror's record kinds this scene takes (proxy_ui_bridge.h UiBridge::Kind 6 / 7).
 const uint16_t kUiKindUnitPosition = 6, kUiKindFrameMark = 7;
 
@@ -212,7 +240,9 @@ struct PosCounters
 	uint64_t moves = 0;           // every kind 12 taken in mode exe
 	uint64_t arrived = 0;         // walks ended by their arrival record (the controller's arrive)
 	uint64_t arrivalsIdle = 0;    // arrival records of a unit with no walk open: a snap, no arrive
-	uint64_t quietEnds = 0;       // walks ended by F9's rule (no position for kWalkQuietFrames / kWalkStartQuietFrames)
+	uint64_t quietEnds = 0;       // walks ended by F9's rule (no position for kWalkQuietFrames / kWalkStartQuietFrames, or
+	                              // ticket 0974: no first position for kHoldTeleportTurns game turns)
+	uint64_t quietByTurn = 0;     // ticket 0974: of quietEnds, those ended by the turn bound (no first position)
 	uint64_t placeEnds = 0;       // walks ended by a teleport or a rebase (kinds 13 / 30)
 	uint64_t removeEnds = 0;      // walks ended by the unit's removal (kind 14)
 	uint64_t loadEnds = 0;        // walks ended by a load (kind 32)
@@ -221,6 +251,34 @@ struct PosCounters
 	int64_t firstPosFramesMax = -1;   // the most drawn frames between a kind 12 and the walk's first position
 	uint64_t firstPosOver2 = 0;   // walks whose first position came more than 2 drawn frames after the kind 12 (F7)
 	uint64_t lastExeFrame = 0;    // the last kind-7 record's EXE frame (the bridge's drain number)
+	// ticket 0971: the teleport hold (kHoldTeleportTurns)
+	uint64_t teleHolds = 0;       // holds begun (a kind 13 / 30 of a unit not held)
+	uint64_t teleRenewed = 0;     // kinds 13 / 30 of a unit already held (its bound counts from the newest)
+	uint64_t teleNotHeld = 0;     // kinds 13 / 30 not held: hidden, after an embark, no root and no plot left, no turn
+	uint64_t teleByPos = 0;       // holds ended by the unit's position record
+	uint64_t teleByArrival = 0;   // ... by its arrival record (the unit at its plot)
+	uint64_t teleByTurn = 0;      // ... by the bound (kHoldTeleportTurns game turns with no position)
+	uint64_t teleByHide = 0;      // ... by a hide (kind 24 with visible 0)
+	uint64_t teleByEmbark = 0;    // ... by an embark or disembark (kind 21)
+	uint64_t teleByQuiet = 0;     // ... by F9's end of a walk begun while held
+	uint64_t teleByGone = 0;      // ... by the unit's creation (11), removal (14) or a load (32)
+	uint64_t teleByOther = 0;     // ... by a kind 13 / 30 that cannot be held (the unit hidden in the table, ...)
+	uint64_t teleFrames = 0;      // unit-frames drawn held by a teleport (at its last root or the plot it left)
+	int32_t lastTurn = -1;        // the newest game turn of a unit event taken (-1 none since the start or the load)
+	// ticket 0973: the visual events behind the hold (setHoldVisuals)
+	uint64_t visFrozen = 0;       // units whose visual state was frozen (the first event queued behind a hold)
+	uint64_t visQueued = 0;       // events queued (every kind; the five below are of them)
+	uint64_t visHides = 0, visShows = 0, visEmbarks = 0, visDeaths = 0, visRemovals = 0;   // kinds 24 (0 / 1), 21, 15, 14
+	uint64_t visGiven = 0;        // queued events given back (to the scene's state and the controller): the six below
+	uint64_t visByPos = 0;        // ... by the EXE's positions (step by step)
+	uint64_t visByArrival = 0;    // ... by an arrival record
+	uint64_t visByTurn = 0;       // ... by the bound
+	uint64_t visByQuiet = 0;      // ... by F9's end of a walk
+	uint64_t visByFight = 0;      // ... by a combat naming the unit (25 / 28)
+	uint64_t visByOther = 0;      // ... by a creation (11), a walk (12), a teleport that cannot be held, a kOverflow
+	uint64_t visDropped = 0;      // queued events dropped by a load
+	uint64_t visFrozenFrames = 0; // unit-frames drawn with a frozen visual state (ghosts included)
+	uint64_t visGhostFrames = 0;  // of them, unit-frames of a removed unit (its removal queued)
 };
 
 // Issue 4755: one move of a unit as the ledger keeps it (unitfeed prints it; F7 and F9 are read from it). kind 12 a walk,
@@ -302,6 +360,11 @@ public:
 	// Issue 4755: the root position source (false own, the default; true exe). Set before the first batch.
 	void setPositionsExe(bool on);
 	bool positionsExe() const { return m_posExe; }
+	// Ticket 0973: the visual events behind the teleport hold (on by default; off: 0971's rule). Set before the first batch.
+	void setHoldVisuals(bool on) { m_holdVisuals = on; }
+	bool holdVisuals() const { return m_holdVisuals; }
+	size_t visualsWaiting() const;   // ticket 0973: events queued behind holds now
+	bool frozen(int32_t owner, int32_t id) const;   // ticket 0973: events of the unit wait behind its hold
 	const PosCounters& posCounters() const { return m_pc; }
 	size_t walksOpen() const;
 	// The unit's root in mode exe: true with x, y, z when its newest record is a position (not snapped by an arrival).
@@ -342,7 +405,8 @@ public:
 	void setHeldInFight(int32_t owner, int32_t id, bool on);
 	bool heldInFight(int32_t owner, int32_t id) const;
 	const Lookups& lookups() const { return m_look; }
-	// The table's record of (owner, id) (false: not held).
+	// The table's record of (owner, id) (false: not held). Ticket 0973: a unit whose visual events wait behind its hold is
+	// the record as drawn (the frozen visible / embarked / dead bits; a removed unit's last record while its removal waits).
 	bool record(int32_t owner, int32_t id, SrvFeed::UnitRecord& out) const;
 	// A record as the module's UnitInput, the fields build() gives it (type, plot, facing, seed (0 while the allocator holds
 	// none), damage, max HP, flags; fade (1, 0, 0)). False when its owner, owner's art, unit type or plot is unknown.
@@ -367,14 +431,59 @@ private:
 		bool walkHasPos = false;      // a position came since the walk's kind 12
 		uint32_t moveSeq = 0;         // the unit's last kind 12
 		int32_t fromPlot = -1;        // the plot the unit stood on before the walk's first kind 12 (the table before it)
+		int32_t moveTurn = -1;        // ticket 0974: the game turn of the walk's newest kind 12 before its first position (-1
+		                              // none known: the frame bound kWalkStartQuietFrames)
 		int ledger = -1;              // the open ledger record (index), -1 none
+		// ticket 0971: the teleport hold (kHoldTeleportTurns)
+		bool held = false;            // a kind 13 / 30 the EXE has not shown: drawn at the root (have) or heldPlot
+		int32_t heldPlot = -1;        // the plot it stood on before the batch of its first held teleport (used without a root)
+		int32_t heldTurn = -1;        // the game turn of its newest held teleport (the bound)
+		bool noHold = false;          // an embark or disembark since its last position: teleports are not held
+		int32_t noHoldTurn = -1;      // the game turn of that embark (noHold also ends kHoldTeleportTurns after it)
+		// ticket 0973: the visual events behind the hold
+		std::vector<SrvFeed::Event> queue;   // feed order; non-empty: the unit is frozen (m_frozen)
+		uint32_t owedFront = 0;       // held teleports before the queue's front the EXE has not shown (one position each)
+		int32_t visTurn = -1;         // the newest game turn of a held teleport or a queued event (the queue's bound)
+		uint8_t drawnFlags = 0;       // while frozen: the kVisualBits as the EXE has them
+		bool ghost = false;           // its removal (14) waits: drawn from ghostRec
+		SrvFeed::UnitRecord ghostRec = {};
+		bool ghostSeedOk = false;     // the seed the allocator held before the removal
+		uint32_t ghostSeed = 0;
+		bool fought = false;          // a combat named it during this hold: its visual events pass
+		bool gone = false;            // its queued removal was given: erased at the next safe point (eraseGone)
 	};
+	// ticket 0973: the record bits a frozen unit keeps (visible, embarked, dead, delayed death)
+	static const uint8_t kVisualBits = c5r::units::kFlagVisible | c5r::units::kFlagEmbarked | c5r::units::kFlagDead |
+	                                   c5r::units::kFlagDelayedDeath;
+	enum VisQueue { kVisPass = 0, kVisQueued = 1, kVisQueuedBehind = 2 };   // kVisQueuedBehind: posEvent still runs (13 / 30)
+	VisQueue queueVisual(const SrvFeed::Event& e, bool seedOk, uint32_t seed);
+	// gives the unit's queued events: all, or (atPosition) the step one EXE position shows; `by` counts them
+	void giveVisuals(int64_t key, PosState& s, uint64_t& by, bool atPosition);
+	void giveQueued(int64_t key, PosState& s, const SrvFeed::Event& e);
+	// the onBatch switch's own state per event (fades, embarked art); prior: the unit's visible flag before it (-1 unknown)
+	void visualEffect(const SrvFeed::Event& e, double tMs, int8_t prior);
+	void eraseGone();                 // ticket 0973: the states whose queued removal was given
+	bool m_holdVisuals = true;
+	std::set<int64_t> m_frozen;       // ticket 0973: units with events queued (ghosts included)
+	std::vector<int64_t> m_goneKeys;
+	std::map<int64_t, SrvFeed::UnitRecord> m_batchPrev;   // ticket 0973: per unit of this batch, its record before the event
+	                                                      // being taken (the drawn record before the batch, then its events)
+	double m_nowMs = 0;               // ticket 0973: the frame clock of the batch being taken (the last one in noteFrame)
+	uint64_t m_visLineAt = 0;         // ticket 0973: the visual counters' sum at the last turn line
 	void posEvent(const SrvFeed::Event& e, const std::map<int64_t, int32_t>& oldPlots);
 	void posRecord(const SrvFeed::Event& e);
 	void endWalk(int64_t key, PosState& s, const char* why, uint32_t seq, bool giveArrive);
 	void closeLedger(PosState& s, const char* end, uint32_t seq);
 	void openLedger(int64_t key, PosState& s, uint16_t kind, uint32_t seq);
 	void posLine(bool loud, const char* fmt, ...);
+	// ticket 0971: ends a unit's teleport hold, counted in `by`; the unit at its plot (have cleared) unless keepRoot. Ticket
+	// 0973: visBy non-null: the unit's queued visual events are given too, counted there (null: the caller gives them)
+	void endHold(int64_t key, PosState& s, uint64_t& by, bool keepRoot, uint64_t* visBy);
+	// ticket 0971: a unit event of game turn `turn` was taken: holds kHoldTeleportTurns behind it end, a line per new turn
+	void noteTurn(int32_t turn);
+	// F9's end of a walk (ticket 0974: one function for the frame bound and the turn bound): arrive, the unit at its plot
+	void quietEnd(int64_t key, PosState& s);
+	uint64_t m_holdLineAt = 0;        // ticket 0971: the hold counters' sum at the last turn line
 	bool m_posExe = false;
 	std::map<int64_t, PosState> m_pos;
 	PosCounters m_pc;
@@ -392,9 +501,12 @@ private:
 	UnitsExtras* m_extras = nullptr;   // issue 4981
 	std::set<int64_t> m_fightHeld;     // issue 4981 (set by epic 0042)
 	// The scene's own plot and root of a unit (issue 4755's rule: mode exe, the newest position, or the plot a walking unit
-	// left before its first position; px, py -1 for a plot outside the grid). True: held at the plot it left.
-	bool sceneRoot(const SrvFeed::UnitRecord& u, int64_t key, int32_t& px, int32_t& py, bool& hasRoot, float& rx, float& ry,
-	               float& rz) const;
+	// left before its first position; ticket 0971: a unit held by a teleport at its newest position or the plot it left;
+	// px, py -1 for a plot outside the grid). kRootFree: neither; kRootWalkHold: held at the plot a walk left;
+	// kRootTeleportHold: held by a teleport (at its root or its plot).
+	enum RootHold { kRootFree = 0, kRootWalkHold = 1, kRootTeleportHold = 2 };
+	RootHold sceneRoot(const SrvFeed::UnitRecord& u, int64_t key, int32_t& px, int32_t& py, bool& hasRoot, float& rx, float& ry,
+	                   float& rz) const;
 	// the extras' override of one unit (show kept only for a unit stock hides and may be shown); false: an override
 	// outside its ranges (counted xBad; the caller drops it)
 	bool extraOverride(const SrvFeed::UnitRecord& u, int64_t key, bool stockListed, UnitOverride& ov);

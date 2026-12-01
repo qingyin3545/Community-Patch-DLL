@@ -156,6 +156,13 @@ def test_bundle_from_the_host(rig, tmp_path, checker):
     # ticket 5069 (rule A): stock's pairing of the survivors with their places as the live side ran it (default 1; the "0"
     # arm: test_bundle_carries_the_5069_key_off)
     assert m["render_config"]["render_units_walk_home_nearest"] == "1", m["render_config"]
+    # ticket 0849 (rule A): the type 2 foot attacker's release after the last death as the live side ran it (default 1;
+    # the "0" arm: test_bundle_carries_the_0849_key_off)
+    assert m["render_config"]["render_units_type2_foot_end_after_dying"] == "1", m["render_config"]
+    # ticket 5073 (rule A): a mounted attack's defender makes way in phase 3, as the live side ran it (default 1)
+    assert m["render_config"]["render_units_rush_defender_makes_way"] == "1", m["render_config"]
+    # ticket 5077 (rule A): a type 2 rider leaves its run by the shuffle, as the live side ran it (default 1)
+    assert m["render_config"]["render_units_rider_stand_by_shuffle"] == "1", m["render_config"]
     # ticket 5065 (rule A): a walking unit's work and fortify after its walk, as the live side ran it (default 1)
     assert m["render_config"]["render_units_orders_after_walk"] == "1", m["render_config"]
     # ticket 5052 (rule A): the trigger names as the live side ran them (striker weapon default 1 since W76, MC #10847;
@@ -174,6 +181,14 @@ def test_bundle_from_the_host(rig, tmp_path, checker):
     # ticket 5068 (rule A): stock's type 2 attacker step as the live side ran it (default 1; the "0" arm:
     # test_bundle_carries_the_5068_key_off)
     assert m["render_config"]["render_units_attacker_step"] == "1", m["render_config"]
+    # ticket 0883 (rule A): stock's rank hold as the live side ran it (default 1; the "0" arm:
+    # test_bundle_carries_the_0883_key_off)
+    assert m["render_config"]["render_units_attacker_step_hold"] == "1", m["render_config"]
+    # ticket 0886 (rule A): stock's hold of an answering attacker as the live side ran it (default 1; the "0" arm:
+    # test_bundle_carries_the_0886_key_off)
+    assert m["render_config"]["render_units_answerer_holds"] == "1", m["render_config"]
+    # ticket 5079 (rule A): a culled fight side's start positions from its table input as the live side ran it (default 1)
+    assert m["render_config"]["render_units_unplaced_from_table"] == "1", m["render_config"]
     # ticket 5063 (rule A): a defending city's answer to a melee as the live side ran it (default 1; the "0" arm:
     # test_bundle_carries_the_5063_key_off)
     assert m["render_config"]["render_units_trigger_city_answer"] == "1", m["render_config"]
@@ -327,6 +342,24 @@ def test_bundle_carries_the_5069_key_off(rig, tmp_path, checker):
     assert m["render_config"]["render_units_walk_home_nearest"] == "0", m["render_config"]
 
 
+def test_bundle_carries_the_0849_key_off(rig, tmp_path, checker):
+    """Ticket 0849 (W192): with render_units_type2_foot_end_after_dying=0 (the type 2 foot attacker walks home after the
+    last landing; 1, after the last dying figure as stock, by default) the bundle's render_config carries "0", so
+    sceneshot replays the fights as they ran."""
+    bundle = tmp_path / "bundles" / "SYNTH-0849_20261128-000000_test"
+    rig.tap()
+    p = rig.start(seconds=4, feed_events=20, render_test_record=str(bundle), render_test_record_frames=2,
+                  render_units_type2_foot_end_after_dying=0)
+    c, out = rig.consumer(frames=20)
+    consumer_opened(c, out)
+    run_cameras(rig, 40)
+    assert rig.finish(p) == 0, rig.stdout()[-2000:]
+    code, line = check(checker, bundle)
+    assert code == 0 and line.endswith("scenebundle: OK"), line
+    m = scene_json(bundle)
+    assert m["render_config"]["render_units_type2_foot_end_after_dying"] == "0", m["render_config"]
+
+
 def test_bundle_carries_charge_any_off(rig, tmp_path, checker):
     """Ticket 4743 (W81): with render_test_units_charge_any=0 (the 4775 rush-only rule; 1 by default again since W81) the
     bundle's render_config carries "0", so sceneshot replays the fights as they ran."""
@@ -445,6 +478,42 @@ def test_bundle_carries_the_5068_key_off(rig, tmp_path, checker):
     assert code == 0 and line.endswith("scenebundle: OK"), line
     m = scene_json(bundle)
     assert m["render_config"]["render_units_attacker_step"] == "0", m["render_config"]
+
+
+def test_bundle_carries_the_0883_key_off(rig, tmp_path, checker):
+    """Ticket 0883: with render_units_attacker_step_hold=0 (every type 2 attacking figure without a strike closes in to
+    the reach after the first landing; 1, stock's rank hold, by default) the bundle's render_config carries "0", so
+    sceneshot replays the fights as they ran."""
+    bundle = tmp_path / "bundles" / "SYNTH-0883_20261130-000000_test"
+    rig.tap()
+    p = rig.start(seconds=4, feed_events=20, render_test_record=str(bundle), render_test_record_frames=2,
+                  render_units_attacker_step_hold=0)
+    c, out = rig.consumer(frames=20)
+    consumer_opened(c, out)
+    run_cameras(rig, 40)
+    assert rig.finish(p) == 0, rig.stdout()[-2000:]
+    code, line = check(checker, bundle)
+    assert code == 0 and line.endswith("scenebundle: OK"), line
+    m = scene_json(bundle)
+    assert m["render_config"]["render_units_attacker_step_hold"] == "0", m["render_config"]
+
+
+def test_bundle_carries_the_0886_key_off(rig, tmp_path, checker):
+    """Ticket 0886 step 2 (W202): with render_units_answerer_holds=0 (an attacker that can answer runs up under
+    melee_reach; 1, stock's types 1 and 4: it strikes from where it stands, by default) the bundle's render_config
+    carries "0", so sceneshot replays the fights as they ran."""
+    bundle = tmp_path / "bundles" / "SYNTH-0886_20261129-000000_test"
+    rig.tap()
+    p = rig.start(seconds=4, feed_events=20, render_test_record=str(bundle), render_test_record_frames=2,
+                  render_units_answerer_holds=0)
+    c, out = rig.consumer(frames=20)
+    consumer_opened(c, out)
+    run_cameras(rig, 40)
+    assert rig.finish(p) == 0, rig.stdout()[-2000:]
+    code, line = check(checker, bundle)
+    assert code == 0 and line.endswith("scenebundle: OK"), line
+    m = scene_json(bundle)
+    assert m["render_config"]["render_units_answerer_holds"] == "0", m["render_config"]
 
 
 def test_bundle_carries_the_5063_key_off(rig, tmp_path, checker):

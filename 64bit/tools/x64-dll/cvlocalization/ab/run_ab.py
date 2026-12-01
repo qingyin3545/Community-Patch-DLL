@@ -85,22 +85,25 @@ GROUPS = {
 # (regex, replacement, why).
 NORMALIZE = [
     (r'^(  LOG2 "Parameter must start with index or identifier\. \{{200}).*$', r'\1<masked>',
-     'the 300-deep brace string of the edge block: the closed library prints the parameter with %.*s past the end '
-     'of the string (out-of-bounds read, different bytes in every run; A/A 2026-11-10)'),
+     'the 300-deep brace string of the edge block: the closed library prints bytes past the end of the string in '
+     'this message (different bytes in every run; A/A 2026-11-10)'),
 ]
 
 # Differences that are understood: (comparison, regex over one '-'/'+' line of a differing block, explanation).
 # A block is explained when every one of its differing lines matches an entry of its comparison.
 C = 'closed-vs-ours-x86'
-WHY_OVERFLOW = ('message buffer overflow: the closed library formats "Failed to evaluate parameter", "Missing argument" '
-                'and "Failed to transform argument" with vsprintf_s into 512/1024 bytes; a longer text calls the '
-                'invalid-parameter handler (in the game: the process ends with 0xC0000417; under this harness the '
-                'message is logged as ""). Ours truncates the message (README, difference 1)')
-WHY_INJECT = ('closed access violation: an injected parameter {KEY << {n_X}} whose argument n is missing is read '
-              'without a bounds check; ours logs "Missing argument" and fails the composition like any other '
+WHY_OVERFLOW = ('message length limit: when a "Failed to evaluate parameter", "Missing argument" or "Failed to '
+                'transform argument" message would exceed the closed library\'s fixed limit, the closed library '
+                'raises an invalid-parameter report (in the game: the process ends with 0xC0000417; under this '
+                'harness the message is logged as ""). The new library logs the message (README, difference 1)')
+WHY_IPH = ('closed invalid-parameter report: a message longer than the closed library\'s limit (README, difference 1) '
+           'or a language type too long for the closed library (README, difference 9); in the game the process ends '
+           'with 0xC0000417. The new library raises no such report')
+WHY_INJECT = ('closed access violation: an injected parameter {KEY << {n_X}} whose argument n is missing crashes '
+              'the closed library; the new library logs "Missing argument" and fails the composition like any other '
               'missing argument (README, difference 2)')
 EXPLAINED = [
-    (C, r'^-  INVALID_PARAMETER$', WHY_OVERFLOW),
+    (C, r'^-  INVALID_PARAMETER$', WHY_IPH),
     (C, r'^-  LOG2 ""$', WHY_OVERFLOW),
     (C, r'^\+  LOG2 "(Failed to evaluate parameter \d+\. |Missing argument \d+\. \(|Failed to transform argument\. )'
         r'.{150,}"$', WHY_OVERFLOW),
@@ -111,13 +114,13 @@ EXPLAINED = [
     (C, r'^\+  LOG2 "Missing argument \d+\. \(.*<< *\{.*"$', WHY_INJECT),
     (C, r'^\+  LOG2 "Failed to evaluated injected parameter\."$', WHY_INJECT),
     (C, r'^\+  LOG2 "Failed to evaluate parameter \d+\. .*<< *\{.*"$', WHY_INJECT),
-    (C, r'^-X CRASH 0xc00000fd in FMT cycle:', 'closed stack overflow on a self-referencing or cyclic key; ours stops '
+    (C, r'^-X CRASH 0xc00000fd in FMT cycle:', 'closed stack overflow on a self-referencing or cyclic key; the new library stops '
         'at 64 nested compositions with an error message, the innermost key gives "" (README, difference 3)'),
     (C, r'^\+F cycle:\S+ p= n=1 b=\d+ "(self |A B )+"$', 'see the cyclic-key entry (README, difference 3)'),
     (C, r'^\+  LOG2 "Composition nested too deeply \(cyclic text key\?\)\. ', 'see the cyclic-key entry '
         '(README, difference 3)'),
     (C, r'^-X CRASH 0xc0000005 in key before init$', 'closed access violation: Lookup before Initialize '
-        'dereferences the NULL dictionary; ours returns the key as a missing key (README, difference 4)'),
+        'crashes; the new library returns the key as for a missing key (README, difference 4)'),
     (C, r'^\+K "TXT_KEY_UNIT_SETTLER" n=1 e=0 \| f1 pl=1 g=1 b=20 "TXT_KEY_UNIT_SETTLER" \| .* u="TXT_KEY_UNIT_SETTLER"$',
      'Lookup before Initialize (README, difference 4)'),
     (C, r'^[-+]log messages=\d+ crashes=\d+ invalid-parameter=\d+$', 'the per-run totals of log messages, crashes '

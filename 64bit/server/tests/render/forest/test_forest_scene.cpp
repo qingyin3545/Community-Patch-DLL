@@ -1700,6 +1700,229 @@ bool CaseCutTapFailures(std::string& why)
 	return true;
 }
 
+// ---- ticket 0961: the cut-tap and feature-ids waits count only time without load progress ----------------------------
+// (srv_render_scene.h LoadWaitClock, ticket 0958; terrain-bake-slow-first-use.md 7.7). The clock itself is tested by
+// test_scene_shadow's load_wait_clock; these cases run the forest's two waits on it.
+
+// C5_RENDER_LOAD_PROGRESS_PID for one case (null: unset), unset again at the end. The scene reads it at its first wait step.
+struct ProgressEnv
+{
+	explicit ProgressEnv(const char* v) { SetEnvironmentVariableA("C5_RENDER_LOAD_PROGRESS_PID", v); }
+	~ProgressEnv() { SetEnvironmentVariableA("C5_RENDER_LOAD_PROGRESS_PID", nullptr); }
+};
+
+// This process's own reads (the cases name this process as the EXE): a temp file read in 128 KiB chunks (0958's OwnReads).
+struct OwnReads
+{
+	HANDLE f = INVALID_HANDLE_VALUE;
+	wchar_t path[MAX_PATH] = {};
+	bool open()
+	{
+		wchar_t dir[MAX_PATH];
+		if(!GetTempPathW(MAX_PATH, dir) || !GetTempFileNameW(dir, L"c59", 0, path))
+			return false;
+		f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
+		                nullptr);
+		if(f == INVALID_HANDLE_VALUE)
+			return false;
+		std::vector<char> b(128 * 1024, 'x');
+		DWORD w = 0;
+		return ::WriteFile(f, b.data(), (DWORD)b.size(), &w, nullptr) && w == b.size();   // the Win32 one (a helper here shares the name)
+	}
+	void read()
+	{
+		std::vector<char> b(128 * 1024);
+		DWORD n = 0;
+		SetFilePointer(f, 0, nullptr, FILE_BEGIN);
+		ReadFile(f, b.data(), (DWORD)b.size(), &n, nullptr);
+	}
+	~OwnReads()
+	{
+		if(f != INVALID_HANDLE_VALUE)
+			CloseHandle(f);
+	}
+};
+
+// The feature-ids bound is checked in drawStage (before anything is drawn while the ids are missing): the stage alone.
+c5r::Status IdsStage(ForestScene& f, Target& t, ID3D11ShaderResourceView* ovl)
+{
+	const VPShellCamera cam = MainCam();
+	return f.drawStage(g_ctx, t.rtv, t.dsv, kW, kH, cam, *g_terrain, TCam(cam), TerrainOptions(ovl), kFowOff, nullptr);
+}
+
+// One wait (cut or ids) with a 200-ms bound and a progress source for 1.5 s:
+//   kReads: this process reads 3.2 MB/s (the scene's "EXE"); kOwn: the wait's own source moves (the cut tap's producer
+//   state NONE <-> NO_GRID, or the published forest id) every 150 ms, reads not counted; kNoReads: the same reads with
+//   C5_RENDER_LOAD_PROGRESS_PID=0 (must not hold the wait: it ends within 1 s, as before 0961).
+// While progress comes the wait holds (one "the wait goes on" note); once it stops the wait ends no earlier than one hold
+// (1 s) after the last mark (the bound's rest: 200 ms less what counted before the first mark), fatal once, the text
+// naming the time without progress and ticket 0961.
+enum ProgressKind { kReads, kOwn, kNoReads };
+bool WaitProgressCase(bool ids, ProgressKind kind, std::string& why)
+{
+	ProgressEnv env(kind == kReads ? nullptr : "0");
+	OwnReads rd;
+	CHECK(rd.open(), "temp file");
+	ForestFeatureIdsReset();
+	CutProducer p(L"progress");
+	CHECK(p.blk != nullptr, "the fake control section");
+	ForestSceneOptions o = Opts();
+	if(ids)
+	{
+		o.idsWaitMs = 200;
+		o.cutTap = false;   // the ids wait alone
+	}
+	else
+	{
+		o.cutWaitMs = 200;
+		if(kind == kOwn)
+			o.cutControlName = p.ctlName;   // NONE published: the tap is there, no grid yet
+		else
+			o.cutControlName = L"Local\\VPShellCutTapForestTest.absent0961";   // ABSENT: no control block
+	}
+	if(kind == kOwn && !ids)
+		p.publish(VPCUT_NONE, 0, std::vector<uint8_t>());
+	Rig r(o, !ids, true);   // the cut cases: the ids set (that wait never runs)
+	CHECK(r.ok, "rig: " + r.why);
+	Target t;
+	CHECK(t.make(), "target");
+	ID3D11ShaderResourceView* ovl = Texture(0);
+	struct OvlBack
+	{
+		ID3D11ShaderResourceView*& s;
+		~OvlBack() { SafeRelease(s); }
+	} ovlBack{ovl};
+	r.f->setExePid(GetCurrentProcessId());
+	const char* want = ids ? "were not published within 200 ms of the first plot table" : "no cut-mask grid from the cut tap within 200 ms";
+	std::string w;
+	auto step = [&]() {
+		r.f->poll();
+		if(ids && !r.f->failed(w))
+			IdsStage(*r.f, t, ovl);
+		return r.f->failed(w);
+	};
+	const ULONGLONG t0 = GetTickCount64();
+	ULONGLONG lastOwn = 0;
+	int own = 0;
+	while(GetTickCount64() - t0 < 1500)
+	{
+		if(kind != kOwn)
+			rd.read();
+		else if(GetTickCount64() - lastOwn >= 150)
+		{
+			lastOwn = GetTickCount64();
+			own++;
+			if(ids)
+				ForestFeatureTagSeen(own & 1 ? kForestId : kMarshId, "ART_DEF_FEATURE_FOREST");   // the published ids move
+			else
+				p.publish(own & 1 ? VPCUT_NO_GRID : VPCUT_NONE, 0, std::vector<uint8_t>());     // the tap's state moves
+		}
+		if(step())
+			break;
+		Sleep(40);
+	}
+	const ULONGLONG progEnd = GetTickCount64();
+	if(kind == kNoReads)
+	{
+		CHECK(r.f->failed(w) && progEnd - t0 <= 1000 && w.find(want) != std::string::npos,
+		      "C5_RENDER_LOAD_PROGRESS_PID=0: the reads must not hold the wait (" + S((long long)(progEnd - t0)) + " ms): '" + w + "'");
+		CHECK(CountLog("C5_RENDER_LOAD_PROGRESS_PID=0 (TEST ONLY)") == 1, "no TEST ONLY note");
+		return true;
+	}
+	CHECK(!r.f->failed(w), "ended while the load progressed, after " + S((long long)(progEnd - t0)) + " ms: " + w);
+	CHECK(CountLog("the wait goes on") == 1, "no single note that the wait goes on (" + S(CountLog("the wait goes on")) + ")");
+	if(kind == kReads)
+		CHECK(CountLog("are the load's progress (a mark per 256 KiB") == 1, "no note naming the reads as the load's progress");
+	while(GetTickCount64() - progEnd < 6000 && !step())
+		Sleep(20);
+	const ULONGLONG quiet = GetTickCount64() - progEnd;
+	// the last mark came at most one step (40 ms, plus the 20-ms sampling and a 150-ms own period) before progEnd
+	CHECK(r.f->failed(w) && quiet + 200 >= (ULONGLONG)kLoadProgressHoldMs && w.find(want) != std::string::npos &&
+	          w.find("ms of it without load progress") != std::string::npos && w.find("ticket 0961") != std::string::npos,
+	      "after the progress stopped (" + S((long long)quiet) + " ms): '" + w + "'");
+	{   // the numbers: counted just past the bound (one step), held at least the 1.5 s of progress
+		const size_t at = w.find("ms of it without load progress, ");
+		const size_t c0 = w.rfind(", ", at);
+		const double counted = c0 == std::string::npos ? -1 : strtod(w.c_str() + c0 + 2, nullptr);
+		const double held = strtod(w.c_str() + at + strlen("ms of it without load progress, "), nullptr);
+		CHECK(counted > 200 && counted < 280 && held >= 1200, "counted " + S((long long)counted) + " held " + S((long long)held) + ": " + w);
+	}
+	Fatal::Reset();
+	bool done = false;
+	ForestFatalStep(r.f.get(), &Fatal::Fn, done);
+	ForestFatalStep(r.f.get(), &Fatal::Fn, done);
+	CHECK(Fatal::calls == 1 && Fatal::code == kForestFatalExitCode && Fatal::why == w, "fatal " + S(Fatal::calls));
+	ForestFeatureIdsReset();
+	printf("    info: %s wait, %s: held %llu ms of progress, ended %llu ms after it stopped\n", ids ? "ids" : "cut",
+	       kind == kReads ? "reads" : "own source", (unsigned long long)(progEnd - t0), (unsigned long long)quiet);
+	return true;
+}
+
+bool CaseCutWaitReads(std::string& why) { return WaitProgressCase(false, kReads, why); }
+bool CaseCutWaitTapMoves(std::string& why) { return WaitProgressCase(false, kOwn, why); }
+bool CaseCutWaitNoReads(std::string& why) { return WaitProgressCase(false, kNoReads, why); }
+bool CaseIdsWaitReads(std::string& why) { return WaitProgressCase(true, kReads, why); }
+bool CaseIdsWaitIdsMove(std::string& why) { return WaitProgressCase(true, kOwn, why); }
+bool CaseIdsWaitNoReads(std::string& why) { return WaitProgressCase(true, kNoReads, why); }
+
+// A stall of the server itself (two polls 1.6 s apart, 0900 box1's 17.7 s in small) counts kLoadWaitStepCapMs: a 1,200-ms
+// bound is not passed by it; the next 200 ms without progress pass it, the text naming the stall not counted.
+bool CaseWaitServerStall(std::string& why)
+{
+	ProgressEnv env("0");
+	ForestFeatureIdsReset();
+	{   // the cut wait
+		ForestSceneOptions o = Opts();
+		o.cutWaitMs = 1200;
+		o.cutControlName = L"Local\\VPShellCutTapForestTest.stall0961";
+		Rig r(o);
+		CHECK(r.ok, "rig: " + r.why);
+		r.f->setExePid(GetCurrentProcessId());
+		r.f->poll();
+		Sleep(1600);
+		r.f->poll();
+		std::string w;
+		CHECK(!r.f->failed(w), "cut: a server stall of 1.6 s ended a 1.2-s wait: " + w);
+		const ULONGLONG t0 = GetTickCount64();
+		while(GetTickCount64() - t0 < 3000 && !r.f->failed(w))
+		{
+			r.f->poll();
+			Sleep(20);
+		}
+		CHECK(r.f->failed(w) && GetTickCount64() - t0 >= 150 && w.find("ms of the server's own stalls not counted") != std::string::npos &&
+		          w.find(" 0 ms of the server's own stalls") == std::string::npos,
+		      "cut: after the stall (" + S((long long)(GetTickCount64() - t0)) + " ms): " + w);
+	}
+	{   // the feature-ids wait (stepped by poll; checked in drawStage)
+		ForestSceneOptions o = Opts();
+		o.idsWaitMs = 1200;
+		o.cutTap = false;
+		Rig r(o, false, true);
+		CHECK(r.ok, "rig: " + r.why);
+		Target t;
+		CHECK(t.make(), "target");
+		ID3D11ShaderResourceView* ovl = Texture(0);
+		r.f->poll();
+		Sleep(1600);
+		r.f->poll();
+		IdsStage(*r.f, t, ovl);
+		std::string w;
+		const bool early = r.f->failed(w);
+		const ULONGLONG t0 = GetTickCount64();
+		while(!early && GetTickCount64() - t0 < 3000 && !r.f->failed(w))
+		{
+			r.f->poll();
+			IdsStage(*r.f, t, ovl);
+			Sleep(20);
+		}
+		SafeRelease(ovl);
+		CHECK(!early, "ids: a server stall of 1.6 s ended a 1.2-s wait: " + w);
+		CHECK(r.f->failed(w) && w.find("feature ids") != std::string::npos && w.find("ticket 0961") != std::string::npos,
+		      "ids: after the stall: " + w);
+	}
+	return true;
+}
+
 bool CaseFactory(std::string& why)
 {
 	// this program links server/src/forest/: the factory is registered at static initialisation
@@ -1736,6 +1959,13 @@ const Case kCases[] = {
 	{"host_config", CaseHostConfig},
 	{"cut_tap_rebuild", CaseCutTapRebuild},
 	{"cut_tap_failures", CaseCutTapFailures},
+	{"cut_wait_reads", CaseCutWaitReads},   // ticket 0961
+	{"cut_wait_tap_moves", CaseCutWaitTapMoves},
+	{"cut_wait_no_reads", CaseCutWaitNoReads},
+	{"ids_wait_reads", CaseIdsWaitReads},
+	{"ids_wait_ids_move", CaseIdsWaitIdsMove},
+	{"ids_wait_no_reads", CaseIdsWaitNoReads},
+	{"wait_server_stall", CaseWaitServerStall},
 	{"factory", CaseFactory},
 };
 

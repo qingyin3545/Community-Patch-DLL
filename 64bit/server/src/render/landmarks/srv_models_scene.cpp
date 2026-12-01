@@ -333,6 +333,20 @@ public:
 			}
 		}
 		m_lastLag = present - t->present;   // ticket 4882: 0 exact, > 0 older, < 0 newer
+		if(m_lastLag >= 2)
+		{
+			// ticket 0876 step 2: a frame drawn from a tap two or more Presents old (the 1 s and totals line: lag2)
+			m_c.pairLag2++;
+			m_c.lag2LastPresent = present;
+			if(m_c.lag2Logged < 8)
+			{
+				m_c.lag2Logged++;
+				RNote("models: the frame of Present %lld is drawn from the tap of Present %lld (lag %lld; %zu taps held, the "
+				      "newest of Present %lld; ticket 0876)",
+				      (long long)present, (long long)t->present, (long long)m_lastLag, m_hist.size(),
+				      m_hist.empty() ? -1LL : (long long)m_hist.back().present);
+			}
+		}
 		if(t->seq != m_layerSeq)
 		{
 			const c5r::Status st = Validate(this, t->img->data(), t->img->size());
@@ -393,9 +407,13 @@ public:
 		size_t used = strlen(out);
 		if(used + 1 < n)
 			_snprintf_s(out + used, n - used, _TRUNCATE,
-			            " pair exact=%lld waited=%lld older=%lld newer=%lld none=%lld max_lag=%lld max_wait_ms=%.2f",
+			            " pair exact=%lld waited=%lld older=%lld newer=%lld none=%lld max_lag=%lld max_wait_ms=%.2f"
+			            " lag2=%lld lag2_share=%.5f lag2_last=%lld",   // ticket 0876 step 2
 			            (long long)m_c.pairExact, (long long)m_c.pairWaited, (long long)m_c.pairOlder, (long long)m_c.pairNewer,
-			            (long long)m_c.pairNone, (long long)m_c.maxLagPresents, m_c.maxPairWaitMs);
+			            (long long)m_c.pairNone, (long long)m_c.maxLagPresents, m_c.maxPairWaitMs, (long long)m_c.pairLag2,
+			            m_c.pairExact + m_c.pairOlder + m_c.pairNewer
+			                ? (double)m_c.pairLag2 / (double)(m_c.pairExact + m_c.pairOlder + m_c.pairNewer) : 0.0,
+			            (long long)m_c.lag2LastPresent);
 		used = strlen(out);
 		if(used + 1 < n)   // ticket 4882: drawn at the frame's camera; the shift that avoided (px of the scene target)
 			_snprintf_s(out + used, n - used, _TRUNCATE,

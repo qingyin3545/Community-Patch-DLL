@@ -23,6 +23,10 @@ recommendation column above is history from 2026-11-17. Section 7 has the delive
 install form loads, how to deliver them, what happens when VP is updated, and the verdict. Until 0638's part 2 has
 merged, the patch still ships no VP file and the known-issue lines stay.
 
+**Added 2026-11-29 (ticket 0917):** VP 5.5 has these three fixes itself; the same installer route now carries one
+change of the patch's own making for 5.5, EUI's unit panel sort (section 9), behind one switch, pending the owner's
+decision to ship it.
+
 ## 2. Method [C]
 
 - Pull requests read on 2026-11-17 with `gh pr view` and `gh pr diff` (LoneGazebo/Community-Patch-DLL).
@@ -396,3 +400,122 @@ installer's removal puts VP's files back. `provision.py verify` of an instance w
 the replaced VP files as changed, as it would the patch's own files; the journeys verify only after the removal.
 Known-crash rows K5-K7 (`../06-tooling-and-workflows/known-crash-causes.md`) change from "NOT in" to "in, by the
 installer, box ticked by default; with the box unticked as before" once this is merged (that file is not 0638's).
+
+## 9. A change of the patch's own making by the same route: EUI's unit panel sort (ticket 0917, 2026-11-29)
+
+Why: the unit panel's sort costs 31.5 ms a selection in the product against 4.7 in stock, because each of its ~5,400
+game calls crosses to the server (`../08-performance/auto-cycle-pan-cost.md` 4.3, ticket 0904). VP 5.5 carries 0638's
+three upstream fixes itself (475bd4997, 14d16fa3d and aa7a29b38 are ancestors of Release-5.5 `b0bce8c2f` [C: `git
+merge-base --is-ancestor`]), so before 0917 a 5.5 installer had no vpfix rows, no box and no vpfix payload.
+Owner's decision pending: shipping a VP UI file of the patch's own making is the owner's call before the merge
+(ticket NOTE); MC ruling 2026-11-29 08:0x (thread #22430): built like 0638, restored on uninstall only, kept on
+"Remove 64bit patch" (vp64helper's off verb restores no file, as for 0638's files). Measured (laptop, 6 launches an
+arm, `../08-performance/auto-cycle-pan-cost.md` 8.2): -17.9 ms [-22.5, -13.4] on the auto pan's first frame in the
+product, the same order in all 19 launches (0 of 4,761 comparator pairs differ).
+
+### 9.1 The change [C]
+
+`tools/installer/vp_own_fixes.py`, fix `unitpanel-sort`, for `Release-5.5:(3a) VP - EUI Compatibility
+Files/LUA/UnitPanel.lua`: two exact text edits, each of whose old text must occur exactly once in the release's file
+(`apply()` refuses otherwise):
+- `sortUnitsByDistanceToSelectedUnit` (lines 1575-1584 at Release-5.5) becomes a comparator over a table
+  `g_sortDistances` (unit ID -> plot distance, `false` for a unit that is gone), filled on first use by
+  `unitDistanceToSelectedUnit` (one `GetUnitByID`, `GetX`, `GetY`, `Map.PlotDistance` per unit) from the head unit's plot
+  `g_sortX`, `g_sortY`; with no head unit (`g_sortX` nil) it returns nil, as the release's did;
+- the call in `UpdateDisplayNow` (line 2015) reads the head unit once (`UI_GetHeadSelectedUnit`), sets the plot and an
+  empty table, sorts, and clears all three.
+Every comparison returns what the release's returns in the same state (a `<` of the two distances, or nil), so any
+deterministic sort gives the same order. Installed SHA-256 (CRLF): VP's `fbf8cab08e0a30c3...` (94,915 B; equal to the
+file in the owner's own VP 5.5 install [C, read 2026-11-29]), fixed `806f7cb2b276d61e...` (95,761 B). It compiles under Lua
+5.1 and uses 4 more top-level locals. The same edits apply unchanged to EUI's own `UI_bc1/UnitPanel/UnitPanel.lua`
+(not loaded while (3a) is on; not shipped, as 0638's `UI_bc1` file). `UnitPanel.lua` is not one of the Modpack Maker's
+`UI\` copies, so the modpack form has one copy.
+
+### 9.2 The route [C]
+
+| Piece | Change |
+|---|---|
+| `vp_lua_fixes.py` / `.tsv` | the table covers several releases (`RELEASES` = Release-5.4.8, Release-5.5; 5.4.8's 16 rows unchanged); for each own fix of a release a `file` row with commits `own:<fix id>` and pull requests `-`, hashes from the clone's release file and `apply()`; refuses an own fix of a file upstream's fixes also change. `read()` gives `own` (the fix id or None) and `prs` `[]` for such a row |
+| `build_installer.py` | stages the own fix's file as the clone's release file with `apply()` made, CRLF, checked against the row's hashes like the upstream ones; `vpfix.tsv`'s pull requests column says `own`; the installer's words (checks page report, box caption and text, ready page, finished page) are generated into `payload.iss` (`P64VpFixReport`, `...Caption`, `...Text`, `...MemoOn1-3`, `...MemoOff`, `...Finished`; 0638's words unchanged when only upstream fixes are in); `build-record.json` `vp_own_fixes` (the switch as built) and `own` per file |
+| **the switch** | `vp_own_fixes.SHIPPED` (True as built): False leaves every own fix out of every build; `build_installer.py --no-own-vp-fixes` for one build. With it off, a 5.5 build is exactly as before 0917 (no row, `P64HasVpFix 0`, no vpfix payload) [L: test_vp55 `test_switch_off_leaves_the_own_fix_out`] |
+| `install.iss` | unchanged placement and removal (0638's `vpfix` step: exact VP hash only, backed up by SHA-256, restored by the removal while the record is live by its DLL lines, a stale record restores nothing); the `own` column is not a pull request: the summary says "replaced by the changed versions" and the vpproxy.ini line "the patch's own Lua changes to Vox Populi: ..." |
+| `notices.py` | a section for own changes: the file, "Vox Populi 5.5's file (Release-5.5) changed by this patch", what the change does, GPL-3.0, the change in this patch's source |
+
+The 5.5 checks page then says: "The patch's own change to Vox Populi's interface can be put in place: up to 1 Lua file
+of Vox Populi 5.5 (the unit panel's list of units sorted the same way with far fewer game calls; the box below)."
+`/VPFIXES=0` unticks the box in a silent run, as for 0638.
+
+### 9.3 Tests [L, 2026-11-29, workstation, through `quietlock.py run`]
+
+- `tools/installer/tests/test_vp_own_fixes.py` (plain python, lupa's Lua 5.1, MC 0146): 7/7. The release's comparator
+  (the edits' old text) and the fixed one with its call site (the new text, `SortChildren` as a stand-in that records
+  the comparator on every ordered pair, then sorts) give the same value on every ordered pair over 60 random scenes
+  (0-70 units, many equal distances, a ribbon entry whose unit is gone, no head unit) and the same order; the fixed
+  sort makes at most one `GetUnitByID` per entry, one `PlotDistance` per unit and one head read; for 68 units the
+  release's insertion-sort pass costs more than 9 game calls a comparison and the fixed one at most 275 calls; the
+  state is cleared after the sort. Negative control in the suite: 4 mutations (`<=`, `false` for a gone unit, state
+  not cleared, the head read from the first entry) all caught. The real Release-5.5 file from the clone: the table's
+  hashes and size, a Lua 5.1 compile, and the file is the release's except for the edits.
+- `test_vpfix.py` `VpOwnFix` (5): laid and put back by hash, a different hash left and named (vpproxy.ini line),
+  absent file "not installed", own and upstream rows together, VP updated over the patch then the removal leaves VP's
+  new file. `test_vpfix_build.py`: the committed table's rows for both releases. `test_vp55.py`: a 5.5 build stages
+  the own fix from the real clone (hash), the checks page names it, the switch off gives the old build.
+- The full suites with the change, 2026-11-29 07:58-08:20, no skips: `test_vpfix.py` 25/25, `test_vpfix_build.py`
+  8/8, `test_vp55.py` 11/11, `test_install_removal.py` 54/54, `tools/harness/tests/test_installer.py` +
+  `test_safety_static.py` 122 passed, `negative_control.py` 12 of 12 mutations caught.
+
+### 9.4 Not verified
+
+- No installer with the row was built from a release take and laid on a game instance: the laptop series laid the
+  fixed file by copy over the installer-laid 0.1b5h2 product (`perf/evidence/0917/job0917.py`), so the live checks
+  are of the file, and the installer's handling of it is proved by the hermetic suites only. A release take with
+  the switch on lays it through `install.iss`.
+- The modpack form with this file (one copy, `UnitPanel.lua` is not one of the Modpack Maker's `UI\` names) [C: the
+  Modpack Maker's list in 7.3], not run.
+- What the EXE's `SortChildren` does with the comparator's answers (its algorithm) is not known; the proof of the same
+  order is that every answer is equal [I that equal answers give the same order; true for any deterministic sort].
+
+
+## 10. A second own change to the same file: the unit panel's actions in one call (ticket 0918, 2026-11-29; shipped by ticket 0981, 2026-11-30, 10.1)
+
+`tools/installer/vp_own_fixes.py` `unitpanel-actions` (impl-0918): EUI's unit panel (`(3a) VP - EUI Compatibility
+Files/LUA/UnitPanel.lua`, Release-5.5) tests its actions with `Game.CanHandleActions(plot, bTestVisible [, IDs])`, a Lua
+function of the fork branch `x64-0918-canhandleactions` (and its i0 twin), when the DLL has it, and with the release's
+one-call-an-action loop otherwise. Measured cost and the DLL change: `../08-performance/auto-cycle-pan-cost.md`
+section 9. `[C]` facts of the route:
+- (Corrected 2026-11-30, ticket 0981: shipped since; 10.1. Was: "The fix carries `'shipped': False` ... in no fix table
+  row and no installer".) Until 0981 the fix carried `'shipped': False`, which `for_release` honours.
+- The installer replaces a file by exactly one table row, and `unitpanel-sort` already had this file's row. Its three
+  edits do not touch 0917's lines and apply to the release's file with or without them. 0981 made both fixes one row
+  inside `vp_own_fixes.py` alone (10.1), so `vp_lua_fixes.py` and `build_installer.py` are unchanged.
+- A player whose DLL lacks the function (VP's own 32-bit DLL with the patch removed, or any other) gets exactly the
+  release's calls: the panel tests `Game.CanHandleActions` for nil first.
+- Tests: `tools/installer/tests/test_vp_own_fixes_actions.py` (plain python, lupa; 6/6 2026-11-29): the release's whole
+  `UpdateUnitActions` against the fixed one under Lua 5.1 on 120 random scenes (same buttons, order, enabled state,
+  panel state), the batch's call counts, the old path without the function, a wrong batch caught, not shipped,
+  compiles, the measured file's hash (release + sort + actions, CRLF, `d7a0f171...`).
+
+### 10.1 Shipped in beta 6, one row with the sort (ticket 0981, D341, 2026-11-30) `[C: code and tests; L: hermetic tests]`
+
+- `unitpanel-actions` is shipped (no `'shipped'` key). `vp_own_fixes.for_release(release)` now returns one fix a file:
+  the shipped fixes of one path are joined by `joined()` into a fix whose id is the ids in `OWN_FIXES` order joined by
+  `JOIN = '+'` (`unitpanel-sort+unitpanel-actions`), whose edits are each fix's edits in turn (the sort's first; each old
+  text must still occur once after the earlier edits, `apply()` refuses otherwise), and whose `what` and `label` are the
+  parts' joined by `; `. `by_id()` reads a joined id the same way, so `build_installer.py` (`_own_fix`, `fix_own`) and
+  `vp_lua_fixes.py` (`own_row`) needed no change: the row's commits field is `own:unitpanel-sort+unitpanel-actions`.
+- `vp_lua_fixes.tsv` regenerated (`python -I tools/installer/vp_lua_fixes.py --fork <Community-Patch-DLL clone> --out
+  tools/installer/vp_lua_fixes.tsv`, then the same with `--check`: "up to date (17 files)"): the Release-5.5 row's fixed
+  SHA-256 is **`d7a0f1715081425a94c8b52629e23544f969d8c0ce65587c1e40cd1a08ab908f`** (96,500 B installed, CRLF), the
+  exact file 0918's laptop series measured as arm b; installed SHA-256 unchanged (`fbf8cab0...`, VP 5.5's file).
+- The installer's words: one own row, so "The patch's own change to Vox Populi's interface" with the two labels joined
+  by `; ` (`vpfix_texts` reads the joined `label`).
+- The fallback where the DLL lacks the function (VP's own DLL with the patch off or removed: the file stays, 9.2's
+  ruling) is the release's loop: `test_vp_own_fixes_actions.py` `test_joined_file_same_buttons_and_sort` runs the
+  shipped file's `UpdateUnitActions` with and without `Game.CanHandleActions` on 30 scenes: the release's buttons in
+  both, no `CanHandleAction` call with it, exactly the release's calls without it. The live check: 10.2.
+- Tests 2026-11-30 (plain python, lupa): `test_vp_own_fixes.py` 7/7 (the row found by its part), `test_vp_own_fixes_actions.py`
+  7/7 (the joined row: id, parts, edits, labels, its fixed hash; a join across files refused), `test_vpfix_build.py`
+  8/8 and `test_vp55.py` 11/11 (their expected own id moved to the joined id, MC #24296), `test_vpfix.py` 25/25.
+- The DLL side is in the pins since 0981: x64 `x64-vp55-defer-render-events` 126d6de1a, i0 `i0-vp55` 77812123a (0918's
+  commit c41c088bd / 02447ba3a plus the two CvTeam reset fixes, save-determinism.md 2a)
+  (`../06-tooling-and-workflows/release-builds.md` section 14).

@@ -16,7 +16,10 @@
 //      when the fog generation or the pair changed, else kept), FOWAnim from the server's clock and the map's world
 //      width. The mask goes to the water's and river's t10 (WaterSceneFow, srv_water_scene.cpp) and, through
 //      terrainInputs(), to the terrain (t4, t5, FOWAnim: task 3953 binds them).
-//   3. afterWorld(): the cloud planes (FOW CULL and the three FOWBaseLayer planes) into the scene's colour and depth after
+//      Ticket 0870: at FOWLevel 0 t5 is a black texture of zeros, as stock's.
+//   3. afterWorld(): at FOWLevel 0 (ticket 0870) FOW_System's prisms over the unexplored plots into the scene's colour and
+//      depth, nothing else; at 1-3:
+//      the cloud planes (FOW CULL and the three FOWBaseLayer planes) into the scene's colour and depth after
 //      the terrain and the water, before the image goes to the composite; at FOWLevel 3 then the particles (ticket 0340,
 //      c5r::fow::ParticleRenderer, fog-of-war.md 10) on the cloud pass's depth copy, one simulation step per drawn frame.
 //      A particle module that cannot start is not an install failure: the fog is drawn as at FOWLevel 2, as stock does
@@ -46,6 +49,46 @@
 
 namespace srvrender {
 
+// ---- ticket 0870: FOWLevel 0, FOW_System's FOWCell look (fog-of-war.md 14) ----
+// At FOWLevel 0 stock draws no cloud planes, binds a black base (a 32 x 32 RGBA8 of zeros) as the terrain's t5, and its
+// FOW_System draws every unexplored plot of each view's range as an opaque hexagonal prism (FOWCell, material 50, pass 0):
+// top at 45 world units in grey 0x20, six walls down to 0 in 0x2C, 0x34, 0x3C, 0x44, 0x34, 0x2C; and every plot of the
+// rows past the map's north and south edges, whatever its state. FowCellRanges gives a view's ranges, FowCellList the
+// prisms' centres, FowCellRenderer (srv_fow_scene.cpp, the EXE's FOWCell programs) draws them.
+struct FowCellRange
+{
+	// Stock's globals per view (0x5D0370): inner = 0xDA1BC0 / 0xDA1BC4 .. 0xDA1BE0 / 0xDA1BE4 (clamped to the map),
+	// outer = 0xDA1C00 / 0xDA1C04 .. 0xDA1C20 / 0xDA1C24 (unclamped)
+	int32_t inX0 = 0, inY0 = 0, inX1 = 0, inY1 = 0;
+	int32_t outX0 = 0, outY0 = 0, outX1 = 0, outY1 = 0;
+};
+// From the view's camera (c5r::fow::footprintFromCamera, the corners to grid plots as plotRangeFromCamera): with gxMin..gyMax
+// the grid plots of the footprint's min and max corners, outer = (gxMin - 1, gyMin, gxMax + 1, gyMax + 1), inner =
+// (gxMin - 2, gyMin - 1, gxMax + 2, gyMax + 2) each clamped to [0, width] x [0, height]. BadLayout as plotRangeFromCamera.
+c5r::Status FowCellRanges(const c5r::fow::MapInput& map, const float viewProj[16], FowCellRange& out);
+// The prisms of one view in stock's order (0x55B8B0): grid plots (x, y) for y in [inY0 - 1, inY1], x in [inX0 - 1, inX1]
+// (both inclusive, y outer) that lie on the map and are unexplored; then every (x, y) for y in [inY1, outY1), then for y in
+// [outY0, inY0), x in [outX0, outX1) (the rows past the map's edges, whatever their state; empty unless a range was
+// clamped). Appended to `out` as (gx, gy) pairs; at most `cap` pairs, the rest counted in `dropped`.
+void FowCellList(const c5r::fow::MapInput& map, const FowCellRange& r, std::vector<int32_t>& out, size_t cap, uint32_t& dropped);
+const float kFowCellTop = 45.0f;   // the prism's height in world units [C 0x5BB6E0]
+
+struct FowCellInput
+{
+	ID3D11RenderTargetView* colour = nullptr;
+	ID3D11DepthStencilView* depth = nullptr;   // the scene's depth (the prisms test and write it)
+	uint32_t width = 0, height = 0;
+	c5r::fow::MaskInput geometry;              // map (states, size, placement) and views (viewProj)
+	c5r::fow::CloudWorld world;                // HexToWorld of the prisms' centres
+};
+struct FowCellStats
+{
+	uint32_t cells = 0;      // prisms drawn, all views (map plots + off-map rows)
+	uint32_t offMap = 0;     // of them, plots of the rows past the map's edges
+	uint32_t dropped = 0;    // over the per-view cap
+	uint32_t draws = 0;
+};
+
 // The scene's view of c5r::fow (MakeC5rFowModules wraps MaskRenderer and CloudRenderer).
 struct FowModules
 {
@@ -69,6 +112,16 @@ struct FowModules
 		return c5r::Status::fail(c5r::Err::Unsupported, "no particles");
 	}
 	virtual c5r::fow::ParticleSim* particleSim() { return nullptr; }   // tests, the state (saveState / loadState)
+	// ticket 0870: FOWLevel 0's prisms (FowCellRenderer). The defaults say "not provided": a module set without them fails
+	// the install at FOWLevel 0 (as a cloud module that cannot start does at 1-3).
+	virtual c5r::Status initCells(ID3D11Device*, const std::wstring&)
+	{
+		return c5r::Status::fail(c5r::Err::Unsupported, "this module set has no FOWLevel-0 cells");
+	}
+	virtual c5r::Status drawCells(ID3D11DeviceContext*, const FowCellInput&, FowCellStats*)
+	{
+		return c5r::Status::fail(c5r::Err::Unsupported, "no cells");
+	}
 };
 
 // ticket 0340: whether the FOWLevel-3 particles are drawn. 1 (default) | 0. Read from the environment variable
@@ -293,6 +346,10 @@ public:
 	FowMaskPublisher& maskPublisher() { return m_pub; }   // tests: the section name, the counters
 	const c5r::fow::MaskStats& lastMaskStats() const { return m_maskStats; }
 	const c5r::fow::CloudStats& lastCloudStats() const { return m_cloudStats; }
+	// ticket 0870: FOWLevel 0's prisms (frames drawn with them, failed draws; the newest frame's counts)
+	int64_t cellDraws = 0, cellErrors = 0;
+	const FowCellStats& lastCellStats() const { return m_cellStats; }
+	ID3D11ShaderResourceView* blackBase() const { return m_blackBase; }
 	// ticket 0340: the particles (FOWLevel 3): on = initialised and drawn; stats of the newest frame; the module's sim
 	bool particlesOn() const { return m_partOn; }
 	const c5r::fow::ParticleStats& lastParticleStats() const { return m_partStats; }
@@ -456,6 +513,12 @@ private:
 	std::wstring m_dumpPath;
 	c5r::Status m_partInit;
 	bool m_partOn = false;            // initialised at FOWLevel 3 and not switched off
+	// ticket 0870: FOWLevel 0 (no cloud planes; the prisms; t5 black)
+	c5r::Status m_cellInit;
+	ID3D11ShaderResourceView* m_blackBase = nullptr;   // 32 x 32 RGBA8 of zeros, the terrain's t5 at FOWLevel 0
+	FowCellStats m_cellStats;
+	std::string m_lastCellErr;
+	void drawCells(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, uint32_t w, uint32_t h);
 	bool m_partReset = false;
 	bool m_partPlayer = false;        // setClockState was called: the offline player (no particles, 0403)
 	float m_partW = 0, m_partH = 0;   // the world the particles were spawned for

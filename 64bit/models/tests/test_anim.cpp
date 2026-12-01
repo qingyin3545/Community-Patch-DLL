@@ -361,9 +361,121 @@ void test_all_groups() {
     CHECK(e5.code == c5m::AnimErr::NoTrackGroup);
 }
 
+// Ticket 0909: eval_curve before 0909 (the padded knot vector copied on every call), kept here as the reference that the
+// in-place reading must equal bit for bit (the same floats in the same operations).
+void nlerp4_copy_ref(const float* a, const float* b, float t, float* out) {
+    float bb[4] = {b[0], b[1], b[2], b[3]};
+    if (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0)
+        for (float& x : bb) x = -x;
+    float q[4];
+    for (int i = 0; i < 4; ++i) q[i] = a[i] + (bb[i] - a[i]) * t;
+    float n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (!(n > 0)) n = 1.0f;
+    for (int i = 0; i < 4; ++i) out[i] = q[i] / n;
+}
+
+void eval_curve_copy_ref(const c5m::DecodedCurve& c, float t, bool quaternion, float* out) {
+    const size_t n = c.knots.size(), k = c.degree, dim = c.dim;
+    if (n == 0 || c.controls.size() < dim) {
+        for (size_t j = 0; j < dim; ++j) out[j] = 0.0f;
+        return;
+    }
+    if (n == 1 || n < k + 1 || k == 0) {
+        for (size_t j = 0; j < dim; ++j) out[j] = c.controls[j];
+    } else {
+        if (t < 0) t = 0;
+        if (t > c.knots[n - 1]) t = c.knots[n - 1];
+        std::vector<float> tv(n + k + 1);
+        const size_t len = n + k + 1;
+        tv[0] = 0.0f;
+        for (size_t j = 0; j < n; ++j) tv[j + 1] = c.knots[j];
+        for (size_t j = 1; j <= k; ++j) tv[j] = 0.0f;
+        for (size_t j = 0; j < k; ++j) tv[n + 1 + j] = c.knots[n - 1];
+        size_t lo = k, hi = len - k - 1;
+        while (lo < hi) {
+            size_t mid = (lo + hi) / 2;
+            if (tv[mid] <= t) lo = mid + 1;
+            else hi = mid;
+        }
+        const size_t i = lo - 1;
+        float d[4][9];
+        for (size_t j = 0; j <= k; ++j)
+            for (size_t m = 0; m < dim; ++m) d[j][m] = c.controls[(j + i - k) * dim + m];
+        for (size_t r = 1; r <= k; ++r)
+            for (size_t j = k; j >= r; --j) {
+                const float den = tv[j + 1 + i - r] - tv[j + i - k];
+                const float al = den != 0 ? (t - tv[j + i - k]) / den : (quaternion ? 1.0f : 0.0f);
+                if (quaternion) {
+                    nlerp4_copy_ref(d[j - 1], d[j], al, d[j]);
+                } else {
+                    for (size_t m = 0; m < dim; ++m) d[j][m] = d[j - 1][m] + (d[j][m] - d[j - 1][m]) * al;
+                }
+            }
+        for (size_t m = 0; m < dim; ++m) out[m] = d[k][m];
+    }
+    if (quaternion && dim == 4) {
+        float nn = std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
+        if (!(nn > 0)) {
+            out[0] = out[1] = out[2] = 0.0f;
+            out[3] = 1.0f;
+        } else {
+            for (int m = 0; m < 4; ++m) out[m] /= nn;
+        }
+    }
+}
+
+// Ticket 0909: the in-place knot reading equals the copying one bit for bit: degrees 0-3, 0-300 knots (past the old
+// 264-value stack array too), repeated knots (zero spans), a first knot of 0 or one quantum, t below, inside, on the
+// knots and past the end, dims 3, 4 (quaternion) and 9; and the short paths (no knots, too few controls). (A NaN t is
+// not a case: clip_time and the pose checks give eval_curve finite times only; both versions read out of range there.)
+void test_eval_curve_in_place_equals_copy() {
+    uint32_t s = 0x0909u;
+    const auto rnd = [&s]() -> float {
+        s = s * 1664525u + 1013904223u;
+        return (float)((s >> 8) & 0xFFFFFF) / 16777216.0f;
+    };
+    size_t compared = 0, differ = 0;
+    const size_t sizes[] = {0, 1, 2, 3, 4, 5, 7, 16, 61, 180, 255, 256, 263, 264, 300};
+    for (uint32_t deg = 0; deg <= 3; ++deg)
+        for (size_t n : sizes)
+            for (uint32_t dim : {3u, 4u, 9u})
+                for (int variant = 0; variant < 3; ++variant) {
+                    c5m::DecodedCurve c;
+                    c.degree = deg;
+                    c.dim = dim;
+                    float kv = variant == 2 ? 0.0026f : 0.0f;
+                    for (size_t i = 0; i < n; ++i) {
+                        if (i > 0 && !(variant == 1 && rnd() < 0.3f)) kv += 0.001f + rnd() * 0.05f;   // variant 1: repeats
+                        c.knots.push_back(i == 0 ? 0.0f : kv);
+                    }
+                    for (size_t i = 0; i < n * dim; ++i) c.controls.push_back(rnd() * 2.0f - 1.0f);
+                    if (n == 3 && variant == 2) c.controls.resize(dim - 1);   // too few controls: zeros
+                    const float end = n ? c.knots[n - 1] : 1.0f;
+                    std::vector<float> ts = {-1.0f, 0.0f, end, end + 0.5f};
+                    for (size_t i = 0; i < n; ++i) ts.push_back(c.knots[i]);
+                    for (int i = 0; i < 64; ++i) ts.push_back(rnd() * end);
+                    for (bool quat : {false, true}) {
+                        if (quat && dim != 4) continue;
+                        for (float t : ts) {
+                            float a[9], b[9];
+                            std::memset(a, 0xAB, sizeof a);
+                            std::memset(b, 0xAB, sizeof b);
+                            c5m::eval_curve(c, t, quat, a);
+                            eval_curve_copy_ref(c, t, quat, b);
+                            ++compared;
+                            if (std::memcmp(a, b, sizeof a) != 0) ++differ;
+                        }
+                    }
+                }
+    std::printf("eval_curve in place against the copying reference: %zu evaluations, %zu differ\n", compared, differ);
+    CHECK(compared > 20000);
+    CHECK(differ == 0);
+}
+
 }  // namespace
 
 int main() {
+    test_eval_curve_in_place_equals_copy();
     test_curves_equal_reference();
     test_pose_equal_reference();
     test_negative_curves();

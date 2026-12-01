@@ -107,7 +107,7 @@ enum Id
 	// 4783), 29: GuardsWhenOff (ticket 0635, MC #9004); 30-31: RoadJunction, RoadJitter (ticket 4940, MC #10673); 32:
 	// PerimeterGarrisons (ticket 4983, D243, MC #11877); 33: FixMinimapUnexplored (ticket 0727); 34-36: ticket 0745
 	// (D255 gaps G2-G4: KeyboardHookThread, LeaderScenes, RenderFrameJobs); 37: FixSmoothWheel (ticket 0755, D255); 38:
-	// KeepRuns (ticket 0747, D255 G5); 39: HideTreadEffect (ticket 0784, D268); 40: ModelStore (ticket 0789, D269); 41:
+	// KeepRuns (ticket 0747, D255 G5); 39: reserved (was HideTreadEffect, ticket 0784, D268; D316); 40: ModelStore (ticket 0789, D269); 41:
 	// DeferAIDiplomacy (ticket 0787, D255); 42: QuickCombatAnimations (ticket 0797, D270); 43: EnableGameplayChanges
 	// (ticket 0787, MC #19070/#19072); 44-45: RoadConnectionLook, RailConnectionLook (ticket 0807, MC #19459); the next
 	// free id is 46
@@ -169,7 +169,11 @@ enum Id
 	                             // kept shell_composite.<stamp>.log files in <user>\Logs (proxy/src/proxy_rt.cpp hands it to
 	                             // the compositor as VPSHELL_KEEP_LOGS). Set in the file it wins over vpproxy.ini keep_runs
 	                             // (a test switch, which wins over the default)
-	kHideTreadEffect = 39,       // [Renderer] HideTreadEffect (ticket 0784, D268, D255; research/02 farm-builder-guard.md 15):
+	kReserved39 = 39,            // reserved (D316, the owner 2026-11-28; ticket 0896): was [Renderer] HideTreadEffect; the
+	                             // tread filter is a bug fix, always on while ServerUnits = 1 (proxy/src/proxy_shell.cpp
+	                             // sets VPSHELL_TREAD_FILTER=1); a player's "HideTreadEffect = ..." line is an unknown key
+	                             // now. The old comment:
+	                             // [Renderer] HideTreadEffect (ticket 0784, D268, D255; research/02 farm-builder-guard.md 15):
 	                             // 1 = on (default): with ServerUnits = 1 the proxy's farm guard owner drops the EXE's two
 	                             // landship tread effects (ART_DEF_VEFFECT_TANK_TREADS, _02) at the Particle object's
 	                             // type-0x28 listener (a node word, D228 base product), so no tread shell parts from the
@@ -198,6 +202,24 @@ enum Id
 	// stock (1x), 1 = 1.25x, 2 = 1.5x, 3 = 1.75x, 4 = two lanes at 1x, 5 = two lanes at 1.5x, 6 = two lanes at 1.75x
 	kRoadConnectionLook = 44,    // [Extras] RoadConnectionLook: roads
 	kRailConnectionLook = 45,    // [Extras] RailConnectionLook: railroads (two lanes = a double track)
+	kFixPillageAtOnce = 46,     // [Extras] FixPillageAtOnce (ticket 0891, MC #22209, D255): a bugfix (kCatBugfix), 1 = the
+	                             // fields follow the pillaged state at once (default, D328); 0 = as stock: a farm's fields
+	                             // keep the look they had when the load made them, so a pillage in play shows after a load.
+	                             // Read by the server (server/src/render/srv_farmfields.cpp); 0893's pillaged roads read it too
+	kAirRebaseFlight = 47,       // [Extras] AirRebaseFlight (ticket 4987, epic 0455 X6c): visual addition, 0 = off (default),
+	                             // 1 = own and team aircraft rebased live fly from the old base to the new one at the strike
+	                             // height, on 4777's flight path (server/src/extras/units/srv_unit_rebase.*)
+	kModelCaptureStaging = 48,   // [Performance] ModelCaptureStaging (ticket 0925, D255; research/08 frame-rate-phase2.md 4.5):
+	                             // 1 = on (default since beta 6: D340, ticket 0980; 0 before), 0 = off; 1: the model
+	                             // capture reads no driver memory: write-combined constant-buffer maps get a cached staging
+	                             // forwarded whole, the cached maps' tail is forwarded from the staging (AMD and Wine/Proton
+	                             // gain; changes bytes stock leaves undefined after WRITE_DISCARD). proxy/src/proxy_shell.cpp
+	                             // hands it to the compositor as VPSHELL_MODEL_CAPTURE_STAGING; no effect without ServerRenderer
+	kMaxFrameRate = 49,          // [Performance] MaxFrameRate (ticket 0959, fork #21; research/08 idle-frame-rate.md 5):
+	                             // 0 = no cap (default), 1..1000 = at most that many frames a second: the compositor waits
+	                             // in its Present hook of the game's swap chain before the real Present (shell_composite.cpp
+	                             // FrameCapWait); proxy/src/proxy_shell.cpp hands it over as VPSHELL_MAX_FPS. No effect
+	                             // without the compositor (ServerRenderer = 1)
 	kCount
 };
 
@@ -372,11 +394,12 @@ struct Options
 	int LeaderScenes() const { return value[kLeaderScenes]; }                    // 0 = off, 1 = on demand, 2 = all (0745)
 	int RenderFrameJobs() const { return value[kRenderFrameJobs]; }              // -1 = auto, 0..8 workers (0745)
 	int KeepRuns() const { return value[kKeepRuns]; }                            // 1..100 run folders and logs kept (0747)
-	int HideTreadEffect() const { return value[kHideTreadEffect]; }              // 0 = as stock, 1 = dropped (0784)
 	int ModelStore() const { return value[kModelStore]; }                        // 0 = 0709's keep, 1 = the store (0789)
 	int QuickCombatAnimations() const { return value[kQuickCombatAnimations]; }  // the raw line (0797): ask the State
 	int DeferAIDiplomacy() const { return value[kDeferAIDiplomacy]; }            // the raw line (0787): ask Extra()
 	int EnableGameplayChanges() const { return value[kEnableGameplayChanges]; }  // 0 = off, 1 = on (a switch, 0787)
+	int ModelCaptureStaging() const { return value[kModelCaptureStaging]; }      // 0 = off, 1 = on (0925; default 1, 0980)
+	int MaxFrameRate() const { return value[kMaxFrameRate]; }                    // 0 = no cap, 1..1000 fps (0959)
 	const char* Text(TextId id) const { return text[id]; }                       // ticket 0680
 	const char* WindowTitlePrefix() const { return text[kWindowTitlePrefix]; }   // "" = the EXE's title unchanged
 	ExtraState Extra(Id id) const;                                             // Vp64Opt::Extra(*this, id)
