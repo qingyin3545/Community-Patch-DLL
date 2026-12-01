@@ -41,6 +41,7 @@ void CvLuaGame::CreateFunctable(lua_State* L)
 	lua_createtable(L,0,500);
 	
 	Method(CanHandleAction);
+	Method(CanHandleActions);
 	Method(HandleAction);
 	Method(UpdateScore);
 	Method(CycleCities);
@@ -525,6 +526,55 @@ int CvLuaGame::lCanHandleAction(lua_State* L)
 	const bool bTestVisible = luaL_optbool(L, 3, false);
 	const bool bResult = GetInstance()->canHandleAction(iAction, pkPlot, bTestVisible);
 	lua_pushboolean(L, bResult);
+	return 1;
+}
+//------------------------------------------------------------------------------
+// table CanHandleActions(CvPlot* pPlot, bool bTestVisible [, table aiActions])
+// CanHandleAction for every visible action (GameInfoActions[i].Visible, the actions a unit panel tests), or for each
+// action ID in the array aiActions, all in one call: returns a table with the key true for each action ID that
+// CanHandleAction(iAction, pPlot, bTestVisible) would return true for. The engine's interface state (shift key, city
+// selection, head selected unit, interface modes) is read once for the whole call instead of once an action.
+// Hidden actions are left out by default because some cannot be tested without their mission data: CanStartMission
+// stops the game on MISSION_MOVE_TO_UNIT with no target (a PRECONDITION), as CanHandleAction does for that action.
+int CvLuaGame::lCanHandleActions(lua_State* L)
+{
+	CvPlot* pkPlot = luaEx_toPlot(L, 1, false);
+	const bool bTestVisible = luaL_optbool(L, 2, false);
+	CvGame* pkGame = GetInstance();
+	const int iNumActions = GC.getNumActionInfos();
+	CvGame::ActionTestCache kCache;
+	// read before the result table is pushed: with two arguments that table would be index 3
+	const bool bList = lua_gettop(L) >= 3 && lua_istable(L, 3);
+
+	lua_createtable(L, 0, 0);
+	const int iResult = lua_gettop(L);
+	if(bList)
+	{
+		const int iCount = (int)lua_objlen(L, 3);
+		for(int i = 1; i <= iCount; i++)
+		{
+			lua_rawgeti(L, 3, i);
+			const int iAction = lua_isnumber(L, -1) ? (int)lua_tointeger(L, -1) : -1;
+			lua_pop(L, 1);
+			if(iAction >= 0 && iAction < iNumActions && pkGame->canHandleAction(iAction, pkPlot, bTestVisible, &kCache))
+			{
+				lua_pushboolean(L, 1);
+				lua_rawseti(L, iResult, iAction);
+			}
+		}
+	}
+	else
+	{
+		for(int iAction = 0; iAction < iNumActions; iAction++)
+		{
+			const CvActionInfo* pkActionInfo = GC.getActionInfo(iAction);
+			if(pkActionInfo && pkActionInfo->isVisible() && pkGame->canHandleAction(iAction, pkPlot, bTestVisible, &kCache))
+			{
+				lua_pushboolean(L, 1);
+				lua_rawseti(L, iResult, iAction);
+			}
+		}
+	}
 	return 1;
 }
 //------------------------------------------------------------------------------

@@ -96,6 +96,31 @@ public:
 	bool selectionListIgnoreBuildingDefense();
 
 	bool canHandleAction(int iAction, CvPlot* pPlot = NULL, bool bTestVisible = false);
+	// The engine's interface state that canHandleAction reads: the shift key, whether a city is selected, the head
+	// selected unit and CanDoInterfaceMode per mode. While one ActionTestCache lives each is asked of the engine at most
+	// once, so a batch of action tests made inside one call (Game.CanHandleActions) asks the engine once, not once an
+	// action. Only for tests made while that state cannot change: nothing in the batch selects, presses or opens anything.
+	class ActionTestCache
+	{
+	public:
+		ActionTestCache();
+		~ActionTestCache();
+		bool shiftKey();
+		bool isCitySelection();
+		CvUnit* headSelectedUnit();
+		bool canDoInterfaceMode(InterfaceModeTypes eMode, bool bTestVisible);
+	private:
+		ActionTestCache(const ActionTestCache&);
+		ActionTestCache& operator=(const ActionTestCache&);
+		int m_iRead;
+		bool m_bShift;
+		bool m_bCitySelection;
+		CvInterfacePtr<ICvUnit1> m_pHeadSelectedUnit;
+		CvUnit* m_pkHeadSelectedUnit;
+		signed char m_aiInterfaceMode[2][NUM_INTERFACEMODE_TYPES + 1]; // [bTestVisible][eMode + 1]: -1 not asked yet
+	};
+	// The same test with the engine's interface state read through pCache (NULL: asked of the engine, as above).
+	bool canHandleAction(int iAction, CvPlot* pPlot, bool bTestVisible, ActionTestCache* pCache);
 	void handleAction(int iAction);
 
 	bool canDoControl(ControlTypes eControl);

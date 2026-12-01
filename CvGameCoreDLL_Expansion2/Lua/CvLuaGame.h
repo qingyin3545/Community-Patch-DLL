@@ -31,6 +31,7 @@ public:
 protected:
 
 	static int lCanHandleAction(lua_State* L);
+	static int lCanHandleActions(lua_State* L);
 	static int lHandleAction(lua_State* L);
 
 	static int lUpdateScore(lua_State* L);
