@@ -3198,10 +3198,74 @@ bool CvGame::selectionListIgnoreBuildingDefense()
 
 
 //	--------------------------------------------------------------------------------
+CvGame::ActionTestCache::ActionTestCache()
+	: m_iRead(0)
+	, m_bShift(false)
+	, m_bCitySelection(false)
+	, m_pHeadSelectedUnit(NULL)
+	, m_pkHeadSelectedUnit(NULL)
+{
+	memset(m_aiInterfaceMode, -1, sizeof(m_aiInterfaceMode));
+}
+
+CvGame::ActionTestCache::~ActionTestCache()
+{
+}
+
+bool CvGame::ActionTestCache::shiftKey()
+{
+	if(!(m_iRead & 1))
+	{
+		m_bShift = gDLL->shiftKey();
+		m_iRead |= 1;
+	}
+	return m_bShift;
+}
+
+bool CvGame::ActionTestCache::isCitySelection()
+{
+	if(!(m_iRead & 2))
+	{
+		m_bCitySelection = GC.GetEngineUserInterface()->isCitySelection();
+		m_iRead |= 2;
+	}
+	return m_bCitySelection;
+}
+
+CvUnit* CvGame::ActionTestCache::headSelectedUnit()
+{
+	if(!(m_iRead & 4))
+	{
+		// The engine's reference is kept until the cache ends, as canHandleAction keeps it until it returns.
+		m_pHeadSelectedUnit.reset(GC.GetEngineUserInterface()->GetHeadSelectedUnit());
+		m_pkHeadSelectedUnit = GC.UnwrapUnitPointer(m_pHeadSelectedUnit.get());
+		m_iRead |= 4;
+	}
+	return m_pkHeadSelectedUnit;
+}
+
+bool CvGame::ActionTestCache::canDoInterfaceMode(InterfaceModeTypes eMode, bool bTestVisible)
+{
+	if(eMode < NO_INTERFACEMODE || eMode >= NUM_INTERFACEMODE_TYPES)
+		return GC.GetEngineUserInterface()->CanDoInterfaceMode(eMode, bTestVisible);
+
+	signed char& cResult = m_aiInterfaceMode[bTestVisible ? 1 : 0][eMode + 1];
+	if(cResult < 0)
+		cResult = GC.GetEngineUserInterface()->CanDoInterfaceMode(eMode, bTestVisible) ? 1 : 0;
+	return cResult != 0;
+}
+
+//	--------------------------------------------------------------------------------
 bool CvGame::canHandleAction(int iAction, CvPlot* pPlot, bool bTestVisible)
 {
+	return canHandleAction(iAction, pPlot, bTestVisible, NULL);
+}
+
+//	--------------------------------------------------------------------------------
+bool CvGame::canHandleAction(int iAction, CvPlot* pPlot, bool bTestVisible, ActionTestCache* pCache)
+{
 	CvPlot* pMissionPlot = NULL;
-	bool bShift = gDLL->shiftKey();
+	bool bShift = pCache ? pCache->shiftKey() : gDLL->shiftKey();
 
 	CvActionInfo* pActionInfo = GC.getActionInfo(iAction);
 	ASSERT(pActionInfo != NULL);
@@ -3216,13 +3280,13 @@ bool CvGame::canHandleAction(int iAction, CvPlot* pPlot, bool bTestVisible)
 		}
 	}
 
-	if(GC.GetEngineUserInterface()->isCitySelection())
+	if(pCache ? pCache->isCitySelection() : GC.GetEngineUserInterface()->isCitySelection())
 	{
 		return false; // XXX hack!
 	}
 
-	CvInterfacePtr<ICvUnit1> pHeadSelectedUnit(GC.GetEngineUserInterface()->GetHeadSelectedUnit());
-	CvUnit* pkHeadSelectedUnit = GC.UnwrapUnitPointer(pHeadSelectedUnit.get());
+	CvInterfacePtr<ICvUnit1> pHeadSelectedUnit(pCache ? NULL : GC.GetEngineUserInterface()->GetHeadSelectedUnit());
+	CvUnit* pkHeadSelectedUnit = pCache ? pCache->headSelectedUnit() : GC.UnwrapUnitPointer(pHeadSelectedUnit.get());
 
 	if(pkHeadSelectedUnit != NULL)
 	{
@@ -3264,7 +3328,8 @@ bool CvGame::canHandleAction(int iAction, CvPlot* pPlot, bool bTestVisible)
 					}
 				}
 
-				if(GC.GetEngineUserInterface()->CanDoInterfaceMode((InterfaceModeTypes)pActionInfo->getInterfaceModeType(), bTestVisible))
+				const InterfaceModeTypes eInterfaceMode = (InterfaceModeTypes)pActionInfo->getInterfaceModeType();
+				if(pCache ? pCache->canDoInterfaceMode(eInterfaceMode, bTestVisible) : GC.GetEngineUserInterface()->CanDoInterfaceMode(eInterfaceMode, bTestVisible))
 				{
 					return true;
 				}
