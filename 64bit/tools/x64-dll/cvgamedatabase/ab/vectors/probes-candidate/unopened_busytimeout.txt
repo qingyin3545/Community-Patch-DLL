@@ -1,0 +1,5 @@
+# Provenance: the output the new library must print for probe unopened_busytimeout; written by hand by the spec writer, 2026-11-29, from SPEC.md D3 (the reference crashes on this probe). run_ab.py ignores lines starting with #.
+== probe unopened_busytimeout
+ SetBusyTimeout=0
+  LOG logger 0 deleted
+== end

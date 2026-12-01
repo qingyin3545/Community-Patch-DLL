@@ -23,6 +23,9 @@ struct SinkConfig
 	uint32_t slots = 4;                 // ring sink (4 since 3302, vp_frame.h): VPFRAME_MIN_SLOTS..VPFRAME_MAX_SLOTS (the composite's request wins)
 	uint32_t sync = 1;                  // ring sink: VPFrameSync wanted (VPSYNC_FENCE; VPSYNC_CPU when the fence fails)
 	uint64_t adapterLuid = 0;           // the device's adapter (published; the composite checks it against the EXE's)
+	// ticket 0809: the most samples the ring sink draws the world with when the composite's request asks for more than 1
+	// (vp_frame.h reqSamples; server.cfg render_msaa_max). 1 = always single-sampled (as before 0809).
+	uint32_t maxSamples = 8;
 };
 
 // The camera being drawn: copied by the host from the camera block (shell_shared.h) and the publish block (vp_frame.h).
@@ -41,6 +44,7 @@ struct FrameTargets
 	ID3D11DepthStencilView* depth = nullptr;   // D32_FLOAT, same size; the host clears it to 1.0 and draws with it; the
 	                                           // sink turns it into the published R32_FLOAT NDC z (1.0 = nothing drawn)
 	uint32_t width = 0, height = 0;            // the consumer's requested size (its back buffer)
+	uint32_t samples = 1;                      // ticket 0809: both targets' sample count (>1: the sink resolves at end())
 };
 
 struct DrawReport

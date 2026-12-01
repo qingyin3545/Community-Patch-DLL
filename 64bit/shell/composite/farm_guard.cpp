@@ -2320,7 +2320,7 @@ static void ConfigMaintain(const FarmGuardEnv& env)
 		else if ((int)tw != g_treadWantLogged && (tw || g_treadWantLogged == 1))
 		{
 			g_treadWantLogged = tw ? 1 : 0;
-			L("farm_guard: treads (ticket 0784): %s", tw ? "on: the EXE's two landship tread effects are dropped ([Renderer] HideTreadEffect = 1 with ServerUnits = 1)"
+			L("farm_guard: treads (ticket 0784): %s", tw ? "on: the EXE's two landship tread effects are dropped (always with ServerUnits = 1, D316)"
 			                                           : "off: the EXE's tread effect is drawn by the game");
 		}
 		// ticket 0795: tread_filter=2 (the proxy's, only while the server's prop route runs and route S is armed): every prop name

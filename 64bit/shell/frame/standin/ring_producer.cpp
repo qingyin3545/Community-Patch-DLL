@@ -6,7 +6,9 @@
 //
 //   ring_producer.exe --base NAME [--mode ring|v3] [--sync fence|cpu] [--slots N] [--seconds S] [--idle-exit S]
 //                     [--passes N] [--iters N] [--width W --height H (v3)] [--log PATH] [--test-skip-cpu-wait]
-//                     [--unbaked N | --unbaked frame]
+//                     [--unbaked N | --unbaked frame] [--test-refuse-fence HR] [--test-no-ctx4 HR]
+// --test-refuse-fence / --test-no-ctx4 (ticket 0875): CreateFence(SHARED) / the ID3D11Device5 query answer HR (hex), as a
+// driver that refuses the shared fence would (RingSink's test switches).
 // --unbaked (issue 0139): the slot record's count of land tiles drawn without their bake: N for every frame, or
 // `frame` = F % 1000 (each frame its own count); without it the record says "not counted".
 // Exit: 0 done, 2 arguments, 3 device, 4 sink/section refused (another live server), 5 v3 setup failed.
@@ -31,10 +33,13 @@ int wmain(int argc, wchar_t** argv)
 	int passes = 0;
 	int unbaked = -1; bool unbakedFrame = false;
 	double seconds = 60, idleExit = 0;
+	uint32_t refuseFence = 0, noCtx4 = 0;   // ticket 0875
+	bool edge = false; uint32_t maxSamples = 8;   // ticket 0809: --edge, --max-samples N
 	for (int i = 1; i < argc; ++i)
 	{
 		const wchar_t* a = argv[i]; const wchar_t* v = i + 1 < argc ? argv[i + 1] : nullptr;
 		if (ArgIs(a, L"--test-skip-cpu-wait")) { skipCpuWait = true; continue; }
+		if (ArgIs(a, L"--edge")) { edge = true; continue; }
 		if (!v) { fwprintf(stderr, L"ring_producer: %ls needs a value\n", a); return 2; }
 		++i;
 		if (ArgIs(a, L"--base")) base = v;
@@ -55,6 +60,9 @@ int wmain(int argc, wchar_t** argv)
 			if (!wcscmp(v, L"frame")) unbakedFrame = true;
 			else { wchar_t* e = nullptr; long n = wcstol(v, &e, 10); if (!*v || *e || n < 0 || n > 100000) { fwprintf(stderr, L"ring_producer: --unbaked N (0..100000) | frame\n"); return 2; } unbaked = (int)n; }
 		}
+		else if (ArgIs(a, L"--max-samples")) maxSamples = (uint32_t)_wtoi(v);
+		else if (ArgIs(a, L"--test-refuse-fence")) refuseFence = (uint32_t)wcstoul(v, nullptr, 16);
+		else if (ArgIs(a, L"--test-no-ctx4")) noCtx4 = (uint32_t)wcstoul(v, nullptr, 16);
 		else { fwprintf(stderr, L"ring_producer: unknown argument %ls\n", a); return 2; }
 	}
 	if (!base || !*base) { fwprintf(stderr, L"ring_producer: --base is required\n"); return 2; }
@@ -71,7 +79,10 @@ int wmain(int argc, wchar_t** argv)
 	vpframe::RingSink sink;
 	sink.setLog(&Log::Cb, &log);
 	sink.testSkipCpuWait(skipCpuWait);
+	sink.testRefuseFence(refuseFence);
+	sink.testNoCtx4(noCtx4);
 	vpframe::SinkConfig cfg; cfg.baseName = base; cfg.slots = slots; cfg.sync = sync; cfg.adapterLuid = luid;
+	cfg.maxSamples = maxSamples;
 	HANDLE cam = nullptr;
 	void* sec = nullptr; HANDLE secMap = nullptr;
 	// v3 arm objects
@@ -176,6 +187,7 @@ int wmain(int argc, wchar_t** argv)
 			if (clearColour) ctx->ClearRenderTargetView(t.colour, col);
 			ctx->ClearDepthStencilView(t.depth, D3D11_CLEAR_DEPTH, FrameDepth(F), 0);
 			gpu.load(ctx, t.colour, t.width, t.height, col, iters, passes);
+			if (edge) gpu.edge(ctx, t.colour, t.width, t.height);   // ticket 0809
 			vpframe::DrawReport rep; rep.cpuMs = (float)Ms(Qpc() - c0);
 			rep.tilesUnbaked = unbakedFrame ? (int32_t)(F % 1000) : unbaked;
 			int64_t e0 = Qpc();
@@ -221,9 +233,11 @@ int wmain(int argc, wchar_t** argv)
 		}
 	}
 	log.line("done: busy_retried %lld draws %lld busy %lld notready %lld errors %lld camskipped %lld lastF %lld v3_overwritten %lld v3_timeouts %lld "
-		"cpu_ms_mean %.4f publish_ms_mean %.4f skippedBusyTotal %lld",
+		"cpu_ms_mean %.4f publish_ms_mean %.4f skippedBusyTotal %lld cpu_fallbacks %lld sync_why %u sync_why_code 0x%08X "
+		"draw_samples %u resolve_gpu_ms %.4f",
 		busyRetried, draws, busy, notReady, errors, skippedCams, lastF, v3Overwritten, v3Timeouts, draws ? sumCpu / draws : 0.0,
-		draws ? sumPublish / draws : 0.0, sec ? (long long)VPFRAME_SERVER(sec)->skippedBusyTotal : 0LL);
+		draws ? sumPublish / draws : 0.0, sec ? (long long)VPFRAME_SERVER(sec)->skippedBusyTotal : 0LL, (long long)sink.cpuFallbacks(),
+		sink.syncWhy(), sink.syncWhyCode(), sink.drawSamples(), sink.takeResolveGpuMs());
 	sink.release();
 	SafeRelease(doneQ); SafeRelease(km); SafeRelease(shared); SafeRelease(privRtv); SafeRelease(priv);
 	if (sharedH) CloseHandle(sharedH);

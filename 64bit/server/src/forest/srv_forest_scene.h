@@ -43,6 +43,10 @@
 //     models and textures, the device), a Terrain ColorKey volume missing or refused, the fog-off constants. At the first
 //     frame: the Screen Overlay target not made, the terrain without its fog ramp, the layouts refused for the field's
 //     matrix, the feature ids not published within idsWaitMs of the first plot table. Never a picture without trees.
+//     Ticket 0961 (terrain-bake-slow-first-use.md 7.7): idsWaitMs and cutWaitMs (the cut tap below) count only time without
+//     load progress, as ticket 0958's install waits in Scene (srv_render_scene.h LoadWaitClock): the EXE's reads, the
+//     wait's own source moving (the published feature ids or the plot table; the cut tap's state), a stall of the server
+//     itself counted at most kLoadWaitStepCapMs a step. That long without progress still ends the game (D118).
 //   * in play -> LOUD (the first 20, then every 100th), counted, never fatal: a feature event outside the table, a plot
 //     whose blocks fail to build (skipped that frame), a failed Screen Overlay pass or tree draw (the frame stands without
 //     trees), a record the placement refuses.
@@ -100,10 +104,12 @@ struct ForestSceneOptions
 	std::wstring gameDir;
 	uint32_t seed = 0;               // the session's random stream; 0 = a new one per session (QPC and the pid), as stock
 	uint32_t vsVa = 0, psVa = 0;     // 0 = c5r::forest's (the negative tests name others)
-	double idsWaitMs = 10000;        // no published feature ids this long after the first plot table = an install failure
+	// no published feature ids this long after the first plot table = an install failure (time without load progress, 0961)
+	double idsWaitMs = 10000;
 	// The cut mask (ticket 4553, trees.md 13.9): a CutTapReader once the EXE's pid is known (setExePid), EmptyCut before
 	// that and where no pid comes (the offline player, the tests that build a scene without a section). cutWaitMs: no grid
-	// from the tap this long after the first field = an install failure (0: no bound; the tap OFF is never one).
+	// from the tap this long (without load progress, ticket 0961) after the first field = an install failure (0: no bound;
+	// the tap OFF is never one).
 	// cutControlName: tests only (another control section name; empty = the product's Local\VPShellCutTap.<pid>).
 	// cutForceFail: render_test_cut_fail=1, the reader's install failure on purpose (a negative launch for 4555).
 	bool cutTap = true;
@@ -392,6 +398,14 @@ private:
 	double m_cutWaitFromMs = -1;
 	bool m_cutEverGrid = false;
 	bool pollCut();
+	// ticket 0961: the cut-tap and feature-ids waits count only time without load progress (srv_render_scene.h's
+	// LoadWaitClock and LoadProgress of ticket 0958; defined in srv_forest_scene.cpp, which includes that header: this one
+	// is included by it). waitStep steps both running clocks (every poll and drawStage).
+	struct LoadWaits;
+	std::unique_ptr<LoadWaits> m_lw;
+	double loadProgressMark(double nowMs, double ownMarkMs);
+	void waitStep(double nowMs);
+	std::string loadProgressText(bool ids) const;
 	void rebuildBuilt();
 	// epic 0465, ticket 4904: live windows pending for the next same-load onField (empty: every block rebuilt)
 	std::vector<liveterrain::SampleBox> m_liveBoxes;

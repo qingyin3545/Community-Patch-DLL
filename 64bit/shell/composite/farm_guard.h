@@ -79,8 +79,8 @@ struct FarmGuardEnv
 	int farmEdgeOff;             // ticket 0657: farm_edge=0 (the test switch): no pass-through on the farm manager's two placing
 	                             // listeners, every building at its plot centre (as 0655); 0 (default, also for a zeroed or
 	                             // older initialiser) = the edge placement is on while skipBuilder is
-	int treadFilter;             // ticket 0784 (D268): tread_filter=1 ([Renderer] HideTreadEffect = 1 with ServerUnits = 1,
-	                             // set by the proxy): the main Particle object's type-0x28 node calls the tread filter, which
+	int treadFilter;             // ticket 0784 (D268): tread_filter=1 (with ServerUnits = 1, always since D316,
+	                             // set by the proxy; it was [Renderer] HideTreadEffect): the main Particle object's type-0x28 node calls the tread filter, which
 	                             // drops the two landship tread effects; 0 (default, also for a zeroed or older initialiser) =
 	                             // the node holds the EXE's own listener. Ticket 0795 (fallback B): 2 = the same node drops
 	                             // every prop name of shell/common/vp_walk_effects.h (the proxy passes 2 only while the
@@ -214,7 +214,8 @@ void FarmGuard_TestEdgeHold(double loadMs, double missingMs);   // the hold limi
 // the EXE that lives to the process's end) is swapped: other Particle objects (scenes) are left alone. The node word is a
 // stub of the shared page (FgShared::treadStub) that jumps to the EXE's listener while no owner is attached. Five byte
 // patterns must match (FgTreadCheckPatterns), else the filter stays OFF with one LOUD line. Key: tread_filter (default 0)
-// in [composite], VPSHELL_TREAD_FILTER first; the proxy sets it from [Renderer] HideTreadEffect with ServerUnits = 1.
+// in [composite], VPSHELL_TREAD_FILTER first; the proxy sets it to 1 whenever ServerUnits = 1 (D316, ticket 0896: always,
+// no option; it was [Renderer] HideTreadEffect, default 1).
 #define FG_TREAD_SLOT_OFF 0x148u     // mgr + 8 + 0x28 * 8: type 0x28's handler; +4 its listener list (A manager)
 #define FG_TREAD_LISTS_OFF 0x14Cu    // tf_a28_lists - qg_channel_index (checked by FgTreadWorldFromBase)
 #define FG_VP64_KEY_TAG 0x56503634u  // 'VP64': the shell effect player's owner key, dword 3 (payload +0x4C)

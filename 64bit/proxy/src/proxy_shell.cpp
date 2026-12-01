@@ -2228,18 +2228,51 @@ void OnBoot()
 				ProxyRtInt::Log("shell: VPSHELL_FARM_BUILDER could not be set (error %lu): the EXE's farm builder stays on "
 				                "while the server draws its own fields", GetLastError());
 		}
-		// ticket 0784 (D268): [Renderer] HideTreadEffect = 1 (default) with ServerUnits = 1: the farm guard's owner drops the
-		// EXE's two landship tread effects (it reads [composite] tread_filter from VPSHELL_TREAD_FILTER first)
+		// ticket 0784 (D268): with ServerUnits = 1 the farm guard's owner drops the EXE's two landship tread effects (it reads
+		// [composite] tread_filter from VPSHELL_TREAD_FILTER first). Always on since D316 (the owner 2026-11-28, ticket 0896: a
+		// bug fix, no option; it was VP64Options.ini [Renderer] HideTreadEffect, default 1, now an unknown key)
 		if (ProxyRtInt::ProxyOptions().ServerUnits() != 0)
 		{
-			const bool hide = ProxyRtInt::ProxyOptions().HideTreadEffect() != 0;
-			if (SetEnvironmentVariableW(L"VPSHELL_TREAD_FILTER", hide ? L"1" : L"0"))
-				ProxyRtInt::Log("shell: VPSHELL_TREAD_FILTER=%d set in the EXE's environment: [Renderer] HideTreadEffect = %d, so the "
-				                "EXE's landship tread effect is %s", hide ? 1 : 0, hide ? 1 : 0,
-				                hide ? "dropped (ticket 0784)" : "drawn by the game");
+			if (SetEnvironmentVariableW(L"VPSHELL_TREAD_FILTER", L"1"))
+				ProxyRtInt::Log("shell: VPSHELL_TREAD_FILTER=1 set in the EXE's environment: ServerUnits = 1, so the EXE's landship "
+				                "tread effect is dropped (ticket 0784; always, D316)");
 			else
 				ProxyRtInt::Log("shell: VPSHELL_TREAD_FILTER could not be set (error %lu): the EXE's tread effect is drawn by the game",
 				                GetLastError());
+		}
+		// ticket 0925 (D255): [Performance] ModelCaptureStaging: the composite's model capture reads no driver memory (it
+		// reads [composite] model_capture_staging from VPSHELL_MODEL_CAPTURE_STAGING first). A value already in the EXE's
+		// environment (a test's) is kept
+		{
+			const int stage = ProxyRtInt::ProxyOptions().ModelCaptureStaging() != 0 ? 1 : 0;
+			wchar_t have[8];
+			if (GetEnvironmentVariableW(L"VPSHELL_MODEL_CAPTURE_STAGING", have, 8) > 0)
+				ProxyRtInt::Log("shell: VPSHELL_MODEL_CAPTURE_STAGING already set in the EXE's environment: kept ([Performance] "
+				                "ModelCaptureStaging = %d not passed)", stage);
+			else if (SetEnvironmentVariableW(L"VPSHELL_MODEL_CAPTURE_STAGING", stage ? L"1" : L"0"))
+				ProxyRtInt::Log("shell: VPSHELL_MODEL_CAPTURE_STAGING=%d set in the EXE's environment: [Performance] "
+				                "ModelCaptureStaging = %d, so the model capture %s", stage, stage,
+				                stage ? "reads no driver memory (stagings forwarded; ticket 0925)" : "reads driver memory as before");
+			else
+				ProxyRtInt::Log("shell: VPSHELL_MODEL_CAPTURE_STAGING could not be set (error %lu): the model capture reads driver "
+				                "memory as before", GetLastError());
+		}
+		// ticket 0959 (fork #21): [Performance] MaxFrameRate: the composite waits in its Present hook of the game's swap
+		// chain so that at most this many frames a second are presented (it reads [composite] max_fps from VPSHELL_MAX_FPS
+		// first). A value already in the EXE's environment (a test's) is kept
+		{
+			const int fps = ProxyRtInt::ProxyOptions().MaxFrameRate();
+			wchar_t have[16], want[16];
+			_snwprintf_s(want, _countof(want), _TRUNCATE, L"%d", fps);
+			if (GetEnvironmentVariableW(L"VPSHELL_MAX_FPS", have, 16) > 0)
+				ProxyRtInt::Log("shell: VPSHELL_MAX_FPS already set in the EXE's environment: kept ([Performance] MaxFrameRate = %d "
+				                "not passed)", fps);
+			else if (SetEnvironmentVariableW(L"VPSHELL_MAX_FPS", want))
+				ProxyRtInt::Log("shell: VPSHELL_MAX_FPS=%d set in the EXE's environment: [Performance] MaxFrameRate = %d, so %s "
+				                "(ticket 0959)", fps, fps, fps > 0 ? "the composite holds the game at most at that many frames a second"
+				                                                  : "no frame cap");
+			else
+				ProxyRtInt::Log("shell: VPSHELL_MAX_FPS could not be set (error %lu): no frame cap", GetLastError());
 		}
 	}
 	if (g_cfg.option == 1 && g_cfg.productComposite && !g_cfg.helperMarker)

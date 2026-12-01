@@ -998,6 +998,22 @@ D30 (MC, 2026-11-10), with six conditions; how each is met is in 16.4.
 | `ICvPlayer2::HasTurnTimerExpired()` = false | proxy | - | answered locally only while the mirror holds `IsOption(GAMEOPTION_END_TURN_TIMER_ENABLED)` = false: CvPlayer.cpp:49274 (49368 at c43ea1b9f, same text) -> CvGame.cpp:2068-2070 returns false and touches nothing when the option is off; otherwise the call crosses as impure (it may reset the timer and write pregame) | [C] |
 | `ICvEngineUtility1::GetScriptSystem()` | server (the DLL's calls never cross after the first) | nothing: the EXE returns one static object (0x2DD2034, made on first use, freed at process exit; issue 2702 [C], decompile) | none needed in the server's lifetime (a DLL reload is a new proxy boot and a new server) | [C] |
 
+**The plot block (ticket 0951, 2026-11-29; the early design's `plots` mirror row, a whole plot table pushed by the server, stays unbuilt; this is a smaller block for the soundscape's
+reads only) `[C: code; L: hutest and oldpc, 2026-11-30]`.** The EXE's world soundscape asks about every plot around
+the view once a second while the game has the focus (`GetPlot`, then `GetTerrainType`, `GetFeatureType`,
+`GetImprovementType`, `GetActiveFogOfWarMode`, `IsRiver`, `IsRevealed`; [proton-focus-hitch.md](../08-performance/proton-focus-hitch.md)).
+What is local now:
+
+| Answer | Where | Who can change it | Invalidating event | Confidence |
+|---|---|---|---|---|
+| `ICvMap1::GetPlot(x, y)` on the canonical map: a new proxy wrapper over the plot's permanent server object (kRt_PlotBatch registers it once per plot generation; the (x, y) -> handle table is the proxy's) | proxy | the plot array is allocated only by `CvMap::InitPlots` (CvMap.cpp:974, from `CvMap::init` <- `CvGame::init` <- `ICvGame1::Init`, and from `CvMap::Read` <- `ICvGame1::Read`) and freed by `CvMap::uninit` (`reset`, the destructor) | the plot generation: bumped at the start and the end of `ICvGame1/2::Init/Uninit/Read`, `ICvMap1::Init/Uninit/Read` and the four calls of the canonical generation (`ProxyLocal::PlotGenBefore/After`, in `ProxyRt::Begin/End`); while one is in flight nothing plot-related is answered locally and nothing stored | [C] source; [L-offline] hutest |
+| `ICvPlot1::GetTerrainType`, `GetFeatureType`, `GetImprovementType`, `GetActiveFogOfWarMode`, `IsRiver`, `IsRevealed(team, false)` of those plots | proxy (block of the epoch) | only the DLL, inside a served call | the D30 epoch rule of 16.4 exactly as for `MirrorPut`: values read by one `kRt_PlotBatch` (a run of up to 32 plots along the step of the EXE's last two `GetPlot` calls, ramped 1, 4, 32) are kept with the epoch of the read and answer while the epoch is unchanged and nothing is in flight; dropped if an impure call began meanwhile or the server made a DLL -> engine call while it served the read. `kRt_PlotBatch` is `pure` (`kPureRt`), the six getters are `pure` in pure-methods.tsv | [C]; [L-offline] hutest `plot_block_identity`; [L] oldpc 2026-11-30 (proton-focus-hitch 6) |
+| `ICvTerrainInfo1/ICvFeatureInfo1::GetWorldSoundscapeScriptId` | proxy (epoch mirror) | canonical info objects | the epoch (as every mirrored getter) | [C] |
+
+Other arguments (another team, `bDebug` true) cross and use the ordinary mirror. A wrapper released by the EXE is pooled
+as the canonical ones. Off with `local_answers=0`. `kRt_PlotBatch` joins `kRt_Canon` and `kRt_LockSync` as a runtime
+message that does not bump the epoch (section 16.4 item 1 names the two; this is the third).
+
 `ICvGame1::UpdateTestEndTurn()` (once per frame from the EXE's ui thread) is impure but classified `neutral`: its own
 writes (`CvPlayer::SetEndTurnBlocking` fields, multiplayer-only `m_sentAutoMoves`/`m_endTurnTimer`, achievements off
 in VP) reach no input of a mirrored getter, and everything else it causes (engine calls, the `TurnComplete` Lua hook)
@@ -1048,7 +1064,7 @@ where they were seen (the load phase). Open: measure the cost and the thread que
    `proxy/model/pure-methods.tsv` (114 keys) *that the loaded purity file lists (since 2026-11-13, issue 3503, section
    16.9: the list is data bound to the x64 DLL, derived by `proxy/tools/derive_purity.py`; no file, every call crosses.
    Replaced: "`proxy/src/proxy_pure.inc`, checked by `gen_pure_list.py --check`")*;
-   every other engine -> DLL method, every runtime method except `kRt_Canon` and `kRt_LockSync` (Lua thunk calls,
+   every other engine -> DLL method, every runtime method except `kRt_Canon`, `kRt_LockSync` and (ticket 0951) `kRt_PlotBatch` (Lua thunk calls,
    Lua type and reference plumbing, the harness Lua channel's lock yield and resume), every save,
    load, `Read`/`Write`, net `Response*` and database-utility call bumps the epoch. *Corrected 2026-11-11 (issue 2801):
    the stream-session sends `kRt_StreamOpen`/`kRt_StreamOpenPull` do not pass `Begin`; they are made inside
@@ -1084,7 +1100,9 @@ where they were seen (the load phase). Open: measure the cost and the thread que
    (17.5a).** Earlier audits: e9d0c4837 (issue 2701), 29f15ac38, c43ea1b9f (17.5). Re-audit at every pin move.
    *Added 2026-11-24 (ticket 0628): at the pin x64-0.1b 1b87dd185 the lists were re-baselined mechanically (ticket 0616,
    `release-builds.md` 6.4), and the 4 rows the derivation dropped there were re-audited by hand and are `pure` again
-   (17.5b).*
+   (17.5b).* *Added 2026-11-29 (ticket 0923): the lists are audited at the beta 6 pin x64-vp55 ac472986a. The derivation
+   dropped one row there, `Player.IsMinorCivDisplayedQuestForPlayer` (0902's guard). It was re-audited by hand and is still
+   `pure` (17.5c). The rows re-cited at a2627c8ac by ticket 0765 are not changed.*
 
 ### 16.5 Measurements under the real EXE (c5h-a, 2026-11-10) [L]
 
@@ -1867,6 +1885,80 @@ What the mechanism says [I]:
   `purity.tsv` beside the x64 DLL: the shipped one (162 rows) and one derived from this branch's lists for the same DLL
   (169 rows; `derive_purity.py --src <pin source> --dll <the layout's x64 DLL> --out <dir>`). Same save, idle 60 s plus 5
   AI turns; read the proxy's `local:` line (mirror hits and misses) and `vpproxy-snapshot-methods.tsv` per frame.
+
+### 17.5c `Player.IsMinorCivDisplayedQuestForPlayer` re-audited at the guard's pin ac472986a (ticket 0923, 2026-11-29)
+
+Ticket 0914 moved `deps/dll.lock` to `x64-vp55-defer-render-events` `ac472986a` (0902's guard, `player-limits.md` 9.1)
+without a purity re-baseline. A plain `server/build_server.py` then ended `build_proxy: FAILED: the pin drops 1 audited
+purity row(s) not in the allow-list (...): lua Player.IsMinorCivDisplayedQuestForPlayer`, found by impl-0920. The test
+`proxy/tests/test_purity_drops.py::test_baseline_is_audited_at_the_lock_commit` was red too (audited_at `a2627c8ac`, lock
+`ac472986a`). Nobody ran either at 0914's review. **Verdict: the row stays `pure`. Re-cited at the pin, re-baselined, main's
+plain build passes again.**
+
+- [C] **Why exactly this row dropped** (`derive_purity.py --src <plain copy of ac472986a>`, `git archive` of
+  `C:/c5-64bit-work/0923/fork`, 2026-11-29 11:0x): 168 kept, 1 dropped. Two reasons. (1) `Lua/CvLuaPlayer.cpp:9251-9260 (at
+  ... :9226 at the audit): the cited text changed`: the cited window is the binding itself, and the guard put 5 lines
+  into it. (2) `callee lIsMinorCivDisplayedQuestForPlayer changed (1 definition(s) at the audit, 1 now; a body or macro
+  differs)`: the cited range holds the function's own declaration line, so its own name is a callee, and its body
+  changed.
+- [C] **Why not the other 36.** The guard is in 36 bindings (`IsLuaMajorCivIndex(L, <player>, "<name>")` at
+  `ac472986a`). 0914's regen said "37 of 3,488 Lua methods", most likely counting the helper or an alias as well; this
+  re-audit did not check that number. Of the 36, only `IsMinorCivDisplayedQuestForPlayer` has a row in either audited list
+  (`lua-pure-bindings.tsv`, `pure-methods.tsv`). The other 35 (the friendship, quest data, bully, resting point, pledge
+  and spawn bindings) were never listed. They cross and move the epoch as before. So there was nothing else to drop
+  (`evidence/0923/guarded.py <checkout> <fork clone>`).
+- [C] **The body at the pin** (`Lua/CvLuaPlayer.cpp:9283-9297`): `GetInstance`, the two `lua_tointeger` reads, then
+  `IsLuaMajorCivIndex(L, ePlayer, "IsMinorCivDisplayedQuestForPlayer")` (the same file, lines 9015 to 9034, `static`,
+  one definition):
+  - in `[0, MAX_MAJOR_CIVS)` it returns `true` and writes nothing. The binding then runs the audited chain
+    unchanged: `CvPlayer::GetMinorCivAI` (`CvPlayer.cpp:45725-45728`, returns `m_pMinorCivAI`) ->
+    `CvMinorCivAI::IsDisplayedQuestForPlayer` (`CvMinorCivAI.cpp:7549-7568`, the same text, reads `m_QuestsGiven`
+    only) -> `CvMinorCivQuest::IsHandled` (`CvMinorCivAI.cpp:2391-2394`, `m_bHandled`). The same text as at
+    `a2627c8ac`: the baseline comparison below finds the same hashes;
+  - outside that range the binding pushes `false` and returns. It makes no further call. Before the guard, the
+    callee's `PRECONDITION` ended the game there (fork #15, `known-crash-causes.md` K37). The helper's only writes on
+    this path are its function-local `static int s_iNumLogged` (it stops logging after 20 refusals and changes no
+    result) and one `CUSTOMLOG` line (`CustomMods.h`: `LOGFILEMGR.GetLog("CustomMods.log")->Msg` plus
+    `OutputDebugString`). `luaL_where(L, 2)`, `lua_tostring` and `lua_pop` only use the calling Lua state's stack, like
+    the Lua push of 17.5b. In the server, `LOGFILEMGR` is `SrvLogFileMgr` (`server/src/srv_ifaces.cpp`). It writes
+    `custommods.log` into the run folder and makes no DLL -> engine crossing.
+  - So the result is a function of the key alone: `(player instance, PlayerTypes, MinorCivQuestTypes)` with
+    `MAX_MAJOR_CIVS` a build constant (22, or 43 in the 43-civ variant). The refusal path's writes are diagnostics:
+    no game state, and no input of any binding's result, of a mirrored getter (16.1) or of the epoch. By 16.4 item 6, a
+    row is impure when it writes a cache, a lazy value or a member that a result reads; this path writes none of those.
+    For comparison, 17.5b kept a row whose diagnostic trace writes only while the trace is on; this log counter is on
+    in every build. **`pure`**.
+  - The one observable difference a mirror hit makes: under `lua_mirror=1` a repeated refused call with the same
+    arguments in one epoch is answered by the proxy, so `custommods.log` gets one line for it, not one per call. The
+    first call still crosses (a mirror entry is only filled from a crossing) and logs its caller. That is what the
+    log is for. Product default `lua_mirror=0`: every Lua call crosses and logs as before.
+  - Why keep the row rather than let the call cross: it is the second most called UI read in the recorded traffic
+    (91,922 recorded calls, `proxy/model/lua.json` `summary` `top10`). Under `lua_mirror=1` (the release's offline verify leg) dropping it
+    would cost the most mirror answers after `Unit.IsHasPromotion`.
+- [C] **What changed in the lists** (commit `0923: re-audit ...` on `task-0923-purity-reaudit`):
+  - `lua-pure-bindings.tsv`: the row's evidence starts with `[cited at ac472986a]` and cites the pin's lines, the
+    guard named in prose. Its note gives this re-audit;
+  - `derive_purity.py`: `AUDITED_AT` = `ac472986a8b424605d62ba420bfcbfdc687a5f79` (was `a2627c8ac`);
+  - `--make-baseline --fork C:/c5-64bit-work/0923/fork`: 169 entries (140 method, 29 lua), 425 citations, 409 callee
+    names, **0 unresolved**. Compared entry by entry with the `a2627c8ac` baseline
+    (`evidence/0923/cmp_baselines.py`): 168 entries have the same citation texts, callees and callee
+    definition hashes, and 65 of them only moved lines. This row now cites the pin and has the new callee
+    `IsLuaMajorCivIndex` (1 definition). A later change to the guard drops the row again, which is the safe direction.
+- [L] **Results at the pin:** `derive_purity.py --src <plain copy of ac472986a>`: 169 kept, 0 dropped.
+  `gen_pure_list.py --check`: the lists hold. `proxy/tests/test_purity_drops.py`: 19 passed, including the new
+  `test_the_guarded_quest_row_is_cited_at_the_guard_pin`; with `C5_VP_RELEASE=5.4.8`: 18 passed, 1 skipped (the 5.4.8
+  lists are beta 4's). Negative check: the same derivation at `8459e414d` (before the guard) now drops this row
+  (`callee IsLuaMajorCivIndex: 1 definition(s) at the audit, none now`). The lists are bound to the pin, as intended.
+- [L] **The plain build at the branch** (11:12-11:23): `server/build_server.py --config release --src <plain copy of
+  ac472986a> --offline` from scratch, with `C5_RELEASE_TEST_DB` set to the 5.5 test database (runbook 1.3). Step 7 ran
+  the full `test_purity.py` on `--src` itself with no LOUD line: `98/98 passed in 128 s`, then `build_proxy: OK in 175 s`
+  and `build_server: OK in 661 s`. The same `build_proxy.py` on that build with main's three files put back fails as it
+  does on main (`build_proxy: FAILED: the pin drops 1 audited purity row(s) not in the allow-list ...`, exit 1). Model
+  suites: `test_policy_table.py --src <the copy>` 13/13, `proxy/gen/tests/test_gen_inout.py` 10 passed. The model files
+  needed no change. 0920's TRAP line in the runbook is closed.
+- **At every pin move** (procedure: `release-builds.md` 6.4; the command: runbook 1.11): run `derive_purity.py --src <the
+  new pin>` and `test_purity_drops.py` before the lock change is merged. `regen_model.py` and `gen_pure_list.py --check`
+  passing do not show that the purity step passes: neither derives at the new source.
 
 ### 17.6 UI-Lua traffic per function, and the UI-Lua epoch mirror (issue 2805)
 

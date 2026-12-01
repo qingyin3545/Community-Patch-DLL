@@ -331,16 +331,11 @@ const Def kDefs[kCount] = {
 	 "hour). The oldest go first; saves, this file and error reports are never deleted.\n"
 	 "  1 to 100 = keep that many of each (default 10); the newest is always kept.",
 	 kCatNone, NULL, "How many diagnostic logs are kept"},
-	// id 39 (ticket 0784, D268, D255): the landship's tread effect while the server draws the units; default 1 (D268)
-	{"Renderer", "HideTreadEffect", kTypeInt, 1, 0, 1,
-	 "Whether the game's own scrolling tread effect of the landship is hidden while the patch's\n"
-	 "server draws the units (needs ServerUnits = 1). The game draws that effect at its own\n"
-	 "hidden copy of the unit, so in a turn it comes apart from the tank the server draws.\n"
-	 "  1 = hidden (default): no tread effect; the tank's own moulded tracks stay, but they do\n"
-	 "      not scroll while it drives.\n"
-	 "  0 = shown: as the game draws it; the treads can lag behind or beside the tank in a turn.\n"
-	 "      Does nothing while ServerUnits is 0.",
-	 kCatNone, NULL, "Hide the landship's detached tread effect"},
+	// id 39: was [Renderer] HideTreadEffect (ticket 0784, D268, default 1). The owner, D316, 2026-11-28 (ticket 0896): a bug
+	// fix, no option; the landship's tread effect is always hidden while the server draws the units (proxy_shell.cpp sets
+	// VPSHELL_TREAD_FILTER=1 whenever ServerUnits = 1; the compositor's farm guard keeps its own byte checks and LOUD line).
+	// Reserved for ever (ids never renumber); a player's "HideTreadEffect = ..." line is an unknown key now.
+	{"Renderer", "", kTypeInt, 0, 0, 0, ""},
 	// id 40 (ticket 0789, D269, D255; research/07 architect-2026-11-25-retained-world.md 6.1): the server's model store,
 	// default 1; 0 = ticket 0709's keep (the server's model drawing as before 0789). The server reads it
 	// (server/src/render/srv_render_host.cpp; server.cfg render_models_store, a test switch, wins)
@@ -420,6 +415,47 @@ const Def kDefs[kCount] = {
 	 "  6 = a double track, 1.75 times.",
 	 kCatVisual, NULL,
 	 "City connection railroads"},
+	// ticket 0891 (MC #22209, D255): the pillaged look at once; default 1 by D328 (the owner, 2026-11-29, MC #22228);
+	// 0 = as the game (the look of the last load)
+	{"Extras", "FixPillageAtOnce", kTypeInt, 1, 0, 1,
+	 "Shows a pillaged farm's fields in their pillaged look as soon as the farm is pillaged.\n"
+	 "The game changes a farm's fields only when it loads a save: a farm pillaged in play keeps\n"
+	 "its normal fields (only the smoke shows) until the next load, and a repaired one keeps its\n"
+	 "pillaged fields until then.\n"
+	 "  1 = on (the default; also needs EnableBugfixes = 1): the fields follow the farm at once.\n"
+	 "  0 = off: as the game; the fields keep the look of the last load.\n"
+	 "With RoadLayout = 1 or 2 it does the same for pillaged roads and railroads. With RoadLayout = 0\n"
+	 "(the default) it changes no road: the game's own roads already show a pillage at once.",
+	 kCatBugfix, NULL,
+	 "Pillaged farm fields at once"},
+	// id 47 (ticket 4987, epic 0455 X6c; the ticket's "next free id, default 0, visual addition"): the rebase flight
+	{"Extras", "AirRebaseFlight", kTypeInt, 0, 0, 1,
+	 "Shows your and your team's aircraft flying from their old base to the new one when you rebase\n"
+	 "them, at the height of an air strike. Needs ServerUnits = 1.\n"
+	 "  0 = off (default). 1 = on (also needs EnableVisualAdditions = 1).",
+	 kCatVisual, NULL,
+	 "Rebased aircraft fly to their new base"},
+	// id 48 (ticket 0925, D255; research/08-performance/frame-rate-phase2.md 4.5): no CPU read of driver memory in the
+	// compositor's model capture; default 1 since beta 6 (D340, ticket 0980; 0 before)
+	{"Performance", "ModelCaptureStaging", kTypeInt, 1, 0, 1,
+	 "Makes the patch's copy of the game's 3D model data avoid reading graphics memory back,\n"
+	 "which is slow on some graphics drivers (AMD Radeon) and under Wine/Proton on Linux\n"
+	 "(needs ServerRenderer = 1).\n"
+	 "  1 = on (default): the game writes those buffers into ordinary memory that the patch\n"
+	 "      then passes on to the graphics driver. Parts of a buffer the game did not fill this\n"
+	 "      time keep their older contents instead of whatever the driver held there.\n"
+	 "  0 = off: the copy reads that memory as before.",
+	 kCatNone, NULL, "Model copy without graphics-memory reads"},
+	// id 49 (ticket 0959, fork #21; research/08-performance/idle-frame-rate.md section 5): a frame-rate cap in the
+	// compositor's Present hook; default 0 (no cap, D169: a default is the owner's)
+	{"Performance", "MaxFrameRate", kTypeInt, 0, 0, 1000,
+	 "Limits how many pictures a second the game draws, to save processor and graphics card work\n"
+	 "(and power and fan noise) when the game would otherwise draw more than you need. At 30 and\n"
+	 "60 the AI players' turns were not slower in our tests; limits below 20 are untested. Works\n"
+	 "with ServerRenderer = 1; VSync and the graphics driver's own limit still apply on top of it.\n"
+	 "  0 = no limit (default): as the game.\n"
+	 "  1 to 1000 = at most this many pictures a second, for example 60 or 30.",
+	 kCatNone, NULL, "Frame rate limit (pictures a second)"},
 };
 #if defined(__clang__)
 #pragma clang diagnostic pop

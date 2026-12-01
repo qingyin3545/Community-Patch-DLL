@@ -79,7 +79,7 @@ export branch, which carries only the port. Against master `3a511df0f`:
 | Group | Commits | In master? |
 |---|---|---|
 | Upstream fix batch 1 (17 picks) and #13566 (batch 3) | b9414f9d6 #13548, 3c835840e #13550, ee0948b56 #13481, 36dbb08bc #13472, 2d0faba37 #13466, eac0390e9 #13530, 5a36cfbf8 #13527, 4782a6276 #13528, 051c5503d #13529, d0e9c3ccb #13447, 4ac6f1185 #13496, dc5e22917 #13421, 80a074c6f (c0188334e), c00498108 (c094e12f0), 272e94ba3 (ff578c1a3), a5f53048d #13494, bbfacca1a #13474, 9cf38e3ad #13566 | **yes, all 18**: the upstream commit is an ancestor of master and master has a commit with the same patch id |
-| Taken from open upstream pull requests (batches 3 and 4) | 2eab5a023 + cfa39654f #13482, c125463b1 #13395, 71381245e #13522 | **no**: not merged upstream on 2026-11-18 (no ancestor, no PR number in master's subjects, no equal patch id). They stay fixes of our pins; they are not port and are not carried by the export commit |
+| Taken from open upstream pull requests (batches 3 and 4) | 2eab5a023 + cfa39654f #13482, c125463b1 #13395, 71381245e #13522 | **no**: not merged upstream on 2026-11-18 (no ancestor, no PR number in master's subjects, no equal patch id). They stay fixes of our pins; they are not port and are not carried by the export commit. *Later (D292, 2026-11-27): #13482 and #13522 are carried as credited commits before the 64-bit commit of upstream pull request #13708; #13395 (4edb1c963 on the fork's 5.5 line) was carried too and left out again by D331 on 2026-11-29 (ticket 0927, `../06-tooling-and-workflows/upstream-export-package.md` section 11); our pins keep it.* |
 
 ## 5. The proofs
 
@@ -249,7 +249,8 @@ statistics retries) is needed for these two games [L, these games only].
   is issue 3519); the save test runs the server directly.
 - `pe32cmp.py` is an evidence script of this ticket, not a tool; `perf/speedkit/dllcmp.py` still refuses PE32 images.
 - The four commits taken from open upstream pull requests (#13482 twice, #13395, #13522) are not in master; whether
-  they land later is not tracked here.
+  they land later is not tracked here. *(2026-11-29: #13395 is no longer part of upstream pull request #13708, D331;
+  section 4's correction.)*
 - The debug configurations (x64 and 32-bit) were not built on the branch (the 04:59 debug compile was of the five
   picks, whose tree is the branch's).
 

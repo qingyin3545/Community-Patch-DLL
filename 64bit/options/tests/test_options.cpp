@@ -831,7 +831,7 @@ void TestAiDrainUnordered()
 {
 	Options o;
 	CHECK(o.AiDrainUnordered() == 0 && o.fromFile[kAiDrainUnordered] == 0);
-	CHECK(kAiDrainUnordered == 10 && kCount == 46);   // 11 GameEventsOneCrossing (0504), 14 reserved, 12 and 13 the models' (4875),
+	CHECK(kAiDrainUnordered == 10 && kCount == 50);   // 11 GameEventsOneCrossing (0504), 14 reserved, 12 and 13 the models' (4875),
 	                                                  // 15 HiddenEmbarks (0573), 16-27 [Extras] (4931; 16 before it; 22 4938,
 	                                                  // 23-27 epic 0455), 28 ServerCombat (4783)
 	CHECK(Definition(kAiDrainUnordered).defaultValue == 0 && Definition(kAiDrainUnordered).minValue == 0 &&
@@ -944,7 +944,7 @@ void TestModelOption(Id id, const char* key, Id other)
 void TestModelOptions()
 {
 	CHECK(kServerCities == 12 && kServerLandmarks == 13 && kGameEventsOneCrossing == 11 && kFixUnknownWonderBase == 14 &&
-	      kCount == 46);   // 16 until 4931, 22 until 4938, 23 until 0455, 28 until 4783
+	      kCount == 50);   // 16 until 4931, 22 until 4938, 23 until 0455, 28 until 4783
 	TestModelOption(kServerCities, "ServerCities", kServerLandmarks);
 	TestModelOption(kServerLandmarks, "ServerLandmarks", kServerCities);
 	Options o;
@@ -974,7 +974,7 @@ void TestGameEventsOneCrossing()
 {
 	Options o;
 	CHECK(o.GameEventsOneCrossing() == 0 && o.fromFile[kGameEventsOneCrossing] == 0);
-	CHECK(kGameEventsOneCrossing == 11 && kCount == 46);   // 16 when 0504 was cut; 29 with 4783's ServerCombat (28)
+	CHECK(kGameEventsOneCrossing == 11 && kCount == 50);   // 16 when 0504 was cut; 29 with 4783's ServerCombat (28)
 	CHECK(Definition(kGameEventsOneCrossing).defaultValue == 0 && Definition(kGameEventsOneCrossing).minValue == 0 &&
 	      Definition(kGameEventsOneCrossing).maxValue == 1);
 	CHECK(strcmp(Definition(kGameEventsOneCrossing).section, "Performance") == 0);
@@ -1014,7 +1014,7 @@ void TestHiddenEmbarks()
 {
 	Options o;
 	CHECK(o.HiddenEmbarks() == 0 && o.fromFile[kHiddenEmbarks] == 0);
-	CHECK(kHiddenEmbarks == 15 && kGameEventsOneCrossing == 11 && kFixUnknownWonderBase == 14 && kCount == 46);   // 16 until 4931,
+	CHECK(kHiddenEmbarks == 15 && kGameEventsOneCrossing == 11 && kFixUnknownWonderBase == 14 && kCount == 50);   // 16 until 4931,
 	                                                                                                    // 22 until 4938, 23 until 0455, 28 until 4783
 	CHECK(Definition(kHiddenEmbarks).defaultValue == 0 && Definition(kHiddenEmbarks).minValue == 0 &&
 	      Definition(kHiddenEmbarks).maxValue == 1);
@@ -1068,7 +1068,7 @@ void TestServerCombat()
 {
 	Options o;
 	CHECK(o.ServerCombat() == 1 && o.fromFile[kServerCombat] == 0);
-	CHECK(kServerCombat == 28 && kCount == 46);
+	CHECK(kServerCombat == 28 && kCount == 50);
 	CHECK(Definition(kServerCombat).defaultValue == 1 && Definition(kServerCombat).minValue == 0 &&
 	      Definition(kServerCombat).maxValue == 1);
 	CHECK(strcmp(Definition(kServerCombat).section, "Renderer") == 0 && Definition(kServerCombat).category == kCatNone &&
@@ -1118,18 +1118,18 @@ void TestServerCombat()
 	CHECK(Parse(buf, n, o, Collect, &s4) == 0 && o.ServerCombat() == 1 && o.fromFile[kServerCombat] == 0);
 }
 
-// Ticket 0789 (D269, D255): [Renderer] ModelStore, id 40 (39 is 0784's HideTreadEffect), 1 (default: the server's model store)
-// or 0 (ticket 0709's keep); everything else gives the default with one warning
+// Ticket 0789 (D269, D255): [Renderer] ModelStore, id 40 (39 was 0784's HideTreadEffect, reserved since D316), 1 (default: the
+// server's model store) or 0 (ticket 0709's keep); everything else gives the default with one warning
 void TestModelStore()
 {
 	Options o;
 	CHECK(o.ModelStore() == 1 && o.fromFile[kModelStore] == 0);
-	CHECK(kModelStore == 40 && kHideTreadEffect == 39 && kCount == 46);
+	CHECK(kModelStore == 40 && kReserved39 == 39 && kCount == 50);
 	CHECK(Definition(kModelStore).defaultValue == 1 && Definition(kModelStore).minValue == 0 &&
 	      Definition(kModelStore).maxValue == 1);
 	CHECK(strcmp(Definition(kModelStore).section, "Renderer") == 0 && Definition(kModelStore).category == kCatNone &&
 	      Definition(kModelStore).needsKey == NULL && Definition(kModelStore).title != NULL);
-	CHECK(strcmp(Definition(kHideTreadEffect).key, "HideTreadEffect") == 0);   // the merge filled 0789's reserved row
+	CHECK(Definition(kReserved39).key[0] == 0);   // 0784's HideTreadEffect filled 0789's reserved row; reserved again (D316)
 	CHECK(FindKey("modelstore", 10) == kModelStore && FindKey("ModelStore", 10) == kModelStore &&
 	      FindKey("ModelStor", 9) == kCount && FindKey("", 0) == kCount);
 	CHECK(Extra(o, kModelStore).why == kExtraNotAnExtra);
@@ -1170,12 +1170,149 @@ void TestModelStore()
 	CHECK(Parse(buf, n, o, Collect, &s4) == 0 && o.ModelStore() == 1 && o.fromFile[kModelStore] == 0);
 }
 
+// Ticket 0925 (D255): [Performance] ModelCaptureStaging, id 48 (47 is 4987's AirRebaseFlight), 0 (the capture reads
+// driver memory as before) or 1 (no read: stagings forwarded; the default since beta 6, D340, ticket 0980); everything
+// else gives the default with one warning
+void TestModelCaptureStaging()
+{
+	Options o;
+	CHECK(o.ModelCaptureStaging() == 1 && o.fromFile[kModelCaptureStaging] == 0);
+	CHECK(kModelCaptureStaging == 48 && kAirRebaseFlight == 47 && kCount == 50);
+	const Def& d = Definition(kModelCaptureStaging);
+	CHECK(d.defaultValue == 1 && d.minValue == 0 && d.maxValue == 1);
+	CHECK(strcmp(d.section, "Performance") == 0 && strcmp(d.key, "ModelCaptureStaging") == 0 && d.category == kCatNone &&
+	      d.needsKey == NULL && d.title != NULL && !d.testOnly);
+	CHECK(FindKey("modelcapturestaging", 19) == kModelCaptureStaging && FindKey("ModelCaptureStagin", 18) == kCount);
+	CHECK(Extra(o, kModelCaptureStaging).why == kExtraNotAnExtra);
+	const char* good[] = {"0", "1", " 1 ", "\"1\"", "1 ; on"};
+	const int goodValue[] = {0, 1, 1, 1, 1};
+	for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); ++i)
+	{
+		char text[128];
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "[Performance]\nModelCaptureStaging = %s\n", good[i]);
+		Sink sg;
+		const unsigned n = P(text, o, sg);
+		const bool ok = n == 0 && o.ModelCaptureStaging() == goodValue[i] && o.fromFile[kModelCaptureStaging] == 1;
+		if (!ok) printf("  ModelCaptureStaging good value '%s': %u warnings, value %d: %s", good[i], n, o.ModelCaptureStaging(), sg.text);
+		CHECK(ok);
+	}
+	const char* bad[] = {"2", "-1", "on", "off", "true", "1.0", "", "0x1"};
+	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
+	{
+		char text[128];
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "[Performance]\nModelCaptureStaging = %s\n", bad[i]);
+		Sink sb;
+		const unsigned n = P(text, o, sb);
+		const bool ok = n == 1 && o.ModelCaptureStaging() == 1 && o.fromFile[kModelCaptureStaging] == 0;
+		if (!ok) printf("  ModelCaptureStaging bad value '%s': %u warnings, value %d: %s", bad[i], n, o.ModelCaptureStaging(), sb.text);
+		CHECK(ok);
+	}
+	Sink s3;
+	CHECK(P("[Performance]\nModelCaptureStaging = 2\n", o, s3) == 1);
+	CHECK(s3.Has("line 2: ModelCaptureStaging = 2: not a whole number from 0 to 1; the default 1 is used"));
+	// ticket 0980 (D340): an update from 0.1b5h3, whose file cannot name the key (it is new in beta 6), takes the default 1;
+	// a line the player wrote keeps its value; a commented line (as a default file writes it) counts as no line
+	{
+		Sink su;
+		CHECK(P("[Performance]\r\nAiUpdateTickMs = 0\r\nHiddenEmbarks = 1\r\n", o, su) == 0 && o.ModelCaptureStaging() == 1 &&
+		      o.fromFile[kModelCaptureStaging] == 0);
+		CHECK(P("[Performance]\r\nModelCaptureStaging = 0\r\n", o, su) == 0 && o.ModelCaptureStaging() == 0 &&
+		      o.fromFile[kModelCaptureStaging] == 1);
+		CHECK(P("[Performance]\r\n; ModelCaptureStaging = 0\r\n", o, su) == 0 && o.ModelCaptureStaging() == 1 &&
+		      o.fromFile[kModelCaptureStaging] == 0);
+	}
+	// the default file lists it commented out at 1 under [Performance], outside [Extras], and parses back
+	static char buf[32768];
+	const size_t n = DefaultFileText(buf, sizeof(buf));
+	const char* perf = strstr(buf, "\r\n[Performance]\r\n");
+	const char* mc = strstr(buf, "\r\n; ModelCaptureStaging = 1\r\n");
+	const char* extras = strstr(buf, "\r\n[Extras]\r\n");
+	CHECK(n < sizeof(buf) && perf != NULL && mc != NULL && extras != NULL && perf < mc && mc < extras &&
+	      strstr(buf, "avoid reading graphics memory back") != NULL &&
+	      strstr(buf, "\r\n;   1 = on (default): the game writes those buffers") != NULL &&
+	      strstr(buf, "\r\n;   0 = off: the copy reads that memory as before.\r\n; ModelCaptureStaging = 1\r\n") != NULL);
+	Sink s4;
+	CHECK(Parse(buf, n, o, Collect, &s4) == 0 && o.ModelCaptureStaging() == 1 && o.fromFile[kModelCaptureStaging] == 0);
+}
+
+// Ticket 0959 (fork #21): [Performance] MaxFrameRate, id 49, 0 (default: no cap) to 1000 frames a second; every other
+// value gives the default with one warning; in the [Performance] block of the default file after ModelCaptureStaging and
+// before [Extras]; its help's value lines cover 0..1000 (the installer page: "0" and "1 to 1000" with a number box).
+void TestMaxFrameRate()
+{
+	Options o;
+	CHECK(o.MaxFrameRate() == 0 && o.fromFile[kMaxFrameRate] == 0);
+	CHECK(kMaxFrameRate == 49 && kModelCaptureStaging == 48 && kCount == 50);
+	const Def& d = Definition(kMaxFrameRate);
+	CHECK(d.defaultValue == 0 && d.minValue == 0 && d.maxValue == 1000);
+	CHECK(strcmp(d.section, "Performance") == 0 && strcmp(d.key, "MaxFrameRate") == 0 && d.category == kCatNone &&
+	      d.needsKey == NULL && d.title != NULL && strlen(d.title) <= 45 && !d.testOnly && d.valueCategory == NULL);
+	CHECK(FindKey("maxframerate", 12) == kMaxFrameRate && FindKey("MaxFrameRat", 11) == kCount &&
+	      FindKey("MaxFrameRatee", 13) == kCount);
+	CHECK(Extra(o, kMaxFrameRate).why == kExtraNotAnExtra);
+	int good = 0;
+	for (int v = 0; v <= 1000; ++v)
+	{
+		char text[64];
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "[Performance]\nMaxFrameRate = %d\n", v);
+		Options g;
+		Sink sg;
+		if (P(text, g, sg) == 0 && g.MaxFrameRate() == v && g.fromFile[kMaxFrameRate] == 1) ++good;
+		else printf("  MaxFrameRate good value %d: value %d: %s", v, g.MaxFrameRate(), sg.text);
+	}
+	CHECK(good == 1001);
+	const char* spelled[] = {" 60 ", "\"30\"", "60 ; a limit"};
+	const int spelledValue[] = {60, 30, 60};
+	for (size_t i = 0; i < sizeof(spelled) / sizeof(spelled[0]); ++i)
+	{
+		char text[128];
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "[Performance]\nMaxFrameRate = %s\n", spelled[i]);
+		Options g;
+		Sink sg;
+		const bool ok = P(text, g, sg) == 0 && g.MaxFrameRate() == spelledValue[i] && g.fromFile[kMaxFrameRate] == 1;
+		if (!ok) printf("  MaxFrameRate spelled value '%s': value %d: %s", spelled[i], g.MaxFrameRate(), sg.text);
+		CHECK(ok);
+	}
+	const char* bad[] = {"1001", "-1", "60fps", "sixty", "60.0", "", "0x3C", "on", "99999999999"};
+	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
+	{
+		char text[128];
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "[Performance]\nMaxFrameRate = %s\n", bad[i]);
+		Options g;
+		Sink sb;
+		const unsigned n = P(text, g, sb);
+		const bool ok = n == 1 && g.MaxFrameRate() == 0 && g.fromFile[kMaxFrameRate] == 0;
+		if (!ok) printf("  MaxFrameRate bad value '%s': %u warnings, value %d: %s", bad[i], n, g.MaxFrameRate(), sb.text);
+		CHECK(ok);
+	}
+	{
+		Options g;
+		Sink sb;
+		CHECK(P("[Performance]\nMaxFrameRate = 1001\n", g, sb) == 1 &&
+		      sb.Has("line 2: MaxFrameRate = 1001: not a whole number from 0 to 1000; the default 0 is used"));
+	}
+	// the default file lists it commented out at 0 under [Performance], after ModelCaptureStaging, before [Extras], with
+	// its two value lines, and parses back to the default
+	static char buf[32768];
+	const size_t n = DefaultFileText(buf, sizeof(buf));
+	const char* perf = strstr(buf, "\r\n[Performance]\r\n");
+	const char* mc = strstr(buf, "\r\n; ModelCaptureStaging = 1\r\n");   // 0 until ticket 0980 (D340)
+	const char* mf = strstr(buf, "\r\n; MaxFrameRate = 0\r\n");
+	const char* extras = strstr(buf, "\r\n[Extras]\r\n");
+	CHECK(n < sizeof(buf) && perf && mc && mf && extras && perf < mc && mc < mf && mf < extras);
+	CHECK(strstr(buf, "\r\n;   0 = no limit (default): as the game.\r\n") != NULL &&
+	      strstr(buf, "\r\n;   1 to 1000 = at most this many pictures a second, for example 60 or 30.\r\n; MaxFrameRate = 0\r\n") != NULL);
+	Options back;
+	Sink s4;
+	CHECK(Parse(buf, n, back, Collect, &s4) == 0 && back.MaxFrameRate() == 0 && back.fromFile[kMaxFrameRate] == 0);
+}
+
 // Ticket 0635 (MC #9004, #9011; D224, D225): [Proxy] GuardsWhenOff, id 29, default 1 (after 4783's ServerCombat, 28).
 void TestGuardsWhenOff()
 {
 	Options o;
 	CHECK(o.GuardsWhenOff() == 1 && o.fromFile[kGuardsWhenOff] == 0);
-	CHECK(kServerCombat == 28 && kGuardsWhenOff == 29 && kCount == 46);
+	CHECK(kServerCombat == 28 && kGuardsWhenOff == 29 && kCount == 50);
 	const Def& d = Definition(kGuardsWhenOff);
 	CHECK(strcmp(d.key, "GuardsWhenOff") == 0 && strcmp(d.section, "Proxy") == 0 && d.defaultValue == 1 &&
 	      d.minValue == 0 && d.maxValue == 1 && d.category == kCatNone && d.needsKey == NULL);
@@ -1228,7 +1365,7 @@ void TestGuardsWhenOff()
 void TestD255Options()
 {
 	Options o;
-	CHECK(kKeyboardHookThread == 34 && kLeaderScenes == 35 && kRenderFrameJobs == 36 && kCount == 46);
+	CHECK(kKeyboardHookThread == 34 && kLeaderScenes == 35 && kRenderFrameJobs == 36 && kCount == 50);
 	CHECK(o.KeyboardHookThread() == 1 && o.LeaderScenes() == 0 && o.RenderFrameJobs() == -1);
 	CHECK(o.fromFile[kKeyboardHookThread] == 0 && o.fromFile[kLeaderScenes] == 0 && o.fromFile[kRenderFrameJobs] == 0);
 	struct Row
@@ -1314,7 +1451,7 @@ void TestD255Options()
 void TestKeepRuns()
 {
 	Options o;
-	CHECK(kKeepRuns == 38 && kCount == 46 && o.KeepRuns() == 10 && o.fromFile[kKeepRuns] == 0);
+	CHECK(kKeepRuns == 38 && kCount == 50 && o.KeepRuns() == 10 && o.fromFile[kKeepRuns] == 0);
 	const Def& d = Definition(kKeepRuns);
 	CHECK(strcmp(d.section, "Logs") == 0 && strcmp(d.key, "KeepRuns") == 0 && d.defaultValue == 10 && d.minValue == 1 &&
 	      d.maxValue == 100 && d.category == kCatNone && d.needsKey == NULL && d.title && strlen(d.title) <= 45 &&
@@ -1370,58 +1507,55 @@ void TestKeepRuns()
 	CHECK(Parse(buf, n, back, Collect, &s4) == 0 && back.KeepRuns() == 10 && back.fromFile[kKeepRuns] == 0);
 }
 
-// Ticket 0784 (D268, D255): [Renderer] HideTreadEffect, id 39, 0 to 1, default 1; in the [Renderer] block of the default
-// file (the next free id after 0747's KeepRuns).
+// Ticket 0784 (D268, D255) made [Renderer] HideTreadEffect (id 39, 0 to 1, default 1); the owner, D316, 2026-11-28 (ticket
+// 0896), removed it as an option (the tread filter is a bug fix, always on while ServerUnits = 1): id 39 is a reserved row,
+// and a player's line for the old key, 0 or 1 or anything else, is an unknown option (one warning, ignored, no value moves).
 void TestHideTreadEffect()
 {
+	CHECK(kReserved39 == 39 && kKeepRuns == 38 && kModelStore == 40 && kCount == 50);   // kCount unchanged: ids never renumber
+	const Def& d = Definition(kReserved39);
+	CHECK(d.key[0] == 0 && d.title == NULL && d.category == kCatNone && d.needsKey == NULL &&
+	      strcmp(d.section, "Renderer") == 0 && d.testOnly == 0 && d.valueCategory == NULL);
+	CHECK(FindKey("hidetreadeffect", 15) == kCount && FindKey("HideTreadEffect", 15) == kCount);
 	Options o;
-	CHECK(kHideTreadEffect == 39 && kKeepRuns == 38 && kCount == 46);   // 40 until 0789's ModelStore
-	CHECK(o.HideTreadEffect() == 1 && o.fromFile[kHideTreadEffect] == 0);
-	const Def& d = Definition(kHideTreadEffect);
-	CHECK(strcmp(d.section, "Renderer") == 0 && strcmp(d.key, "HideTreadEffect") == 0 && d.defaultValue == 1 &&
-	      d.minValue == 0 && d.maxValue == 1 && d.category == kCatNone && d.needsKey == NULL && d.title &&
-	      strlen(d.title) <= 45 && d.testOnly == 0 && d.valueCategory == NULL);
-	CHECK(FindKey("hidetreadeffect", 15) == kHideTreadEffect && FindKey("HideTreadEffec", 14) == kCount &&
-	      FindKey("HideTreadEffectt", 16) == kCount);
-	CHECK(Extra(o, kHideTreadEffect).why == kExtraNotAnExtra);
-	Sink s;
-	CHECK(P("[Renderer]\nHideTreadEffect = 0\n", o, s) == 0 && o.HideTreadEffect() == 0 && o.fromFile[kHideTreadEffect] == 1 &&
-	      o.ServerUnits() == 0);
-	Options o1;
-	Sink s1;
-	CHECK(P("[Renderer]\nServerUnits = 1\nHideTreadEffect = 1\n", o1, s1) == 0 && o1.HideTreadEffect() == 1 &&
-	      o1.fromFile[kHideTreadEffect] == 1 && o1.ServerUnits() == 1);
-	const char* bad[] = {"2", "-1", "yes", "1x", ""};
-	for (size_t b = 0; b < sizeof(bad) / sizeof(bad[0]); ++b)
+	CHECK(Extra(o, kReserved39).why == kExtraNotAnExtra && o.fromFile[kReserved39] == 0);
+	const char* lines[] = {"0", "1", "2", "yes", ""};
+	for (size_t b = 0; b < sizeof(lines) / sizeof(lines[0]); ++b)
 	{
-		char text[64];
-		_snprintf_s(text, sizeof(text), _TRUNCATE, "[Renderer]\nHideTreadEffect = %s\n", bad[b]);
+		char text[96];
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "[Renderer]\nServerUnits = 1\nHideTreadEffect = %s\n", lines[b]);
 		Options g;
 		Sink sb;
 		const unsigned n = P(text, g, sb);
-		const bool ok = n == 1 && g.HideTreadEffect() == 1 && g.fromFile[kHideTreadEffect] == 0;
-		if (!ok) printf("  HideTreadEffect bad value '%s': %u warnings, value %d: %s", bad[b], n, g.HideTreadEffect(), sb.text);
+		bool ok = n == 1 && sb.Has("line 3: unknown option 'HideTreadEffect' (ignored)") && g.ServerUnits() == 1 &&
+		          g.fromFile[kServerUnits] == 1;
+		for (int i = 0; i < kCount; ++i)
+			if (i != kServerUnits && (g.value[i] != Definition((Id)i).defaultValue || g.fromFile[i] != 0)) ok = false;
+		if (!ok) printf("  HideTreadEffect line '%s': %u warnings: %s", lines[b], n, sb.text);
 		CHECK(ok);
 	}
 	{
+		// an old file of the patch's own form (the commented line) and the uncommented line beside ModelStore: one
+		// warning for the uncommented line only, ModelStore still read
 		Options g;
 		Sink sb;
-		CHECK(P("[Renderer]\nHideTreadEffect = 2\n", g, sb) == 1 &&
-		      sb.Has("line 2: HideTreadEffect = 2: not a whole number from 0 to 1; the default 1 is used"));
+		CHECK(P("[Renderer]\n; HideTreadEffect = 1\nHideTreadEffect = 0\nModelStore = 0\n", g, sb) == 1 &&
+		      sb.Has("line 3: unknown option 'HideTreadEffect' (ignored)") && g.ModelStore() == 0 && g.fromFile[kModelStore] == 1);
 	}
 	static char buf[32768];
 	const size_t n = DefaultFileText(buf, sizeof(buf));
-	// the default file writes the whole-number options by id, a section line where the section changes: id 39 comes after
-	// [Logs] KeepRuns (38), in a [Renderer] block of its own before the text options' [Shell]
-	const char* ht = strstr(buf, "\r\n; HideTreadEffect = 1\r\n");
+	// the default file has no line and no help of the old key; ModelStore (40) still sits in a [Renderer] block after
+	// [Logs] KeepRuns (38), before the text options' [Shell]
+	const char* ms = strstr(buf, "\r\n; ModelStore = 1\r\n");
 	const char* kr = strstr(buf, "\r\n; KeepRuns = 10\r\n");
 	const char* sh = strstr(buf, "\r\n[Shell]\r\n");
 	const char* sec = NULL;
-	for (const char* p = strstr(buf, "\r\n["); p && ht && p < ht; p = strstr(p + 1, "\r\n[")) sec = p;
-	CHECK(n < sizeof(buf) && ht && kr && sh && kr < ht && ht < sh && sec && strncmp(sec, "\r\n[Renderer]\r\n", 14) == 0);
+	for (const char* p = strstr(buf, "\r\n["); p && ms && p < ms; p = strstr(p + 1, "\r\n[")) sec = p;
+	CHECK(n < sizeof(buf) && strstr(buf, "HideTreadEffect") == NULL && strstr(buf, "tread effect") == NULL);
+	CHECK(ms && kr && sh && kr < ms && ms < sh && sec && strncmp(sec, "\r\n[Renderer]\r\n", 14) == 0);
 	Options back;
 	Sink s4;
-	CHECK(Parse(buf, n, back, Collect, &s4) == 0 && back.HideTreadEffect() == 1 && back.fromFile[kHideTreadEffect] == 0);
+	CHECK(Parse(buf, n, back, Collect, &s4) == 0);
 }
 
 // ---------------------------------------------------------------------------------------------------- [Extras] (4931)
@@ -1435,6 +1569,7 @@ const char* const kApprovedDefaults[] = {
 	"FixUnknownWonderBase",   // ticket 0613, MC #13471 (D169: a bugfix is on by default); the owner told at the merge
 	"FixMinimapUnexplored",   // ticket 0727 (D169: a bugfix is on by default; the ticket's "default 1", the MC 2026-11-24)
 	"FixSmoothWheel",   // ticket 0755 (D255, D169: a bugfix is on by default; proposed 1, the owner confirms at the merge)
+	"FixPillageAtOnce",   // ticket 0891: D328 (the owner, 2026-11-29, via the MC #22228): on by default
 };
 
 bool StartsWith(const char* s, const char* prefix) { return strncmp(s, prefix, strlen(prefix)) == 0; }
@@ -1568,8 +1703,9 @@ void TestExtrasTable()
 	      kGarrisonVisible == 24 && kShipsMoored == 25 && kFixAirBases == 26 && kAirInterceptPatrol == 27 &&
 	      kServerCombat == 28 && kGuardsWhenOff == 29 && kRoadJunction == 30 && kRoadJitter == 31 &&
 	      kPerimeterGarrisons == 32 && kFixMinimapUnexplored == 33 && kFixSmoothWheel == 37 && kDeferAIDiplomacy == 41 &&
-	      kQuickCombatAnimations == 42 && kEnableGameplayChanges == 43 &&
-	      kCount == 46);   // 23-26: MC #7491, #7901; 27: MC #8114; 28: MC #8627 (4783); 29: MC #9004 (0635);
+	      kQuickCombatAnimations == 42 && kEnableGameplayChanges == 43 && kFixPillageAtOnce == 46 && kAirRebaseFlight == 47 &&
+	      kCount == 50);   // 23-26: MC #7491, #7901; 27: MC #8114; 28: MC #8627 (4783); 29: MC #9004 (0635);
+	                       // 46: ticket 0891 (MC #22209); 47: ticket 4987 (the ticket's next free id);
 	                       // 30-31: MC #10673 (4940); 18 renamed FixRoadLayout -> RoadLayout (4940, MC #8258);
 	                       // 32: MC #11877 (4983, D243); 33: ticket 0727; 34-36: ticket 0745 (outside [Extras]);
 	                       // 37: ticket 0755; 38: ticket 0747 (outside [Extras]); 41: reserved for 0787 (MC-B #18619);
@@ -1885,21 +2021,22 @@ void TestExtra()
 	// them); ticket 4940's RoadJunction and RoadJitter (ids 30-31, 7 rows until them); ticket 4983's PerimeterGarrisons
 	// (id 32, D243; 9 rows until it); ticket 0613's FixUnknownWonderBase (id 14, 10 rows until it); ticket 0727's
 	// FixMinimapUnexplored (id 33, 11 rows until it); ticket 0755's FixSmoothWheel (id 37, 12 rows until it); ticket
-	// 0797's QuickCombatAnimations (id 42, 13 rows until it); ticket 0807's two connection rows (ids 44-45, 14 rows until them)
-	int extras = 0, extraIds[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+	// 0797's QuickCombatAnimations (id 42, 13 rows until it); ticket 0807's two connection rows (ids 44-45, 14 rows until them);
+	// ticket 0891's FixPillageAtOnce (id 46, 16 rows until it); ticket 4987's AirRebaseFlight (id 47, 17 rows until it)
+	int extras = 0, extraIds[18] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 	for (int i = 0; i < kCount; ++i)
 		if (Definition((Id)i).category == kCatBugfix || Definition((Id)i).category == kCatVisual)
 		{
-			if (extras < 16) extraIds[extras] = i;
+			if (extras < 18) extraIds[extras] = i;
 			++extras;
 		}
-	CHECK(extras == 16 && extraIds[0] == kFixUnknownWonderBase && extraIds[1] == kRoadLayout &&
+	CHECK(extras == 18 && extraIds[0] == kFixUnknownWonderBase && extraIds[1] == kRoadLayout &&
 	      extraIds[2] == kVisibleAreaOutline && extraIds[3] == kFixUnitPlacement && extraIds[4] == kGarrisonVisible &&
 	      extraIds[5] == kShipsMoored && extraIds[6] == kFixAirBases && extraIds[7] == kAirInterceptPatrol &&
 	      extraIds[8] == kRoadJunction && extraIds[9] == kRoadJitter && extraIds[10] == kPerimeterGarrisons &&
 	      extraIds[11] == kFixMinimapUnexplored && extraIds[12] == kFixSmoothWheel &&
 	      extraIds[13] == kQuickCombatAnimations && extraIds[14] == kRoadConnectionLook &&
-	      extraIds[15] == kRailConnectionLook);
+	      extraIds[15] == kRailConnectionLook && extraIds[16] == kFixPillageAtOnce && extraIds[17] == kAirRebaseFlight);
 	// no row has a category per value since one-off 9081 (RoadLayout, the only one of ticket 4940, is a plain visual
 	// addition, the owner 2026-11-23); the rule stays (ExtrasRuleViolations, the RoadShape rows above)
 	for (int i = 0; i < kCount; ++i)
@@ -1921,7 +2058,8 @@ void TestExtra()
 		                    {kShipsMoored, "ShipsMoored", kCatVisual, 0, 2},
 		                    {kFixAirBases, "FixAirBases", kCatBugfix, 1, 1},
 		                    {kAirInterceptPatrol, "AirInterceptPatrol", kCatVisual, 0, 1},
-		                    {kPerimeterGarrisons, "PerimeterGarrisons", kCatVisual, 0, 1}};   // ticket 4983 (D243)
+		                    {kPerimeterGarrisons, "PerimeterGarrisons", kCatVisual, 0, 1},   // ticket 4983 (D243)
+		                    {kAirRebaseFlight, "AirRebaseFlight", kCatVisual, 0, 1}};        // ticket 4987 (X6c)
 		for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i)
 		{
 			const Def& d = Definition(rows[i].id);
@@ -2259,7 +2397,7 @@ void TestDescribeExtra()
 	DescribeExtra(def, kRoadLayout, buf, sizeof(buf));
 	CHECK(strcmp(buf, "RoadLayout: off: EnableVisualAdditions = 0 (default) switches off every visual addition") == 0);
 	DescribeExtra(def, kCount, buf, sizeof(buf));
-	CHECK(strcmp(buf, "option 46: not an extra") == 0);   // 44 until 0807's two rows   // 23 until epic 0455's rows, 28 until 4783's ServerCombat, 29 until 0635,
+	CHECK(strcmp(buf, "option 50: not an extra") == 0);   // 49 until 0959's MaxFrameRate   // 48 until 0925's ModelCaptureStaging   // 47 until 4987's AirRebaseFlight   // 46 until 0891's FixPillageAtOnce   // 44 until 0807's two rows   // 23 until epic 0455's rows, 28 until 4783's ServerCombat, 29 until 0635,
 	                                                      // 30 until 4940's RoadJunction and RoadJitter, 32 until 4983's
 	                                                      // PerimeterGarrisons, 33 until 0727's FixMinimapUnexplored, 34
 	                                                      // until 0745's rows, 37 until 0755's FixSmoothWheel, 38 until
@@ -2329,6 +2467,9 @@ void TestDefaultTextExtras()
 	                                                                    // visual additions, before the road options
 	CHECK(road && fup && fab && outline && sm && va < fup && fup < fab && fab < outline &&
 	      outline < sm && aip && sm < aip && pg && aip < pg && rj && rw && pg < road && road < rj && rj < rw);
+	// ticket 4987: AirRebaseFlight (id 47) after the other unit extras, before the road options
+	const char* arf = strstr(buf, "\r\n; AirRebaseFlight = 0\r\n");
+	CHECK(arf && pg < arf && arf < road);
 	// ticket 0807: the two city connection rows close the road options, by id (Rail* keys count as road options)
 	const char* rcl = strstr(buf, "\r\n; RoadConnectionLook = 0\r\n");
 	const char* lcl = strstr(buf, "\r\n; RailConnectionLook = 0\r\n");
@@ -2566,6 +2707,77 @@ void TestFixMinimapUnexplored()
 	CHECK(strcmp(dd, "FixMinimapUnexplored: off: EnableBugfixes = 0 (from the file) switches off every bugfix") == 0);
 }
 
+// Ticket 0891 (MC #22209, #22224; D255, D328): [Extras] FixPillageAtOnce, id 46, a bugfix, 1 by default (the owner's
+// D328; kApprovedDefaults): in effect by default, off with its own 0 (as stock: a farm's fields keep the look the load
+// made) or with EnableBugfixes = 0; a bad value gives the default with one warning; written in the [Extras] block.
+void TestFixPillageAtOnce()
+{
+	Options o;
+	CHECK(o.Get(kFixPillageAtOnce) == 1 && o.fromFile[kFixPillageAtOnce] == 0);
+	CHECK(FindKey("fixpillageatonce", 16) == kFixPillageAtOnce && FindKey("FixPillageAtOnc", 15) == kCount);
+	const Def& d = Definition(kFixPillageAtOnce);
+	CHECK(strcmp(d.section, "Extras") == 0 && d.category == kCatBugfix && d.needsKey == NULL && d.defaultValue == 1 &&
+	      d.minValue == 0 && d.maxValue == 1 && d.title && strlen(d.title) <= 45 && d.testOnly == 0 &&
+	      d.valueCategory == NULL);
+	ExtraState e = Extra(o, kFixPillageAtOnce);
+	CHECK(e.on && e.value == 1 && e.why == kExtraOn && e.decidedBy == kFixPillageAtOnce);
+	Sink s;
+	CHECK(P("[Extras]\nFixPillageAtOnce = 0\n", o, s) == 0 && o.Get(kFixPillageAtOnce) == 0 && o.fromFile[kFixPillageAtOnce] == 1);
+	e = Extra(o, kFixPillageAtOnce);
+	CHECK(!e.on && e.value == 0 && e.why == kExtraFlagOff && e.decidedBy == kFixPillageAtOnce);
+	Options o1;
+	Sink s1;
+	CHECK(P("[Extras]\nEnableBugfixes = 0\n", o1, s1) == 0 && o1.Get(kFixPillageAtOnce) == 1);
+	e = Extra(o1, kFixPillageAtOnce);
+	CHECK(!e.on && e.why == kExtraCategoryOff && e.decidedBy == kEnableBugfixes);
+	Options o2;
+	Sink s2;
+	CHECK(P("[Extras]\nFixPillageAtOnce = 2\n", o2, s2) == 1 && o2.Get(kFixPillageAtOnce) == 1 &&
+	      o2.fromFile[kFixPillageAtOnce] == 0);
+	CHECK(s2.Has("line 2: FixPillageAtOnce = 2: not a whole number from 0 to 1; the default 1 is used"));
+	static char buf[32768];
+	const size_t n = DefaultFileText(buf, sizeof(buf));
+	const char* extras = strstr(buf, "\r\n[Extras]\r\n");
+	const char* line = strstr(buf, "\r\n; FixPillageAtOnce = 1\r\n");
+	CHECK(n < sizeof(buf) && extras && line && extras < line);
+}
+
+// Ticket 4987 (epic 0455 X6c): [Extras] AirRebaseFlight, id 47, a visual addition, 0 by default: off under the defaults
+// (by the visual switch), on with the switch and its own 1, off with its own 0; a bad value gives the default with one
+// warning; written in the [Extras] block.
+void TestAirRebaseFlight()
+{
+	Options o;
+	CHECK(o.Get(kAirRebaseFlight) == 0 && o.fromFile[kAirRebaseFlight] == 0);
+	CHECK(FindKey("airrebaseflight", 15) == kAirRebaseFlight && FindKey("AirRebaseFligh", 14) == kCount);
+	const Def& d = Definition(kAirRebaseFlight);
+	CHECK(strcmp(d.section, "Extras") == 0 && d.category == kCatVisual && d.needsKey == NULL && d.defaultValue == 0 &&
+	      d.minValue == 0 && d.maxValue == 1 && d.title && strlen(d.title) <= 45 && d.testOnly == 0 &&
+	      d.valueCategory == NULL);
+	ExtraState e = Extra(o, kAirRebaseFlight);
+	CHECK(!e.on && e.why == kExtraCategoryOff && e.decidedBy == kEnableVisualAdditions);
+	Options o1;
+	Sink s1;
+	CHECK(P("[Extras]\nEnableVisualAdditions = 1\nAirRebaseFlight = 1\n", o1, s1) == 0 && o1.Get(kAirRebaseFlight) == 1 &&
+	      o1.fromFile[kAirRebaseFlight] == 1);
+	e = Extra(o1, kAirRebaseFlight);
+	CHECK(e.on && e.value == 1 && e.why == kExtraOn && e.decidedBy == kAirRebaseFlight);
+	Options o0;
+	Sink s0;
+	CHECK(P("[Extras]\nEnableVisualAdditions = 1\nAirRebaseFlight = 0\n", o0, s0) == 0);
+	e = Extra(o0, kAirRebaseFlight);
+	CHECK(!e.on && e.why == kExtraFlagOff && e.decidedBy == kAirRebaseFlight);
+	Options o2;
+	Sink s2;
+	CHECK(P("[Extras]\nAirRebaseFlight = 2\n", o2, s2) == 1 && o2.Get(kAirRebaseFlight) == 0 && o2.fromFile[kAirRebaseFlight] == 0);
+	CHECK(s2.Has("line 2: AirRebaseFlight = 2: not a whole number from 0 to 1; the default 0 is used"));
+	static char buf[32768];
+	const size_t n = DefaultFileText(buf, sizeof(buf));
+	const char* extras = strstr(buf, "\r\n[Extras]\r\n");
+	const char* line = strstr(buf, "\r\n; AirRebaseFlight = 0\r\n");
+	CHECK(n < sizeof(buf) && extras && line && extras < line);
+}
+
 // Ticket 0755 (D255): [Extras] FixSmoothWheel, id 37, a bugfix, 1 by default as the ticket proposes (the owner confirms at
 // the merge; kApprovedDefaults): in effect by default, off with its own 0 or with EnableBugfixes = 0; a bad value gives
 // the default with one warning; written in the [Extras] block after the other bugfixes and before the visual additions.
@@ -2624,7 +2836,7 @@ void TestFixSmoothWheel()
 void TestQuickCombatAnimations()
 {
 	Options o;
-	CHECK(kQuickCombatAnimations == 42 && kDeferAIDiplomacy == 41 && kModelStore == 40 && kCount == 46);
+	CHECK(kQuickCombatAnimations == 42 && kDeferAIDiplomacy == 41 && kModelStore == 40 && kCount == 50);
 	CHECK(o.QuickCombatAnimations() == 0 && o.Get(kQuickCombatAnimations) == 0 && o.fromFile[kQuickCombatAnimations] == 0);
 	const Def& d = Definition(kQuickCombatAnimations);
 	CHECK(strcmp(d.section, "Extras") == 0 && strcmp(d.key, "QuickCombatAnimations") == 0 && d.type == kTypeInt &&
@@ -2772,7 +2984,7 @@ void TestQuickCombatAnimations()
 void TestDeferAIDiplomacy()
 {
 	Options o;
-	CHECK(kDeferAIDiplomacy == 41 && kEnableGameplayChanges == 43 && kQuickCombatAnimations == 42 && kCount == 46);
+	CHECK(kDeferAIDiplomacy == 41 && kEnableGameplayChanges == 43 && kQuickCombatAnimations == 42 && kCount == 50);
 	CHECK(o.DeferAIDiplomacy() == 0 && o.EnableGameplayChanges() == 0 && o.fromFile[kDeferAIDiplomacy] == 0 &&
 	      o.fromFile[kEnableGameplayChanges] == 0);
 	const Def& d = Definition(kDeferAIDiplomacy);
@@ -2936,6 +3148,9 @@ void TestDocs(const char* docsPath)
 		CHECK(hasLine && hasSection);
 	}
 	CHECK(strstr(doc, "VP64Options.ini") != NULL);
+	// ticket 0896 (D316): HideTreadEffect is no option; the document says so and gives no default line for it
+	CHECK(strstr(doc, "### [Renderer] HideTreadEffect (no longer an option)") != NULL &&
+	      strstr(doc, "HideTreadEffect = 1") == NULL && strstr(doc, "HideTreadEffect = 0") == NULL);
 	// ticket 4931: the Extras section of the document, and an entry for each switch
 	CHECK(strstr(doc, "\n## Extras") != NULL && strstr(doc, "### [Extras] EnableBugfixes") != NULL &&
 	      strstr(doc, "### [Extras] EnableVisualAdditions") != NULL && strstr(doc, "EnableGameplayChanges") != NULL &&
@@ -3024,8 +3239,10 @@ int main(int argc, char** argv)
 	TestGuardsWhenOff();
 	TestD255Options();      // ticket 0745
 	TestKeepRuns();         // ticket 0747
-	TestHideTreadEffect();  // ticket 0784
+	TestHideTreadEffect();  // ticket 0784; reserved since ticket 0896 (D316)
 	TestModelStore();       // ticket 0789
+	TestModelCaptureStaging();   // ticket 0925
+	TestMaxFrameRate();   // ticket 0959
 	TestExtrasTable();
 	TestExtrasSwitches();
 	TestExtraOf();
@@ -3035,6 +3252,8 @@ int main(int argc, char** argv)
 	TestFixSmoothWheel();         // ticket 0755
 	TestQuickCombatAnimations();  // ticket 0797
 	TestDeferAIDiplomacy();       // ticket 0787
+	TestFixPillageAtOnce();      // ticket 0891
+	TestAirRebaseFlight();       // ticket 4987
 	TestDescribeExtra();
 	TestDefaultTextExtras();
 	TestTitles();

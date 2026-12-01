@@ -30,6 +30,11 @@ live proxy route in verify mode.
    VERIFY MISMATCH line, no boot FALLBACK line. No picture is taken (2026-11-14, D114: arm.py's end shot came after
    its checklist with popups still open; what this stage validates is the counts, not a picture); C5_VISUAL_OFF=1
    keeps the harness from recording any shot the arm's checklist takes.
+   **Ticket 0894:** each arm's extra options come from arm_options() (the tier's Tiny-only stage calls it too): --idle 0
+   (no idle window: the instance runs frame-capped, idle_window.py refuses a capped one, a timing launch belongs off
+   the workstation, D106, and no verdict here reads a frame rate; since 0894 arm.py counts a refused window as a step
+   fault) and, for a Tiny save that cannot offer a checklist step, --checklist-skip with that step (the VP 5.5 Tiny
+   save: leader_screen, no met AI major at peace through turn 18).
 4. Restore, always (also after a stop or a failure): the pack files, the saves, set-proxy --original, set-dll back to
    the kept DLL (by hash), the modinfo files and the mods cache (by hash), the front end (frontend.py restore), then provision.py verify --quick (under quietlock.py
    run; D110: the install by size, the user tree with every file this stage changed by hash; a full verify at most
@@ -77,10 +82,15 @@ TINY_SHA256 = 'b2ceb6632d9766bd817819261d70b168556cc6219ce709326deaa101dcc29163'
 # Prince, Polynesia, capital founded on turn 0, turn 8) made on VP 5.5 with the -ia DLL of Release-5.5
 # (research/06-tooling-and-workflows/headless-and-parallel-testing.md 6.5). C5_RELEASE_TINY_SAVE still names a copy;
 # every other release keeps TINY_SAVE / TINY_SHA256 above.
+#: 'checklist_skip' (ticket 0894): checklist steps the save cannot offer, skipped on request in the Tiny arm. REL55-TINY:
+#: leader_screen, since the human (Polynesia, one city) has met no AI major by turn 18 (8 + TURNS): the step's pick
+#: answered "no met AI major at peace" on c5h-55-c, 0868's intermediate take, 2026-11-28 20:42 [L]; the checklist
+#: counted the skip as incomplete (exit 2) and arm.py exited 5. The huge arm keeps the step.
 TINY_SAVES_BY_VP = {
     '5.5': {'name': 'REL55-TINY_0008.Civ5Save',
             'sha256': '6d1f3a1016624dc97bdd48f8f2a54e180ebb2237599e3119b653b19e968c0f57',
-            'roots': ('C:/c5-64bit-work/keep/vp55-saves', 'F:/c5-64bit-work/keep/vp55-saves')},
+            'roots': ('C:/c5-64bit-work/keep/vp55-saves', 'F:/c5-64bit-work/keep/vp55-saves'),
+            'checklist_skip': ('leader_screen',)},
 }
 VP_OF_TAG_RE = re.compile(r'^Release-(\d+\.\d+)(?:\.0)?(?![\d.])')
 
@@ -101,6 +111,24 @@ def tiny_save(ctx, env=None) -> tuple[Path, str]:
     spec = TINY_SAVES_BY_VP[vp]
     cands = tuple(Path(r) / spec['name'] for r in spec['roots'])
     return tiny_save_path(env, cands), spec['sha256']
+#: Ticket 0894: arm.py --idle for the stage's arms. 0 = no idle window (see the module's docstring, step 3).
+ARM_IDLE = 0
+
+
+def tiny_checklist_skip(ctx) -> tuple:
+    """The checklist steps the take's Tiny save cannot offer (TINY_SAVES_BY_VP 'checklist_skip'; () for 5.4.x)."""
+    vp = vp_of_tag(getattr(ctx, 'tag', None))
+    return tuple((TINY_SAVES_BY_VP.get(vp) or {}).get('checklist_skip') or ()) if vp else ()
+
+
+def arm_options(ctx, key) -> list:
+    """arm.py's extra options for the arm `key` ('tiny' or 'huge'; ticket 0894): no idle window, and the Tiny save's
+    checklist skips."""
+    opts = ['--idle', ARM_IDLE]
+    skip = tiny_checklist_skip(ctx) if key == 'tiny' else ()
+    return opts + (['--checklist-skip', ','.join(skip)] if skip else [])
+
+
 CLAIM_HOURS = 3
 CLAIM_WAIT_MIN = 90
 CLAIM_RETRY_S = 120
@@ -507,7 +535,8 @@ def _lay_and_play(ctx, b, rs, name, inst, out, undo):
     for key in ('tiny', 'huge'):
         arm = f'rel-{key}'
         r = ctx.run(V.tool(ctx, 'arm') + [name, arm, '--ev', ev, '--load', saves[key].stem, '--mode', 'on',
-                                          '--local', '1', '--verify', '1', '--turns', TURNS] + ini,
+                                          '--local', '1', '--verify', '1', '--turns', TURNS] + ini
+                    + arm_options(ctx, key),
                     name=f'arm-{key}', gated=True, env=env)
         aj = ev / arm / 'arm.json'
         arm_rc = json.loads(aj.read_text(encoding='utf-8')).get('rc') if aj.is_file() else r.rc
@@ -520,7 +549,8 @@ def _lay_and_play(ctx, b, rs, name, inst, out, undo):
                                     **out)
         c = count_log(ev / arm / 'vpproxy.log')
         ok, why = arm_verdict(r.rc if r.rc else arm_rc, c)
-        arms[key] = dict(c, arm_rc=arm_rc, rc=r.rc, ok=ok, why=why, save=saves[key].name, ev=str(ev / arm))
+        arms[key] = dict(c, arm_rc=arm_rc, rc=r.rc, ok=ok, why=why, save=saves[key].name, ev=str(ev / arm),
+                         options=[str(o) for o in arm_options(ctx, key)])
         ctx.partial(arms=arms)
         if not ok:
             bad.append(f'{key}: {why}')

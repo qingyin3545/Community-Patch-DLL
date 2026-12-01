@@ -3290,6 +3290,9 @@ These are 12.7's items 1 and 2.
 - **The channel was silent for 8 s once, in game, with the process alive and no box.** This was during the unit
   panel's scan, with a plot tooltip up over the map. The request was never picked up. The scan now asks again, up to 3
   times 2 s apart, and a judge that stays silent fails only that screen. Only the read is repeated, never an input.
+  *(Corrected 2026-11-29, ticket 0916: the three tries held for the scan only; a silence on the restore path stopped the
+  whole sweep (0868, VP 5.5). Every read of the sweep now waits a silence out up to `SILENCE_BUDGET_S` and a silence
+  past it fails that screen only: 13.7. Replaced: "up to 3 times 2 s apart" as the sweep's whole rule.)*
 - The game menu's never-list is wider than needed: `SaveGameButton` and `LoadGameButton` only open their menus, but
   the never-list's save/load pattern refuses them. Kept for this sweep, so both routes are swept alike.
 
@@ -3370,6 +3373,139 @@ failed.
   5. The city banner gap (13.4).
   6. 4507's charter (`docs/briefs/hi-tester.md`) still tells runners to record a process end as `wrong_state`. The
      kind `process_ended` now exists (W5's file, not changed here).
+
+### 13.7 The sweeper on VP 5.5: silences, the restore path, the load screen's Continue, the unit's plot (ticket 0916)
+
+Ticket 0916, implementer abc7bc6ee0f09877a (account A), 2026-11-29 07:37- EST. Branch `task-0916-sweeper-vp55`.
+Code: `tools/hi/sweep.py`, `tools/hi/judge.py`, `tools/hi/judge_lua.py`; hermetic tests
+`tools/hi/tests/test_sweep_vp55.py` (16; on the code before the change 9 of the first 9 failed and the Continue test
+hung on the 600 s wait, 2026-11-29 07:55-08:02). Probe: `research/06-tooling-and-workflows/evidence/0916/probe_silence.py`;
+driver `evidence/0916/drv.sh`.
+
+**What 0868's first VP 5.5 sweep met** (0868c h2 intermediate tier, 2026-11-29 03:08-04:41, c5h-55-a, installer
+`VP64-Patch-x64-8459e414-pc44bba5-pgo-for-VP5.5-TEST.exe`, `F:/c5-64bit-work/0868/std/inter-c2/sweep/`) `[C]` from its
+records:
+- product: step 7 (a right click on `/InGame/TopPanel/CultureString`, the Civilopedia opening) at 607.3 s into the
+  session; the step's own judge read answered; the next reads timed out, and `restore`'s first read
+  (`judge.contexts`, not caught there) raised `Unavailable: channel silent` through `run()`, which stopped the WHOLE
+  sweep at 659.2 s (the trace's end record, exit 4). The lua.py diagnosis: "The request was never picked up (nothing
+  polled the request event)", process alive.
+- stock: top_panel and city_screen failed in their scans ("the judge stopped answering during the scan": three
+  tries 2 s apart, 13.3's retry); unit_panel failed "no pixel for the unit's plot 27,14: plot 27,14 is off screen
+  (predicted 2265,-519)"; tech_tree and game_menu failed "load_screen_ready not in game after 608 s / 605 s: load screen
+  up, its Continue button is shown". The sweep ran beside the tier's other stages (scan 409.7 s for 1,113 points on
+  product, against 248.8 s for the same scan on a quiet machine below).
+
+**The changes `[C]`:**
+1. **A silent channel is waited out, and measured.** `Judge.patient(fn, *args, budget_s, where, on_silence, alive)`:
+   a read that meets a silence (`Unavailable` "channel silent" or "channel busy"; never a front end, a load, a Lua
+   error or a missing channel) is followed by `Judge.ping` (judge_lua `PING`, `return "pong"`, 1 s timeout) every
+   1 s until the channel answers, then read again; a box or a gone process ends the wait at once; past the budget it
+   raises `Unavailable("channel silent for N s (the silence budget) at <where>")`. Each silence is reported with its
+   length from the read's start to the answer. Constants in judge.py: `SILENCE_BUDGET_S` 240 s (see the numbers below),
+   `PING_TIMEOUT_S` 1.0, `PING_EVERY_S` 1.0; one read's own `LUA_TIMEOUT_S` stays 8 s.
+2. **The sweeper reads patiently everywhere**: the scan (`locate(..., under=)`), the opening's reads, the open
+   contexts, the restore's first read, the state after an action (also when the step's own judge read met the
+   silence: `judge_silent` in the action's record), and before every reload (`wait_channel`). Every silence goes
+   into `sweep.json` `silences` (`where`, `screen`, `seconds`, `pings`, `answered`, `ended_by`, `at`) and the log.
+   `sweep.py run --silence-budget S` overrides the budget.
+3. **A silence fails one screen, never the sweep.** `sweep_screen` turns a judge `Unavailable` or a `lua.LuaTimeout`
+   (a set-up or reload chunk) met anywhere in the screen's set-up, opening, scan, actions, restore or relaunch into
+   that screen's failure ("the judge stopped answering during the restore after right on <path> of top_panel: ...");
+   `run()` lists it and goes on with the next screen. Corrects 13.3's last bullet on the retry (2026-11-29: the three
+   tries 2 s apart were the scan's only; the restore path had none and stopped the whole sweep).
+4. **The load screen's Continue.** `LiveOps.in_game` no longer calls `frontend.ensure_in_game` (which presses
+   Continue once through the channel and then waits out its whole timeout): it polls `probe_in_game`, presses
+   Continue through the channel (`dismiss_load_screen`, the button's own handler) up to `CONTINUE_TRIES` 3 times
+   `CONTINUE_EVERY_S` 20 s apart, then a posted ENTER (the Continue key, 7.3), and fails at the deadline naming every
+   try. Each try is in the log and the result's `continue`.
+5. **The unit's plot.** The plan's unit_panel opens with the set-up `look_unit` first (contract 1.4, outside the
+   session, like `open_city`): the first unit of the active player outside a city (else any) is put in the middle of
+   the screen by `UI.LookAt(plot, 0)`, then after `LOOK_SETTLE_S` 2 s the `click_plot` clicks that unit's plot (not
+   the snapshot's first row). A set-up that finds no unit fails that screen only.
+6. **A relaunch over the last game's leftovers stops the sweep as a box** (found live, below): `LiveOps.relaunch`
+   raises `BoxOpen` when `cli.py leftovers` exits 7, before `frontend.py prepare` and `cli.py launch`.
+7. **W7's inventory read** (`coverage.cmd_inventory`, inside the scan) has no patient read of its own: a
+   `CoverageError` that names a silent or busy channel is waited out once (`wait_channel`) and the inventory read
+   again; a second one, or any other CoverageError, fails that screen only.
+8. **A step with no picture** (`capture.NoPicture`: PrintWindow did not return in 10 s, "its thread is not pumping
+   messages", raised out of `session.step`'s stable wait; found live on product arm 2, below) no longer ends the sweep:
+   `Sweeper.step` closes the step from its intent record (`trace.close_dangling`), ends the session and raises
+   `NoPictureStep`; `press` records the action as `no_picture` and the screen goes on from a fresh segment (reload,
+   set-up, new session, the screen opened again); in the restore it means a reload; anywhere else that screen fails.
+9. **A timed-out read that the picture labels "loading" or "front-end" is a silence too** (`Judge.silent`,
+   `sweep.silent_why`): on product arm 3 (10:58) the unit panel's scan met a read timeout in game and `why_silent`'s
+   picture judge said "loading", which the first version of change 1 did not wait for, so that screen failed at once.
+   A Lua error, a missing Lua state ("no InGame Lua state ...") and a missing channel are still never waited on.
+
+**The numbers the budget rests on** (c5h-55-a, EXE 26577625, mods cp,vp,eui, the kit save HI-KIT-MEDIEVAL-LARGE-55-T200,
+client 2554x1411; one read's timeout 8 s):
+
+| Where | Route, conditions | Silence | Source |
+|---|---|---|---|
+| after a Civilopedia open (right click on CultureString), first process of the arm | product (h2 c44bba5), 0868's tier with the other stages beside it, 2026-11-29 03:23:48 | at least 44 s (step 7 at 607.3 s answered; the reads after it failed until the sweep stopped at 659.2 s, about 52 s of 8 s timeouts), at most 89 s (the harness stop's human-turn read answered by 03:25:17) `[L]` from the records | 0868 `runs/product`, logs `sweep-sweep-product.log`, `sweep-stop.log` |
+| hover scans (top_panel, city_screen) | stock, 0868's tier, same morning | over 30 s each (three 8 s reads 2 s apart all failed) `[L]` | 0868 `runs/stock` |
+| whole sweep, 198 actions, 5 screens | stock (-ia d3f114f6), 0916, 2026-11-29 07:49-09:15, one other game on the machine | two silences: scan tech_tree 13.3 s, scan game_menu 12.6 s, both "busy" (picked up, no answer in 8 s), both answered; no silence after any of the 60 right clicks, 17 of which opened a context on top (the Civilopedia among them) `[L]` | `C:/c5-64bit-work/0916/runs/stock1` `silences` |
+| 7 Civilopedia opens and closes, the process warm (the Civilopedia opened earlier in the sweep) | stock, 0916 probe, 09:15-09:21 | none; the 1 s pings missed 1-7 times per 30 s watch, the longest gap without an answer 5.6 s `[L]` | `C:/c5-64bit-work/0916/runs/probe-stock-warm` |
+| 60 map hovers of 0.8 s, then the sweep's read | stock, same probe | none; read median 62 ms, p95 1,578 ms, max 1,891 ms `[L]` | same |
+| top_panel scan (1,113 points, 808.8 s) and the first actions | product (h2 c44bba5), 0916 arm 2, 2026-11-29 09:53-10:14, two other agents' heavy jobs registered | four silences, all answered: 36.8 s ("silent", the first read's picture read for `why_silent` included), 33.8 s (busy), 42.9 s (silent), 16.4 s (busy, open contexts) `[L]`; three of them longer than 13.3's old scan retry (3 x 8 s + 2 x 2 s = 28 s) | `C:/c5-64bit-work/0916/runs/product2` |
+| top_panel, city_screen and tech_tree scans | product, 0916 arm 3, 2026-11-29 10:16-13:00, the same load | top_panel none (530.6 s); city_screen (1,870.8 s) 15.4, 15.8, 18.9 s; tech_tree 44.5 s, 68.5 s, then one past the 120 s budget of the time (busy, 10 pings, 122.9 s), answered by the next screen's wait 34.7 s later: **at most about 158 s** `[L]` | `C:/c5-64bit-work/0916/runs/product3` |
+
+The silences grow with the machine's load: the same top_panel scan took 409.7 s inside 0868's tier and 248.8 s on
+0916's quieter workstation (530.6-808.8 s on product during 0916's arms), and only the loaded runs went past 30 s.
+**The budget: `SILENCE_BUDGET_S` = 240 s** (2026-11-29 13:05; was 120 s from the 0868 bound until product arm 3 met
+the tech tree's silence), the longest silence bounded (at most about 158 s, the product tech tree scan on a loaded
+workstation) with about half more; a silence that lasts longer fails its screen only (change 3). `[I]` that no
+silence on an unloaded machine exceeds 15 s; the tech tree's silences are the scan's hovers over tech buttons (VP's
+long tooltips) `[I]`.
+
+**Found on the way `[L]`:**
+- **The load screen's Continue, live** (0916 product arm 1, 2026-11-29 09:23, installer
+  `VP64-Patch-x64-8459e414-pc44bba5-pgo-for-VP5.5-TEST.exe` b49967c1...): the first load of the process took about
+  6 min on F:; the channel's first Continue (the button's handler in the LoadScreen state) got no answer in 10 s
+  (`dismiss_load_screen: dismiss -> timeout`); the second, 78 s later, pressed it ("closed"). This is the cause `[I]` of
+  0868's 605-608 s waits: `ensure_in_game` presses once and then waits out its timeout. Every in-game reload of the stock
+  arm (10) was closed by the first try.
+- **The patch ended the game on that first load** (stage `server-hung`, code `no-frame`: the server drew no frame for
+  the composite for 30 s; server.log quiet after 239.6 s; report and run logs in
+  `F:/c5-64bit-work/0916/product-fault-20261129-0931`, three game EXEs on the workstation then). A product fault, filed by
+  the MC as 0922, not this ticket's. The sweeper then relaunched over the helper's open popup, which `cli.py dismiss
+  --patch-popup` could no longer reach (it ties the popup to the recorded game); the MC stopped the helper by pid.
+  Change 6 stops the sweep there now.
+- **Product arm 2** (09:41, the same layout, a fresh process): the load took 655 s on F: (Continue by the channel's
+  first try); the top_panel scan took 808.8 s with four silences waited out (table above); at 10:14:07, in the third
+  action, PrintWindow did not return in 10 s and `capture.NoPicture` ended the sweep with a traceback (exit 1). Change 8.
+  The game itself stayed in game (`frontend.py ingame` exit 0 afterwards).
+- **The tech tree locates none of its 4 shown controls** at 2554x1411 with the plan's 48 px grid (stock arm,
+  `CloseButton`, `TechTreeScrollBar`, `EraStack`, `TechTreeScrollPanel` not located): the screen is "done" with no
+  action. A scan question (13.6 item 1), not this ticket's.
+- **Product arm 3 and its resume** (10:16-13:13, `--resume` 13:14-13:47, `C:/c5-64bit-work/0916/runs/product3`; the
+  workstation carried 9 to 11 registered heavy jobs, three games and three servers): top_panel (48 actions) and
+  city_screen (111 actions) done, 0 findings; unit_panel, tech_tree and game_menu failed EACH ALONE and the sweep went on
+  to its end both times (exit 0, `ended`, no `stopped`): unit_panel first by the "loading" label (change 9), then
+  because the game sat on the load screen with Continue shown and the channel silent in every state for over 10 min
+  (`not in game after 607 s ... Continue tries []`; a diagnostic picture in the Visual Checks feed, issue 0916, shows
+  the load screen and Continue); tech_tree by a silence past the budget; game_menu by W7's inventory silent 352.4 s
+  (answered, after change 7's one wait). Change 10 below. The silences on product under that load: 178.2 s and over
+  244 s before reloads, 352.4 s in an inventory read: longer than any budget a 180-min tier stage can afford per
+  screen.
+- **Why the budget stays 240 s** `[I]`: clause 1 of the phase verdict reads only whether the sweep ended without a stop
+  (`phase.py` `read_run`: `ended` and no `stopped`); a failed screen does not fail it. A longer budget saves screens
+  only on a machine so loaded that the product sweep already takes about 3 h, and the tier stage stops a sweep at
+  `C5_RELEASE_SWEEP_TIMEOUT_MIN` (180 min), which WOULD fail clause 1. So the budget is kept near the silences of a
+  normally loaded machine, and every longer silence fails only its screen.
+10. **A load screen whose channel stays silent** (change 10, after arm 3's resume): `LiveOps.in_game` posts a left click
+    on Continue's measured client point (`CONTINUE_POINTS`: (2216,972) at 2554x1411 and (1656,792) at 1914x1051, 4.6)
+    once the probe has been silent for `SILENT_CONTINUE_AFTER_S` 60 s, at most `CONTINUE_TRIES` times
+    `CONTINUE_EVERY_S` apart, and never at another client size. Not ENTER: no witness tells the load screen from the
+    game while the channel is silent (frontend_screen has no load screen reference, and its file witness labelled an
+    in-game picture "loading"), and ENTER in game ends the turn; a stray click hits the map, and a reload follows.
+    `fresh()` calls `in_game` first when the game runs, so a game left on the load screen by the last segment is
+    brought in before the next reload. Hermetic only (not yet met live after the change).
+- **The phase verdict over 0916's arms** (`research/06-tooling-and-workflows/evidence/0916/phase.sh`, 13:47:55):
+  `phase.py plan --tier intermediate --kit tools/hi/kit/kit-55.json`, `record` of product3 (status completed),
+  `verdict`: PASS, clauses 1, 2 and 5 hold (3 and 4 off as the tier plans); with `sweep.py compare product3 stock1`
+  (no rows: no product action ended the process or met a box): PASS, `stock_too` empty.
 
 ## 14. The situation kit (W9)
 

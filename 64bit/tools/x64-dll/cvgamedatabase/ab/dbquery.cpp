@@ -1,15 +1,18 @@
-// A/B query program for the CvGameDatabase library (issues 1402, 1403).
+// A/B query program for the CvGameDatabase library.
 //
-// Compiled once and linked against either the closed CvGameDatabaseWin32.lib (x86, VC9 STL inside the DLL) or
-// our CvGameDatabase_<arch>.lib. It must not depend on the layout of Connection/Results/SingleResult: objects are
+// Compiled once and linked against either the reference library's import library CvGameDatabaseWin32.lib (x86; the
+// reference DLL uses another C++ runtime, MSVCR90/MSVCP90, by its import table) or a candidate's
+// CvGameDatabase_<arch>.lib. It must not depend on the layout of Connection/Results/SingleResult: objects are
 // built with placement new into large aligned buffers, so only the library's exported constructors touch the
 // members; only exported members are called; destruction is the explicit (virtual) destructor. sizeof of those
 // classes is never used.
 //
 // Usage: dbquery <database> <scratch dir> <output file>
 // The database is modified (writes in a transaction, ANALYZE): pass a fresh copy. Output is deterministic text.
-// Lines starting with '~' hold values that legitimately differ between libraries (pointers, memory statistics);
-// run_ab.py compares them separately.
+// Lines starting with '~' hold values that legitimately differ between libraries (memory statistics);
+// run_ab.py compares them separately. Where one P() line holds several library calls as arguments, they run in the
+// order the compiler chooses (clang-cl evaluates them right to left here), not in the order they are printed; read
+// such lines with that in mind. probes.cpp sequences its calls explicitly and probes single behaviours.
 #define CvGameDatabaseAPI __declspec(dllimport)
 #include <windows.h>
 #include <stdio.h>
@@ -22,6 +25,7 @@
 using namespace Database;
 
 static FILE* g_out;
+static bool g_bInMemStats = false;  // set around the CalculateMemoryStats call: its logged report is marked ~
 
 static void P(const char* fmt, ...)
 {
@@ -40,7 +44,7 @@ public:
 	virtual ~TestLogger() { P("  LOG logger deleted\n"); }
 	virtual void Log(const char* szMessage, LogTypes eType)
 	{
-		const bool bVolatile = szMessage && strstr(szMessage, "SQLite Memory Statistics") != NULL;
+		const bool bVolatile = g_bInMemStats;
 		P("%s LOG%d %s\n", bVolatile ? "~" : " ", (int)eType, Q(szMessage).c_str());
 	}
 };
@@ -350,8 +354,8 @@ int main(int argc, char** argv)
 				}
 				if (!single)
 				{
-					// Only 0.0 and only without LIMIT: the closed library formats the double with "%d" (see
-					// README), which reads the high 32 bits as the next "%s" argument; for 0.0 that is NULL ("").
+					// Only 0.0 and only without LIMIT: other values or a SingleResult are not safe to call on the
+					// reference library (SPEC.md difference D1).
 					Res r(NULL, false);
 					bool ok = db->SelectAt(*r, cases[k], "ID", 0.0);
 					P(" SelectAt(%s,ID,double 0) ok=%d\n", cases[k], ok ? 1 : 0);
@@ -631,7 +635,9 @@ int main(int argc, char** argv)
 	}
 	P("== memory\n");
 	{
+		g_bInMemStats = true;
 		const char* m = db->CalculateMemoryStats();
+		g_bInMemStats = false;
 		P("~ memstats %s\n", Q(m).c_str());
 		db->Vacuum();
 		Err(db, "vacuum");

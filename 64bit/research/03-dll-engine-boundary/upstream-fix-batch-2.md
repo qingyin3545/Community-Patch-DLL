@@ -214,7 +214,7 @@ root cause the project does not already fix, either take that fix over or re-imp
 | #13406 (6b3d305cf, vaderkos) | open | 1 MB UI draw-list data buffer and 4096-command array, unchecked; ~450 unit flags in view overflow them (crash) [`02-exe-internals/message-queue-and-fixed-buffers.md` section 2] | not fixed anywhere | **re-implement, as its own ticket** (section 2.7): the fix runs in the EXE process on the UI thread, calls EXE allocators and needs a Lua trigger; for the product it belongs in the proxy |
 | #13566 (745adf954) | merged | `homelandMoveNames` has no entry for `AI_HOMELAND_MOVE_OPPORTUNITY_ATTACK`: `Unit:GetMissionInfo`, the homeland-move log line and VPDEBUG stats read one past the end | has the bug [C: enum at CvEnums.h:2676, array ends at H_MOVE_SECONDARY_SETTLER, CvHomelandAI.cpp:7026] | **take** (`i0-fix-13566`), section 2.4 |
 | #13482 (65936969b, ruskyandrei) | open | owned plot without an owning city: `setImprovementType`, `AcquireWaywardPlots`, `DoAlterWorkingPlot`, builder AI dereference the missing city (crash; reached from Lua `Plot:SetOwner(p, -1)`, `SetCityPurchaseID(-1)`, or a NewOwner improvement for a builder with no cities) | has the bug [C: cherry-picks onto the pin without conflict] | **take** (`i0-fix-13482`), section 2.4; low severity (mods or rare paths) |
-| #13395 (6949d5787, ruskyandrei) | open | Lua hooks raised inside `acquireCity`/`CvCity::kill` release the game core lock while the city is half-built or deleted; a UI script reads freed city data (crash in `CvCity::GetStaticYield`, timing-dependent, long autoplay games) | has the bug [C: cherry-picks without conflict] | **take** (`i0-fix-13395`), section 2.4 |
+| #13395 (6949d5787, ruskyandrei) | open | *Corrected 2026-11-29 (one-off 9089, section 2.4a): the mechanism is wrong.* GameEvents hooks raised inside `acquireCity`/`CvCity::kill` run their listeners while the city is half-built (seen live, 3.6); the PR's claim that the hook's game-core lock release is what lets interface scripts read the city does not hold: interface Lua takes no game-core lock, so deferring the hooks does not keep it out. No crash of ours was ever traced to this. (Replaced: "release the game core lock while the city is half-built or deleted; a UI script reads freed city data (crash in `CvCity::GetStaticYield`, timing-dependent, long autoplay games)", upstream's description taken as fact.) | the listener window exists [C, L 3.6]; the crash is not shown | **take** (`i0-fix-13395`), section 2.4; kept in the pins, its value re-assessed in 2.4a |
 | #13423 (34210e4d1) | merged | pathfinder nodes freed without destructors: each node's child vector leaks on every map init and load | **already covered** by our a4678f41b (children in one list per pathfinder; `CvAStarNode` keeps only `m_iNumChildren`) [C] | already covered |
 | #13569 (163febdd7) | merged | counterspy crash in `LogSpyStatus` | already covered by our 040b063ea (tracker 0080) | already covered |
 | #13573, #13574 | merged | our 0096 and 0103, sent upstream | in the pins | already covered |
@@ -360,7 +360,128 @@ deferral reads each hook's arguments back through `ICvEngineScriptSystemArgs1::C
 GetString`. The server's local args object implements them 0-based, and the remote route forwards them to the EXE's
 object over IPC, so the deferral works in the server; on the remote route each deferred hook costs one IPC call per
 argument (about 5 hooks per capture, upstream's count). Its index guess (`GetType(0) == ARGTYPE_NONE` means 1-based) is
-upstream's and was not checked against the EXE [I].
+upstream's and was not checked against the EXE [I]. *The lock this paragraph's PR relies on: 2.4a (2026-11-29).*
+
+### 2.4a Is #13395's lock real? Re-assessment after the review on #13708 (one-off 9089, 2026-11-29)
+
+**For the owner, in plain words.** schnetziomi5 is right about the part that matters. The game-core lock exists, and
+the DLL does let go of it around every Lua hook, but interface scripts never needed that lock to read the DLL, so
+letting go of it does not let them in and holding the hooks back does not keep them out. What #13395 really changes is
+smaller: the few GameEvents listeners that run during a capture now see the finished city instead of a half-built one.
+That change is harmless and was tested, but it is not the crash fix it says it is, and none of our crashes was ever
+traced to it. The real fault (an interface script keeping a city or unit after the DLL deleted it) is handled
+elsewhere: upstream's #13489, already in our 5.5 pins, and our server's stale-instance guard (0576). Recommendation:
+keep it in our pins for now, and take it out of #13708 (its fate belongs to #13395's own thread); if the owner keeps
+it in #13708, its description there must change (wording below).
+
+Sources read 2026-11-29 [C unless marked]: the fork at the pins x64 `ac472986a` and i0 `a7949901d` (clone
+`C:/c5-64bit-work/0902/fork`, read only; line numbers are the same in both pins), the cherry-pick b2da2eaaf, this
+repository's `server/`, the knowledge base cited per line, and the read-only thread of upstream #13395 (`gh api`,
+comments of 2026-11-23..25 by JohnsterID and schnetziomi5) and the #13708 comment of 2026-11-29 10:55 UTC. No game
+was run, nothing was posted.
+
+**1. What #13395 assumes.** Its commit message and code comments (b2da2eaaf, `CvLuaSupport.h` class comment,
+`CvPlayer.cpp` 3986-3990, `CvCity.cpp` 2235-2238): "every Lua hook releases the game core lock, which lets UI scripts
+run", so while the hooks inside `acquireCity`/`kill` are queued the UI cannot read the inconsistent city. That is a
+claim about the DLL's game-core lock (`ICvEngineUtility1::Get/Release/Has/TryGameCoreLock`, `ICvDLLUtility.h`
+343-346), the EXE's recursive lock, not about a critical section of the DLL's own or the EXE's Lua section.
+
+**2. What exists in the 32-bit game.**
+- The lock exists and the core thread holds it through `Update`: `CvDllGame`/`CvDllPlayer` take it in their
+  constructors (`CvDllGame.cpp` 27/33, `CvDllPlayer.cpp` 26/32) [C]; `interfaces-and-traffic.md` 5 [C decompile; L].
+- The DLL does release one level around every raise: `LuaSupport::CallHook`, `CallTestAll`, `CallTestAny`, both
+  `CallAccumulator` (`CvLuaSupport.cpp` 424-506; the `bHadLock` pattern at 432, 448, 464, 480, 496) [C]. The comment's
+  reason is a deadlock, not a gate: the main thread may hold the Lua lock while it waits for the game-core lock.
+- **Interface Lua does not take the lock.** At the pin `GetGameCoreLock` is called only in `CvAStar.cpp`,
+  `CvDllGame.cpp`, `CvDllPlayer.cpp`, `CvPlot.cpp`, `CvTacticalAI.cpp`, `VP64SpeedDanger.inl` and `Lua/CvLuaSupport.cpp`
+  (the `Call*` above); no `CvLua*` method file takes it [C grep]. The same at 4f4daac70:
+  `../07-architecture-decisions/architect-2026-11-17-p15-review.md` section 1 [C].
+- **What actually orders interface Lua and the AI is the EXE's Lua critical section.** The EXE's `Call*` enters it on
+  every raise, listener or not (`../08-performance/speedup-p2-gameevents.md` 11.1 [C; L: 161,273 of 161,273 raises]).
+  The main thread holds it while it runs interface Lua (12,256 holds, 0.861 s per M turn, longest 581 ms) and the AI's
+  thread waits for it at its raises (0.574 s per M turn) (11.3 [L, indication]). So a raise is the point where the AI
+  waits for interface Lua to finish; between raises the two run side by side.
+- **The exception the PR's model fits.** A few interface calls go through EXE bindings that construct a
+  `CvDllGame` wrapper (the EXE's GetGame+GetPlayer helper, call site 0x40C165) and so do wait for the lock: live, a
+  91.2 ms UI wait ended when the core let go inside the `PlayerCanEverResearch` hook
+  (`interfaces-and-traffic.md` 9.1, 1305 R2 [L]); the 4660 deadlock stack shows a UI Lua binding blocked in `GetGame`
+  (`perf/evidence/0437/4660/deadlock-stacks.txt` [L]). Upstream found the same on 2026-11-24: without EUI no top-panel
+  tooltip waited during a 5 s sleep inside `PlayerDoTurn`; with EUI only Science did (its research-agreement lines read
+  deals through such engine functions); the DLL's own Lua functions never waited.
+- Concurrency in numbers: on our route 98.3 % of interface Lua calls in AI turns are made with no `Update` in flight,
+  0.3 % during one (`proxy-design.md` 16.7 correction, issue 2805 [L], huge save, 10 AI turns).
+
+**3. What exists in the 64-bit product.** The same model. The server's game-core lock is a real `CRITICAL_SECTION`
+(remote route `s_csCore`, `server/src/remote/srv_remote_objects.cpp` 19 and 53-90; direct server
+`server/src/srv_ifaces.cpp` 80-97, 365-383), per-thread depth, mirrored from the EXE's live wrappers on each served
+call (`LockSync`, `srv_rt.cpp` 392 and 605; `srv_remote_objects.cpp` 511-570) [C]. An interface Lua call from the EXE's
+main thread is served on the ui channel and runs the DLL's Lua methods with the depth the EXE thread's wrappers give,
+normally 0 (the `Count("Months")` race, `proxy-design.md` around line 2665 [C]). So in the server too the lock does not
+keep interface Lua out. The deferral itself works in the server: `SrvArgs` answers the getters 0-based
+(`server/src/srv_lua.cpp` 359-392; `GetType(0)` on a non-empty object returns the first argument's type, so
+`DeferHook`'s `uiFirst` is 0, correct) [C]; with `GameEventsOneCrossing` a deferred hook materialises the EXE's args
+object (speedup-p2 3.1) [C]. Not seen live on the product route: every recorded server report says "materialised 0"
+(no capture in those windows; `perf/evidence/0504/4804`, `4808/soak`) [C grep].
+
+**4. Does the change fix a real fault?**
+- *What it does change [L].* The hooks raised inside the scope run their listeners on the raising thread. On the
+  batch-2 pin three `SetPopulation` listeners saw the old city at population 0 and then the new city at 1; with the
+  take they all see the complete city (3.6, one capture with EUI, both arms clean). That is a consistency improvement
+  for listener scripts and mods, not a crash fix: in that window the city object is alive and sized (the old city is
+  freed only at `deleteCity`, `CvPlayer.cpp` 3998, after `PreKill` at 3993; the new city's vectors are sized by
+  `reset` at the start of `CvCity::init`, `CvCity.cpp` 587, before any hook) [C]. A side effect: replayed hooks carry
+  their original arguments but meet the final state (a `SetPopulation` from 28 to 0 is delivered when the plot already
+  holds the new city) [C, 3.6 log].
+- *The crash it names [C/I].* `CvCity::GetStaticYield` (`CvCity.cpp` 2788-2792) only indexes `m_aiStaticCityYield`
+  (a `std::vector`, `CvCity.h` 2055), so a fault there means a dead `this` or an unsized vector: a city object read
+  after `deleteCity` freed it, or between `addCity` (`CvPlayer.cpp` 42224-42229) and `reset` in `initCity` (2936-2941).
+  Neither window contains a raise on the core thread [C], so only another thread reads them: interface Lua, which the
+  deferral does not stop [I]. Removing the raises inside the scope also removes points where the AI would have waited
+  for a running interface Lua call before freeing the city (the `PreKill` `SetPopulation` raise sits just before
+  `deleteCity`), so for the cross-thread race the take is at best neutral [I]. Upstream's own test (2026-11-23: 2 of 3
+  captures hit "Invalid instance!" on master, 0 of 4 with the PR) was withdrawn by its author the next day after the
+  sleep test above; it is 7 captures, not evidence either way.
+- *Our records.* No crash log, ticket or note of this project shows a fault in `GetStaticYield` or in a capture: the
+  only hit for `GetStaticYield` in `research/` and `tracker/` is upstream's description in 2.2 [C grep 2026-11-29];
+  `known-crash-causes.md` lists #13395 under K20 only as a carried fix. The related class we did see is K8: interface
+  Lua calling a `CvUnit` method through an instance whose unit was freed (laptop crash e711, 2026-11-19,
+  `lua-stale-instance.md` 1), fixed by the server's stale-instance guard (units and cities) and, on 5.5, made a Lua
+  error ("Invalid instance!") by upstream #13489, which is in Release-5.5 and so in both pins (dae4c612e ancestor of
+  b0bce8c2f, ac472986a, a7949901d [C]; `vp55-patch-side.md` 3). That is the protection for the fault #13395 describes;
+  upstream's remaining gap (the city's parts are freed before its Lua handles are cleared) is what schnetziomi5 said on
+  2026-11-25 he will fix in #13489's destructors.
+
+**5. Performance.** None claimed and none expected: the take adds work (copying and replaying 3 to 6 hooks per capture
+or city destruction; on the product route with `GameEventsOneCrossing` each deferred hook materialises the EXE's args
+object, a few crossings of about 1-2 us each, speedup-p2 9.3) and removes none. 3.6's capture times (772 ms with the
+take, 1,087 ms without) are one run each on a shared workstation inside a Lua-channel call: not a measurement
+(PERFORMANCE.md). The identity runs show no game change (2.6, 3.5; the hosts there run no interface Lua). It is in
+speedup-p2's census only because it is the one place the DLL reads an args object back (speedup-p2 2). Its standing
+cost is maintenance: it conflicts with the `-ia` instruments patch at every pin change (3.2; `validation-tiers.md`
+around line 1184; ticket 0825).
+
+**6. Recommendation and what dropping costs.**
+- *Our pins: keep for now.* It is harmless, tested (2.6, 3.5, 3.6) and played in every beta since pin batch 3
+  (2026-11-17); removing it needs a pin batch, two builds and the crossed save test for no gain. Drop it at the next
+  pin change if upstream closes #13395 (one fewer `-ia` conflict).
+- *#13708: drop it* (preferred). It is another contributor's open PR under dispute on its own thread, nothing of the
+  64-bit work depends on it (the server's materialising path is only used when `DeferHook` calls getters), and
+  carrying it makes #13708 argue a point its reviewer has already rejected. Cost: #13708's DLL tree would differ from
+  the tree the betas ran by this one commit (4edb1c963; `../07-architecture-decisions/architect-2026-11-27-upstream-pr-dll-fixes.md`
+  section 2 and D293's "tree equals x64-vp55" proof), so the PR text should say so; the removal touches only
+  `CvCity.cpp`, `CvPlayer.cpp`, `Lua/CvLuaSupport.{h,cpp}` and no other commit of the PR builds on it (not checked by
+  a rebase here). D293 put it in on the owner's word ("Include with credit"), so this is the owner's call.
+- *If kept in #13708:* the text must change. Today's drafts (`tools/export/drafts/dll-fixes/15-credit-deferred-lua-hooks.txt`,
+  `tools/export/drafts/pr.md` line 174) repeat "every Lua hook lets interface scripts run", which is the claim refuted
+  above. Suggested wording: "GameEvents hooks raised inside `acquireCity` and `CvCity::kill` are queued until the city
+  is consistent, so their listeners no longer see the old city at population 0 or the new city before its population
+  is restored. This does not close the race between interface Lua and the AI's thread: interface Lua does not take
+  the game-core lock."
+- *Not verified:* a capture on the product route with the take (no materialisation on record); a capture by combat
+  rather than `Player:AcquireCity`; whether any shipped mod or EUI listener behaves differently because replayed hooks
+  meet the final state; which EXE Lua bindings take the lock (only the GetGame helper's call sites are known). None of
+  this needs a live run to decide #13708; a live run would only be needed to claim a crash fix, which this
+  re-assessment does not.
 
 ### 2.5 Builds (2026-11-16)
 
@@ -768,3 +889,302 @@ described shot, `stop`, front end restored, `set-dll --previous`. Results in `ev
   capture took 772 ms (batch 3) and 1,087 ms (pin) inside the Lua call. Shots in the Visual Checks feed (issue 0463,
   diagnostic). Not checked: a capture by a unit in combat (the probe calls the capture function directly), the
   product route, and the UI-thread race itself (no crash was reproduced on the old pin; the hook log shows the window).
+
+## 4. Fork #19: Lua bindings with a major-only player index, the sweep after 0902 (ticket 0926, 2026-11-29)
+
+Written 2026-11-29 12:22-14:15 EST by impl-0926 (account B). Extends 0902's guard (`player-limits.md` 9.1: 36
+city-state bindings) to every Lua binding of any class whose index reaches a major-only check. Known-crash table row
+K39 (`../06-tooling-and-workflows/known-crash-causes.md`).
+
+### 4.1 The report and the cause [C] [L]
+
+- Fork #19 (2026-11-29 17:09 UTC, external tester, 0.1b5h2 = DLL `8459e414d`, VP 5.5 + EUI + about 20 UI mods, turn
+  159): `dll-fatal: ePlayer >= 0 && ePlayer < MAX_MAJOR_CIVS` at `CvDiplomacyAI.cpp:5311`. The server's D119 report names
+  the call: `Player.IsFriendDenouncedUs(a Player object, 63) on the ui channel`. Files in
+  `C:/c5-64bit-work/reports/fork19` (`x/` the logs zip; `dl/` the save `AutoSave_0159 BC-0215` and `shell_composite.log`,
+  downloaded under D323, untrusted, never committed).
+- **63 is the barbarians' ID** (`BARBARIAN_PLAYER` = `MAX_CIV_PLAYERS` = 63), not a city state. (Correction: the ticket's
+  first read said "a city state"; the same binding stops on a city state's ID too.)
+- Path [C] at both beta 6 pins (x64 `ac472986a`, i0 `a7949901d`; the same at h2 `8459e414d`):
+  `CvLuaPlayer::lIsFriendDenouncedUs` passes Lua argument 2 unchecked to `CvDiplomacyAI::IsFriendDenouncedUs`
+  (`return GetFriendDenouncedUsTurn(ePlayer) != -1`), whose first line is
+  `PRECONDITION(ePlayer >= 0 && ePlayer < MAX_MAJOR_CIVS, ...)` (line 5311). `PRECONDITION` is live in release builds
+  (`CvGameCoreDLLPCH.h:83` -> `CvPreconditionFailedFormat` -> trap); `ASSERT` is not fatal (`CvAssert.h`: a box only when
+  `CVASSERT_ENABLE`). The stock 32-bit game stops on the same check with the DLL's own box.
+- Reproduced [L] (2026-11-29 13:02 EST): the probe's first direct call `me:IsFriendDenouncedUs(63)` on 0902's release
+  build of the pin tree (`F:/c5-64bit-work/0902/layout-b-rel`, DLL `8ca970de...`, tree = `ac472986a`) ended the headless
+  game: `EXCEPTION 0xC000001D in arm autoplay`, `CvAssert.log` "Precondition failed in CvDiplomacyAI.cpp:5311, Expression:
+  ePlayer >= 0 && ePlayer < MAX_MAJOR_CIVS". Run `C:/c5-64bit-work/0926/runs/x64-base-pinrel`.
+
+**The caller [I].** Not identified. The reporter's `Lua.log` tail is one line (logging off), and the save carries only
+mod IDs. VP's and EUI's own calls pass majors only: `DiploGlobalRelationships.lua` (the active player; third parties
+from 0 to `MAX_MAJOR_CIVS - 1`) and EUI's `GetMoodInfo` (`EUI_tooltip_library.lua` 858: `otherPlayer:IsFriendDenouncedUs(playerID)`
+for every met non-minor `otherPlayer`). `GetMoodInfo(63)` would make exactly the reported call (a major `otherPlayer`,
+`playerID` = 63), but EUI calls it only for a non-minor city owner that the active team is not at war with
+(`CityBannerManager.lua` 266) or a civ in the diplo list, never the barbarians. The likely source is one of the
+reporter's UI mods that loops over all players, filters `not IsMinorCiv()` (which lets the barbarians through) and
+asks a major about each, or that passes the barbarians to EUI's `GetMoodInfo`; the reporter's list: Diplomacy Log,
+Alliance Watch, City-States Leaders for VP, Spy Helper, Quest Log and others. With the fix the call is refused and
+the refusal line in `CustomMods.log` names the Lua file and line (when the DLL's logging is on).
+
+### 4.2 The sweep [C]
+
+Script `server/evidence/0926/find_major_index_all.py <fork>/CvGameCoreDLL_Expansion2 [--chains] [--minor]`
+(seconds; `show_fn.py` beside it prints function heads for the hand read). Method:
+1. Every `Class::Function` in the DLL (all classes) whose body has a `PRECONDITION` bounding a parameter by
+   `MAX_MAJOR_CIVS` (`<` or `<=`): 475 functions at `ac472986a`.
+2. Closed over calls that pass the same parameter on, by name, narrowed by the receiver's class where it is
+   recognisable (an accessor declared in a header, `GET_PLAYER`/`GET_TEAM`, a local of a `Cv` type, an unqualified
+   call; an unknown receiver matches any class, so the closure errs on the side of too many): 1,063 functions.
+3. Every Lua binding (`Lua/*.cpp`, hand-written bodies and `BasicLuaMethod(L, &CvX::f)` forwards) that passes a value
+   into such a parameter (loop variables and constants left out): 191 bindings, 332 binding-callee pairs.
+4. Marked automatically: bindings 0902 already guards (36), and paths where some step tests the index against the
+   major range first (`p >= MAX_MAJOR_CIVS`, `isMajorCiv()`): 175 lines. The rest read by hand with `--chains` (each
+   step's lines that return or test the index).
+
+Reach is judged for any index a script can pass that is not a major: a city state (at war or not), the barbarians
+(always at war, never a league member), `NO_PLAYER` where the binding does not answer it first, and indices above 63.
+
+**Guarded by 0926 (92 bindings, fork commit `79e4e8100`).** Refused value in brackets; "(no-op)" for actions:
+- Player, diplomacy (CvDiplomacyAI): IsFriendDenouncedUs, IsFriendDeclaredWarOnUs [false]; IsDoF, IsDoFMessageTooSoon
+  [true: too soon], GetDoFCounter [-1]; IsUntrustworthyFriend [false, after its own NO_PLAYER answer];
+  IsWantsPeaceWithPlayer, IsWillAcceptPeaceWithPlayer, IsActHostileTowardsHuman [false]; GetTreatyWillingToOffer
+  [NO_PEACE_TREATY_TYPE]; CanRequestCoopWar (both indices) [0, the binding pushes an integer]; GetCoopWarAcceptedState
+  (both) [NO_COOP_WAR_STATE]; GetVictoryDisputeLevel, GetWonderDisputeLevel, GetMinorCivDisputeLevel [DISPUTE_LEVEL_NONE];
+  GetWarmongerThreat [THREAT_NONE]; IsDemandEverMade [false]; GetNumCiviliansReturnedToMe, GetNumLandmarksBuiltForMe,
+  GetNumTimesCultureBombed, GetNegativeReligiousConversionPoints, GetNegativeArchaeologyPoints [0]; the 18 promise
+  getters IsPlayerBroken*/IsPlayerIgnored* (Military, Expansion, Border, AttackCityState, BullyCityState, Spy,
+  NoConvert, NoDigging) and IsPlayerBrokenCoopWarPromise, IsPlayerForgivenForSpying [false];
+  GetNumTurnsMilitaryPromise/ExpansionPromise/BorderPromise [-1]; GetOtherPlayerNumProtectedMinorsKilled/Attacked [0];
+  IsDenouncedPlayer, IsDenouncingPlayer [false], GetDenouncedPlayerCounter [-1]; IsPlayerRecklessExpander [false];
+  GetRecentTradeValue, GetCommonFoeValue, GetRecentAssistValue [0]; IsNukedBy, IsAngryAboutSidedWithTheirProtectedMinor
+  [false]; GetNumTimesRobbedBy, GetNumTimesIntrigueSharedBy [0]; WasResurrectedBy, WasResurrectedThisTurnBy [false];
+  IsAskedToStopConverting, IsAskedToStopDigging [false]; GetNumWondersBeatenTo [0], SetNumWondersBeatenTo (no-op);
+  MoveRequestTooSoon [true]; GetVassalProtectScore [0]; IsTradeItemValuedImpossible (CvDealAI) [false]; GetOpinionTable
+  [an empty table]; DoForceDoF, DoForceDenounce (no-op). IsHasPaidTributeTo [false] and DoForceDoF also check the
+  calling player's own ID, which they pass on (`Players[cs]:IsHasPaidTributeTo(major)` stopped the game).
+- Player, culture (CvPlayerCulture): GetInfluenceOn, GetInfluenceOnTimes100, GetLastTurnInfluenceOn,
+  GetLastTurnInfluenceOnTimes100, GetInfluenceMajorCivSpyRankBonus [0]; GetInfluenceLevel [NO_INFLUENCE_LEVEL];
+  GetInfluenceTrend [INFLUENCE_TREND_STATIC]; GetTurnsToInfluential [999]; ChangeInfluenceOnPlayer (no-op);
+  GetInfluenceSpyRankTooltip: a city state keeps its own (safe) branch, any other non-major index gets the text for no
+  player.
+- City (CvCityEspionage::GetSpyAssignment): HasDiplomat, HasSpy [false; NO_PLAYER keeps its stock answer];
+  HasCounterSpy [false] and GetCounterSpy [-1] on a city of a city state or the barbarians (the city's owner is passed);
+  DoCityEventChoice's spy owner (no-op; NO_PLAYER keeps the stock path).
+- Game: DoMinorPledgeProtection, DoMinorGiftTileImprovement, DoMinorBullyGold, DoMinorBullyUnit (the major; no-op);
+  GetResearchAgreementCost [0; its check is `<= MAX_MAJOR_CIVS`, so the binding lets `MAX_MAJOR_CIVS` itself through as
+  before]; GetRenewDeal [-1], GetRenewDealGoldPerTurn, GetRenewDealResourceCount [0] (both indices).
+- Deal: GetRenewDealMessage (the other player) [""]. Team: GetVassalTax [0], GetNumTurnsSinceVassalTaxSet [-1]
+  (`BasicLuaMethod` forwards, now checked before the forward).
+- Plot: GetBuildTypeNeededToImproveResource on a plot owned by a city state or the barbarians [-1]. **VP's own UI
+  reaches it:** `WorldView.lua` 959, ctrl+click with a worker or work boat on a plot with a resource calls
+  `plot:GetBuildTypeNeededToImproveResource()`, which passes the plot's owner to
+  `CvPlot::getImprovementTypeNeededToImproveResource` (`PRECONDITION(ePlayer == NO_PLAYER || ePlayer < MAX_MAJOR_CIVS)`).
+  A city state's resource plot ended the game on that click [C, not played].
+
+**Read and left unchanged (safe for every non-major index) [C]:** CountAggressiveMilitaryScore (the AI calls it for
+city states; the major-only block is behind `isMajorCiv()`), IsCapitalCapturedBy (the binding passes
+`bCurrently = true`, which skips the capture records), GetVassalTreatedScore/DemandScore/TaxScore/TreatmentLevel/
+TreatmentToolTip (each returns at `!IsVassal(ePlayer)` first), ChangeInfluenceOnAllPlayers (loops over majors),
+League.DoProposeEnact/DoProposeRepeal (`CanEverPropose` refuses city states; the barbarians are never members), the
+Deal Add*/IsPossibleToTradeItem/GetReasonsItemUntradeable family (`IsPossibleToTradeItem` returns false outside
+[0, MAX_MAJOR_CIVS) first), the RANGE-CHECKED lines of the script (GetDominationResistance, GetFriendshipChangePerTurnTimes100,
+the tourism-modifier and trade-route family through `GetFranchiseTourismMod`'s `isMajorCiv()`, Unit.Kill/SetDamage/
+ChangeDamage, Team.CanSetVassalTax, the influence trade-route bonuses), Game.GetAdvisorCounsel (the active player, not
+a Lua value).
+
+**Not guarded, narrow [C]:** Plot.SetImprovementType and Plot.ChangeBuildProgress with a builder that is not a major
+reach `CvMinorCivAI::SetSiphoned(eBuilder)` only for an improvement with `LuxuryCopiesSiphonedFromMinor` on a city
+state's plot; refusing every non-major builder would change legitimate calls, so they stay as they are (a script would
+have to place such an improvement in a city state's land in a city state's or the barbarians' name).
+
+**Outside this ticket [C], for a follow-up if the MC wants one:** the reverse checks. `Game.DoMinorPledgeProtection`,
+`DoMinorGiftTileImprovement`, `DoMinorBullyGold`, `DoMinorBullyUnit` and `DoMinorGiftGold` also stop on a minor
+argument that is a major (`PRECONDITION(eMinor >= MAX_MAJOR_CIVS)`), and `GetRenewDeal*` on two equal indices
+(`PRECONDITION(ePlayer1 != ePlayer2)`). `--minor` lists the minor-only parameters. Arrays sized `MAX_MAJOR_CIVS`
+indexed without any check were not swept (an out-of-range read gives a wrong value, not a stop).
+
+**The change [C].** `Lua/CvLuaMajorCivIndex.h` (new) declares `CvLuaIsMajorCivIndex(L, eMajor, szClass, szFunction)`;
+0902's file-static helper in `CvLuaPlayer.cpp` became that function (same body, the log line now `"%s.%s: ..."` with
+the class), and the Player bindings keep calling `IsLuaMajorCivIndex(L, e, name)`, a wrapper that passes "Player", so
+0902's 36 call sites are unchanged. One counter for all classes: the first 20 refusals are logged. The header is listed
+in `CvGameCoreDLL_Expansion2.vcxproj` and `VoxPopuli.vcxproj` (and their filters). Not in the PCH, so only the six
+`CvLua*.cpp` objects change. Same text for the 22 and 43 builds.
+
+### 4.3 Fork branches (fork copy `C:/c5-64bit-work/0926/fork`, D293 clone)
+
+*Corrected 2026-11-29 (ticket 0939): both branches were pushed by the MC (15:0x EST), and the pin branches
+`x64-vp55-defer-render-events` and `i0-vp55` were fast-forwarded to 79e4e8100 / 8f588d2ea (`git ls-remote` 15:21 EST).
+Was: "nothing pushed".*
+
+| Branch | Base (beta 6 pin, pushed) | Commit | Notes |
+|---|---|---|---|
+| `x64-0926-lua-major-index-sweep` | `ac472986a` (`x64-vp55-defer-render-events`) | `79e4e810066d7a0c12007f0427eb7b93e28e54f0` | 11 files, +548 -8 |
+| `i0-0926-lua-major-index-sweep` | `a7949901d` (`i0-vp55`), worktree `C:/c5-64bit-work/0926/fork-i0` | `8f588d2ea2...` (cherry-pick, no `-x`) | `range-diff`: the same patch |
+
+Author and committer = `C:/c5-64bit-work/0759/author.txt` (checked;
+D329). The scan on both trees after the commit lists the same 13 remaining bindings (all in "left unchanged" or
+"narrow" above).
+
+### 4.4 Builds and probe games [L]
+
+Builds (2026-11-29, workstation, this repository's tools at `task-0926-lua-major-index-sweep` = main 093478acc + notes;
+stubs `C:/c5-64bit-work/keep/pins-5.5/deps-x64-release/stubs`; all through `perf/quietlock/quietlock.py run`):
+
+| Build | Command | DLL SHA-256 | Size | Notes |
+|---|---|---|---|---|
+| x64 fast 22 | `tools/x64-dll/build.py --src C:/c5-64bit-work/0926/fork --unlocked --config fast` | `8127ea9f60c6e6fd20be12f96766f6e6e1dbb1177437e87bf69ccc295d0740fb` | 16,294,912 | 12:49-12:53 EST, 225 s, 0 errors; layout `F:/c5-64bit-work/0926/layout-fast22/bin` (0902's `layout-b-fast22`, DLL and PDB swapped) |
+| x64 fast 43 | the same with `--major-civs 43` | `3f6f8292ab89953fc73741b9a16d348ce7a5568c1fd75a6ba1bb732a17637bed` | 16,288,256 | 277 s, "Release-5.5-41-g79e4e81006+m43 Clean"; layout `F:/c5-64bit-work/0926/layout-fast43/bin` |
+| x64 release | `build.py ... --config release --shorten` | `a88637b09490e2b7ea5bd9439f5a172fa8eb4c8daef3386f5ec0a94a7fa9c4a3` | 16,679,936 | 13:08-13:16 EST, LTO link 304 s (peak private 9.6 GB, the link place), narrowing 799 vs 808 (0 new), 0 unresolved, "Release-5.5-41-g79e4e81006 Clean"; layout `F:/c5-64bit-work/0926/layout-rel/bin` (0902's `layout-b-rel` = the pin layout, DLL and PDB swapped) |
+| x86 debug | `sh server/evidence/0902/build_x86.sh C:/c5-64bit-work/0926/fork-i0 debug` | `fac503a10d8cce3294b9ff38da820b6097e44bbde3aa3fd7ffa13b45345d1693` | 22,137,856 | compile check, no LTO |
+| x86 release | the same, `release`, inside the link place (`C:/c5-64bit-work/0926/x86_rel_linkplace.py`, scratch: `linkplace.acquire` around `build_x86.sh`) | `92d10a26ebb5d8397be2e646cf7cde93a605a802d0e4fd5703c18135c5663cd8` | 13,475,840 | 13:17-13:26 EST, waited 4 min for 0927's link, link 228 s, "Release-5.5-28-g8f588d2ea2 Clean"; kept at `F:/c5-64bit-work/0926/x86-rel` |
+
+The two LTO links ran one after the other on MC-B's grant (#22629 thread, D121). `server/evidence/0902/objcmp.py
+F:/c5-64bit-work/0902/x64-fast-b F:/c5-64bit-work/0926/dll-fast22` (the pin tree's fast build against the fix's): 169 of
+178 objects byte-equal; the 9 that differ are the six `Lua/CvLua{Player,City,Game,Deal,Plot,Team}.obj` and the three
+that embed the version string (`CvDllContext`, `CvGame`, `CvGlobals`) [C].
+
+Probe (`server/evidence/0926/probe_0926.lua`, run by `sh server/evidence/0926/run_probe.sh <x64|x86> <bin or DLL>
+<run dir> 5 [probe]`, 0902's runner with the probe as an argument; VP 5.5 Continents Tiny fixed seed, 4 majors, 8 city
+states, 5 turns). Before turn 0 it founds a city for the first major and the first city state at their settlers, then
+calls: two direct `IsFriendDenouncedUs` calls (63 and the city state's ID; no pcall), every guarded Player getter with
+(city state, 63, `MAX_MAJOR_CIVS`, -1, 100), the two-index and other-shape bindings, the setters and actions, the Game,
+Team, City and Plot bindings, the two calling-player-ID cases on the city state's instance, and the getters again with
+the second major (VALID lines). Run folders `C:/c5-64bit-work/0926/runs/`.
+
+| Run | DLL | Result |
+|---|---|---|
+| x64-base-pinrel | 0902's release of the pin tree, `8ca970de...` (= `ac472986a`) | **game ended** at the first direct call `IsFriendDenouncedUs(63)`: exception 0xC000001D, `CvAssert.log` "Precondition failed in CvDiplomacyAI.cpp:5311" (13:02 EST, run_server exit 2) |
+| x64-fix-fast22 | fast 22 `8127ea9f...` | PASS 472/472, turn 5 (38.5 s) |
+| x64-fix-fast43 | fast 43 `3f6f8292...` ("MAX_MAJOR_CIVS 43", city state 43) | PASS 472/472, turn 5 |
+| x64-fix-rel | release `a88637b0...` | PASS 472/472, turn 5 |
+| x86-fix-rel | release `92d10a26...` (c5h, `--no-mods`) | PASS 472/472, turn 5 (host 176 s) |
+
+x64 = x86 on the probe: the 544 `P0926|` lines of x64-fix-rel and x86-fix-rel are equal (CR stripped) but for the
+five `GetOpinionTable` lines, which print the empty table's address; the 70 VALID values included. The refusal lines
+in `CustomMods.log` name the probe's file and line for the direct calls (`probe_0926.lua:54:` and `:56:`) and
+"(unknown)" for the `pcall`ed ones (0902's level-2 note), and stop after 20 ("later refusals are not logged").
+The baseline needs one run only: the probe stops at its first line on any build without the fix.
+
+**The D24 save test [L] (2026-11-29 13:33-14:05 EST, MC-B's yes).** `C5_RELEASE=Release-5.5 python -I tools/d10/run_d10.py
+--out C:/c5-64bit-work/0926/d10 --games tiny,standard --allow-subset --x86-dll F:/c5-64bit-work/0926/x86-rel/CvGameCore_Expansion2.dll
+--srv-bin F:/c5-64bit-work/0926/layout-rel/bin --jobs 4` on the two release builds: **PASS**, parts 1-3 for tiny
+(32,901 rows) and standard (364,463 rows), huge not run (the hotfix selection), wall 1,922 s (the machine had 10 heavy
+jobs of others; 0902's same run took 550 s). Report `server/evidence/0926/d10-report.txt`.
+
+**Identity (x64 = x86) [I] + [L].** The changed code runs only when Lua calls one of the 92 bindings with an index
+outside the range, a call that stops the pin's game, so no game the pin can finish takes a new path; the D24 save test
+plays with no Lua UI and does not reach these bindings.
+
+### 4.5 For the MC: the pin move (not done here; done by ticket 0939, section 4.6)
+
+The fix is one commit on each beta 6 pin; moving the pins is the MC's procedure, as for 0902 (player-limits.md 9.1,
+"The pin branches for beta 6"): push the two branches (or fast-forward `x64-vp55-defer-render-events` and `i0-vp55`
+to them, after the D329 re-authoring check), then `deps/dll.lock` (commit `79e4e8100...`, describe
+`Release-5.5-41-g79e4e81006`, fingerprint by `tools/x64-dll/src_fingerprint.py --git <clone> --commit 79e4e8100`),
+`deps/i0.lock` (`8f588d2ea2...`, `Release-5.5-28-g8f588d2ea2`), `proxy/gen/regen_model.py --src <pin source> --lock
+deps/dll.lock --write`, the purity re-audit (as 0923), and the PGO retrain (as 0914; the locked profile is the old
+pin's, so the take records `pgo_retrain.needed`). Whether it makes Monday 22:00's beta 6 cut is the MC's call: the
+source change is small and probed, but the retrain and the release take are the long steps (0914's retrain and a
+take each run for hours on this machine).
+
+### 4.6 The pin move: both locks on 0926's commits, the purity re-audit, the PGO retrain (ticket 0939, 2026-11-29)
+
+Ticket 0939, account B, impl-0939, branch `task-0939-pin-move-0926` (from main 953eb16c7), 2026-11-29 15:06-xx EST,
+on the workstation with other teams' builds and games running (times are indications, COMMON 23). Steps of 0914
+(`speedup-p1-pgo.md` 14) and 0923 (`proxy-design.md` 17.5c), outputs on F: (`F:/c5-64bit-work/0939/`).
+
+**Fork (D329, D301)** [C]: `x64-0926-lua-major-index-sweep` 79e4e8100 and `i0-0926-lua-major-index-sweep` 8f588d2ea:
+author = committer = the public handle of `C:/c5-64bit-work/0759/author.txt`, no cherry-pick line (`git log
+--format`). Pushed by the MC; the MC fast-forwarded `x64-vp55-defer-render-events` (was ac472986a) and `i0-vp55`
+(was a7949901d) to them (`git ls-remote` 15:21 EST). Trees: 79e4e8100 `ff6f05d37`, 8f588d2ea `55e06d0e4`.
+
+**Locks** [C]:
+
+| Lock | Commit | Describe | Fingerprint (`src_fingerprint.py --git <fork copy> --commit`, and `--dir` of the plain copy for x64) |
+|---|---|---|---|
+| `deps/dll.lock` | `79e4e810066d7a0c12007f0427eb7b93e28e54f0` | `Release-5.5-41-g79e4e81006` | v1 `4d54e47adf82c72e40addef35fa79b1bb399780e85458406a62957bceb743bee`, **493 files** (one more: `Lua/CvLuaMajorCivIndex.h`) |
+| `deps/i0.lock` | `8f588d2ea2b9260b89f49222e07668253a0aee3e` | `Release-5.5-28-g8f588d2ea2` | v1 `4dcdc21e1d47186743652cd4b8d53a618bef09c19a21aa7fa9a031dbe1dd6ab6`, 485 files |
+
+i0.lock `release` = 0926's x86 release of 8f588d2ea, taken over by hash (`92D10A26...5663CD8`, 13,475,840 B, "Release-5.5-28-g8f588d2ea2
+Clean"; no new x86 LTO link), laid out with its PDB at `F:/c5-64bit-work/0939/layouts/i0ship-8f588d2e/` (SHA256.txt,
+README.txt) for the MC to copy to `<pins_dir>/dlls/i0ship-8f588d2e/`; 0914's build kept as `release-0914`.
+`tools/d10/tests/test_pin_defaults.py` 6/6.
+
+**The purity re-audit** [C] [L] (before the lock change, runbook 1.11's procedure; the write-up of 0923's is
+`proxy-design.md` 17.5c). **Verdict: the same single row dropped and stays `pure`; re-cited at the pin with the shared
+helper as a citation of its own; re-baselined.**
+
+- What dropped (`derive_purity.py --src <plain copy of 79e4e8100> --dll <0926's x64 release, only hashed> --out
+  F:/c5-64bit-work/0939/derive --commit 79e4e8100`, 15:16): 168 kept, 1 dropped, the row of 0923:
+  `lua Player.IsMinorCivDisplayedQuestForPlayer: callee IsLuaMajorCivIndex changed (1 definition(s) at the audit, 1 now;
+  a body or macro differs)`. 0926 moved the guard's body out of the file-static `IsLuaMajorCivIndex` into
+  `bool CvLuaIsMajorCivIndex(lua_State*, PlayerTypes, const char* szClass, const char* szFunction)`
+  (`Lua/CvLuaPlayer.cpp:9088-9107`). The new header `Lua/CvLuaMajorCivIndex.h` declares it for the City, Game, Deal,
+  Team and Plot bindings. `IsLuaMajorCivIndex` (`:9108-9111`) is now a one-line wrapper that passes `"Player"`. The
+  binding's own text is unchanged (`:9360-9374`, was `:9283-9297`); the rest of the chain is in files 0926 did not touch.
+- The body at the pin: `CvLuaIsMajorCivIndex` is 0923's helper with one difference, the log line's class prefix is the
+  `szClass` argument (was the literal `Player.`). In range it returns `true` and writes nothing. Out of range it makes
+  the same writes as before: the function-local `static int s_iNumLogged` (one counter now for every class's refusals,
+  still capped at 20, read by no result) and one `CUSTOMLOG` line; `luaL_where(L, 2)`, `lua_tostring` and `lua_pop` touch
+  only the calling state's stack. The result is still a function of the key alone. **`pure`.**
+- The citation now covers the helper. At 0923 the helper was named in prose, so the derivation bound the row to
+  `IsLuaMajorCivIndex`'s definition only; with the body in another function, a later change to `CvLuaIsMajorCivIndex`
+  would not drop the row. The evidence now cites `Lua/CvLuaPlayer.cpp:9088-9111` (helper and wrapper), so the baseline
+  also holds the callees `CvLuaIsMajorCivIndex`, `CUSTOMLOG`, `luaL_where`, `lua_tostring`, `lua_pop` (0 unresolved).
+  `test_the_guarded_quest_row_is_cited_at_the_guard_pin` asserts `cited_at = 79e4e8100` and both helper callees.
+- The other guarded bindings: a scan of every `Lua/*.cpp` of the pin for `IsLuaMajorCivIndex(L, x, "<name>")` and
+  `CvLuaIsMajorCivIndex(L, x, "<class>", "<name>")` finds 129 distinct class.binding names (0926 counts 92 on top of
+  0902's 36; `server/evidence/0939/guarded_all.py <checkout> <source copy>`). Only
+  `Player.IsMinorCivDisplayedQuestForPlayer` has a row in either audited list.
+- Lists and checks: the row re-cited `[cited at 79e4e8100]`; `derive_purity.py` `AUDITED_AT` = 79e4e8100;
+  `--make-baseline --fork C:/c5-64bit-work/0939/fork` (a `--shared` clone): 169 entries, 426 citations, 414 callee
+  names, **0 unresolved**; `evidence/0923/cmp_baselines.py` against the ac472986a baseline: 168 entries identical in
+  citations, callees and definitions (21 with moved lines), only this row differs; the derivation at the pin with the
+  new lists 169 kept, 0 dropped; `gen_pure_list.py --check` ok; `test_purity_drops.py` 19 passed (5.4.8: 18 + 1 skipped);
+  a plain `build_server.py --config release` at the pin (with the proxy): step 7 `98/98 passed`, no LOUD line (below).
+
+**The model** [L] (`proxy/gen/regen_model.py --src <copy> --lock deps/dll.lock --write`, 15:16-15:23, 424 s, every
+step rc 0, exit 1 = differences; report `F:/c5-64bit-work/0939/regen/model-report.txt`):
+
+- `interfaces.json`, `slot-proof.json`, `policy-table.tsv` and the generated runtime **equal** (only `generated_at`
+  and `source` move). All five files of the one run committed.
+- `lua.json` (and `model.json`'s copy): 3,488 methods, none added or removed. Beyond line numbers **96 methods**
+  change, each by gaining the guard call in `calls` (keyed comparison by method id against main's lua.json). 84 of
+  them, the Player bindings whose callee is the static wrapper `IsLuaMajorCivIndex`, keep their access class:
+  `extract_lua.py`'s `free_function_by_name[I]` rule reads the `Is` name as a getter.
+- **12 change `access` read -> unknown** (`cacheable` and `pure_of_args` true -> false; `access_rule`
+  `unclassified_callee:CvLuaIsMajorCivIndex`), because the name `CvLuaIsMajorCivIndex` does not start with a getter
+  word: City `HasSpy`, `HasCounterSpy`, `GetCounterSpy`, `HasDiplomat`; Game `GetRenewDeal`, `GetRenewDealGoldPerTurn`,
+  `GetRenewDealResourceCount`, `GetResearchAgreementCost`; Deal `GetRenewDealMessage`; Plot
+  `GetBuildTypeNeededToImproveResource`; Team `GetVassalTax`, `GetNumTurnsSinceVassalTaxSet`. `Player.GetOpinionTable`'s
+  `special` gains `nested_table_result` (its refusal returns an empty table).
+- No run-time input reads these fields: the policy table and the generated runtime are equal, and the Lua pure lists
+  are the audited TSVs, which list none of the 12. The change is in the conservative direction and harmless; lua.json's
+  `by_access` unknown count goes from 1 to 13. **Follow-up, not done here** (MC-B's answer, thread 0136): name
+  `CvLuaIsMajorCivIndex` a read in `extract_lua.py` (a known free function), then regenerate; the MC numbers the ticket.
+- Checks: `proxy/tools/test_policy_table.py --src <copy>` 13/13, `proxy/gen/tests/test_gen_inout.py` 10 OK.
+
+**Builds and the PGO retrain**: `speedup-p1-pgo.md` section 15 (three x64 LTO links one after the other on MC-B's GO,
+D121).
+
+**Checks on the new pins** (2026-11-29, workstation):
+
+| Check | Result |
+|---|---|
+| x64 release (`build_all.py --config release`) and release-pgo builds | OK, `2f55b11b...` and `9b90c03e...` (`speedup-p1-pgo.md` 15) [L] |
+| x86 release of 8f588d2ea | 0926's `92d10a26...` by hash (section 4.4), version string read [C] |
+| DLL tooling tests (`pytest tools/x64-dll/tests`) | 194 passed [L] |
+| `tools/d10/tests` (`test_pin_defaults.py` 6/6, `test_run_d10*.py` 14 OK); `test_release_pgo.py` + `test_vp_release.py` + `test_take_release_pgo.py` 47 passed | [L] |
+| 0926's probe (`server/evidence/0926/run_probe.sh`, Continents Tiny fixed seed, 5 turns) | **PASS 472/472** on the x64 release layout (`F:/c5-64bit-work/0939/srv/bin`, 193 s), on the x64 release-pgo layout (`srv-pgo/bin`) and on the x86 release (c5h, `--no-mods`, 56 s host); turn 5 on each; the 539 `P0926|` lines other than `GetOpinionTable` (which prints a table address) are equal on all three (x64 = x86) [L] |
+| The proxy: `build_server.py --config release` with the proxy at the pin | OK in 2,649 s; step 7 `98/98 passed` in 1,149 s, no LOUD line [L]. The release-pgo layout's own build (`srv-pgo`) built server.exe and the same proxy (`1996aa88...`, equal hash) but its step 7 ran into build_proxy's 1,800 s timeout on the loaded machine (rc -9, no summary; the D24 test and other teams' jobs were running): a timeout, not a failed check. The full test was then run by hand on the release-pgo DLL: OPEN at the hand-back (started 17:16, running; the result goes to thread 0939) |
+| `proxy/tools/test_proxy_rt.py --build F:/c5-64bit-work/0939/srv` | **240/240** (948 s) [L]; `test_build_settings.py` (with `C5_PROXY_BUILD_OUT`) + `test_purity_drops.py` 23 passed |
+| Product-path smoke (c5h-55-mpk, VP 5.5 modpack form, EXE 26577625, MC-B's grant) | **PASS** [L], 17:29-17:34 EST: the release-pgo layout (server.exe + proxy + the composite of a shell build of this branch's base, ServerRenderer = 1) laid by `server/evidence/0939/laympk.py` (4967's `lay.py` with the modpack form's folder; the plain `lay.py` assumes `MODS/(1) Community Patch` and stopped after `set-proxy` at the helper copy, restored and finished by the wrapper); a copy `C0939-MPK55-T0019` of `keep/vp55-saves/MPK55-STD-T0019` loaded in 78 s, hidden; turns 20 -> 23 by `turns.py end`/`wait` (3-4 s each), no box after any turn, the newest autosave settled; server.exe ran `CvGameCore_Expansion2_x64.dll` `9b90c03e...` ("Release-5.5-41-g79e4e81006 Copy"), server.log and vpproxy.log 0 LOUD lines, the server drew the world (bake-ahead 2,342 tiles); `cli.py stop` with the human-turn hook, `leftovers` clean, `lay.py restore` ok (set-proxy --original, the backup by hash, `provision.py verify --quick` ok), the save copy removed by hash (unchanged), claim released 17:34. Logs `C:/c5-64bit-work/0939/pp/logs/` |
+| The D24 save test (`tools/d10/run_d10.py --games tiny,standard --allow-subset --x86-dll <i0ship-8f588d2e> --srv-bin F:/c5-64bit-work/0939/srv-pgo/bin --jobs 4`, C5_RELEASE=Release-5.5) | run 1 (16:48-17:44, wall 3,392 s, on a heavily loaded machine): **standard PASS** (parts 1-3); tiny parts 1 and 2 PASS, part 3 FAIL on one run only: "tiny x86 resave of x86-resave of x86-T100", an x86-only arm (the x86 DLL `92d10a26...`, the bytes 0926's D24 passed), whose c5h host stalled in its localization phase (Headless.log ends 71 s in, after copying Localization-Merged.db, before the game loaded) and was killed after "no turn progress for 900 s at turn 100"; the round trips through the x64 DLL (x64-T25, x64-T100) identical. Report `F:/c5-64bit-work/0939/d10/report.txt`. Run 2, tiny alone: OPEN at the hand-back (started 17:46, `F:/c5-64bit-work/0939/d10-tiny2/`; the result goes to thread 0939) |
+
+Not verified (0939): the 43-civ variant on these pins (0926 built and probed a fast 43 build); grade A timing; the HI
+journeys and the release take itself (the beta 6 / hotfix take's); a smoke in the mods form (the modpack instance was the
+one granted).
+
+**Runbook lines** (runbook.md is held by another ticket; the lines are in 0939's hand-back for the MC to add to 1.1):
+the pins since 0939 and the build of one's own at 79e4e8100.

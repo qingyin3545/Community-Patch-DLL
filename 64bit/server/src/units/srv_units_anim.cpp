@@ -1329,6 +1329,13 @@ bool AnimRunner::open(const c5r::gamefs::GameFiles& files, c5m::TableSource& db,
 		m_walkLog = n > 0 && n < sizeof(v) && v[0] == '1';
 		m_walkLines.clear();
 	}
+	{   // ticket 5079 (diagnostic): C5_RENDER_UNITS_LIST_TRACE=1 keeps each unit's place in the drawn sets (ListTrace)
+		char v[8] = {};
+		const DWORD n = GetEnvironmentVariableA("C5_RENDER_UNITS_LIST_TRACE", v, (DWORD)sizeof(v));
+		m_listTraceOn = n > 0 && n < sizeof(v) && v[0] == '1';
+		m_listTrace.clear();
+		m_lastDrawn.clear();
+	}
 	// ticket 5062: each era's city projectile (Eras.CityBombardEffectTag by ID, as CvCity::GetCityBombardEffectTag reads
 	// it); a database without the table or the column leaves the list empty and a city's strike unnamed, as before 5062
 	m_cityTags.clear();
@@ -1389,6 +1396,15 @@ bool AnimRunner::apply(const ca::TimelineFrame& f, const std::vector<cu::PlayerI
 	}
 	if(!players.empty())
 		m_ctl.addPlayers(players);
+	for(const cu::PlayerInput& p : players)   // ticket 5079: the player rows as the controller has them (tableInput's art)
+	{
+		auto it = std::find_if(m_lastPlayers.begin(), m_lastPlayers.end(),
+		                       [&p](const cu::PlayerInput& q) { return q.player == p.player; });
+		if(it == m_lastPlayers.end())
+			m_lastPlayers.push_back(p);
+		else
+			*it = p;
+	}
 	m_walkFacings.follow(f);   // issue 4772: the walk facings fillFigures draws
 	// 0783: each walking unit's root (the one buildList draws this frame) gives its walk's tangent
 	m_walkFacings.track([&core](int64_t key, float& x, float& y) -> bool {
@@ -1433,6 +1449,26 @@ bool AnimRunner::apply(const ca::TimelineFrame& f, const std::vector<cu::PlayerI
 	// issue 4774: every unit a fight names is stepped, drawn or not (its fight waits on its clips), and carries the scene's
 	// 'held in a fight' field; the feed's LOUD texts of this frame go to the log
 	std::set<ca::Controller::UnitKey> named, withFighters;
+	if(m_listTraceOn)   // ticket 5079 (diagnostic): the build's drawn set of this frame, before the fighters are added
+	{
+		m_listCore = &core;
+		std::set<int64_t> now;
+		if(drawn)
+			for(const auto& k : *drawn)
+			{
+				const int64_t key = UnitKeyOf(k.first, k.second);
+				now.insert(key);
+				m_listTrace[key].drawnSeq = f.seq;
+			}
+		for(int64_t k : m_lastDrawn)
+			if(!now.count(k))
+			{
+				ListTrace& t = m_listTrace[k];
+				t.lostSeq = f.seq;
+				t.lostWhy = listState(k);
+			}
+		m_lastDrawn.swap(now);
+	}
 	if(m_feed)
 	{
 		m_feed->hold().namedUnits(named);
@@ -1459,7 +1495,11 @@ bool AnimRunner::apply(const ca::TimelineFrame& f, const std::vector<cu::PlayerI
 				core.setHeldInFight((int32_t)(k >> 32), (int32_t)(uint32_t)k, false);
 		for(int64_t k : flags)
 			if(!m_fightFlags.count(k))
+			{
 				core.setHeldInFight((int32_t)(k >> 32), (int32_t)(uint32_t)k, true);
+				if(m_listTraceOn)
+					m_listTrace[k].namedSeq = f.seq;   // ticket 5079 (diagnostic)
+			}
 		m_fightFlags.swap(flags);
 		for(const std::string& l : m_feed->lastLoud())
 			core.note(Status::kAnimFailed, "", "issue 4774: %s", l.c_str());   // the first 20, then every 100th
@@ -1860,6 +1900,83 @@ size_t MergeWalkTurns(const WalkFacings& walkFacings, BuiltFrame& b, bool placed
 	return n;
 }
 
+// Ticket 5079 (diagnostic, C5_RENDER_UNITS_LIST_TRACE=1): the table's word on a unit now, for 5063's line: not in the
+// table, or its flags (visible, dead, garrisoned, embarked, invisible to the active team), plot, seed and whether the
+// module's input can be made (owner, art, type, plot known); a unit with all of these that is not drawn was culled (or
+// fogged: another team's). Plus whether the hold drew it from a view (HoldView::frozen).
+std::string AnimRunner::listState(int64_t key) const
+{
+	const int32_t owner = (int32_t)(key >> 32), id = (int32_t)(uint32_t)key;
+	std::string s;
+	if(!m_listCore)
+		return "no core";
+	SrvFeed::UnitRecord r;
+	if(!m_listCore->record(owner, id, r))
+		s = "not in the table";
+	else
+	{
+		uint32_t seed = 0;
+		cu::UnitInput ui;
+		s = std::string((r.flags & SrvFeed::kUnitFlagVisible) ? "visible" : "HIDDEN") +
+		    ((r.flags & SrvFeed::kUnitFlagDead) ? " dead" : "") + ((r.flags & SrvFeed::kUnitFlagGarrisoned) ? " garrisoned" : "") +
+		    ((r.flags & SrvFeed::kUnitFlagEmbarked) ? " embarked" : "") + ((r.flags & SrvFeed::kUnitFlagInvisible) ? " invisible" : "") +
+		    " plot " + std::to_string(r.plot) + " seq " + std::to_string(r.seq) +
+		    (m_listCore->seedOf((int8_t)owner, id, seed) ? " seed" : " NO-SEED") + (m_listCore->inputOf(r, ui) ? " input" : " NO-INPUT");
+	}
+	if(m_feed)
+		s += m_feed->view().frozen(owner, id) ? " view" : " no-view";
+	return s;
+}
+
+// Ticket 5079 (unit-combat-server.md 18.56): the placement input MotionPlacement would have recorded for a unit had the
+// renderer placed it, made from what the runner holds without a draw: the controller's input of the unit (its plot,
+// facing, formation seed, damage, maximum and flags as the events have updated them; a unit culled in the frame the hold
+// named it has no view and no drawn input) and its art resolved as the controller resolves it (the formation and each
+// figure's ZOffset in member order). The water level is the frame's grid's, as the scene's (UnitsCore::buildList). No root:
+// the plot's centre, as the position source own draws a unit at rest.
+bool AnimRunner::tableInput(int32_t owner, int32_t id, cu::PlacementInput& in, std::string& why)
+{
+	const cu::UnitInput* u = m_ctl.unitInput(owner, id);
+	if(!u)
+	{
+		why = "the controller does not hold it";
+		return false;
+	}
+	if(!m_art || !m_grid)
+	{
+		why = !m_art ? "no art source" : "no height grid";
+		return false;
+	}
+	const cu::PlayerInput* pl = nullptr;
+	for(const cu::PlayerInput& p : m_lastPlayers)
+		if(p.player == owner)
+			pl = &p;
+	cu::UnitArt art;
+	const ca::AnimStatus as = m_art->resolve(*u, pl, art);
+	if(!as.ok())
+	{
+		why = std::string("its art: ") + ca::name(as.code) + ": " + as.text;
+		return false;
+	}
+	in = cu::PlacementInput();
+	in.formation = art.formation;
+	for(const cu::MemberArt& m : art.members)
+		for(int k = 0; k < m.count; ++k)
+			in.zOffset.push_back(m.zoffset);
+	in.plotX = u->plot_x;
+	in.plotY = u->plot_y;
+	in.hasRoot = u->has_root;
+	in.rootX = u->root_x;
+	in.rootY = u->root_y;
+	in.facing = u->facing;
+	in.seed = u->formation_seed;
+	in.damage = u->damage;
+	in.maxHp = u->max_hp;
+	in.alive = u->alive;
+	in.waterLevel = m_grid->waterZ;
+	return true;
+}
+
 void AnimRunner::fillFigures(cu::UnitScene& sc) const
 {
 	m_walkFacings.apply(sc);   // issue 4772: a walking unit's facing (header)
@@ -2052,6 +2169,9 @@ public:
 		params.victory_needs_word = r_.m_victoryNeedsWord;   // ticket 5059 (rule A): the host's or the bundle's choice
 		params.type2_phase2 = r_.m_type2Phase2;   // ticket 5067 S1 (rule A): the host's or the bundle's choice
 		params.walk_home_nearest = r_.m_walkHomeNearest;   // ticket 5069 (rule A): the host's or the bundle's choice
+		params.type2_foot_end_after_dying = r_.m_type2FootEndAfterDying;   // ticket 0849 (rule A): the host's or the bundle's
+		params.rush_defender_makes_way = r_.m_rushDefenderMakesWay;   // ticket 5073 (rule A): the host's or the bundle's
+		params.rider_stand_by_shuffle = r_.m_riderStandByShuffle;   // ticket 5077 (rule A): the host's or the bundle's
 		// ticket 5062 (rule A): a city's own strike flies its owner era's projectile VisEffect, as stock (research
 		// unit-combat-server.md 18.37); off, or the era or its tag not known: no name, the rule before 5062
 		if(r_.m_cityShot && f.rec.attackerCity >= 0)
@@ -2116,6 +2236,8 @@ public:
 		}
 		params.city_answer = r_.m_cityAnswer;   // ticket 5063 (rule A): the host's or the bundle's choice
 		params.attacker_step = r_.m_attackerStep;   // ticket 5068 (rule A): the host's or the bundle's choice
+		params.attacker_step_hold = r_.m_attackerStepHold;   // ticket 0883 (rule A): the host's or the bundle's choice
+		params.answerer_holds = r_.m_answererHolds;   // ticket 0886 (rule A): the host's or the bundle's choice
 		const ca::CombatStatus cs = run->run.start(in, run->att, run->def, run->others, *run->clips, params, &fb_);
 		if(!cs.ok())
 		{
@@ -2436,11 +2558,34 @@ private:
 				continue;
 			}
 			auto pi = r_.m_placeIn.find(UnitKeyOf(cs.owner, cs.unit));
-			if(pi == r_.m_placeIn.end())
+			// ticket 5079 (18.56): a side the renderer did not place in the frame before (culled in the frame the hold named
+			// it: no view, so not relisted) takes the input a placement would have recorded from the controller's input
+			// and its art (unplaced_from_table, on); off, or that input not made: no positions, as before 5079
+			cu::PlacementInput tin;
+			const cu::PlacementInput* pin = pi != r_.m_placeIn.end() ? &pi->second : nullptr;
+			std::string tableWhy;
+			if(!pin && r_.m_unplacedFromTable)
+			{
+				if(r_.tableInput(cs.owner, cs.unit, tin, tableWhy))
+				{
+					pin = &tin;
+					r_.m_mc.sidesFromTable++;
+					if(r_.m_mc.sidesFromTable <= 10)   // the first ten, then counted only
+						r_.m_cityLines.push_back("units: ticket 5079: fight seq " + std::to_string(f.seq) + ": " +
+						                         (s ? "the defender" : "the attacker") + " (" + std::to_string(cs.owner) + ", " +
+						                         std::to_string(cs.unit) + ") was not placed in the frame before (frame " +
+						                         std::to_string(r_.m_seq) + "): its start positions from its table input");
+				}
+				else
+					r_.m_mc.sidesFromTableFailed++;
+			}
+			if(!pin)
 			{
 				ok = false;   // not placed in the frame before (culled, fogged, not drawn): no positions, not an error
 				run.noPositions = std::string(s ? "the defender" : "the attacker") + " (" + std::to_string(cs.owner) + ", " +
 				                  std::to_string(cs.unit) + ") was not placed in the frame before";
+				if(!tableWhy.empty())
+					run.noPositions += " (its table input: " + tableWhy + ")";   // ticket 5079
 				// ticket 5063 (W191, research 18.51.4): its last placement request, for the follow-up's trigger data
 				auto tr = r_.m_placeTrace.find(UnitKeyOf(cs.owner, cs.unit));
 				run.noPositions += "; frame " + std::to_string(r_.m_seq) + ", named now " +
@@ -2449,9 +2594,21 @@ private:
 				                        ? std::string("none")
 				                        : "frame " + std::to_string(tr->second.seq) + " (named " + (tr->second.named ? "yes" : "no") +
 				                              ", art " + (tr->second.art ? "yes" : "no") + ")");
+				if(r_.m_listTraceOn)   // ticket 5079 (diagnostic): its place in the drawn sets, and the table's word on it now
+				{
+					auto lt = r_.m_listTrace.find(UnitKeyOf(cs.owner, cs.unit));
+					run.noPositions += "; list trace: ";
+					if(lt == r_.m_listTrace.end())
+						run.noPositions += "never drawn, never named";
+					else
+						run.noPositions += "drawn last frame " + std::to_string(lt->second.drawnSeq) + ", left frame " +
+						                   std::to_string(lt->second.lostSeq) + " (" + lt->second.lostWhy + "), named frame " +
+						                   std::to_string(lt->second.namedSeq);
+					run.noPositions += "; now " + r_.listState(UnitKeyOf(cs.owner, cs.unit));
+				}
 				break;
 			}
-			const c5r::Status ps = ca::combatPositions(r_.m_formations, *r_.m_grid, pi->second, u);
+			const c5r::Status ps = ca::combatPositions(r_.m_formations, *r_.m_grid, *pin, u);
 			if(!ps.ok())
 			{
 				ok = false;
@@ -2467,11 +2624,26 @@ private:
 		{
 			ca::CombatUnitFigures& u = run.others[i];
 			auto pi = r_.m_placeIn.find(UnitKeyOf(u.player, u.id));
-			c5r::Status ps = pi == r_.m_placeIn.end() ? c5r::Status::fail(c5r::Err::NotFound, "not placed")
-			                                           : ca::combatPositions(r_.m_formations, *r_.m_grid, pi->second, u);
+			// ticket 5079: a participant culled in the frame before takes its table input too (unplaced_from_table), else
+			// the core's "Members: ... take part without figures" note (LOUD) follows every positioned fight it is in
+			cu::PlacementInput tin;
+			const cu::PlacementInput* pin = pi != r_.m_placeIn.end() ? &pi->second : nullptr;
+			std::string tableWhy;
+			if(!pin && r_.m_unplacedFromTable)
+			{
+				if(r_.tableInput(u.player, u.id, tin, tableWhy))
+				{
+					pin = &tin;
+					r_.m_mc.othersFromTable++;
+				}
+				else
+					r_.m_mc.sidesFromTableFailed++;
+			}
+			c5r::Status ps = !pin ? c5r::Status::fail(c5r::Err::NotFound, "not placed")
+			                      : ca::combatPositions(r_.m_formations, *r_.m_grid, *pin, u);
 			if(!ps.ok())
 			{
-				if(pi != r_.m_placeIn.end())
+				if(pin)
 					r_.m_motionLoud.push_back("fight seq " + std::to_string(f.seq) + ": participant (" +
 					                          std::to_string(u.player) + ", " + std::to_string(u.id) +
 					                          ") has no start positions: " + ps.str() + ": it takes part without figures");

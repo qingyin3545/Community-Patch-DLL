@@ -72,6 +72,41 @@ static bool VerifyFrame(ID3D11Device* dev, ID3D11DeviceContext* ctx, const vpfra
 	return true;
 }
 
+// Ticket 0809 (--edge-check, with the producer's --edge): row y = h/16 of the colour over x < w/4 crosses the diagonal of
+// the producer's transparent corner triangle. Counts the texels with a partial alpha (an anti-aliased edge: only a
+// multisampled world has them) and the texels whose colour is wrong: a partial or opaque texel must carry the frame's own
+// rgb exactly (+-1: the resolve weights colour by alpha), a transparent one (0,0,0,0).
+static bool EdgeRow(ID3D11Device* dev, ID3D11DeviceContext* ctx, const vpframe::SourceFrame& f, uint32_t w, uint32_t h, int64_t& partial,
+	int64_t& bad, Log& log)
+{
+	const uint32_t y = h / 16, n = w / 4;
+	const uint32_t want = FrameBgra(f.frameId);
+	for (uint32_t x = 0; x < n; ++x)
+	{
+		uint32_t c = 0;
+		if (!ReadTexel(dev, ctx, f.colour, x, y, c)) { log.line("edge: readback failed (frame %lld)", f.frameId); return false; }
+		const uint32_t a = c >> 24;
+		bool ok;
+		if (a == 0) ok = c == 0;
+		else
+		{
+			ok = true;
+			for (int k = 0; k < 24; k += 8)
+			{
+				const int d = (int)((c >> k) & 255) - (int)((want >> k) & 255);
+				if (d < -1 || d > 1) ok = false;
+			}
+			if (a < 255) partial++;
+		}
+		if (!ok)
+		{
+			if (bad < 5) log.line("edge: frame %lld texel (%u,%u) is %08X, frame colour %08X", f.frameId, x, y, c, want);
+			bad++;
+		}
+	}
+	return true;
+}
+
 int wmain(int argc, wchar_t** argv)
 {
 	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
@@ -81,10 +116,14 @@ int wmain(int argc, wchar_t** argv)
 	int passes = 0, holdEvery = 0, holdFrames = 0, warmup = 0;
 	int64_t frames = 0, resizeAt = 0, reopenAt = 0, cpuUs = 0; uint32_t rw = 0, rh = 0;
 	double seconds = 0;
+	uint32_t noCtx4 = 0;   // ticket 0875: --test-no-ctx4 HR (hex): the ID3D11Device5 query answers HR (RingSource's test switch)
+	uint32_t samples = 1; bool edgeCheck = false;   // ticket 0809: --samples N (the scene's count sent with the request), --edge-check
+	int64_t edgePartial = 0, edgeBad = 0, edgeFrames = 0;
 	for (int i = 1; i < argc; ++i)
 	{
 		const wchar_t* a = argv[i]; const wchar_t* v = i + 1 < argc ? argv[i + 1] : nullptr;
 		if (ArgIs(a, L"--verify")) { verify = true; continue; }
+		if (ArgIs(a, L"--edge-check")) { edgeCheck = true; continue; }
 		if (ArgIs(a, L"--publish-only")) { publishOnly = true; continue; }
 		if (!v) { fwprintf(stderr, L"ring_consumer: %ls needs a value\n", a); return 2; }
 		++i;
@@ -106,6 +145,8 @@ int wmain(int argc, wchar_t** argv)
 		else if (ArgIs(a, L"--warmup")) warmup = _wtoi(v);
 		else if (ArgIs(a, L"--reopen-at")) reopenAt = _wtoi64(v);
 		else if (ArgIs(a, L"--cpu-us")) cpuUs = _wtoi64(v);
+		else if (ArgIs(a, L"--samples")) samples = (uint32_t)_wtoi(v);
+		else if (ArgIs(a, L"--test-no-ctx4")) noCtx4 = (uint32_t)wcstoul(v, nullptr, 16);
 		else if (ArgIs(a, L"--resize-at"))
 		{
 			if (swscanf_s(v, L"%lld:%ux%u", &resizeAt, &rw, &rh) != 3 || resizeAt <= 0 || !rw || !rh) { fwprintf(stderr, L"ring_consumer: --resize-at F:WxH\n"); return 2; }
@@ -128,6 +169,7 @@ int wmain(int argc, wchar_t** argv)
 
 	vpframe::RingSource src(slots, sync);
 	src.setLog(&Log::Cb, &log);
+	src.testNoCtx4(noCtx4);
 	HANDLE secMap = nullptr; void* sec = nullptr; HANDLE camEv = nullptr;
 	// v3 arm
 	HANDLE frmEv = nullptr; V3Block* v3b = nullptr; ID3D11Device1* dev1 = nullptr;
@@ -137,6 +179,7 @@ int wmain(int argc, wchar_t** argv)
 	{
 		if (!src.open(dev, ctx, base)) { log.line("source open refused"); return 4; }
 		sec = const_cast<void*>(src.section());
+		src.setSamples(samples);   // ticket 0809 (before the first request: it goes with it)
 		src.request(w, h);
 	}
 	else
@@ -297,6 +340,7 @@ int wmain(int argc, wchar_t** argv)
 			lastTaken = sf.frameId;
 			if (take == vpframe::Take::Exact) exact++; else older++;
 			if (verify && !v3 && !VerifyFrame(dev, ctx, sf, w, h, log, "take")) verifyFail++;
+			if (edgeCheck && !v3 && edgeFrames < 5 && EdgeRow(dev, ctx, sf, w, h, edgePartial, edgeBad, log)) edgeFrames++;   // 0809
 		}
 		else none++;
 		int64_t r0 = Qpc();
@@ -361,11 +405,13 @@ int wmain(int argc, wchar_t** argv)
 	log.line("result: frames %lld exact %lld older %lld none %lld order_fail %lld dup %lld verify_fail %lld held_verified %lld "
 		"waits_ok %lld waits_missed %lld late_wait_ends %lld max_late_us %lld max_frame_us %lld mean_frame_us %.1f mean_wait_us %.1f mean_handover_cpu_us %.2f "
 		"mean_gpu_us %.2f gpu_n %zu claim_retries %lld released %lld generations %lld server_changes %lld open_failures %lld refused %lld "
-		"fence_waits %lld pending_max %lld fence_done_at_acquire %lld fence_completed_max %lld fence_poisoned %lld sync %u gen %u",
+		"fence_waits %lld pending_max %lld fence_done_at_acquire %lld fence_completed_max %lld fence_poisoned %lld sync %u gen %u "
+		"cpu_fallbacks %lld sync_why %u sync_why_code %u draw_samples %u edge_frames %lld edge_partial %lld edge_bad %lld",
 		F, exact, older, none, orderFail, dup, verifyFail, heldVerified, waitsOk, waitsMissed, lateWaitEnds, maxLate * 1000000 / freq, maxFrameUs,
 		nMeasured ? sumFrame / nMeasured : 0.0, nMeasured ? sumWait / nMeasured : 0.0, nMeasured ? sumHo / nMeasured : 0.0, gpuMean, gpuUs.size(),
 		st.claimRetries, st.released, st.generations, st.serverChanges, st.openFailures, st.refusedSection, st.fenceWaits, st.pendingMax, st.fenceDoneAtAcquire, st.fenceCompletedMax, st.fencePoisoned,
-		src.syncInForce(), src.generation());
+		src.syncInForce(), src.generation(), st.cpuFallbacks, src.syncWhy(), src.syncWhyCode(), src.drawSamples(), edgeFrames, edgePartial,
+		edgeBad);
 	src.close();
 	SafeRelease(localSrv); SafeRelease(local); SafeRelease(km); SafeRelease(v3Shared); SafeRelease(dev1);
 	return (verifyFail || orderFail) ? 6 : 0;

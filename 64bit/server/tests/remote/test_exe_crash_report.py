@@ -61,6 +61,7 @@ Start it through perf/quietlock/quietlock.py run.
 import argparse
 import ctypes
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -240,6 +241,13 @@ def unit_cases(s, unit, fake, tag, env_base=None):
     # crash
     c = Case(root, 'crash', unit, fake)
     c.cfg['unit_child_code'] = 'C0000005'
+    # ticket 0942: the last game's adapter lines (the composite's in <player>\Logs, the server's in its server.log; the last
+    # "using adapter" line counts)
+    (c.player / 'Logs' / 'shell_composite.log').write_text(
+        "[  1.000] host adapter 'Fake iGPU 0942' LUID 0000000300000004\n", encoding='utf-8')
+    with open(c.run / 'server.log', 'a', encoding='utf-8') as fh:
+        fh.write("[ 0.003] render: using adapter 'Fake dGPU 0942' LUID 0000000300000005 (largest dedicated video memory)\n"
+                 "[ 0.004] render: using adapter 'Fake iGPU 0942' LUID 0000000300000004 (asked for)\n")
     rc, out = peer(c, ['load'], E())
     res = results(out)
     dirs = c.report_dirs()
@@ -265,6 +273,20 @@ def unit_cases(s, unit, fake, tag, env_base=None):
         check('%s crash: [exe] names the exit code; [hashes] has the EXE and server.exe; [system] has windows' % tag,
               'exit code: 0xC0000005 (%s)' % AV in rn and '\nEXE: ' in rn and '\nserver.exe: ' in rn and
               '\nwindows: ' in rn, '')
+        sysl = rn[rn.find('[system]'):]
+        nad = re.findall(r'^dxgi adapters: (\d+) \(as DXGI lists them', sysl, re.M)
+        check('%s crash: [system] has the DXGI adapters (live), the EXE\'s and the server\'s adapter from the logs, '
+              'the same adapter (ticket 0942)' % tag,
+              len(nad) == 1 and len(re.findall(r'^dxgi adapter \d+: .+; LUID [0-9A-F]{16}; dedicated video memory \d+ MB',
+                                               sysl, re.M)) == int(nad[0]) and
+              'renders on, the EXE (its composite device): Fake iGPU 0942, LUID 0000000300000004 (from shell_composite.log\'s '
+              '"host adapter" line; not among the adapters above' in sysl and
+              'renders on, the server (its device): Fake iGPU 0942, LUID 0000000300000004 (from server.log\'s "using adapter" '
+              'line; not among' in sysl and
+              'rendering adapters: the EXE and the server draw on the same adapter' in sysl, sysl[:2500])
+        # ticket 0953 (D338): the first line of [system]; this case's VP64 has no manifest.json (negative)
+        check('%s crash (0953): no manifest.json beside server.exe -> "DLL build: not known (...)", no path' % tag,
+              sysl.startswith('[system]\nDLL build: not known (no manifest.json in the pack folder)\nwindows: '), sysl[:200])
         hc = c.helper_calls(want=1)
         want = 'popup --report "%s" --options "%s"' % (crash_folder, c.proxy / 'vpproxy.ini')
         check('%s crash: the helper started once: %s' % (tag, want), len(hc) == 1 and hc[0].endswith(want), str(hc))
@@ -272,10 +294,21 @@ def unit_cases(s, unit, fake, tag, env_base=None):
     check('%s crash: server.log: the exit code line, the LOUD line, "report: written", "helper: started"' % tag,
           'ended with exit code 0xC0000005' in log and 'remote: LOUD: exe-crash: the EXE ended with exception code' in log
           and 'exe-crash: report: written to' in log and 'exe-crash: helper: started' in log, log[-1500:])
+    # ticket 0953: the second crash with a local build's manifest beside server.exe (the seeded user name in its origin)
+    (c.exe.parent / 'manifest.json').write_text(
+        json.dumps({'format': 1, 'release': 'Release-5.5', 'built': {'fork_commit': 'abc', 'origin': 'local: %s 0.1b6'
+                                                                     % os.environ.get('USERNAME', 'nobody')}}),
+        encoding='utf-8')
     rc, out = peer(c, [], E())
     dirs2 = c.report_dirs()
     check('%s twice: a second crash into the same root makes a second, distinct folder' % tag,
           rc == 3 and len(dirs2) == 2 and len(c.helper_calls(want=2)) == 2, '%s %s' % (dirs2, c.helper_calls()))
+    new2 = [x for x in dirs2 if x != crash_folder]
+    r2 = text(new2[0] / 'report.txt').replace('\r\n', '\n') if new2 else ''
+    check('%s twice (0953): a local build\'s manifest -> [system] starts with "DLL build: local (<origin>)", scrubbed' % tag,
+          '[system]\nDLL build: local (local: <user> 0.1b6)\nwindows: ' in r2,
+          r2[r2.find('[system]'):r2.find('[system]') + 160])
+    (c.exe.parent / 'manifest.json').unlink()
     if len(dirs2) == 2:
         check('%s twice: no save load in that session' % tag,
               'the last save load began: none in this server\'s session' in text(dirs2[1] / 'report.txt') or

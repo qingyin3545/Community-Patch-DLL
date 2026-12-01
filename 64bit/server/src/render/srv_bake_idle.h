@@ -183,4 +183,112 @@ private:
 	}
 };
 
+// ---- ticket 0882 (terrain-bake-residency.md 10): the post-load bake-ahead inside the frame budget ----------------------
+// From a new load's first drawn frame until its bake-ahead ends, every live idle() slice is fitted between cameras (0703's
+// fit, as its mode 2: a bake starts only when it is expected to end before the next camera, at most kBakeFitMaxDeferMs
+// between admitted slices), and in mode 1 the pipeline's prep-ahead worker (0712) makes the next bakes' CPU products, so
+// a bake leaves about 1.7-1.9 ms on the laptop's render thread instead of 4.6-4.9 (10.1), about the slack between two
+// cameras. After the period the slices are those before 0882. settle() (the offline players) never opens a period.
+//   0: off (the slices before 0882). 1 (the default): the fit and prep ahead. 2: the fit only (an A/B arm).
+const int kPostLoadFitDefault = 1;
+const double kPostLoadFitGapPct = 0.5;    // the period's camera gap estimate: the median of the last 16 clean gaps
+const double kPostLoadFitBakePct = 0.5;   // its bake estimate: the median of the last 32 idle bakes (0703: p25 / p75)
+const double kPostLoadFitMaxMs = 600000;   // a period ends at the latest this long after it opened (a bake-ahead that
+                                           // never ends: radius with no view, a stopped residency)
+
+// The period's state. Not thread-safe: the render thread only, as the residency source.
+struct PostLoadBakeAhead
+{
+	enum Event
+	{
+		kNone = 0,
+		kOpened = 1,         // the first step() after the new load's first drawn frame
+		kClosedDone = 2,     // the bake-ahead ended (the residency's aheadDone)
+		kClosedStopped = 3,  // the residency stopped (out of memory at radius 0)
+		kClosedBound = 4,    // kPostLoadFitMaxMs passed
+		kClosedLoad = 5      // a new load's field came before the end
+	};
+	int mode = kPostLoadFitDefault;   // 0 off, 1 fit and prep ahead, 2 fit only
+	double maxMs = kPostLoadFitMaxMs;
+	bool armed = false, haveSeq = false;
+	uint32_t seq = 0;          // the load sequence of the last field
+	double startMs = -1;       // the open period's start (-1: none)
+	int64_t periods = 0, calls = 0, runCalls = 0;   // periods opened; step() calls inside a period; the same in the open one
+	double lastMs = 0;         // the last closed period: its length, its calls, its load, why it closed
+	int64_t lastCalls = 0;
+	uint32_t lastSeq = 0;
+	Event lastWhy = kNone;
+
+	bool on() const { return mode == 1 || mode == 2; }
+	bool open() const { return startMs >= 0; }
+	bool prep() const { return mode == 1 && open(); }
+
+	// A field was applied: another load sequence than the last arms a new period (and closes an open one: kClosedLoad); the
+	// same load's field again (a live edit applied whole) changes nothing.
+	Event onField(uint32_t loadSeq, double nowMs)
+	{
+		if(haveSeq && loadSeq == seq)
+			return kNone;
+		const Event e = open() ? close(nowMs, kClosedLoad) : kNone;
+		haveSeq = true;
+		seq = loadSeq;
+		armed = on();
+		return e;
+	}
+
+	// One live idle() call (settle: the offline players, never in a period). aheadDone / stopped: the residency's state, read
+	// after this load's field. Returns whether this call is inside the period; *event (may be NULL) what happened in it. The
+	// opening call is inside the period whatever the state says (its end, if any, is seen by the next call), so every
+	// period has at least one call and an opening and a closing event of its own.
+	bool step(double nowMs, bool drawnSinceField, bool settle, bool aheadDone, bool stopped, Event* event)
+	{
+		if(event)
+			*event = kNone;
+		if(!on() || settle || (!armed && !open()))
+			return false;
+		if(armed)
+		{
+			if(!drawnSinceField)
+				return false;   // the period opens after the field's first drawn frame
+			armed = false;
+			startMs = nowMs;
+			runCalls = 0;
+			periods++;
+			if(event)
+				*event = kOpened;
+		}
+		else
+		{
+			Event end = kNone;
+			if(aheadDone)
+				end = kClosedDone;
+			else if(stopped)
+				end = kClosedStopped;
+			else if(nowMs - startMs >= maxMs)
+				end = kClosedBound;
+			if(end != kNone)
+			{
+				close(nowMs, end);
+				if(event)
+					*event = end;
+				return false;
+			}
+		}
+		calls++;
+		runCalls++;
+		return true;
+	}
+
+private:
+	Event close(double nowMs, Event why)
+	{
+		lastMs = nowMs - startMs;
+		lastCalls = runCalls;
+		lastSeq = seq;
+		lastWhy = why;
+		startMs = -1;
+		return why;
+	}
+};
+
 }  // namespace srvrender

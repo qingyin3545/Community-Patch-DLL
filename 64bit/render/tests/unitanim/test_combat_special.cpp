@@ -798,6 +798,9 @@ bool sameResult(const CombatResult& a, const CombatResult& b) {
 C5R_TEST(r1_a_reforming_attacker_re_lays_before_anyone_strikes) {
     Clips clips;
     CombatParams p;
+    // 0886 W202: as written (the GWI ran up to the machine gun after its reform); with answerer_holds (on by default) it
+    // stands after the reform and takes the phase-2 hold (Turn), checked at the end
+    p.answerer_holds = false;
     const CombatInput in = record(20, 45, kCombatDefenderRetaliates);
     // the attacker's figures at (0, 0), (4, 0), (8, 0), root (0, 0), facing west; the defender east of it at 128
     const CombatUnitFigures A = facingWay(placed(unit(0, 1, {reformer(rifle("G", 3), 1)}), 0, 0), -1, 0);
@@ -831,6 +834,7 @@ C5R_TEST(r1_a_reforming_attacker_re_lays_before_anyone_strikes) {
     // off: the rule before 4745, no Reform step; the fight is shorter by the reform
     CombatParams q;
     q.reform_first = false;
+    q.answerer_holds = false;   // 0886 W202: as p
     const CombatResult r0 = choreograph(in, A, D, clips, q);
     CHECK(r0.status.ok());
     CHECK_EQ(countSteps(r0, 0, FigState::Reform) + countSteps(r0, 63, FigState::Reform), 0u);
@@ -844,6 +848,22 @@ C5R_TEST(r1_a_reforming_attacker_re_lays_before_anyone_strikes) {
     CHECK(fm.pose(arrive / 2, 0, 1, 2, mid) && fm.pose(arrive + 0.01, 0, 1, 2, after));
     CHECK(mid.moving);
     CHECK_NEAR(after.x, -8.0f, 1e-3);
+    // 0886 (answerer_holds, the default): the same reform, then the GWI stands on its re-laid slots (stock's type 1:
+    // phase 5 strikes from where it stands) and takes the phase-2 hold; no move of either side after the reform
+    {
+        const CombatResult d = choreograph(in, A, D, clips, CombatParams());
+        CHECK(d.status.ok() && !d.at_limit);
+        CHECK_EQ(countSteps(d, 0, FigState::Reform, 1400), 2u);
+        CHECK_NEAR(reformArrival(d), 16.0 / 50.0, 1e-4);
+        CHECK_EQ(countSteps(d, 0, FigState::Charge) + countSteps(d, 0, FigState::Approach), 0u);
+        CHECK(countSteps(d, 0, FigState::Turn) > 0u);   // the phase-2 hold (this case's clips bind no 1450: no stance)
+        size_t after_reform = 0;
+        for (auto& m : d.moves)
+            if (!m.turn && m.t0 > 0 && m.t0 < firstHit(d)) ++after_reform;
+        CHECK_EQ(after_reform, 0u);
+        CHECK_EQ(d.defender.died, r.defender.died);
+        CHECK_EQ(d.attacker.died, r.attacker.died);
+    }
 }
 
 // R2: a rush member's ReformBeforeCombat 2 names the defender: it reforms when attacked (WWI tank on a Lancer), not when
@@ -1347,7 +1367,8 @@ C5R_TEST(a_melee_attack_on_a_city_strikes_from_where_the_figures_stand) {
             for (auto& mv : d.moves)
                 if (mv.player == 0 && mv.t0 < firstStrikeStep(d, 0)) ++movedD;
             CHECK_EQ(movedD, 0u);
-            CHECK(firstStrikeStep(d, 0) <= CombatParams().attack_stance_s + clips.t[1600].duration + 3.0 / 30.0 + 1e-9);
+            // 0972: on a city the stance is city_stance_s (these stand-ins' TurnRateMax is the default 1)
+            CHECK(firstStrikeStep(d, 0) <= CombatParams().city_stance_s + clips.t[1600].duration + 3.0 / 30.0 + 1e-9);
             CHECK_EQ(d.attacker.died, d.attacker.planned);
         }
         // 4748 (W59): off (city_in_place false) is the rule before 4748: the rider charges, the other figure runs, to the
@@ -1387,6 +1408,7 @@ size_t attackerDeaths(const CombatResult& r, bool projectile) {
 C5R_TEST(a_city_answers_a_melee_with_a_volley) {
     Clips clips;
     CombatParams p;
+    p.city_stock_timing = false;   // 0972 apart: 5063's own moment (the strike's start); 0972's case below
     p.city_effect = "TEST_CITY_IMPACT";
     p.city_sound = "TEST_CITY_SHOT";
     for (const CombatMemberArt& m : {soldier("S", 6), rider("L", 5)}) {
@@ -1505,6 +1527,167 @@ C5R_TEST(a_city_answers_a_melee_with_a_volley) {
         CHECK(n.status.ok());
         CHECK_EQ(n.launches.size(), r.launches.size());
         for (const CombatHit& s : n.launches) CHECK(!s.has_pos);
+    }
+}
+
+// ---- 0972 (W204; the ticket's research: stock's seven city melees by W91's sampler, laptop job 20261130-052707-ee0d):
+// stock's class timing of a melee on a city (CombatParams::city_stock_timing)
+namespace {
+double stanceLength(const CombatResult& r) {   // part 0's figure 0: its Turn (5050 (b)'s stance) to its Ready
+    double t0 = -1;
+    for (auto& s : r.steps) {
+        if (s.player != 0 || s.figure != 0) continue;
+        if (s.state == FigState::Turn && t0 < 0) t0 = s.time;
+        if (s.state == FigState::Ready && t0 >= 0) return s.time - t0;
+    }
+    return -1;
+}
+double firstReformLeave(const CombatResult& r) {
+    double t = 1e9;
+    for (auto& mv : r.moves)
+        if (mv.player == 0 && !mv.turn) t = std::min(t, mv.t0);
+    return t;
+}
+}  // namespace
+
+C5R_TEST(a_city_melee_takes_stocks_class_timing) {
+    Clips clips;
+    CombatParams p;
+    p.city_effect = "TEST_CITY_IMPACT";
+    const CombatInput in = onCity(25);
+    const double step = p.step;
+    CombatMemberArt sword = soldier("S", 6);   // TurnRate NULL: the EXE's defaults (max 1 turn per second)
+    CombatMemberArt horse = soldier("H", 5);
+    horse.motion.turn_rate_min = 0.5f;   // VP's Horseman row
+    horse.motion.turn_rate_max = 0.75f;
+    for (const CombatMemberArt& m : {sword, horse}) {
+        const CombatUnitFigures A = placed(unit(0, 1, {m}), 0, 0);
+        const CombatResult r = choreograph(in, A, centre(128, 0), clips, p);
+        CHECK(r.status.ok() && !r.at_limit);
+        CHECK_EQ(r.attacker.died, r.attacker.planned);
+        // (1) phase 2 on a city: city_stance_s for a NULL row, longer by 1 / TurnRateMax for a slow-turning member
+        const double want = p.city_stance_s / std::min(1.0, static_cast<double>(m.motion.turn_rate_max));
+        const double st = stanceLength(r);
+        CHECK(st >= want - 1e-9 && st <= want + step + 1e-9);
+        // (2) the answer leaves when the stance ends (stock: the strike entry), before the strike's start
+        CHECK(!r.launches.empty());
+        if (!r.launches.empty()) {
+            CHECK(r.launches[0].launch <= st + 2 * step + 1e-9);
+            CHECK(r.launches[0].launch + 0.1 < firstStrikeStep(r, 0));
+        }
+        // off: the rule before 0972 (5050 (b)'s stance, the answer one step after the strike's start)
+        CombatParams off = p;
+        off.city_stock_timing = false;
+        const CombatResult o = choreograph(in, A, centre(128, 0), clips, off);
+        CHECK(o.status.ok() && !o.at_limit);
+        const double so = stanceLength(o);
+        CHECK(so >= off.attack_stance_s - 1e-9 && so <= off.attack_stance_s + step + 1e-9);
+        CHECK(!o.launches.empty());
+        if (!o.launches.empty()) CHECK_NEAR(o.launches[0].launch, firstStrikeStep(o, 0) + step, 1e-9);
+        // a unit target: the switch changes nothing
+        {
+            const CombatInput u = record(25, 30, kCombatDefenderRetaliates);
+            const CombatUnitFigures D = placed(unit(1, 2, {soldier("D", 6)}), 64, 0);
+            CHECK(sameResult(choreograph(u, A, D, clips, p), choreograph(u, A, D, clips, off)));
+        }
+    }
+    // (3) a reforming attacker (ReformBeforeCombat 1) facing away from the city: its runs leave reform_start_s late
+    {
+        CombatMemberArt spear = soldier("P", 6);
+        spear.motion.reform = 1;
+        const CombatUnitFigures A = facingWay(placed(unit(0, 1, {spear}), 0, 0), -1, 0);
+        const CombatResult r = choreograph(in, A, centre(128, 0), clips, p);
+        CombatParams off = p;
+        off.city_stock_timing = false;
+        const CombatResult o = choreograph(in, A, centre(128, 0), clips, off);
+        CHECK(r.status.ok() && !r.at_limit && o.status.ok() && !o.at_limit);
+        CHECK(firstReformLeave(o) < 1e9);
+        CHECK_NEAR(firstReformLeave(r), firstReformLeave(o) + p.reform_start_s, 1e-9);
+        CHECK(firstStrikeStep(r, 0) > firstStrikeStep(o, 0) + p.reform_start_s - 1e-9);
+    }
+}
+
+// ---- 0985 (W210; unit-combat-server.md 18.61): a reformed attacker on a city strikes at the stance's end
+namespace {
+double firstStep0(const CombatResult& r, int32_t player, int32_t figure, FigState st) {
+    for (auto& s : r.steps)
+        if (s.player == player && s.figure == figure && s.state == st) return s.time;
+    return -1;
+}
+// the end of its reform run (a move that ends by the stance's start t0), -1 without one
+double arrivalOf(const CombatResult& r, int32_t player, int32_t figure, double t0) {
+    for (auto& m : r.moves)
+        if (!m.turn && m.player == player && m.figure == figure && m.t1 <= t0 + 1e-9) return m.t1;
+    return -1;
+}
+}  // namespace
+
+// Stock (three Spearman runs, 36 figures, server/evidence/0985/reform-stand-stock.txt): a figure that reformed (0xD) on
+// a city leaves 0xF city_reform_stand_s (0.60 s) after its own arrival, and every figure enters the strike state at
+// phase 2's end (the city's volley leaves then). The early ones are combat ready by then and attack at once. Route S
+// before 0985: 1600 for every figure at the common stance's end and the strike attack_ready_s (0.15 s) later.
+C5R_TEST(a_reformed_attacker_strikes_a_city_at_the_stances_end) {
+    Clips clips;
+    clips.t[1450] = Clips::timing(0.8f, {});   // Walk with a shuffle clip: 5050 (b)'s stance with 1450
+    CombatParams p;
+    p.city_effect = "TEST_CITY_IMPACT";
+    const CombatInput in = onCity(25);
+    const double step = p.step;
+    CombatMemberArt spear = soldier("P", 6);
+    spear.motion.reform = 1;
+    const CombatUnitFigures A = facingWay(placed(unit(0, 1, {spear}), 0, 0), -1, 0);
+    const CombatResult r = choreograph(in, A, centre(128, 0), clips, p);
+    CHECK(r.status.ok() && !r.at_limit);
+    CHECK_EQ(r.attacker.died, r.attacker.planned);
+    // the common stance: from part 0's first Turn step, city_stance_s long (a NULL TurnRate row)
+    double t0 = 1e9;
+    for (auto& s : r.steps)
+        if (s.player == 0 && s.state == FigState::Turn) t0 = std::min(t0, s.time);
+    CHECK(t0 < 1e9);
+    const double want = p.city_stance_s / std::min(1.0, static_cast<double>(spear.motion.turn_rate_max));
+    const double S = t0 + want;
+    // (1) the first strike at the stance's end (stock's strike entry), not attack_ready_s after it
+    const double fs = firstStrikeStep(r, 0);
+    CHECK(fs >= S - 1e-9 && fs < S + step + 1e-6);
+    // (2) every reformed figure: 1600 not before its arrival + city_reform_stand_s (stock's 0xF), nor after the stance's
+    // end, and no strike before the stance's end
+    int reformed = 0;
+    for (uint32_t i = 0; i < A.figures(); ++i) {
+        const int32_t fi = static_cast<int32_t>(i);
+        const double arr = arrivalOf(r, 0, fi, t0);
+        const double rd = firstStep0(r, 0, fi, FigState::Ready);
+        const double st = firstStep0(r, 0, fi, FigState::Strike);
+        std::printf("0985 fig %d arrival %.3f stance %.3f end %.3f ready %.3f strike %.3f\n", fi, arr, t0, S, rd, st);
+        if (arr >= 0) ++reformed;
+        if (rd < 0) continue;   // a figure with no strike of its own on the city
+        CHECK(rd >= std::max(t0 + 0.15, arr + p.city_reform_stand_s) - 1e-9);
+        CHECK(rd < S + step + 1e-6);
+        CHECK(st < 0 || st >= S - 1e-9);
+    }
+    CHECK(reformed > 1);
+    // (3) the answer still leaves at the stance's end (0972), before the strike's throw
+    CHECK(!r.launches.empty());
+    if (!r.launches.empty()) CHECK(r.launches[0].launch >= S - 1e-9 && r.launches[0].launch <= S + 2 * step + 1e-9);
+    // off: the rule before 0985 (1600 at the stance's end, the strike attack_ready_s later), the answer at the same time
+    CombatParams off = p;
+    off.city_reform_strike = false;
+    const CombatResult o = choreograph(in, A, centre(128, 0), clips, off);
+    CHECK(o.status.ok() && !o.at_limit);
+    CHECK(firstStrikeStep(o, 0) >= S + p.attack_ready_s - 1e-9);
+    CHECK(!o.launches.empty() && !r.launches.empty());
+    if (!o.launches.empty() && !r.launches.empty()) CHECK_NEAR(o.launches[0].launch, r.launches[0].launch, 1e-9);
+    CHECK(r.end <= o.end);
+    CHECK_EQ(r.attacker.died, o.attacker.died);
+    // the switch changes nothing for: the same Spearman facing the city (no reform run), a Swordsman (no reform), the
+    // reforming Spearman on a unit target
+    const CombatUnitFigures AF = facingWay(placed(unit(0, 1, {spear}), 0, 0), 1, 0);
+    CHECK(sameResult(choreograph(in, AF, centre(128, 0), clips, p), choreograph(in, AF, centre(128, 0), clips, off)));
+    const CombatUnitFigures AS = facingWay(placed(unit(0, 1, {soldier("S", 6)}), 0, 0), -1, 0);
+    CHECK(sameResult(choreograph(in, AS, centre(128, 0), clips, p), choreograph(in, AS, centre(128, 0), clips, off)));
+    {
+        const CombatInput u = record(25, 30, kCombatDefenderRetaliates);
+        const CombatUnitFigures D = placed(unit(1, 2, {soldier("D", 6)}), 128, 0);
+        CHECK(sameResult(choreograph(u, A, D, clips, p), choreograph(u, A, D, clips, off)));
     }
 }
 
@@ -1640,12 +1823,26 @@ C5R_TEST(p2_an_attacker_that_has_not_moved_takes_the_phase_2_stance_first) {
             c5r::test::fail(__FILE__, __LINE__, std::string(c.name) + ": hold " + std::to_string(hold) + " ready " +
                                                     std::to_string(ready) + " strike " + std::to_string(strike));
     }
-    // a melee attacker runs to its target first: its Ready follows the run (the machine is in its run loop), no stance
+    // a melee attacker runs to its target first: its Ready follows the run (the machine is in its run loop), no stance.
+    // 0886 W202 (answerer_holds, on by default): the case's rifle attacker can answer, so it no longer runs (stock's type
+    // 4); the rule is kept with it under answerer_holds off and with an attacker that cannot answer (type 2)
     const CombatInput mi = record(20, 40, kCombatDefenderRetaliates);
-    const CombatResult m = choreograph(mi, A, D, clips, on), m0 = choreograph(mi, A, D, clips, off);
+    CombatParams onRun = on, offRun = off;
+    onRun.answerer_holds = offRun.answerer_holds = false;
+    const CombatResult m = choreograph(mi, A, D, clips, onRun), m0 = choreograph(mi, A, D, clips, offRun);
     CHECK(m.status.ok() && m0.status.ok());
     CHECK_EQ(countSteps(m, 0, FigState::Turn, 1450), 0u);
     CHECK(sameResult(m, m0));
+    const CombatUnitFigures AS = facingWay(placed(unit(0, 1, {soldier("A", 3)}), 0, 0), 1, 0);
+    const CombatResult ms = choreograph(mi, AS, D, clips, on), ms0 = choreograph(mi, AS, D, clips, off);
+    CHECK(ms.status.ok() && ms0.status.ok());
+    CHECK_EQ(countSteps(ms, 0, FigState::Turn, 1450), 0u);
+    CHECK(sameResult(ms, ms0));
+    // 0886: with answerer_holds the rifle melee attacker stands, so it takes the phase-2 stance as a ranged one does
+    const CombatResult mh = choreograph(mi, A, D, clips, on);
+    CHECK(mh.status.ok() && !mh.at_limit);
+    CHECK_EQ(countSteps(mh, 0, FigState::Turn, 1450), 3u);
+    CHECK_EQ(countSteps(mh, 0, FigState::Charge) + countSteps(mh, 0, FigState::Approach), 0u);
 }
 
 // P3 (5074, unit-combat-server.md 18.26.4): a turned attacking crew without Walk (a Gatling crew) stops after its turn
@@ -1895,6 +2092,92 @@ C5R_TEST(e1_the_standing_figures_wait_for_the_dying_then_a_defender_shuffles_out
         const CombatResult m = choreograph(mi, A, D, clips, on), m0 = choreograph(mi, A, D, clips, off);
         CHECK(m.status.ok() && m0.status.ok() && m0.defender.killed);
         CHECK(sameResult(m, m0));
+    }
+}
+
+// 0886 step 2 (CombatParams::answerer_holds, unit-combat-server.md 18.54): an attacker that can answer (a projectile
+// weapon: stock's HasShortRangedAttack) makes no approach under melee_reach and strikes from where it stands; in type 4
+// (the defender cannot answer) the defender's figures come to it; in type 1 nobody moves. The attacker is shaped like
+// VP's Iron Chariot (two figures, RunCharge without AttackCharge, no rush, an arrow, ShortMoveRadius 24). Fails on the
+// code before 0886: the chariots run up (FigureMoves and Charge 1120 steps of player 0) and the Warriors stand.
+namespace {
+CombatMemberArt ironChariot(int n) {
+    CombatMemberArt m = rifle("IC", n);
+    m.enable.erase("AttackCharge");
+    m.weapons[0].sound = "ARROW";
+    m.motion.short_move_radius = 24.0f;
+    return m;
+}
+size_t movesOf(const CombatResult& r, int32_t player, double before) {
+    size_t n = 0;
+    for (auto& m : r.moves)
+        if (m.player == player && m.t0 < before) ++n;
+    return n;
+}
+}  // namespace
+
+C5R_TEST(a_answering_attacker_strikes_from_where_it_stands_and_type_4_defenders_come) {
+    Clips clips;
+    CombatParams on;
+    CHECK(on.answerer_holds);   // on by default
+    CombatParams off = on;
+    off.answerer_holds = false;
+    const CombatInput in = record(15, 60, kCombatDefenderRetaliates);
+    const CombatUnitFigures A = facingWay(placed(unit(0, 1, {ironChariot(2)}), 0, 0), 1, 0);
+    const CombatUnitFigures D = facingWay(placed(unit(63, 2, {soldier("W", 5)}), 64, 0), -1, 0);
+    const CombatResult r = choreograph(in, A, D, clips, on), r0 = choreograph(in, A, D, clips, off);
+    CHECK(r.status.ok() && r0.status.ok());
+    // off (main): the chariots run up to the Warriors (moves and run charges of player 0 before the first landing)
+    CHECK(movesOf(r0, 0, firstHit(r0)) > 0u);
+    CHECK(countSteps(r0, 0, FigState::Charge, 1120) > 0u);
+    // on: no move and no run charge of the chariots (the walk home has nothing to walk: they never left their places)
+    CHECK_EQ(movesOf(r, 0, 1e9), 0u);
+    CHECK_EQ(countSteps(r, 0, FigState::Charge), 0u);
+    CHECK_EQ(countSteps(r, 0, FigState::Approach), 0u);
+    CHECK(countSteps(r, 0, FigState::Strike) > 0u);
+    // the Warriors come: each first move of a defender figure ends within the two AttackRadius values (16) of the
+    // nearest chariot, which stands on its start slot; off, the Warriors never move
+    size_t dm = 0;
+    std::set<uint16_t> seen;
+    for (auto& m : r.moves) {
+        if (m.player != 63 || !seen.insert(m.figure).second || m.t0 > r.end) continue;
+        ++dm;
+        double nd = 1e30;
+        for (size_t i = 0; i < A.standing.size(); ++i) nd = std::min(nd, static_cast<double>(std::hypot(A.x[i] - m.x1, A.y[i] - m.y1)));
+        CHECK(nd < 16.0 + 1e-3);
+        CHECK(m.x1 < m.x0);   // toward the chariots (west)
+    }
+    CHECK(dm > 0u);
+    CHECK_EQ(movesOf(r0, 63, firstHit(r0)), 0u);
+    // the same deaths, inside the limit
+    CHECK(!r.at_limit);
+    CHECK_EQ(r.attacker.died, r0.attacker.died);
+    CHECK_EQ(r.defender.died, r0.defender.died);
+    // type 1 (the defender can answer too): nobody moves before the walk home, off the chariots run up
+    {
+        const CombatUnitFigures D1 = facingWay(placed(unit(63, 2, {rifle("G", 5)}), 64, 0), -1, 0);
+        const CombatResult t = choreograph(in, A, D1, clips, on), t0 = choreograph(in, A, D1, clips, off);
+        CHECK(t.status.ok() && t0.status.ok() && !t.at_limit);
+        CHECK_EQ(movesOf(t, 0, 1e9) + movesOf(t, 63, 1e9), 0u);
+        CHECK(movesOf(t0, 0, firstHit(t0)) > 0u);
+        CHECK_EQ(t.defender.died, t0.defender.died);
+    }
+    // unchanged by the knob: a type 2 melee (no projectile on either side), the chariot's ranged attack, a rider that
+    // can answer (rush: melee_reach leaves it alone), the fight without positions, and melee_reach off
+    {
+        const CombatUnitFigures S = facingWay(placed(unit(0, 1, {soldier("S", 4)}), 0, 0), 1, 0);
+        CHECK(sameResult(choreograph(in, S, D, clips, on), choreograph(in, S, D, clips, off)));
+        const CombatInput ri = record(0, 40, kCombatRanged);
+        CHECK(sameResult(choreograph(ri, A, D, clips, on), choreograph(ri, A, D, clips, off)));
+        CombatMemberArt rushed = ironChariot(2);
+        rushed.rush = true;
+        const CombatUnitFigures R = facingWay(placed(unit(0, 1, {rushed}), 0, 0), 1, 0);
+        CHECK(sameResult(choreograph(in, R, D, clips, on), choreograph(in, R, D, clips, off)));
+        CHECK(sameResult(choreograph(in, unit(0, 1, {ironChariot(2)}), unit(63, 2, {soldier("W", 5)}), clips, on),
+                         choreograph(in, unit(0, 1, {ironChariot(2)}), unit(63, 2, {soldier("W", 5)}), clips, off)));
+        CombatParams onNoReach = on, offNoReach = off;
+        onNoReach.melee_reach = offNoReach.melee_reach = false;
+        CHECK(sameResult(choreograph(in, A, D, clips, onNoReach), choreograph(in, A, D, clips, offNoReach)));
     }
 }
 

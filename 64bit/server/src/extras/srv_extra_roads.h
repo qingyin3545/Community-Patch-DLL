@@ -128,6 +128,8 @@ public:
 	const roadsx::LayoutOptions& style() const { return m_style; }
 	const RoadLayoutChoice& choice() const { return m_choice; }
 	void setTable(RoadsTableFn fn) override { m_table = fn; }
+	void loadRubbleFrom(RoadsFileFn read) override;   // ticket 0979
+	bool rubblePending() const { return m_rubblePending; }
 	void setWorld(const float worldRect[4], uint32_t loadSeq, bool wrapX, float cutOx, float cutOy) override;
 	bool onBatch(const SrvFeed::Batch& b) override;
 	bool refresh() override;
@@ -157,11 +159,17 @@ public:
 	int64_t clearErrors = 0, footprints = 0, footprintErrors = 0;
 	double lastProduceMs = 0, lastComposeMs = 0, lastClearMs = 0, lastFootprintMs = 0;
 	uint32_t lastRoutePlots = 0, lastRejected = 0;
+	// ticket 0892: plots whose pillaged state the latch held at the last table read (FixPillageAtOnce 0 only)
+	uint32_t pillageHeld = 0;
+	// ticket 0979: the albedo reads for the rubble silhouettes (loadRubbleFrom), the failed ones, the last one's time
+	int64_t rubbleLoads = 0, rubbleErrors = 0;
+	double lastRubbleMs = 0;
 
 private:
 	void say(const char* fmt, ...) const;
 	bool loudDue(int64_t n) const { return n <= 20 || n % 100 == 0; }
 	bool readTable(const char* why);   // true when the bands changed
+	void latchPillage(roadsx::MapIn& now);   // ticket 0892: FixPillageAtOnce 0's rule on a table read's bands
 	void startWorker();
 	void workerLoop();
 	bool takeResult();
@@ -205,6 +213,17 @@ private:
 	};
 	static void BuildClear(const ClearJob& j, ClearResult& r);
 	void takeClear(std::unique_ptr<ClearResult> r);
+	// ticket 0979: the albedo's read and its silhouettes, on the worker when threaded
+	struct RubbleResult
+	{
+		std::shared_ptr<roadsx::RubbleSilhouettes> sil;
+		c5r::Status st;
+		std::string origin;
+		size_t bytes = 0;
+		double ms = 0;
+	};
+	static void ReadRubble(const RoadsFileFn& read, RubbleResult& r);
+	void takeRubble(std::unique_ptr<RubbleResult> r);
 
 	ExtrasLogFn m_log = nullptr;
 	void* m_logCtx = nullptr;
@@ -220,6 +239,9 @@ private:
 	float m_worldRect[4] = {0, 0, 0, 0};
 	float m_ox = 0, m_oy = 0;
 	roadsx::MapIn m_in;
+	// ticket 0892: per plot of this load (y * width + x), whether the first table read that held its route saw it pillaged
+	// (1), intact (0) or not yet (-1); dropped with the route and at a new load. Kept for FixPillageAtOnce 0 only.
+	std::vector<int8_t> m_madePillaged;
 
 	// in force
 	roadsx::RoadDecals m_decals;
@@ -249,6 +271,10 @@ private:
 	std::unique_ptr<Result> m_result;
 	std::unique_ptr<ClearJob> m_clearJob;
 	std::unique_ptr<ClearResult> m_clearResult;
+	// ticket 0979: the albedo read handed to the worker, its result, and whether productions wait for it
+	RoadsFileFn m_rubbleRead;
+	std::unique_ptr<RubbleResult> m_rubbleResult;
+	bool m_rubblePending = false;
 };
 
 }  // namespace srvextras

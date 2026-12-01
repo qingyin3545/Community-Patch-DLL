@@ -225,6 +225,10 @@ void Scene::detach()
 	m_decalReader.reset();   // issue 4105
 	decalCloseControl();
 	m_decalPid = 0;
+	if(m_loadProc)   // ticket 0958
+		CloseHandle(m_loadProc);
+	m_loadProc = nullptr;
+	m_loadPid = 0;
 	m_water.attach(nullptr);
 	if(m_unitsMode)   // issue 4753
 		m_unitsMode->attach(nullptr);
@@ -520,6 +524,27 @@ c5r::Status Scene::init(ID3D11Device* dev, ID3D11DeviceContext* ctx, const Scene
 					if(table)
 						table->copy(out, gen, w, h);
 				});
+				// ticket 0979: the rubble stamps' silhouette from the route albedo, read on the producer's worker through the
+				// decal pass's view (the install with the mods' folders, issue 4105); no install: the keep-outs alone
+				if(!o.install.empty())
+				{
+					const std::wstring install = o.install;
+					const std::vector<std::wstring> roots = ModFolders();
+					m_roads->loadRubbleFrom([install, roots](const char* name, std::vector<uint8_t>& bytes, std::string& origin,
+					                                         std::string& why) -> bool {
+						c5r::gamefs::GameFiles fs;
+						c5r::gamefs::GameFiles::Options fo;
+						fo.extraLooseRoots = roots;
+						c5r::Status st = fs.open(install, fo);
+						if(st.ok() && !fs.exists(name))
+							st = c5r::Status::fail(c5r::Err::NotFound, std::string(name) + " not in the install's index");
+						if(st.ok())
+							st = fs.read(name, bytes, &origin);
+						if(!st.ok())
+							return why = st.str(), false;
+						return true;
+					});
+				}
 				RNote("terrain scene: render_roadlayout=1: the server lays out the roads and railroads (FixRoadLayout, style (e)); the tap's "
 				      "route curves dropped");
 			}
@@ -2062,6 +2087,10 @@ void Scene::decalPoll()
 		haveBlock = m_decalCtl && SnapBlock(m_decalCtl, cb) && cb.magic == VPSHELL_DECAL_MAGIC;
 		if(haveBlock)
 		{
+			// ticket 0958: a change the tap published (other than a FAILED it retries) is the decal wait's own progress
+			if(m_decalCtlSeqSeen && cb.seq != m_decalCtlSeqSeen && cb.state != VPDTAP_FAILED)
+				m_decalMarkMs = QpcToMs(now);
+			m_decalCtlSeqSeen = cb.seq;
 			m_dcount.state = cb.state;
 			m_dcount.failReason = cb.failReason;
 			if(cb.state != m_decalLoggedState || (cb.state == VPDTAP_FAILED && cb.failReason != m_decalLoggedFail))
@@ -2136,68 +2165,131 @@ void Scene::decalPoll()
 	// this load (a pair of another generation than at the wait's start); until that scene comes the wait lasts up to
 	// decalWaitMs * kDecalSlowFactor from the field (120 s at the product's 20 s), one note when decalWaitMs passes. Without an
 	// overlay source the wait counts from the field as before. A tap that never publishes still fails: decalWaitMs after the
-	// first map scene, or at the bound. The wait's record lives here per Scene (Scene's members are in srv_render_scene.h,
-	// outside 0491's files: move it there when that header is next changed).
+	// first map scene, or at the bound. Ticket 0958 (terrain-bake-slow-first-use.md 7.6): both counts are LoadWaitClocks (time
+	// without load progress: the EXE's reads, a change the decal tap published; of a stall of the server itself at most
+	// kLoadWaitStepCapMs counts), so a slow disk holds the wait while the EXE still reads; the record moved into Scene's members.
 	if(!m_decalEverSet && !m_decalFailed && m_haveField)
 	{
 		static const double kDecalSlowFactor = 6.0;
-		struct WaitProgress
-		{
-			uint32_t pairGen0 = 0;   // the overlay pair's generation when the wait began (0: none)
-			int64_t sceneFrom = 0;   // the qpc the EXE's first map scene of this load was seen (0: not yet)
-			bool noted = false;      // the slow-load note of this wait was written
-		};
-		static std::mutex s_waitLock;
-		static std::map<const Scene*, WaitProgress> s_wait;
-		WaitProgress* wp = nullptr;
-		{
-			std::lock_guard<std::mutex> g(s_waitLock);
-			wp = &s_wait[this];   // node-based: the address stays valid
-		}
+		const double nowMs = QpcToMs(now);
 		VPShellCamera cam;
 		if(!m_decalWaitFrom && SnapCamera(m_hdr, cam) && cam.gridValid == 1)
 		{
 			m_decalWaitFrom = now;
-			*wp = WaitProgress();
-			wp->pairGen0 = m_ovlHave ? m_ovlFrame.generation : 0;
+			m_decalPairGen0 = m_ovlHave ? m_ovlFrame.generation : 0;
+			m_decalSceneFrom = 0;
+			m_decalSlowNoted = m_decalHeldNoted = false;
+			m_decalClockField.start(nowMs);
+			m_decalClockScene.stop();
 		}
-		if(m_decalWaitFrom && m_ovl && !wp->sceneFrom && m_ovlHave && m_ovlFrame.generation != wp->pairGen0)
+		if(m_decalWaitFrom && m_ovl && !m_decalSceneFrom && m_ovlHave && m_ovlFrame.generation != m_decalPairGen0)
 		{
-			wp->sceneFrom = now;
-			if(wp->noted)
+			m_decalSceneFrom = now;
+			m_decalClockScene.start(nowMs);
+			if(m_decalSlowNoted)
 				RNote("decals: the EXE drew its first map scene of the load %.0f ms after the field (overlay pair generation %u): the "
 				      "decal wait's %.0f ms count from here (ticket 0491)", QpcToMs(now - m_decalWaitFrom), m_ovlFrame.generation,
 				      m_opt.decalWaitMs);
 		}
+		const double mark = m_decalWaitFrom ? loadProgressMark(now, m_decalMarkMs) : -1.0;
+		m_decalClockField.step(nowMs, mark);
+		m_decalClockScene.step(nowMs, mark);
 		const double waited = m_decalWaitFrom ? QpcToMs(now - m_decalWaitFrom) : 0.0;
 		const double slowMs = m_opt.decalWaitMs * kDecalSlowFactor;
 		// the wait's own start: the first map scene with an overlay source, else the field
-		const bool counting = !m_ovl || wp->sceneFrom != 0;
-		const double sinceStart = !m_ovl ? waited : (wp->sceneFrom ? QpcToMs(now - wp->sceneFrom) : 0.0);
+		const bool counting = !m_ovl || m_decalSceneFrom != 0;
+		const LoadWaitClock& own = !m_ovl ? m_decalClockField : m_decalClockScene;
+		const double sinceStart = counting ? own.countedMs : 0.0;
+		const double fieldCounted = m_decalClockField.countedMs;
 		if(m_decalWaitFrom && !(haveBlock && cb.state == VPDTAP_OFF) &&
-		   ((counting && sinceStart > m_opt.decalWaitMs) || waited > slowMs))
+		   ((counting && sinceStart > m_opt.decalWaitMs) || fieldCounted > slowMs))
 		{
-			char b[700];
+			char b[900];
 			_snprintf_s(b, sizeof(b), _TRUNCATE,
 			            "no decal set within %.0f ms after the load (EXE pid %u; control block %s, state %s %s, generation %u; the reader: "
-			            "%llu refused, last: %s; %.0f ms after the field, %s; the slow-load bound %.0f ms, ticket 0491)",
+			            "%llu refused, last: %s; %.0f ms after the field, %s; the slow-load bound %.0f ms, ticket 0491; %s)",
 			            m_opt.decalWaitMs, m_decalPid, haveBlock ? "present" : "absent (a composite without the decal tap?)",
 			            haveBlock ? DecalStateName(cb.state) : "-", haveBlock && cb.state == VPDTAP_FAILED ? DecalFailName(cb.failReason) : "",
 			            haveBlock ? cb.generation : 0, m_decalReader ? (unsigned long long)m_decalReader->counters().refused : 0ull,
 			            m_decalReader && !m_decalReader->lastWhy().empty() ? m_decalReader->lastWhy().c_str() : "-", waited,
 			            !m_ovl ? "counted from the field (no overlay source)"
-			                   : (wp->sceneFrom ? "counted from the EXE's first map scene of the load" : "the EXE drew no map scene of the load"),
-			            slowMs);
+			                   : (m_decalSceneFrom ? "counted from the EXE's first map scene of the load" : "the EXE drew no map scene of the load"),
+			            slowMs, loadProgressText(counting ? own : m_decalClockField).c_str());
 			decalFail(b);
 		}
-		else if(m_decalWaitFrom && m_ovl && !wp->sceneFrom && !wp->noted && waited > m_opt.decalWaitMs)
+		else if(m_decalWaitFrom && m_ovl && !m_decalSceneFrom && !m_decalSlowNoted && fieldCounted > m_opt.decalWaitMs)
 		{
-			wp->noted = true;
+			m_decalSlowNoted = true;
 			RNote("decals: no decal set %.0f ms after the field, and the EXE has drawn no map scene of the load yet (its load goes on): "
 			      "the %.0f ms count from that scene, at most %.0f ms from the field (decalWaitMs x %.0f; ticket 0491)",
 			      waited, m_opt.decalWaitMs, slowMs, kDecalSlowFactor);
 		}
+		// ticket 0958: once the wall time passes a bound while the load's progress holds the count, one note with the numbers
+		if(m_decalWaitFrom && !m_decalFailed && !m_decalHeldNoted &&
+		   ((counting && own.wallMs(nowMs) > m_opt.decalWaitMs && sinceStart <= m_opt.decalWaitMs) ||
+		    (m_decalClockField.wallMs(nowMs) > slowMs && fieldCounted <= slowMs)))
+		{
+			m_decalHeldNoted = true;
+			RNote("decals: no decal set %.0f ms after the field (%s), the wait goes on: %s", waited,
+			      counting ? (m_ovl ? "counted from the EXE's first map scene" : "counted from the field") : "the slow-load bound from the field",
+			      loadProgressText(counting ? own : m_decalClockField).c_str());
+		}
 	}
+}
+
+// ticket 0958: the newest load-progress mark at nowQpc (QpcToMs; -1 none): the EXE's reads (sampled at most every 20 ms)
+// or ownMarkMs (a wait's own mark), whichever is newer.
+double Scene::loadProgressMark(int64_t nowQpc, double ownMarkMs)
+{
+	if(m_loadSource < 0)
+	{
+		char v[32] = {};
+		const DWORD n = GetEnvironmentVariableA("C5_RENDER_LOAD_PROGRESS_PID", v, (DWORD)sizeof(v));
+		if(n > 0 && n < sizeof(v))
+		{
+			m_loadTestPid = (uint32_t)strtoul(v, nullptr, 10);
+			m_loadSource = m_loadTestPid ? 2 : 0;
+			RNote("scene: C5_RENDER_LOAD_PROGRESS_PID=%s (TEST ONLY): the install waits count %s (ticket 0958)", v,
+			      m_loadTestPid ? "the reads of that pid as the load's progress" : "no reads (only the server's own stalls are left out)");
+		}
+		else
+			m_loadSource = 1;
+	}
+	if(m_loadSource != 0 && (!m_loadSampleQpc || QpcToMs(nowQpc - m_loadSampleQpc) >= 20.0))
+	{
+		m_loadSampleQpc = nowQpc;
+		const uint32_t pid = m_loadSource == 2 ? m_loadTestPid : exePid();
+		if(pid != m_loadPid)
+		{
+			if(m_loadProc)
+				CloseHandle(m_loadProc);
+			m_loadProc = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+			m_loadPid = pid;
+			m_loadProg = LoadProgress();
+			if(pid && !m_loadProc)
+				RNote("scene: install waits: OpenProcess(pid %u, query) failed, error %lu: the EXE's reads are not counted as the "
+				      "load's progress; the waits count the server's time (its own stalls left out; ticket 0958)", pid, GetLastError());
+			else if(m_loadProc)
+				RNote("scene: install waits: the reads of pid %u are the load's progress (a mark per %llu KiB read, no wait time counts "
+				      "%.0f ms after a mark, at most %.0f ms per step; ticket 0958)", pid, (unsigned long long)(kLoadProgressBytes / 1024),
+				      kLoadProgressHoldMs, kLoadWaitStepCapMs);
+		}
+		IO_COUNTERS io;
+		if(m_loadProc && GetProcessIoCounters(m_loadProc, &io))
+			m_loadProg.sample(QpcToMs(nowQpc), io.ReadTransferCount);
+	}
+	return ownMarkMs > m_loadProg.lastMarkMs ? ownMarkMs : m_loadProg.lastMarkMs;
+}
+
+std::string Scene::loadProgressText(const LoadWaitClock& c) const
+{
+	char b[400];
+	_snprintf_s(b, sizeof(b), _TRUNCATE,
+	            "%.0f ms of it without load progress, %.0f ms held by progress, %.0f ms of the server's own stalls not counted; the "
+	            "reads of pid %u: %.1f MB in all, %llu marks of %llu KiB; ticket 0958",
+	            c.countedMs, c.heldMs, c.stalledMs, m_loadPid, (double)m_loadProg.bytes / (1024.0 * 1024.0),
+	            (unsigned long long)m_loadProg.marks, (unsigned long long)(kLoadProgressBytes / 1024));
+	return b;
 }
 
 // epic 0431, ticket 4554 (trees.md 13.8): the forest's Tree_Shadow decals built or dropped since the last call. The
@@ -2691,22 +2783,34 @@ void Scene::shadowPoll()
 			m_dirty = true;
 		m_shHave = false;
 	}
-	// install: a section within shadowWaitMs after the first field with a valid camera grid (Absent = no section)
+	// install: a section within shadowWaitMs after the first field with a valid camera grid (Absent = no section). Ticket 0958:
+	// shadowWaitMs of time without load progress (m_shClock: the EXE's reads hold it, the server's own stalls count at most
+	// kLoadWaitStepCapMs), so a slow disk never ends the wait while the EXE still loads
 	if(m_opt.shadowWaitMs > 0 && !m_shFailed && !m_shExternal && m_haveField && st == ShadowTapReader::State::Absent)
 	{
 		VPShellCamera cam;
 		if(!m_shWaitFrom && m_hdr && SnapCamera(m_hdr, cam) && cam.gridValid == 1)
-			m_shWaitFrom = now;
-		if(m_shWaitFrom && QpcToMs(now - m_shWaitFrom) > m_opt.shadowWaitMs)
 		{
-			char b[200];
-			_snprintf_s(b, sizeof(b), _TRUNCATE, "no shadow tap section within %.0f ms after the load (EXE pid %u; a composite without the shadow tap?)",
-			            m_opt.shadowWaitMs, m_shPid);
+			m_shWaitFrom = now;
+			m_shClock.start(QpcToMs(now));
+		}
+		if(m_shWaitFrom)
+			m_shClock.step(QpcToMs(now), loadProgressMark(now));
+		if(m_shWaitFrom && m_shClock.countedMs > m_opt.shadowWaitMs)
+		{
+			char b[600];
+			_snprintf_s(b, sizeof(b), _TRUNCATE,
+			            "no shadow tap section within %.0f ms after the load (EXE pid %u; a composite without the shadow tap?; %.0f ms after "
+			            "the field, %s)",
+			            m_opt.shadowWaitMs, m_shPid, QpcToMs(now - m_shWaitFrom), loadProgressText(m_shClock).c_str());
 			shadowFail(b);
 		}
 	}
 	else if(st != ShadowTapReader::State::Absent)
+	{
 		m_shWaitFrom = 0;
+		m_shClock.stop();
+	}
 }
 
 void Scene::iceApply()
@@ -2790,21 +2894,32 @@ void Scene::icePoll()
 			}
 		}
 	}
+	// ticket 0958: iceWaitMs of time without load progress, as the shadow's wait
 	if(m_opt.iceWaitMs > 0 && !m_iceFailed && !m_iceExternal && m_haveField && st == IceTapReader::State::Absent)
 	{
 		VPShellCamera cam;
 		if(!m_iceWaitFrom && m_hdr && SnapCamera(m_hdr, cam) && cam.gridValid == 1)
-			m_iceWaitFrom = now;
-		if(m_iceWaitFrom && QpcToMs(now - m_iceWaitFrom) > m_opt.iceWaitMs)
 		{
-			char b[200];
-			_snprintf_s(b, sizeof(b), _TRUNCATE, "no ice tap section within %.0f ms after the load (EXE pid %u; a composite without the ice tap?)",
-			            m_opt.iceWaitMs, m_icePid);
+			m_iceWaitFrom = now;
+			m_iceClock.start(QpcToMs(now));
+		}
+		if(m_iceWaitFrom)
+			m_iceClock.step(QpcToMs(now), loadProgressMark(now));
+		if(m_iceWaitFrom && m_iceClock.countedMs > m_opt.iceWaitMs)
+		{
+			char b[600];
+			_snprintf_s(b, sizeof(b), _TRUNCATE,
+			            "no ice tap section within %.0f ms after the load (EXE pid %u; a composite without the ice tap?; %.0f ms after the "
+			            "field, %s)",
+			            m_opt.iceWaitMs, m_icePid, QpcToMs(now - m_iceWaitFrom), loadProgressText(m_iceClock).c_str());
 			iceFail(b);
 		}
 	}
 	else if(st != IceTapReader::State::Absent)
+	{
 		m_iceWaitFrom = 0;
+		m_iceClock.stop();
+	}
 }
 
 void Scene::IceHook(void* user, ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv)

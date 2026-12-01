@@ -758,6 +758,10 @@ class Driver:
             st.save()
             return code
 
+        code = self.preflight(todo)
+        if code != EXIT_OK:
+            return finish(code)
+
         for name, cl, owner in self.stages:
             if name not in todo:
                 continue
@@ -885,6 +889,31 @@ class Driver:
         self.out(f'take_release: FAILED {name}: {why}')
         return EXIT_FAILED
 
+    def preflight(self, todo) -> int:
+        """Ticket 0825: before the first stage of a run, each stage of the run whose module has preflight(ctx) checks
+        what it can check already (build: the -ia instruments patch applies to the i0 commit). A stop or failure there
+        ends the run before any stage runs; the stage's entry in the state is not changed."""
+        for name, cl, _owner in self.stages:
+            if name not in todo:
+                continue
+            mod = self.module(name)
+            if mod is None or not hasattr(mod, 'preflight'):
+                continue
+            ctx = Ctx(self, name)
+            ctx.todo = list(todo)
+            try:
+                res = mod.preflight(ctx)
+            except Exception as ex:
+                res = StageResult.failed(f'{type(ex).__name__}: {ex}')
+            if res is None or res.status in OK_STATES:
+                continue
+            if res.status == 'stop':
+                self.out(self.stop_line(name, res.cl_step or cl, f'preflight: {res.what}', res.unblock))
+                return EXIT_STOP
+            self.out(f'take_release: error: {name} preflight failed: {res.what}')
+            return EXIT_FAILED
+        return EXIT_OK
+
     def _record(self, e, name, cl, res: StageResult, sha):
         if isinstance(res, dict) and res.get('status') in ('ok', 'stop', 'failed', 'skipped'):
             # a stage that returns {'status', 'outputs', 'stop': {what, unblock, cl_step?}, 'error'} (3501's testdata)
@@ -1003,8 +1032,10 @@ def parse_args(argv):
                          '(the branches stage is skipped; for the pins\' own release)')
     ap.add_argument('--jobs', type=int, default=None, help='parallel compiles and host processes (default 6)')
     ap.add_argument('--ia-patch', help='the instance-aware instruments patch for the -ia 32-bit build (default "by-base": '
-                                       'chosen by the i0 commit\'s base, stages/build.py IA_PATCHES: 9045\'s for '
-                                       '5.4.8-based pins, 3515\'s when the i0 tree is upstream master\'s; issue 0310)')
+                                       'the pin\'s own tools/release/ia/ia-<pin>.patch when the i0 commit is a pin or '
+                                       'has its tree (ticket 0825), else chosen by the i0 commit\'s base, '
+                                       'stages/build.py IA_PATCHES (issue 0310)). Checked with git apply --check before '
+                                       'any compile: tools/release/iapatch.py')
     ap.add_argument('--skip-ia', action='store_true', default=None,
                     help='do not build the instance-aware 32-bit DLL (no second 32-bit source copy; D110); recorded')
     ap.add_argument('--with-ia', dest='skip_ia', action='store_false', default=None, help='build it again (the default)')

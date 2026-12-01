@@ -127,14 +127,27 @@
 # Evidence: research/03-dll-engine-boundary/upstream-fix-batch-2.md section 4, research/08-performance/
 # speedup-p1-pgo.md section 15.
 # (Replaced: ac472986a, Release-5.5-40-gac472986a8, fingerprint c3fad8ae...ce5a 492 files, the same branch.)
+# Re-pinned by ticket 0981, 2026-11-30 (beta 6, D341): x64 126d6de1a = 79e4e8100 (above) + c41c088bd, ticket 0918's commit
+# (Lua Game.CanHandleActions: CanHandleAction for every visible action, or a list of IDs, in one call with the engine's
+# answers asked once; CanHandleAction itself unchanged; CvGame.cpp/.h, Lua/CvLuaGame.cpp/.h), patch-id ac8545d52aec as
+# 0918's x64-0918-canhandleactions 00e33b6b8 (on ac472986a), + af7e1a681 and 126d6de1a (the MC's option (b), 2026-11-30:
+# CvTeam's reset loops run to REALLY_MAX_TEAMS, patch-id f9efe10b0124, and its found-territory loop to
+# REALLY_MAX_PLAYERS, patch-id f49a65ef3b5a; save-determinism.md U5 and 2a; without them D24 part 1 failed at
+# c41c088bd). Fork branch x64-0981-canhandleactions, pushed by the MC; the MC fast-forwards
+# x64-vp55-defer-render-events to it after the gates. Author and committer the public handle, no cherry-pick line
+# (D329, checked). Fingerprint (src_fingerprint.py --git <fork copy> --commit 126d6de1a, and --dir of a plain copy).
+# deps/i0.lock moves with it (77812123a = 02447ba3a + the same two CvTeam patches). The profile lines below are retrained
+# on this pin by 0981. Evidence: research/06-tooling-and-workflows/release-builds.md section 14, research/
+# 08-performance/speedup-p1-pgo.md section 16, research/08-performance/auto-cycle-pan-cost.md section 9.
+# (Replaced: 79e4e8100, Release-5.5-41-g79e4e81006, fingerprint 4d54e47a...3bee 493 files, the same branch.)
 repository  = https://github.com/artemigkh/Community-Patch-DLL.git
 branch      = x64-vp55-defer-render-events
-commit      = 79e4e810066d7a0c12007f0427eb7b93e28e54f0
-describe    = Release-5.5-41-g79e4e81006
+commit      = 126d6de1a5a19f3cd556a7045314a57be31c8ffa
+describe    = Release-5.5-44-g126d6de1a5
 base        = Release-5.5 (b0bce8c2f)
-fingerprint = v1 4d54e47adf82c72e40addef35fa79b1bb399780e85458406a62957bceb743bee 493 files
-source      = either: git -C <fork clone> worktree add --detach <dir> 79e4e8100
-              or:     git -C <fork clone> archive -o <tmp>\src.tar 79e4e8100  then  tar -x -f <tmp>\src.tar -C <dir>
+fingerprint = v1 1b1ee243291e8f5003a20f6a046f82ffbf6870d76454e6a6bcd1d57e907942b7 493 files
+source      = either: git -C <fork clone> worktree add --detach <dir> 126d6de1a
+              or:     git -C <fork clone> archive -o <tmp>\src.tar 126d6de1a  then  tar -x -f <tmp>\src.tar -C <dir>
 build       = python tools/x64-dll/build_all.py --src <dir> --out <out> [--config debug|release]
               (its steps are listed by name in <out>/build_all.json and in tools/x64-dll/README.md; not repeated here)
 # The PGO profile of the configuration release-pgo (ticket 0513, decision D184): a build input like the source.
@@ -143,23 +156,23 @@ build       = python tools/x64-dll/build_all.py --src <dir> --out <out> [--confi
 # (tools/x64-dll/pgo/train.py writes these lines into <work>/dll-lock-profile.txt). The file is never committed.
 # `profile-file` names no machine folder (ticket 0774; this lock is exported): `<pgo_dir>` is the setting pgo_dir of
 # tools/release/settings.py (deps/local-settings.ini, or the environment variable C5_PGO_DIR), resolved by build.py.
-# Retrained by ticket 0939 (2026-11-29) on this pin, x64-vp55-defer-render-events 79e4e8100, with the same windows as
-# 0774, 0854 and 0914 (G, L of ticket 0771's VP 5.5 saves, the S game) on the Release-5.5 test database (research/
-# 08-performance/speedup-p1-pgo.md section 15; archive F:/c5-64bit-work/0939/profile/). Retrain at every new pin (the
+# Retrained by ticket 0981 (2026-11-30) on this pin, x64-vp55-defer-render-events 126d6de1a, with the same windows as
+# 0774, 0854, 0914 and 0939 (G, L of ticket 0771's VP 5.5 saves, the S game) on the Release-5.5 test database (research/
+# 08-performance/speedup-p1-pgo.md section 16.2; archive F:/c5-64bit-work/0981/profile3/). Retrain at every new pin (the
 # retrain rule, build-summary.json pgo_retrain).
-# (Replaced: 0914's profile 3816a73a... of ac472986a, 2026-11-29, the same windows; kept in its folder. Before it:
-# 0854's a5f42535... of 8459e414d; 0774's 9aef3841... of a2627c8ac, kept for the 0.1b5h1 hotfix; 0513's 718d3e58... of
-# 1b87dd185, 5.4.8, H and M saves.)
+# (Replaced: 0939's profile 8fe13cfb... of 79e4e8100, 2026-11-29, the same windows; kept in its folder (beta 5's
+# 0.1b5h3 ships it). Before it: 0914's 3816a73a... of ac472986a; 0854's a5f42535... of 8459e414d; 0774's
+# 9aef3841... of a2627c8ac, kept for the 0.1b5h1 hotfix; 0513's 718d3e58... of 1b87dd185, 5.4.8, H and M saves.)
 # `release-config = release-pgo` (ticket 0774, D184): the release take builds the x64 DLL as release-pgo with this
 # profile (tools/release/stages/build.py x64_config); `release-config = release` takes a release without PGO.
-profile      = sha256 8fe13cfb6407a12f9c4bf51be79cc39965e76cb8d75435b87cd8d5918d86d0ca bytes 11242832 pin 79e4e810066d7a0c12007f0427eb7b93e28e54f0 name vp64-79e4e8100.profdata
-             trained 2026-11-29 16:18 -0500 by tools/x64-dll/pgo/train.py on the pgo-instr build sha256 d45fb96494f2a3c00faece0bf27cf346c1667c84cd492a3806d67a802dd933d0
-             training G: VP55-HUGE_0350-B.Civ5Save turns 350->355, raw 11583816 B sha256 1a2abd50e7d921e8cd2011101081446d1fe70a7828dd52176586500cd34a0846
-             training L: HI-0771-LC21B55-T200.Civ5Save turns 200->210, raw 11580296 B sha256 0e9c636da29b19fb43a59e4c2240e13e954c305b4b7409b841016a3593331acd
-             training S: continents-standard-fixed-seed.json turns 0->50, raw 11550520 B sha256 1581f049312004c3c6d2462774425a4027e91d08e9b505ad7e3854ebed01bffb
+profile      = sha256 a74ed8f70896646f8baa2e798f69203ff7d64512d81bbfc8a07d25c2df0fb812 bytes 11244232 pin 126d6de1a5a19f3cd556a7045314a57be31c8ffa name vp64-126d6de1a.profdata
+             trained 2026-11-30 12:50 -0500 by tools/x64-dll/pgo/train.py on the pgo-instr build sha256 d8cf86882ec3c6da66fdbcf92bbebdcdc655b8b36e3e141fd14f01c481676c63
+             training G: VP55-HUGE_0350-B.Civ5Save turns 350->355, raw 11585320 B sha256 c9c62340c0db2ef76ea8770e90171d9a51bdad81359256d58efff12874ad8fd5
+             training L: HI-0771-LC21B55-T200.Civ5Save turns 200->210, raw 11581784 B sha256 b782568186e85a20d60a8be383feafd87d60ee1e29a2913ec62b3c634abaf85c
+             training S: continents-standard-fixed-seed.json turns 0->50, raw 11551848 B sha256 8a476af6f70b93dee92deada10a6ae64408e9f066a70bd61620440ac7c371c20
              tools: llvm-profdata LLVM version 19.1.7; clang-cl clang version 19.1.7; profile runtime clang_rt.profile-x86_64.lib sha256 d9f409687af3dd21d13b68187fa2d5430de5c5f05cf348e1e0377334463b7f92
-             Total functions: 47428; Maximum function count: 1721268829
-profile-file = <pgo_dir>/vp64-79e4e8100.profdata
+             Total functions: 47436; Maximum function count: 1721268829
+profile-file = <pgo_dir>/vp64-126d6de1a.profdata
 release-config = release-pgo
 # `verified` is written by hand after a build_all.py (or build_server.py) run at this commit: the run's date and clock
 # times, config, source form, "every step in build_all.json rc 0" (the step NAMES as that file lists them, never a

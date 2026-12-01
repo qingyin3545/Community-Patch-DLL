@@ -29,7 +29,7 @@ Ticket 5061 (W139, unit-combat-server.md 18.45), --step: the type 2 defender's s
 (CombatParams::defender_step; trigger_scene --defender-step / --no-defender-step and its `defstep:` line). Both arms run
 with --type2-phase2 (the server's default). A foot case passes when the on arm exits 0, its defender made approaches or
 charges (defMoves > 0), the first of them not before the attacker's first landing, and the off arm made none; a cavalry
-case when both arms exit 0 and the off arm made none; a control when its `trigger_scene:` line and triggers.log are the
+case when both arms exit 0 and the off arm made none but 5073's phase-3 make-way runs (its `makeway:` movers); a control when its `trigger_scene:` line and triggers.log are the
 same on and off. --step --expect-fail: the off arm only, passing when EVERY foot case breaks its expectation.
 Ticket 5068 (W176, unit-combat-server.md 18.49), --attstep: the type 2 attacker's figures without a strike charge too
 (CombatParams::attacker_step; trigger_scene --attacker-step / --no-attacker-step and its `attstep:` line), both arms with
@@ -39,6 +39,18 @@ and defDeaths), and the off arm made no such step; a cavalry case (riders: not r
 `trigger_scene:` line and triggers.log are the same on and off. --attstep --expect-fail: the off arm only, passing when
 EVERY foot case breaks the on arm's expectation. --no-5068: every run of EXE also gets --no-attacker-step (identity
 against a base built before 5068), as --no-5061.
+Ticket 5073 (W197, ticket 5073 Design), --makeway: a mounted attack's defender makes way in phase 3
+(CombatParams::rush_defender_makes_way; trigger_scene --no-rush-defender-makes-way and its `makeway:` line, printed only
+with the knob on), both arms with --type2-phase2. A cavalry case passes when the on arm exits 0, has its `makeway:` line
+with movers >= 1 (0 for a killed defender: every figure is a planned death and stays) and marked >= 1 (stock: 2-4
+runners per non-kill fight, every planned death but one in 1280 [L W91]),
+and keeps the off arm's deaths (the `held:` line's attDeaths and defDeaths), and the off arm exits 0 with no `makeway:`
+line; a foot case and a control when the `trigger_scene:` line and triggers.log are the same on and off.
+--makeway --expect-fail: the off arm only, passing when EVERY cavalry case breaks the on arm's expectation (a build
+before 5073 knows no flag and prints no `makeway:` line, so it fails --makeway). --no-5073: every run of EXE also gets
+--no-rush-defender-makes-way (identity against a base built before 5073), as --no-5061. --makeway --facings 0,1,2,3,4,5
+(5073 step 2d, W201): each cavalry case also at attacker turn 1 / defender turn K, the deaths the off arm's at each (the
+safety regression: W198's step 2b defaults lost kn_kill's attacker death at K 1); a kill (kn_kill) needs no runner.
 Prints one row per run and `RESULT PASS|FAIL n/m`; exit 0 on PASS, 1 on FAIL, 2 on usage. Names from the install go only
 into WORK (triggers.log), never into git; the CSV holds numbers and unit type names only. Python standard library.
 """
@@ -67,6 +79,7 @@ CASES = {
 ON, OFF = ['--type2-phase2'], ['--no-type2-phase2']
 STEP_ON, STEP_OFF = ['--type2-phase2', '--defender-step'], ['--type2-phase2', '--no-defender-step']   # 5061
 ATT_ON, ATT_OFF = ['--type2-phase2', '--attacker-step'], ['--type2-phase2', '--no-attacker-step']      # 5068
+MW_ON, MW_OFF = ['--type2-phase2'], ['--type2-phase2', '--no-rush-defender-makes-way']                 # 5073
 
 
 def run(exe, a, label, seed, arm, flags):
@@ -79,6 +92,8 @@ def run(exe, a, label, seed, arm, flags):
         cmd.append('--no-defender-step')
     if a.no_5068 and pathlib.Path(exe) == pathlib.Path(a.exe) and '--attacker-step' not in flags:   # 5068: EXE only
         cmd.append('--no-attacker-step')
+    if a.no_5073 and pathlib.Path(exe) == pathlib.Path(a.exe) and '--no-rush-defender-makes-way' not in flags:   # 5073
+        cmd.append('--no-rush-defender-makes-way')
     p = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
     text = (p.stdout + p.stderr).strip()
     line = next((l for l in text.splitlines() if l.startswith('trigger_scene:')), '')
@@ -89,6 +104,8 @@ def run(exe, a, label, seed, arm, flags):
     t = re.search(r'^attstep: attackerStep=(\d) attStepMoves=(\d+) attStepMovers=(\d+) attMoversBeforeLanding=(\d+) '
                   r'attFigures=(\d+) ', text, re.M)   # 5068
     h = re.search(r'^held: .* attDeaths=(\d+) defDeaths=(\d+) ', text, re.M)   # 5068: the deaths (5071's line)
+    w = re.search(r'^makeway: rushDefenderMakesWay=(\d) marked=(\d+) movers=(\d+) fwdMedian=(\S+) fwdMax=(\S+) '
+                  r'attFirstLanding=(\S+) attDeaths=(\d+) defDeaths=(\d+) end=(\S+)', text, re.M)   # 5073
     r = {'case': label, 'group': group, 'seed': seed, 'arm': arm, 'rc': p.returncode, 'line': line,
          'log': (out / 'triggers.log').read_bytes() if (out / 'triggers.log').exists() else b'',
          'move': float(m.group(2)) if m else -9.0, 'stances': int(m.group(3)) if m else -1,
@@ -98,8 +115,79 @@ def run(exe, a, label, seed, arm, flags):
          'def_first': float(s.group(4)) if s else -9.0, 'def_run': float(s.group(5)) if s else -9.0,
          'att_typed': bool(t), 'att_steps': int(t.group(2)) if t else -1, 'att_steppers': int(t.group(3)) if t else -1,
          'att_early': int(t.group(4)) if t else -1, 'att_figs': int(t.group(5)) if t else -1,
-         'deaths': (int(h.group(1)), int(h.group(2))) if h else None}   # 5068
+         'deaths': (int(h.group(1)), int(h.group(2))) if h else None,   # 5068
+         'mw': bool(w), 'mw_marked': int(w.group(2)) if w else -1, 'mw_movers': int(w.group(3)) if w else -1,
+         'mw_fwd_med': float(w.group(4)) if w else -9.0, 'mw_fwd_max': float(w.group(5)) if w else -9.0,
+         'mw_deaths': (int(w.group(7)), int(w.group(8))) if w else None}   # 5073
     return r
+
+
+def defender_killed(label):
+    """5073: the case's defender is killed (its final damage reaches its maximum): every figure is a planned death."""
+    f = CASES[label][2].split(':')
+    return int(f[6]) >= int(f[7])
+
+
+def expect_makeway(r, off):
+    """5073: the on arm's expectation for a cavalry case (off: its knob-off arm). A killed defender has no figure that
+    survives, so none runs (route S keeps every planned death in place: a named difference, ticket 5073 Design 4). In a
+    kill (the defender keeps one figure: kn_kill) a run is allowed but not needed: no survivor runs in a stock kill [L W91]
+    (W201's step 2d defaults run none on the live facings). At every facing (--facings) the deaths are the off arm's."""
+    if defender_killed(r['case']):
+        movers_ok = r['mw_movers'] == 0
+    elif 'kill' in r['case']:
+        movers_ok = r['mw_movers'] >= 0
+    else:
+        movers_ok = r['mw_movers'] >= 1
+    return (r['rc'] == 0 and r['mw'] and movers_ok and r['mw_marked'] >= 1 and r['deaths'] == off['deaths'])
+
+
+def main_makeway(a, labels, seeds):
+    """5073 (--makeway): the mounted attack's defender makes way in phase 3, on and off; with --facings, at each
+    defender facing as well (attacker turn 1, defender turn K: the 4779 sessions' live units stand at K 4)."""
+    rows, ok, n = [], 0, 0
+    turns = [''] + ['1:%s' % k for k in a.facings.split(',')] if a.facings else ['']
+    for label in labels:
+        group = CASES[label][0]
+        for turn, seed in [(t, s) for t in turns for s in seeds]:
+            tf = ['--attacker-turn', turn.split(':')[0], '--defender-turn', turn.split(':')[1]] if turn else []
+            if turn and group != 'cavalry':
+                continue   # the facings are for the cavalry cases (the foot and control identity runs once)
+            sfx = ('-t%s' % turn.replace(':', '')) if turn else ''
+            off = run(a.exe, a, label, seed, 'mwoff' + sfx, MW_OFF + tf)
+            on = None if a.expect_fail else run(a.exe, a, label, seed, 'mwon' + sfx, MW_ON + tf)
+            checks = []
+            if a.expect_fail:
+                if group == 'cavalry':
+                    checks.append(('breaks', off['rc'] == 0 and not expect_makeway(off, off)))
+            elif group == 'cavalry':
+                checks.append(('off', off['rc'] == 0 and not off['mw']))
+                checks.append(('on', expect_makeway(on, off)))
+            else:
+                checks.append(('same', on['rc'] == 0 and off['rc'] == 0 and on['line'] == off['line'] and
+                               on['log'] == off['log']))
+            if not checks:
+                continue
+            passed = all(c[1] for c in checks)
+            n += 1
+            ok += passed
+            row = {'case': label, 'group': group, 'seed': seed, 'facing': turn, 'rc_off': off['rc'], 'end_off': off['end']}
+            if on:
+                row.update({'rc_on': on['rc'], 'end_on': on['end'], 'mw_marked': on['mw_marked'],
+                            'mw_movers': on['mw_movers'], 'mw_fwd_med': on['mw_fwd_med'],
+                            'mw_fwd_max': on['mw_fwd_max']})
+            row['checks'] = ' '.join('%s=%s' % (k, 'ok' if v else 'NO') for k, v in checks)
+            row['result'] = 'PASS' if passed else 'FAIL'
+            rows.append(row)
+            print('%-15s %-8s s%s%s off: end %6.3f deaths %s%s  %s  %s' % (
+                label, group, seed, (' t' + turn) if turn else '', off['end'], off['deaths'],
+                ('  on: end %6.3f marked %d movers %d fwd median %6.2f max %6.2f deaths %s' % (
+                    on['end'], on['mw_marked'], on['mw_movers'], on['mw_fwd_med'], on['mw_fwd_max'], on['deaths']))
+                if on else '', row['checks'], row['result']))
+            for r in (off, on):
+                if r and r['rc'] != 0:
+                    print('    %s rc %d: %s' % (r['arm'], r['rc'], r['tail'].replace('\n', ' | ')))
+    return rows, ok, n
 
 
 def main_attstep(a, labels, seeds):
@@ -171,7 +259,10 @@ def main_step(a, labels, seeds):
                 checks.append(('same', on['rc'] == 0 and off['rc'] == 0 and on['line'] == off['line'] and
                                on['log'] == off['log']))
             else:
-                checks.append(('off', off['rc'] == 0 and off['stepped'] and off['def_moves'] == 0))
+                # 5073: a mounted attack's defender makes way in phase 3 (its `makeway:` movers, one move each, before
+                # the first landing); 5061's off arm makes no other defender move
+                checks.append(('off', off['rc'] == 0 and off['stepped'] and
+                               off['def_moves'] - max(0, off['mw_movers']) == 0))
                 checks.append(('on', expect_step(on) if group == 'foot' else on['rc'] == 0 and on['stepped']))
             if not checks:
                 continue
@@ -229,6 +320,11 @@ def main():
     ap.add_argument('--step', action='store_true')      # 5061: the defender-step arms instead of the phase 2 arms
     ap.add_argument('--no-5068', action='store_true')   # 5068: --no-attacker-step on EXE's runs (identity vs a base)
     ap.add_argument('--attstep', action='store_true')   # 5068: the attacker-step arms instead of the phase 2 arms
+    ap.add_argument('--no-5073', action='store_true')   # 5073: --no-rush-defender-makes-way on EXE's runs (identity)
+    ap.add_argument('--makeway', action='store_true')   # 5073: the make-way arms instead of the phase 2 arms
+    ap.add_argument('--facings', default='',   # 5073 step 2d (W201): with --makeway, the cavalry cases at these facings too
+                    help='with --makeway: defender turns K (e.g. 0,1,2,3,4,5), each run with --attacker-turn 1 '
+                         '--defender-turn K besides the default geometry; K 4 = the 4779 sessions\' live facings')
     ap.add_argument('--no-victory-word', action='store_true',
                     help='5059 off on EXE only (CombatParams::victory_needs_word, on by default since 5059 W100): '
                          'with --exe-base, the identity against a base built before 5059')
@@ -250,6 +346,12 @@ def main():
             print('--attstep takes neither --exe-base, --no-5068 nor --step')
             return 2
         rows, ok, n = main_attstep(a, labels, seeds)
+        return finish(a, rows, ok, n)
+    if a.makeway:   # 5073
+        if a.exe_base or a.no_5073 or a.step or a.attstep:
+            print('--makeway takes neither --exe-base, --no-5073, --step nor --attstep')
+            return 2
+        rows, ok, n = main_makeway(a, labels, seeds)
         return finish(a, rows, ok, n)
     rows, ok, n = [], 0, 0
     nv = ['--no-victory-word'] if a.no_victory_word else []   # 5059: on EXE only, never on BASE

@@ -3,6 +3,7 @@
 #include "srv_farmfields.h"
 #include "srv_residency_source.h"   // ParseFarmTypes (farm_types.xml's attributes)
 #include "vp_farm_points.h"         // ticket 0657: the buildings' points for the EXE's placer (shell/common)
+#include "srv_options.h"            // ticket 0891: [Extras] FixPillageAtOnce (SrvOptions)
 #include "c5r/gamefs/gamefiles.h"
 #include <algorithm>
 #include <cstdio>
@@ -135,6 +136,7 @@ void FarmFieldsProducer::setWorld(const float worldRect[4], uint32_t loadSeq)
 		for(int i = 0; i < 64; ++i)
 			m_facts.eraOfPlayer[i] = -1;
 		m_facts.owner.clear();
+		m_fieldsMadeDamaged.clear();   // ticket 0891: a load makes every farm's fields afresh, with the state it has then
 		newBuildingList(std::vector<cff::FarmBuilding>());
 		m_buildingsDue = false;
 		publishPoints();   // ticket 0657: PRODUCING for the new load (the guard holds its farm ends until DONE)
@@ -208,6 +210,23 @@ bool FarmFieldsProducer::readTable(const char* why)
 	return changed;
 }
 
+bool FarmFieldsProducer::pillageAtOnce() const
+{
+	if(m_opt.pillageAtOnce >= 0)
+		return m_opt.pillageAtOnce != 0;
+	static int s_on = -1;   // ticket 0891: [Extras] FixPillageAtOnce, read once per process (the options are read at start)
+	if(s_on < 0)
+	{
+		const Vp64Opt::ExtraState e = Vp64Opt::Extra(SrvOptions(), Vp64Opt::kFixPillageAtOnce);
+		s_on = e.on ? 1 : 0;
+		char d[256];
+		Vp64Opt::DescribeExtra(SrvOptions(), Vp64Opt::kFixPillageAtOnce, d, sizeof(d));
+		RNote("farmfields: %s: a farm's fields %s (ticket 0891)", d,
+		      e.on ? "follow its pillaged state at once" : "keep the look the load made, as stock (a pillage in play shows from the next load)");
+	}
+	return s_on == 1;
+}
+
 bool FarmFieldsProducer::farmsFromRecords()
 {
 	if(m_frozen)
@@ -215,6 +234,23 @@ bool FarmFieldsProducer::farmsFromRecords()
 	std::vector<cff::FarmPlot> now;
 	if(m_haveTable)
 		FarmPlotsFromTable(m_rec, m_w, m_h, m_farmId, m_opt.revealedOnly, now, m_wheatId);
+	{   // ticket 0891: each farm's fields keep the damage look they were made with in this load (stock: the farm manager makes
+		// a farm's fields once, with the state it has then; farm-fields-layout.md 17), unless FixPillageAtOnce is on.
+		// A farm that leaves the list (removed, or no longer revealed) is made afresh when it comes back.
+		const bool atOnce = pillageAtOnce();
+		std::map<uint32_t, bool> made;
+		for(cff::FarmPlot& p : now)
+		{
+			const uint32_t key = (uint32_t)p.y * m_w + (uint32_t)p.x;
+			const bool pillagedNow = p.state == cff::FarmState::Pillaged;
+			const auto it = m_fieldsMadeDamaged.find(key);
+			const bool damaged = it != m_fieldsMadeDamaged.end() ? it->second : pillagedNow;
+			made[key] = damaged;
+			if(!atOnce && damaged != pillagedNow)
+				p.fieldLook = damaged ? cff::FieldLook::kDamaged : cff::FieldLook::kIntact;
+		}
+		m_fieldsMadeDamaged.swap(made);
+	}
 	m_in.mapW = m_w;
 	m_in.mapH = m_h;
 	bool same = now.size() == m_in.plots.size();
@@ -222,7 +258,8 @@ bool FarmFieldsProducer::farmsFromRecords()
 	{
 		const cff::FarmPlot& a = now[i];
 		const cff::FarmPlot& b = m_in.plots[i];
-		same = a.x == b.x && a.y == b.y && a.state == b.state && a.artType == b.artType && a.wheat == b.wheat;
+		same = a.x == b.x && a.y == b.y && a.state == b.state && a.artType == b.artType && a.wheat == b.wheat &&
+		       a.fieldLook == b.fieldLook;
 	}
 	if(same)
 		return false;

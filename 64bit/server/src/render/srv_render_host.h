@@ -43,6 +43,8 @@ struct HostConfig
 	std::string handover = "v3";      // render_handover: v3 | ring
 	uint32_t ringSlots = 4;           // render_ring_slots: 2..4 (the composite's request wins)
 	uint32_t ringSync = 1;            // render_sync: fence (1) | cpu (2)
+	uint32_t msaaMax = 8;             // render_msaa_max: 1..8, the most samples the ring draws the world with (ticket 0809; the
+	                                  // composite asks for its scene target's count; 1 = single-sampled as before 0809)
 	uint64_t luid = 0;                // render_luid: adapter by LUID (hex); 0 = the composite's (clientLuid), else the largest
 	bool depth = true;                // render_depth: v3 depth block and texture
 	bool gpuSync = true;              // render_gpu_sync: v3 waits for the GPU before ReleaseSync(1)

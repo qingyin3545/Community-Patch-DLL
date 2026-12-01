@@ -3,6 +3,7 @@
 #include "proxy_pack.h"
 #include "proxy_thread_stop.h"  // ticket 0812
 #include "proxy_u8.h"           // ticket 0920: UTF-8 paths, wide file calls
+#include "../../shell/common/vp_build_origin.h"  // ticket 0953: built.origin's rule (header only, by path)
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -436,6 +437,17 @@ Status ParseManifest(const std::string& text, Manifest& m, std::string& why)
 	if (b != j.end() && b->second.type == 's') m.forkCommit = b->second.text;
 	b = j.find("built.tools_commit");
 	if (b != j.end() && b->second.type == 's') m.toolsCommit = b->second.text;
+	// ticket 0953 (D338): built.origin marks a local build; optional, never a reason to refuse the pack
+	b = j.find("built.origin");
+	m.origin.clear();
+	m.buildOrigin = VpBuildOrigin::kOfficial;
+	if (b != j.end() && b->second.type != 's')
+		m.buildOrigin = VpBuildOrigin::kNotString;
+	else if (b != j.end())
+	{
+		m.origin = VpBuildOrigin::Clean(b->second.text);
+		if (!m.origin.empty()) m.buildOrigin = VpBuildOrigin::kLocal;
+	}
 	const char* const shaName[] = {"x64_dll.sha256", "purity.sha256"};
 	std::string* const sha[] = {&m.x64Sha, &m.puritySha};
 	for (int i = 0; i < 2; ++i)
@@ -624,18 +636,30 @@ Status Check(const std::string& dir, const std::string& fallbackDll, Result& r)
 	}
 	r.status = st;
 	r.ms = NowMs() - t0;
+	// ticket 0953: the build's origin as the boot's line names it (kept out of Fmt's fixed buffer: the origin is free text)
+	const std::string built = r.m.buildOrigin == VpBuildOrigin::kNotString
+	                              ? std::string("DLL build not known (built.origin is not a string)")
+	                              : "DLL build " + VpBuildOrigin::Text(r.m.buildOrigin == VpBuildOrigin::kLocal ? r.m.origin
+	                                                                                                             : std::string());
 	if (st == kOk)
 		r.why = Fmt("pack %s ok: release %s, 32-bit DLL %s matches x86_dlls (%s), x64 DLL %s %s, purity %s %s (%s; built from "
-		            "fork %s, tools %s; checked in %.1f ms)",
+		            "fork %s, tools %s; ",
 		            dir.c_str(), r.m.release.c_str(), Short(r.fallbackSha).c_str(), r.x86Origin.c_str(), r.m.x64File.c_str(),
 		            Short(r.m.x64Sha).c_str(), r.m.purityFile.c_str(), Short(r.m.puritySha).c_str(), "held open read-only",
 		            r.m.forkCommit.empty() ? "?" : r.m.forkCommit.c_str(),
-		            r.m.toolsCommit.empty() ? "?" : r.m.toolsCommit.c_str(), r.ms);
+		            r.m.toolsCommit.empty() ? "?" : r.m.toolsCommit.c_str()) +
+		        built + Fmt("; checked in %.1f ms)", r.ms);
 	else
 	{
 		ReleaseX64(r);
 		ReleasePurity(r);
-		r.why = Fmt("pack check %s: ", StatusName(st)) + why + Fmt(" (%.1f ms)", r.ms);
+		// a manifest that parsed and marks a local build: say so with the failure (a local DLL whose hashes were not
+		// rewritten fails here, BUILDING.md "Local builds of the x64 DLL")
+		const bool parsed = st == kNoFallback || st == kOtherDll || st == kFileMissing || st == kHashMismatch ||
+		                    (st == kUnreadable && r.m.format == 1);
+		r.why = Fmt("pack check %s: ", StatusName(st)) + why +
+		        (parsed && r.m.buildOrigin != VpBuildOrigin::kOfficial ? "; manifest: " + built : std::string()) +
+		        Fmt(" (%.1f ms)", r.ms);
 		switch (st)
 		{
 		case kNoPack: r.notice = "no 64-bit DLL pack is installed"; break;

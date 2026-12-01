@@ -1,6 +1,6 @@
 {
  "generated_by": "proxy/gen/verify_slots.py",
- "generated_at": "2026-11-29T15:17:46",
+ "generated_at": "2026-11-30T12:52:12",
  "method": "MSVC 14.4x cl.exe /FAs listing, vcall-thunk offsets of pointers to members",
  "checked": {
   "x86": {

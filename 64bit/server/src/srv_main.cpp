@@ -18,6 +18,7 @@
 #include "feed/srv_render_events.h"	// ticket 4932: the DLL's render messages (export VP64RenderEvent)
 #include "srv_options.h"
 #include "srv_power.h"	// bug 0118: power-throttling opt-out (header only)
+#include "srv_prefetch.h"	// ticket 0922: the server's own modules read ahead at start
 #include "srv_write_options.h"	// one-off 9081: the installer's build-time verbs
 #include "remote/srv_dll_interface.h"	// ticket 4719: the interface version between the DLL and the server
 #include <stdio.h>
@@ -163,6 +164,11 @@ namespace SrvExeCrash
 {
 	void SetLogSync(bool (*fn)(unsigned long ms));	// remote/srv_exe_crash.h: the reports sync the logs before they read them
 }
+// Ticket 0922: the frame jobs' TEST ONLY stall (server/src/render/srv_frame_jobs.h, not on this source's include path).
+namespace srvrender
+{
+	void FrameJobsArmTestStall(uint32_t ms, bool progress, uint32_t afterRuns);
+}
 
 // ---------------------------------------------------------------------------------------------------------
 // Settings
@@ -224,6 +230,53 @@ namespace
 		}
 		fclose(f);
 		return true;
+	}
+}
+
+// ---- ticket 0922 ----------------------------------------------------------------------------------------
+namespace
+{
+	void PrefetchLog(const char* line) { SrvLog("%s", line); }
+	std::string BaseName(const std::string& path)
+	{
+		const size_t i = path.find_last_of("\\/");
+		return i == std::string::npos ? path : path.substr(i + 1);
+	}
+
+	// The server's modules read ahead (srv_prefetch.h; server.cfg prefetch_modules=0 turns it off) and the frame jobs'
+	// TEST ONLY stall: server.cfg test_frame_job_stall=<ms>,<progress 0|1>,<after N job runs> (vpproxy.ini
+	// server_cfg_extra in a live test): the job run N + 1 of the process sleeps ms first, in slices that report progress
+	// (1) or in one sleep (0).
+	void StartPrefetchAndTestKeys()
+	{
+		if(CfgInt("prefetch_modules", 1) != 0)
+		{
+			std::vector<std::string> extra;
+			const char* keys[] = {"dll", "lua_dll", "db_dll", "loc_dll"};
+			for(const char* k : keys)
+				if(!Cfg(k).empty())
+					extra.push_back(BaseName(Cfg(k)));
+			std::string why;
+			const bool ok = SrvPrefetchStart(extra, &PrefetchLog, why);
+			SrvLog("server: %sprefetch: %s", ok ? "" : "LOUD: ", why.c_str());
+		}
+		else
+			SrvLog("server: prefetch: off (server.cfg prefetch_modules=0; ticket 0922)");
+		const std::string st = Cfg("test_frame_job_stall");
+		if(!st.empty())
+		{
+			unsigned ms = 0, prog = 0, after = 0;
+			if(sscanf_s(st.c_str(), "%u,%u,%u", &ms, &prog, &after) == 3 && ms > 0 && ms <= 600000 && prog <= 1)
+			{
+				srvrender::FrameJobsArmTestStall(ms, prog != 0, after);
+				SrvLog("server: LOUD: TEST KEY test_frame_job_stall=%s: the frame job run %u of this process sleeps %u ms first, "
+				       "%s (ticket 0922; never in a player's server.cfg)", st.c_str(), after + 1, ms,
+				       prog ? "in 50 ms slices that report progress" : "in one sleep (a frozen thread)");
+			}
+			else
+				SrvLog("server: LOUD: TEST KEY test_frame_job_stall=%s ignored: <ms 1..600000>,<progress 0|1>,<after N job "
+				       "runs> (ticket 0922)", st.c_str());
+		}
 	}
 }
 
@@ -1184,6 +1237,7 @@ int main(int argc, char** argv)
 	       : "LOUD: the log writer could not be started: the logs are written by each thread itself (ticket 5054)");
 	SrvExeCrash::SetLogSync(&srvrender::LogSync);
 	SrvOptionsLoad();	// one-off 9042: the player's options file (server.cfg options_file=), both modes
+	StartPrefetchAndTestKeys();	// ticket 0922, both modes
 	if(bRemote)
 	{
 		// No game of its own and no turn-times.tsv: the engine drives the DLL through the proxy (proxy-design 11).

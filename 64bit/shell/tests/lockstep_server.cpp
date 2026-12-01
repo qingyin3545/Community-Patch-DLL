@@ -13,7 +13,14 @@
 //   lockstep_server.exe --section NAME --name TEXBASE [--seconds S] [--log PATH] [--size WxH] [--region x0,y0,x1,y1]
 //                       [--depth-value D] [--delay-us N] [--stall-at S --stall-for S] [--exit-after N] [--no-depth-block]
 //                       [--wake event|poll] [--stall-on PATH] [--stall-heartbeat-stop] [--hold-for-exe N,M]
-//                       [--hold-on PATH] [--hold-until PATH] [--hold-unreported]
+//                       [--hold-on PATH] [--hold-until PATH] [--hold-unreported] [--no-power-optout]
+// Power (ticket 0756): as shell_server.exe and server.exe (bug 0118, server/src/srv_power.h) the stand-in calls
+// timeBeginPeriod(1) and opts out of Windows' power throttling (execution speed and timer resolution) at its start, and
+// logs it. Before 0756 it did neither, and in 0729's series 1 run 1 (2026-11-25 07:27) it drew one frame per 15.6-ms tick
+// after test_lockstep's 6-s stall (64 draws/s against 540 before it), so the [alive] control's host never found a frame
+// ready at the insertion and 'exact: recovered' never came. --no-power-optout keeps the old start (for an A/B run only).
+// The 1-s line also gives each draw part's maximum (acq: the keyed mutex, sub: clears/copies/Flush, gpu: the event
+// query's wait) and the loop's wait timeouts (n, mean, max): a mean near 15.6 ms means this process's timer is coarse.
 // --hold-for-exe N,M (ticket 0691, MC #11169): as server.exe's fog at a load: the first camera with a frame id >= N is
 // HELD (not drawn) until the EXE has presented M further frames (the camera block's presentCount); every camera meanwhile
 // is held too. The hold is reported as server.exe reports it (vp_frame.h VPFrameServer::heldFrameId / holdReasons =
@@ -24,6 +31,10 @@
 // lasts exactly as long as the test wants, as a reload's no-field hold lasts until the map view's field arrives.
 // --stall-heartbeat-stop (ticket 0691): no heartbeat during the stall either (a hung render thread); without it the
 // heartbeat ticks through the stall (a server alive that delivers no frame).
+// --stall-busy-progress / --stall-busy-frozen (ticket 0922): the stall as server.exe's busy watch shows it in
+// <section>.Frame (vp_frame.h VPFRAME_BUSY_ABI): busyAbi set at start, busy = 1 in the stall; progress: the word moves every
+// 100 ms and the heartbeat ticks with it (a working server); frozen: the word never moves and the heartbeat stops (a stuck
+// one). busy = 0 when the stall ends.
 // --stall-on PATH (ticket 0494): the stall of --stall-for starts when PATH exists (looked for every 5 ms), once, not at
 // a time on this process's clock: under load the host's hook commit and the UpdateViews hook's enable took seconds and
 // put the host's first lockstep frames after a stall at 3.0 s (or after 600 drawn frames). The test makes the file.
@@ -33,6 +44,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <timeapi.h>
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
 #include <stdio.h>
@@ -41,9 +53,11 @@
 #include <algorithm>
 #include "shell_shared.h"
 #include "vp_frame.h"
+#include "../../server/src/srv_power.h"   // ticket 0756: the servers' power-throttling opt-out (bug 0118; header only)
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "winmm.lib")   // timeBeginPeriod (ticket 0756)
 
 template <class T> static void SafeRelease(T*& p) { if (p) { p->Release(); p = nullptr; } }
 static int64_t Qpc() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
@@ -76,10 +90,12 @@ struct Opts
 	bool depthBlock = true;
 	bool wakeEvent = true;
 	bool stallHbStop = false;   // ticket 0691
+	int stallBusy = 0;          // ticket 0922: 1 = --stall-busy-progress, 2 = --stall-busy-frozen
 	int64_t holdAt = 0, holdPresents = 0;   // ticket 0691 (MC #11169): --hold-for-exe N,M
 	bool holdReport = true;
 	const wchar_t* holdOn = nullptr;
 	const wchar_t* holdUntil = nullptr;   // ticket 0880: --hold-until PATH
+	bool powerOptOut = true;   // ticket 0756
 };
 
 struct Server
@@ -200,7 +216,10 @@ int wmain(int argc, wchar_t** argv)
 		const wchar_t* a = argv[i]; const wchar_t* v = i + 1 < argc ? argv[i + 1] : nullptr;
 		if (!wcscmp(a, L"--no-depth-block")) { o.depthBlock = false; continue; }
 		if (!wcscmp(a, L"--stall-heartbeat-stop")) { o.stallHbStop = true; continue; }
+		if (!wcscmp(a, L"--stall-busy-progress")) { o.stallBusy = 1; continue; }   // ticket 0922
+		if (!wcscmp(a, L"--stall-busy-frozen")) { o.stallBusy = 2; continue; }
 		if (!wcscmp(a, L"--hold-unreported")) { o.holdReport = false; continue; }
+		if (!wcscmp(a, L"--no-power-optout")) { o.powerOptOut = false; continue; }
 		if (!v) { fwprintf(stderr, L"lockstep_server: %ls needs a value\n", a); return 2; }
 		++i;
 		if (!wcscmp(a, L"--section")) o.section = v;
@@ -223,9 +242,18 @@ int wmain(int argc, wchar_t** argv)
 	}
 	if (!o.section || !o.texBase) { fwprintf(stderr, L"lockstep_server: --section and --name are required\n"); return 2; }
 	if (o.log) g_log = _wfsopen(o.log, L"a", _SH_DENYNO);
+	char power[320] = "power: none (--no-power-optout: no timeBeginPeriod, no power-throttling opt-out)";
+	if (o.powerOptOut)   // ticket 0756: before the device, as shell_server.exe
+	{
+		const MMRESULT tr = timeBeginPeriod(1);
+		char po[256];
+		SrvPowerOptOut(po, sizeof(po));
+		_snprintf_s(power, _TRUNCATE, "power: timeBeginPeriod(1) %s; %s", tr == TIMERR_NOERROR ? "set" : "FAILED", po);
+	}
 	Log("lockstep_server start pid %u section %ls region %d,%d..%d,%d depth %.4f delay %.0f us stall %.1f+%.1f s on '%ls' exit-after %lld depth-block %d wake %s heartbeat-stop %d hold-for-exe %lld,%lld reported %d",
 		GetCurrentProcessId(), o.section, o.rx0, o.ry0, o.rx1, o.ry1, o.depthValue, o.delayUs, o.stallAt, o.stallFor,
 		o.stallOn ? o.stallOn : L"-", o.exitAfter, (int)o.depthBlock, o.wakeEvent ? "event" : "poll", (int)o.stallHbStop, o.holdAt, o.holdPresents, (int)o.holdReport);
+	Log("%s", power);
 
 	Server s;
 	D3D_FEATURE_LEVEL fl;
@@ -253,7 +281,7 @@ int wmain(int argc, wchar_t** argv)
 	if (!cam) { Log("event '%ls' failed %u", en, GetLastError()); return 4; }
 	// ticket 0691: the hold report lives in <section>.Frame (created-or-opened, as both sides do; only the hold fields written)
 	VPFrameServer* fsrv = nullptr;
-	if (o.holdAt)
+	if (o.holdAt || o.stallBusy)   // ticket 0922: the busy fields live there too
 	{
 		wchar_t fn[256]; _snwprintf_s(fn, _TRUNCATE, L"%ls%ls", o.section, VPFRAME_SECTION_SUFFIX);
 		HANDLE fm = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, VPFRAME_SECTION_BYTES, fn);
@@ -262,7 +290,9 @@ int wmain(int argc, wchar_t** argv)
 		fsrv = VPFRAME_SERVER(fv);   // the mapping stays open until the process ends
 		InterlockedExchange64(&fsrv->heldFrameId, 0);
 		InterlockedExchange((volatile LONG*)&fsrv->holdReasons, 0);
+		if (o.stallBusy) { fsrv->busy = 0; fsrv->busyProgress = 0; MemoryBarrier(); fsrv->busyAbi = VPFRAME_BUSY_ABI; }   // ticket 0922
 	}
+	int64_t busyNextQpc = 0;   // ticket 0922: the next move of the progress word in a --stall-busy-progress stall
 	int64_t holdPc0 = -1, heldNow = 0, heldN = 0;   // presentCount at the hold's start (-1: not begun); the frame held now
 	bool holdDone = false, holdArmed = false;
 	double nextHoldLook = 0, nextUntilLook = 0;
@@ -270,7 +300,8 @@ int wmain(int argc, wchar_t** argv)
 	const int64_t start = Qpc();
 	int64_t last = 0, frame = 0, drawn = 0, secStart = start, secDrawn = 0, stalled = 0;
 	uint32_t ack = s.hdr->ackSeq;
-	double maxDrawMs = 0;
+	double maxDrawMs = 0, maxAcqMs = 0, maxSubMs = 0, maxGpuMs = 0;   // ticket 0756: the draw's parts, per 1-s line
+	int64_t waitTo = 0; double waitToMs = 0, waitToMax = 0;            // the loop's wait timeouts, per 1-s line
 	bool stallLogged = false, resumeLogged = false, stallArmed = false, hbStopped = false;
 	double nextLook = 0;
 	while (Ms(Qpc() - start) < o.seconds * 1000.0)
@@ -294,7 +325,26 @@ int wmain(int argc, wchar_t** argv)
 		}
 		const bool armed = !o.stallOn || stallArmed;
 		const bool inStall = armed && o.stallFor > 0 && el >= o.stallAt && el < o.stallAt + o.stallFor;
-		hbStopped = inStall && o.stallHbStop;   // ticket 0691: from the next iteration on
+		hbStopped = inStall && (o.stallHbStop || o.stallBusy);   // ticket 0691: from the next iteration on; 0922: busy beats below
+		if (fsrv && o.stallBusy)   // ticket 0922: the busy watch's view of the stall
+		{
+			if (inStall)
+			{
+				if (o.stallBusy == 1 && now >= busyNextQpc)
+				{
+					busyNextQpc = now + g_freq / 10;
+					InterlockedIncrement64(&fsrv->busyProgress);
+					InterlockedExchange64(&fsrv->busyMovedQpc, now);
+					InterlockedExchange64(&s.hdr->heartbeatQpc, now);
+					InterlockedExchange64(&fsrv->heartbeatQpc, now);
+				}
+				if (!fsrv->busy) { InterlockedExchange64(&fsrv->busySinceQpc, now); MemoryBarrier(); fsrv->busy = 1; }
+			}
+			// ticket 0756: busy = 0 is written after this pass's draw (below), not here: server.exe clears it at the render
+			// loop's next tick, after the long pass has delivered its frame (srv_render_host.cpp renderTick). Cleared before
+			// the draw, the composite's 10-ms check could see busy 0 and no frame yet and end the wait as hung (0756's series
+			// run 14, 2026-11-30 03:13: test_exact_busy_server_with_progress_is_waited_for under load).
+		}
 		if (inStall && !stallLogged) { stallLogged = true; Log("stall: no frames from %.2f s for %.2f s", el, o.stallFor); }
 		if (!inStall && stallLogged && !resumeLogged) { resumeLogged = true; Log("stall over at %.2f s", el); }
 		bool hold = false;
@@ -356,10 +406,12 @@ int wmain(int argc, wchar_t** argv)
 				s.ctx->CopySubresourceRegion(s.privCol, 0, s.rx0, s.ry0, 0, s.regCol, 0, nullptr);
 				s.ctx->CopySubresourceRegion(s.privDep, 0, s.rx0, s.ry0, 0, s.regDep, 0, nullptr);
 			}
+			const int64_t d0 = Qpc();   // ticket 0756: 'sub' leaves --delay-us out
 			if (o.delayUs > 0) { int64_t end = Qpc() + (int64_t)(o.delayUs * (double)g_freq / 1e6); while (Qpc() < end) YieldProcessor(); }
 			// publish as shell_server.exe does: take the texture from whichever side holds it free
 			bool got = false;
 			int64_t a0 = Qpc();
+			double subMs = Ms(d0 - t0);
 			for (;;)
 			{
 				HRESULT ar = s.km->AcquireSync(0, 0);
@@ -370,13 +422,18 @@ int wmain(int argc, wchar_t** argv)
 				if (Ms(Qpc() - a0) > 50.0) break;
 				Sleep(0);
 			}
+			maxAcqMs = std::max(maxAcqMs, Ms(Qpc() - a0));
 			if (got)
 			{
+				const int64_t c0 = Qpc();
 				s.ctx->CopyResource(s.shCol, s.privCol);
 				s.ctx->CopyResource(s.shDep, s.privDep);
 				s.ctx->End(s.sync);
 				s.ctx->Flush();
+				const int64_t g0 = Qpc();
+				subMs += Ms(g0 - c0);
 				while (s.ctx->GetData(s.sync, nullptr, 0, 0) == S_FALSE) YieldProcessor();
+				maxGpuMs = std::max(maxGpuMs, Ms(Qpc() - g0));
 				frame++;
 				s.hdr->frameCounter = frame;
 				s.hdr->frameQpc = Qpc();
@@ -386,6 +443,7 @@ int wmain(int argc, wchar_t** argv)
 				drawn++; secDrawn++;
 				if (fsrv && heldNow) { InterlockedExchange64(&fsrv->heldFrameId, 0); InterlockedExchange((volatile LONG*)&fsrv->holdReasons, 0); heldNow = 0; }
 				maxDrawMs = std::max(maxDrawMs, Ms(Qpc() - t0));
+				maxSubMs = std::max(maxSubMs, subMs);
 				if (o.exitAfter && frame >= o.exitAfter)
 				{
 					Log("exit-after: terminating after frame %lld (camera %lld)", frame, F);
@@ -394,16 +452,28 @@ int wmain(int argc, wchar_t** argv)
 			}
 		}
 		else if (inStall) stalled++;
+		if (fsrv && o.stallBusy && !inStall && fsrv->busy)   // ticket 0756: after the pass's draw, as server.exe's next tick
+		{ fsrv->busy = 0; MemoryBarrier(); InterlockedExchange64(&fsrv->busySinceQpc, 0); }
 		now = Qpc();
 		if (Ms(now - secStart) >= 1000.0)
 		{
-			Log("1s: drawn %lld last camera %lld frame %lld max draw %.2f ms gen %u %ux%u", secDrawn, last, frame, maxDrawMs, s.gen, s.w, s.h);
-			secStart = now; secDrawn = 0; maxDrawMs = 0;
+			Log("1s: drawn %lld last camera %lld frame %lld max draw %.2f ms (acq %.2f sub %.2f gpu %.2f) wait timeouts %lld mean %.2f max %.2f ms gen %u %ux%u",
+				secDrawn, last, frame, maxDrawMs, maxAcqMs, maxSubMs, maxGpuMs, waitTo, waitTo ? waitToMs / (double)waitTo : 0.0, waitToMax, s.gen, s.w, s.h);
+			secStart = now; secDrawn = 0; maxDrawMs = maxAcqMs = maxSubMs = maxGpuMs = 0; waitTo = 0; waitToMs = waitToMax = 0;
 		}
-		if (o.wakeEvent) WaitForSingleObject(cam, 1);
+		if (o.wakeEvent)
+		{
+			const int64_t w0 = Qpc();
+			if (WaitForSingleObject(cam, 1) == WAIT_TIMEOUT)   // ticket 0756: how long a 1-ms timeout really lasts
+			{
+				const double wm = Ms(Qpc() - w0);
+				waitTo++; waitToMs += wm; waitToMax = std::max(waitToMax, wm);
+			}
+		}
 		else { int64_t end = Qpc() + g_freq / 4000; while (Qpc() < end) YieldProcessor(); }
 	}
 	Log("lockstep_server totals: drawn %lld frames %lld last camera %lld", drawn, frame, last);
+	if (o.powerOptOut) timeEndPeriod(1);
 	s.hdr->magic = 0;
 	ReleaseTextures(s);
 	SafeRelease(s.sync);

@@ -543,13 +543,26 @@ bool CaseWalkOpenFeed()
 		WalkOpenToEnd(r, cs);
 		EXPECT(r.af.afterWalkWaiting() == 0 && !r.af.hold().named(1, 2001));
 	}
-	// (d) F9's rule: no position record for kWalkStartQuietFrames frames ends the walk by an arrive
+	// (d) F9's rule: no position record ends the walk by an arrive. Ticket 0974: before the first position the bound counts
+	// game turns, never frames (was: kWalkStartQuietFrames frames): frames alone keep the walk and the combat behind it; a
+	// unit event of turn 3 (kHoldTeleportTurns after the kind 12's turn 1) ends it
 	{
 		g_log.clear();
 		MergeRig r;
 		EXPECT(WalkOpenStart(r, cs) == "move:1001");
 		std::string seen;
-		for(int k = 0; k < kWalkStartQuietFrames + 10 && r.fp.started.empty(); ++k)
+		for(int k = 0; k < kWalkStartQuietFrames + 10; ++k)
+		{
+			r.step();
+			seen += Kinds(r.f) + ";";
+		}
+		EXPECT(seen.find("arrive:1001") == std::string::npos && r.fp.started.empty());
+		SrvFeed::Event t3 = Ev(r.seq++, SrvFeed::kUnitShouldDimFlag, 0, 1001, 0);
+		t3.turn = 3;
+		SrvFeed::Batch tb = BatchOf({t3});
+		r.step(&tb);
+		seen = Kinds(r.f) + ";";
+		for(int k = 0; k < 10 && r.fp.started.empty(); ++k)
 		{
 			r.step();
 			seen += Kinds(r.f) + ";";

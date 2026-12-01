@@ -256,23 +256,16 @@ game is running, the game stops with an error message and a report, rather than 
 
 Default line, as the patch writes it: `ServerLandmarks = 0`.
 
-### [Renderer] HideTreadEffect
+### [Renderer] HideTreadEffect (no longer an option)
 
-Whether the game's own scrolling tread effect of the landship (the First World War tank) is hidden while the patch's
-server draws the units. The game draws that effect on its own hidden copy of the unit, not on the tank the server
-draws, so while the tank turns, the moving treads come apart from it and trail behind or beside it for about a second.
-
-| Value | Meaning |
-|---|---|
-| `1` | Hidden (the default). The game's tread effect is not drawn. The tank keeps the tracks moulded into its body, but they do not scroll while it drives. Nothing else changes: the helicopter's rotor blades, the jets' engine fire, the thrown spears and every other effect are drawn as before. |
-| `0` | Shown: as the game draws it; in a turn the treads can lag behind or beside the tank. |
-
-It does nothing while `ServerUnits` is `0` (the game then draws the tank and its treads together, as without the patch).
-The patch's log (`vpproxy.log`) says in one line starting with `farm_guard: treads (ticket 0784)` whether the effect is
-hidden, and, should this game build not match what the patch expects, one line starting with
-`farm_guard: LOUD: the tread filter (ticket 0784) is OFF`: the treads are then drawn as with `0`.
-
-Default line, as the patch writes it: `HideTreadEffect = 1`.
+This was an option until 2026-11-28. The landship's (the First World War tank's) scrolling tread effect is now always
+hidden while the patch's server draws the units (`ServerUnits = 1`), as a fix: the game draws that effect on its own
+hidden copy of the unit, so in a turn it came apart from the tank the server draws. The tank keeps the tracks moulded
+into its body; they do not scroll. With `ServerUnits = 0` the game draws the tank and its treads together, as without
+the patch. A `HideTreadEffect` line left in an older options file is now an unknown name, logged once and ignored.
+The patch's log (`vpproxy.log`) still says in one line starting with `farm_guard: treads (ticket 0784)` that the effect
+is hidden, and, should this game build not match what the patch expects, one line starting with
+`farm_guard: LOUD: the tread filter (ticket 0784) is OFF`: the treads are then drawn by the game.
 
 ### [Renderer] ModelStore
 
@@ -429,6 +422,65 @@ Each helper thread waits while it has no work; it uses processor time only while
 server's log (`render.log` in the run folder) names the number in effect in its line `frame jobs: N workers`.
 
 Default line, as the patch writes it: `RenderFrameJobs = -1`.
+
+### [Performance] ModelCaptureStaging
+
+While the patch's server draws the cities and landmarks, the patch copies the game's 3D model data (the buffers the
+game fills for each draw) on the game's main thread. On some graphics drivers that data sits in graphics memory that
+the processor reads back slowly: AMD Radeon cards on Windows, and every card under Wine or Proton on Linux. There the
+copy can cost several milliseconds a frame. This option makes the copy read none of that memory. Needs
+`[Renderer] ServerRenderer = 1`; otherwise there is no copy and the option does nothing.
+
+| Value | Meaning |
+|---|---|
+| `1` | On (the default since beta 6): the game writes those buffers into ordinary memory, and the patch passes them on to the graphics driver whole. |
+| `0` | Off: the copy reads the graphics memory as before. |
+
+With `1`, the parts of a buffer the game did not fill in a frame hold the game's older contents for that buffer,
+where the graphics driver would otherwise hold whatever it had there. The game is not meant to draw from those parts,
+so the picture should not change; in our picture checks it did not. On NVIDIA cards on Windows most of that memory is
+already fast to read, so the option changes little there (it was not slower in our tests). Set `0` if you suspect it
+of a picture fault, and report it.
+
+The key is new in beta 6. A file from 0.1b5h3 or earlier does not name it, so after an update it takes the default
+`1`; a file that says `ModelCaptureStaging = 0` keeps `0` (a
+line starting with `;` is a comment and counts as no line). The installer's options page shows the box ticked unless
+your file says `0`.
+
+The compositor's log (`shell_composite.log`) names the state in a line `model_filter: model_capture_staging=1 ...` and
+counts the work in its `modelfilter` lines (`capture_staging`, `map_cb_staged`, `cb_fwd_kb`, `tail_fwd_kb`).
+
+Default line, as the patch writes it: `ModelCaptureStaging = 1`.
+
+### [Performance] MaxFrameRate
+
+A limit on the number of pictures the game draws a second. Without a limit, and with VSync off, the game draws as many
+pictures as the processor and the graphics card allow, often far more than the screen shows; each picture costs
+processor and graphics card time, and so power, heat and fan noise. With a limit the patch waits before it hands each
+picture to Windows until the limit's interval since the previous picture has passed. It waits by sleeping, so the
+processor is free in that time. Needs `[Renderer] ServerRenderer = 1` (the patch's compositor does the waiting);
+otherwise the option does nothing.
+
+| Value | Meaning |
+|---|---|
+| `0` | No limit (the default): the game draws as it would without the option. |
+| `1` to `1000` | At most this many pictures a second, for example `60` or `30`. |
+
+Things to know:
+
+- Measured with the patch on a huge map (4-core test machine, VSync off, 2026-11-30): the limit held the game at
+  30.00 and 60.00 pictures a second (uncapped it drew about 134), the game and the patch's server used about 79 % less
+  processor time at 30 (48 instead of 227 processor-seconds a minute) and 57 % less at 60, and an AI turn was not
+  slower (about 18.7 s against 20.7 s uncapped). Limits below 20 are not tested; the game does part of its turn work
+  once per picture, so a very low limit may slow AI turns.
+- VSync (`WaitForVSync` in the game's video options) and a limit set in the graphics driver or in a tool such as
+  RivaTuner still apply: the lowest of them wins.
+- The limit applies in the menus and on the loading screens too.
+
+The compositor's log (`shell_composite.log`) names the limit in effect in its line `frame cap: max_fps=N ...` at the
+start and, while a limit is in force, counts its waits once a second in `frame cap 1s:` lines.
+
+Default line, as the patch writes it: `MaxFrameRate = 0`.
 
 ### [Proxy] GuardsWhenOff
 
@@ -590,6 +642,12 @@ layout it builds on); such an extra is off while the one it needs is off, and it
 - Bugfixes and visual additions change only what is drawn: never the game's rules, its saves, or what is sent to other
   players. Gameplay changes (the third category) change what the game decides, by design; each one's entry below says
   what changes, and a game with one on plays differently from the same game without it.
+- No option changes the EXE's code. Every option here works through the patch's own programs and through data writes
+  in memory; the EXE file is never changed. The project's rules leave room for one more switch,
+  `[Extras] FullExeOptimizations`, for extras that would need to change the EXE's code bytes in memory at launch. This
+  release does not have it. If a later release adds it, it is off by default, you have to switch it on yourself, it
+  gets its own entry below, it never changes the EXE file, and on an EXE build the patch does not know it stays off.
+  The patch works fully without it.
 
 Each start lists every extra in the patch's logs (`vpproxy.log`, and the server's log): first the three switches, then
 one line per extra saying whether it is in effect and, if not, why (`options: extras: ...`; the server writes the
@@ -789,6 +847,27 @@ is changed). If the patch does not recognise the game's version, the fix switche
 
 Default line, as the patch writes it: `FixSmoothWheel = 1`.
 
+### [Extras] FixPillageAtOnce
+
+A fix for the look of pillaged farms. The game makes a farm's fields once, when it loads a save (or when the farm first
+appears), with the look the farm has then: a farm pillaged during play keeps its normal green and yellow fields, and only
+the smoke shows, until the next load turns them to the dark pillaged look; a farm repaired during play keeps the pillaged
+fields until then. With this fix the fields follow the farm at once: pillaged fields as soon as the farm is pillaged,
+normal ones as soon as it is repaired. The farm building and its smoke follow the farm at once either way. It is read
+only when the patch draws the farm fields (`ServerFarmFields = 1`).
+
+Roads and railroads: with `RoadLayout = 1` or `2` the same rule holds for a pillaged route. On, a pillaged road or railroad
+takes its pillaged look (a narrow broken trail with rubble) as soon as it is pillaged, and its normal look as soon as it is
+repaired; off, it keeps the look of the last load, as the game does. With `RoadLayout = 0` (the default) this option
+changes no road: the patch draws the game's own roads, which already show a pillage at once.
+
+| Value | Meaning |
+|---|---|
+| `0` | Off: as the game; the fields keep the look of the last load. |
+| `1` | On (the default), when `EnableBugfixes = 1` as well (its default): the fields follow the farm at once. |
+
+Default line, as the patch writes it: `FixPillageAtOnce = 1`.
+
 ### [Extras] AirInterceptPatrol
 
 A visual addition: your and your team's aircraft on intercept duty are drawn flying a slow holding ring round their base
@@ -815,6 +894,28 @@ AirInterceptPatrol: no unit activity message (feed kind 1000) since the load: th
 | `1` | On, when `EnableVisualAdditions = 1` as well. |
 
 Default line, as the patch writes it: `AirInterceptPatrol = 0`.
+
+### [Extras] AirRebaseFlight
+
+A visual addition: when you rebase one of your or your team's aircraft (to another city or onto a carrier), it is drawn
+flying from its old base to the new one: it takes off in an arc up to the height the game uses for an air strike, flies
+straight at the speed of a fighter's strike flight, and comes down in an arc at its new base. The game itself shows no
+such flight: the aircraft is at its new base at once (or, until `FixAirBases` draws it, not shown there at all). Another
+team's aircraft are never moved. The game tells about a rebase only for fighters and bombers (not missiles), only when
+one of the two bases is in view and Quick Movement is off; with Quick Movement on, for a missile, or for a route across
+the map's east-west wrap, the aircraft stands at its new base at once, as without this line. The aircraft fly in their standing pose (no flying
+animation yet); their unit flag, selection ring and shadow stay where the game has them. Display only: the game's rules
+and saves are not touched.
+
+Needs `ServerUnits = 1` (the server draws the units); while that is `0` this line does nothing, and the server's log
+says so in one line (`units extra AirRebaseFlight: off: ServerUnits = 0`).
+
+| Value | Meaning |
+|---|---|
+| `0` | Off (the default). |
+| `1` | On, when `EnableVisualAdditions = 1` as well. |
+
+Default line, as the patch writes it: `AirRebaseFlight = 0`.
 
 ### [Extras] PerimeterGarrisons
 

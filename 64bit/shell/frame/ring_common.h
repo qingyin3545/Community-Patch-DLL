@@ -106,5 +106,39 @@ inline bool ReadRing(const VPFrameRing* r, VPFrameRing& out, uint32_t& seqOut)
 
 template <class T> inline void SafeRelease(T*& p) { if (p) { p->Release(); p = nullptr; } }
 
+// Ticket 0875: VPFrameSyncWhy (vp_frame.h) as the failing step, for the LOUD lines and the reports. "" for NONE.
+inline const char* SyncWhyText(uint32_t why)
+{
+	switch (why)
+	{
+	case VPSYNCW_NONE: return "";
+	case VPSYNCW_CONFIG: return "CPU sync configured (ring_sync=cpu or render_sync=cpu)";
+	case VPSYNCW_EXE_NO_CTX4: return "the EXE's device has no ID3D11Device5/ID3D11DeviceContext4";
+	case VPSYNCW_EXE_WINE: return "the EXE runs under Wine/Proton, which cannot open a fence shared by another process";
+	case VPSYNCW_EXE_OPEN_FENCE: return "the EXE's OpenSharedFence refused the server's fence";
+	case VPSYNCW_SRV_NO_CTX4: return "the server's device has no ID3D11Device5/ID3D11DeviceContext4";
+	case VPSYNCW_SRV_CREATE_FENCE: return "the server's CreateFence(D3D11_FENCE_FLAG_SHARED) refused";
+	case VPSYNCW_SRV_SHARED_HANDLE: return "the server's ID3D11Fence::CreateSharedHandle refused";
+	case VPSYNCW_SRV_DUPLICATE: return "the server could not duplicate the fence handle into the EXE (OpenProcess/DuplicateHandle)";
+	case VPSYNCW_SRV_NO_EXE_PID: return "the request named no EXE process for the fence handle";
+	default: return "an unknown reason";
+	}
+}
+
+// The same as one token (the k=v lines: "pacing totals:" ring_sync_why=, perf/pacing/pacing_report.py).
+inline const char* SyncWhyToken(uint32_t why)
+{
+	static const char* const k[VPSYNCW_COUNT] = { "none", "config", "exe_no_ctx4", "exe_wine", "exe_open_fence", "srv_no_ctx4",
+		"srv_create_fence", "srv_shared_handle", "srv_duplicate", "srv_no_exe_pid" };
+	return why < VPSYNCW_COUNT ? k[why] : "unknown";
+}
+
+// A fallback: the fence was wanted, CPU sync is in force (each costs about 2.8 ms a frame on NVIDIA, research/08
+// frame-rate-phase2.md 4.1 item 3). VPSYNCW_CONFIG is a choice, not a fallback.
+inline bool SyncWhyIsFallback(uint32_t why) { return why >= VPSYNCW_EXE_NO_CTX4; }
+
+// "code" kind of a reason's value: the server's DuplicateHandle step carries GetLastError, the rest an HRESULT.
+inline const char* SyncWhyCodeName(uint32_t why) { return why == VPSYNCW_SRV_DUPLICATE ? "error" : "hr"; }
+
 }  // namespace ring
 }  // namespace vpframe

@@ -152,9 +152,12 @@ A running `CivilizationV.exe`, `CivilizationV_DX11.exe` or `CivilizationV_Tablet
 1. **Find VP.** Mods form: `<My Games>\MODS\(1) Community Patch\CvGameCore_Expansion2.dll`. Modpack form: every
    `<game>\Assets\DLC\<any folder>\Mods\(1) Community Patch\CvGameCore_Expansion2.dll`. None found: "Vox Populi was not
    found in <My Games>\MODS or in a modpack under <game>\Assets\DLC. This patch is an add-on to Vox Populi <x.y.z>:
-   install it from <link>, start the game once with it, then run this installer again." More than one found (the mods
-   and a modpack, or two modpacks): refused, naming each, "Vox Populi is installed more than once. Keep one, then run
-   this installer again." (VP itself supports one form at a time, `build-and-install-dll.md`.)
+   install it from <link>, start the game once with it, then run this installer again." Found in the mods and in
+   exactly one modpack: the player chooses where the patch goes, on the page "Which Vox Populi" or with
+   `/VPFORM=modpack|mods` in a silent run (section 19; ticket 0955, 2026-11-30). Two modpacks (with or without the mods):
+   refused, naming each, "Vox Populi is installed more than once. Keep one, then run this installer again."
+   *(Corrected 2026-11-30, ticket 0955, fork #16: was "more than one found (the mods and a modpack, or two modpacks):
+   refused"; a multiplayer player keeps the mods to make modpacks from, and could not install the patch into the pack.)*
 2. **Identify it** by the SHA-256 of that DLL; when the patch is already installed there, by the kept
    `CvGameCore_Expansion2_x86.dll` instead.
 3. **Match.** The hash is one of the standard pack's `x86_dlls`: the standard variant. One of the 43-civ pack's: the
@@ -2546,7 +2549,9 @@ player cannot tell why. This section lists the routes into that state and what t
   hash list ships in the helper. Without that file (a thin layout, a hand install) the kept DLL's bytes still identify
   Vox Populi's DLL in the proxy's place; any other DLL is "not checked". No DLL in the folder: "none in <folder>".
 - `status: game DLL also in MODS: <path>` for every `CvGameCore_Expansion2.dll` under `<folder of config.ini>\MODS`,
-  down to two levels (`MODS\<mod>\` and `MODS\<mod>\<folder>\`), the helper's own folder left out, links not followed,
+  down to two levels (`MODS\<mod>\` and `MODS\<mod>\<folder>\`), the helper's own folder and the pack's x64 folder
+  (vpproxy.ini `x64_dir=`, default `VP64`) left out *(2026-11-29, ticket 0903: was the helper's folder alone, which named
+  a `VP64\CvGameCore_Expansion2.dll` of a provision-laid layout; diagnostic-report.md section 10)*, links not followed,
   at most 32; "(the bytes of the Vox Populi DLL kept beside the patch)" when it is VP's own DLL. Else `... none`.
 - Only while config.ini holds the patch's settings (the switch on or partial), one plain line `status: WARNING: ...`:
   for a DLL that is not the proxy, "Vox Populi was probably installed again over the patch ... every game shows a grey or
@@ -2630,3 +2635,159 @@ So the detection is the helper's `status` and `report` and the installer's pages
 - No live run of the new helper or installer on a game instance (hermetic tests only).
 - Whether the mods are activated is not read (`cache\Civ5ModsDatabase.db` holds the activation, `new-exe-live-mechanism-check.md`;
   reading it needs SQLite in the helper): the warning names the risk, not a fact.
+
+## 18. Report links back to the fork (ticket 0950, D337, 2026-11-29)
+
+D337 reverses D260's issues link: every player-facing bug-report link names `https://github.com/artemigkh/Community-Patch-DLL/issues/new` again. Changed: `proxy/helper/vp64helper.cpp` (popup line), `tools/installer/notices.py REPORT_URL`, `patch64.iss` (`AppSupportURL`, the URL function), `docs/INSTALL.md`, `docs/BETA-TESTERS.md` (wording now "the patch's GitHub, the project's fork of Vox Populi"), `test_vp64helper.py` assertion. `UPSTREAM_REPO` in notices.py stays (credits). Not touched: the VP 5.5 release link (it is upstream's), the stock DLL's own crash popups (they name upstream and are the DLL's text). [C] test_vp64helper 311/311 on 2026-11-29 (builds the helper, the test prints the popup); no installer test names the URL; test_options_schema OK; test_vp55 did not finish in 110 s on the workstation (not run to a result, not URL related).  The D260 text above is superseded for the issues link only.
+
+## 19. Vox Populi in MODS and in one modpack: the choice; a modpack made from patched mods (ticket 0955, fork #16, 2026-11-30)
+
+Written 2026-11-30 from 02:52 EST by impl-0955 (account A, branch `task-0955-modpack-choice`). Fork #16's reporter
+(2026-11-30 01:57) keeps Vox Populi in the mods form to make multiplayer modpacks from it; the patch went into
+`MODS\(1) Community Patch` (the mods form's DLL slot), a modpack made from unpatched mods ran Vox Populi's own 32-bit
+DLL, and the installer refused to install into the pack because it found Vox Populi twice (4.3 as it was).
+
+### 19.1 What a modpack made from mods WITH the patch holds [C]
+
+`CvGame::CopyModDataToMPMP` (the Modpack Maker's copy of each activated mod; Release-5.5 `CvGame.cpp` 14644-14698,
+`CopyModFiles` 14831-14907, read with `git show Release-5.5:CvGameCoreDLL_Expansion2/CvGame.cpp` from the fork clone,
+2026-11-30) finds the mod folder under the registry's `Shell Folders\Personal` + `My Games\...\MODS` by id and version,
+then copies **every file and every sub-folder** of it into `Assets\DLC\VP_MODPACK\Mods\<mod>` with `CopyFileA` (no
+filter; only the five UI entry files are also copied into the pack's `UI\`). So a pack made while the patch is in
+`MODS\(1) Community Patch` holds the patch's proxy as the pack's `CvGameCore_Expansion2.dll`, the kept
+`CvGameCore_Expansion2_x86.dll` (Vox Populi's own DLL), `vpproxy.ini`, `vp64helper.exe`, `shell_composite.*`, the
+licence files and the whole `VP64\` folder (server, x64 DLL, manifest), and Vox Populi's Lua files as the installer left
+them (with Vox Populi's own Lua fixes when they were put in). Before beta 6 the Maker built nothing with the patch on
+(0879, `multiplayer-missing-dlc.md` 8); with 0879's fix it runs in the game folder, so this is the beta 6 case.
+- **The copy runs the patch by itself [I]:** the shipped `vpproxy.ini` names only relative paths
+  (`fallback_dll=CvGameCore_Expansion2_x86.dll`, `x64_dir=VP64`, `pack=1`; `build_installer.py`), resolved against the
+  ini's own folder (issue 2502), so the pack's proxy finds its own `VP64\`. The modpack form's install is the same
+  layout (14.12, 14.15 [L]). Not run with a pack the Maker itself copied (19.5).
+- **The installer sees it as a patch without a record:** `P64KeptDll` is true for any folder with the kept DLL and
+  `vpproxy.ini` (13.5), so the copy counts as a hand install: Vox Populi is identified by the kept DLL's SHA-256 (4.3.2),
+  the action page offers Update and Remove, an install INTO it removes the copy as a hand install (`P64RemoveHand`) and
+  installs the release with a record, and a removal of it gives Vox Populi's own DLL back. So the route is **supported,
+  not refused**. What a hand removal leaves: Vox Populi's Lua files as copied (with Vox Populi's own fixes in, when the
+  mods had them: those are Vox Populi's upstream fixes, 0638) and any sub-folder under `VP64\` (named in the log).
+- **Each player installs the patch into their own copy of the pack**: config.ini's settings are written only by
+  `vp64helper on` on that player's machine; a pack shared with the patch's copy in it does not carry them.
+
+### 19.2 The choice (tools/installer/patch64.iss) [C: code; L: hermetic tests 19.4]
+
+- **When:** install only, and only when `FindVp` finds exactly two Vox Populi DLLs, one in `MODS\(1) Community Patch`
+  and one in a modpack (`TwoForms`). Two modpacks, with or without the mods, stay refused ("Keep one", plus "The
+  installer offers a choice only between the mods and one modpack" when there are three). Found once: as before; a
+  `/VPFORM` that names the other form is refused (exit 7, "/VPFORM=modpack was given, but Vox Populi was found only in
+  the mods form (...)").
+- **The page "Which Vox Populi"** (after the game folder, before the options; skipped otherwise): "Into the modpack
+  <DLC folder name> (recommended for multiplayer)" or "Into the mods in MODS (games started from the Mods menu)", both
+  folders below, and a line when the modpack holds a copy of the patch or the patch is in the mods now. First choice
+  (once per pair of folders, so Back and Next keep the player's): `/VPFORM`, else the place of the recorded install,
+  else the place of a copy of the patch (the mods only when the pack has none), else the modpack. Logged as
+  `which Vox Populi: page shown; ...` (Inno walks the pages in a silent run too [L]).
+- **Silent:** `/VPFORM=modpack|mods` (any case). Without it, both found: refused (exit 7) "Vox Populi is installed more
+  than once: <both> The patch goes into one of them: choose the modpack (recommended for multiplayer) or the mods on
+  the page "Which Vox Populi", or in a silent run with /VPFORM=modpack or /VPFORM=mods." Another value: refused at start
+  (exit 1, "/VPFORM= takes modpack or mods.").
+- **One install at a time** (one record per My Games folder, 13.2): when the record names the other place, the checks
+  say "The patch <release> installed in <folder> is removed from there first", the ready page lists it under "Removed
+  first", and `P64Install`'s update path does it (removal by record, `vp64helper off`), then the new place gets the
+  install (`on`). install.iss needed no change.
+- **Checks page lines:** the two folders and the choice (`/VPFORM=...` or "chosen on the page"); a copy of the patch in
+  the other place (kept, named, "run this installer again and choose the <form>"); a copy where the patch goes
+  ("replaces it ... and records it"); the modpack left with Vox Populi's own 32-bit DLL ("a game with that modpack (a
+  multiplayer game) runs without the patch").
+- **K15 texts (i2, i3; finished page WARNING):** the mods chosen and the modpack keeps Vox Populi's DLL: a game with
+  that modpack loads it while config.ini holds the patch's settings (grey or flat red map); "For multiplayer, run this
+  installer again and choose the modpack; or run vp64helper.exe off ... before a game with the modpack, and
+  vp64helper.exe on after it". The modpack chosen with Vox Populi still in MODS (0872's "another game DLL in MODS"
+  warning) gains: to make a new modpack from the mods, `vp64helper.exe off` in the pack's folder first (so the map is
+  drawn while it is made), make it, then run the installer again and choose the modpack, because the Modpack Maker
+  replaces `Assets\DLC\VP_MODPACK` and the patch with it (`DeleteMPMP` deletes the folder [C, `CvGame.cpp` 14535]). The
+  record left behind is then stale and the next install handles it (12.7, 13.5).
+- **Remove:** every other copy of the patch beside a Vox Populi DLL is named ("Another copy of the patch is in ...
+  this removal leaves it; run this installer again and choose Remove to remove it too"); one removal takes one copy.
+
+### 19.3 The multiplayer player's steps (the docs' text)
+
+Keep Vox Populi in MODS to make modpacks; make the modpack (Modpack Maker, Ctrl+Shift+M) with the patch switched off
+or not installed; run the installer and choose the modpack; start multiplayer games from the main menu (Multiplayer),
+not from the Mods menu. After a new modpack: run the installer again and choose the modpack. Every player of the game
+installs the patch into their own copy of the same modpack. (`docs/INSTALL.md`, `docs/BETA-TESTERS.md`.)
+
+### 19.4 Tests [L, 2026-11-30, branch `task-0955-modpack-choice`, through `quietlock.py run`]
+
+`python -I perf/quietlock/quietlock.py run --who <t> --what "installer tests" -- python -I -X utf8 tools/installer/tests/test_both_forms.py -v`
+(about 90 s; scratch under `C:/c5-64bit-work/2600/w2602/`, removed at the end; `C5_KEEP_SCRATCH=1` keeps it):
+- `ChoiceStubTests` (install_stub.iss, thin and i2 fixture builds; 11 tests, 33 s, 03:03 EST): the refusal without the
+  switch naming both folders and the switch (no file changed); `/VPFORM=modpack` and `=MODS` reach the install with
+  the chosen folder; a bad value refused at start (exit 1); a value naming a form not found refused both ways; two
+  modpacks refused with and without the mods; Vox Populi found once unchanged and the page never shown (the negative
+  control of the page); the page filled in a silent run (`chosen [1]` for `/VPFORM=mods`, the pack's name, both
+  folders); Remove names the other copy; the i2 finished page's two warnings.
+- `BothFormsRealTests` (install.iss with 2603's stand-in helper; 5 tests, 42 s, 03:04 EST): each choice installs and
+  the removal gives every file of My Games and the game folder back by SHA-256 (thin); the choice switched from the
+  mods to the modpack moves the install (helper `on`, `off`, `on`; removal `off`; every file back by hash); a modpack
+  made by copying the patched mod folder as `CopyModFiles` does, the modpack chosen: the mods' install removed by its
+  record, the copy replaced and recorded, the removal leaves Vox Populi's own files in both places and config.ini
+  byte for byte; the same pack, the mods chosen: the copy named and left byte for byte, the removal names it, a second
+  removal takes it as a hand install (no `off`: no side files then); the refusal without the switch changes no file
+  and runs no helper.
+- **Negative control** (03:08-03:10): the same file against main's `patch64.iss` (baf2dd444): 15 of the 16 tests fail;
+  the one that passes is the found-once control, which must.
+- `tools/harness/tests/test_installer.py` whole (03:10-03:15, 282 s): 67 run, 64 pass; its `test_both_forms_refused`
+  passes (the refusal without the switch still says "Vox Populi is installed more than once" and names both). The 3
+  failures are not this change's: `test_payload_option_set_and_compositor`, `test_support_link_is_the_fork` and
+  `test_d261_a_release_names_its_public_source` assert the support link `https://github.com/LoneGazebo/...` that
+  0950 (D337) changed back to the fork (section 18, second); `test_installer.py` was not updated with it [C, the
+  assertion texts]. `tools/installer/tests/test_no_foreground.py`: OK (the new file starts installers only through
+  the hidden-desktop `run_setup`).
+
+### 19.5 Live: Vox Populi in MODS and in a modpack, the patch into the modpack, a LAN host, the removal [L, 2026-11-30 03:15-03:24 EST]
+
+Workstation, Goldberg instance **c5h-new-mpk** (C:, profile `modpack548`, EXE build 26577625; the 5.5 modpack
+instances were claimed by 0809 and 0961), claimed by impl-0955 for 0955, hidden (civ_bg guard; start-up watch ok).
+Driver `server/evidence/0955/drv_0955.sh`, outputs in `C:/c5-64bit-work/0955/run/inst-c5h-new-mpk/`.
+- **The installer:** a TEST build of this branch's `patch64.iss` and `install.iss` over the payload of
+  `TEST-9087-vp548-not-for-release` (0.1b5-std-only, VP 5.4.8, i3; repo b72048d6e, x64 DLL pin e11d5b9ef), made by
+  `server/evidence/0955/make_test_installer.sh` (the payload, its `payload.iss` and notice copied into
+  `C:/c5-64bit-work/0955/inst/`, `P64TestBuild 1`, the output name `VP64-Patch-0955-TEST-NOT-FOR-RELEASE`, and the eight
+  `P64VpFix*` text defines that a pre-0917 include lacks added empty, as build_installer.py writes them for a build
+  without fixes), SHA-256 `39a5cbe5...df112`. For test instances only.
+- **prep:** the modpack's DLL set to Vox Populi 5.4.8's release DLL `262aee88...` (`provision.py set-dll`; the instance's
+  own was the -ia build `ff0f6e86...`), and the modpack's own `Mods\(1)`, `(2)`, `(3a)` copied into the instance's
+  `MODS` (what a player who made the pack from the mods has). Tree lists of My Games (2,389 files) and of
+  `Assets\DLC\VP_MODPACK` (2,724 files).
+- **refuse** (03:15): the installer without `/VPFORM`: exit 7, "Vox Populi is installed more than once: ... choose the
+  modpack (recommended for multiplayer) or the mods on the page "Which Vox Populi", or in a silent run with
+  /VPFORM=modpack or /VPFORM=mods."; both trees IDENTICAL by SHA-256 afterwards.
+- **install** (03:16): `/VPFORM=modpack`: exit 0; checks "Vox Populi is in the mods (...) and in the modpack VP_MODPACK
+  (...): the patch goes into the modpack (/VPFORM=modpack); the other Vox Populi stays as it is", 0872's "Another game
+  DLL is in MODS: ...\MODS\(1) Community Patch\CvGameCore_Expansion2.dll", Vox Populi 5.4.8 standard variant by the
+  modpack's DLL; the proxy (`6ff5a216...`) in the modpack, the kept DLL `262aee88...` beside it, the mods' DLL
+  `262aee88...` untouched and no kept DLL in the mods; `vp64helper on` exit 0.
+- **A LAN multiplayer host** (03:16-03:22): the game to the main menu, MULTIPLAYER, STANDARD, LOCAL NETWORK, Host Game
+  twice (0864's clicks): the staging room opened, and the patch ran from the modpack: `server.log` of run
+  `20261130-031742-2124-1` names its image `...\VP_MODPACK\Mods\(1) Community Patch\VP64\server.exe`, parent pid 2124
+  (the game). The host's Ready showed fork #10's "Ready is unavailable because another player is using a DLC that is not
+  installed on your computer" (`FIFileSystem::Exist` answered by the generated stub at 189 s): this test payload
+  predates 0864's fix (`multiplayer-missing-dlc.md` 6), so the game was not launched from the staging room.
+  Pictures (DIAGNOSTIC, Visual Checks, issue 0955): `m1-menu`, `h1-staging`, `h2-ready`, `h3-ready-tip`.
+- **remove** (03:23): exit 0, "The patch 0.1b5-std-only ... is installed in ...\VP_MODPACK\Mods\(1) Community Patch: it
+  will be removed"; the modpack IDENTICAL to prep's list by SHA-256 (2,724 files), My Games different only under
+  `cache\` and `Logs\` (the run's outputs; config.ini, VP64Options.ini and every other file identical).
+- **unprep:** the MODS copies checked equal to the modpack's files by SHA-256, then removed (MODS empty as before);
+  `set-dll --previous` (`ff0f6e86...` back); `provision.py verify c5h-new-mpk --quick` ok, no error, no warning; no box;
+  claim released 03:24.
+
+**Not verified:**
+- A multiplayer game played past the staging room with the patch in the modpack: blocked in this run by fork #10's Ready
+  bug of the older payload. The release gate's modpack-form stage plays a turn with the patch in the pack on every
+  intermediate tier (validation-tiers-m2.md section 6), and 0915 played an INTERNET game on 0.1b5h2 [L], both
+  without Vox Populi in MODS; the patch's files and calls do not depend on what MODS holds when the mods are not
+  activated [I].
+- The Modpack Maker's own copy of patched mods (19.1 is from the source; the tests copy the folder as `CopyModFiles`
+  does). On a test instance it would read the real user's Documents through the registry (14.1), so it was not run.
+- That a pack carrying the patch's copy runs the patch (19.1 [I]); the interactive page "Which Vox Populi" on screen
+  (its captions are logged in a silent run [L], its layout was not seen); the K15 texts on a live grey world.
+- VP 5.5: the live run was on VP 5.4.8's modpack and the 0.1b5-std-only payload; the choice is the same code for both.

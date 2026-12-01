@@ -279,3 +279,117 @@ Lines for other holders (posted on the 0095 thread, 2026-11-15): `research/06-to
 21.4 `frame-rate series` is now "yes" on `oldpc` through `tools/testbed/jobs/fps_idle.py` (with `WaitForVSync = 0`);
 `research/03-dll-engine-boundary/verification-2800.md` section 3's 7.6 % is history of build B6 on the workstation, the
 current number is section 3 here.
+
+## 5. The player's frame-rate cap `[Performance] MaxFrameRate` (ticket 0959, fork #21, 2026-11-30)
+
+Fork #21 (2026-11-30) asked for a frame-rate cap (for example 60) to save CPU. Before it the ways were VSync (the game's
+`WaitForVSync`: 60.00 fps on oldpc's 60 Hz panel, frame-rate-1440p-vsync.md 3.2), the graphics driver's limit and RTSS
+(works alongside the patch since 0.1b5h3, ticket 0895).
+
+### 5.1 Where the wait sits and why `[C]` (code, branch task-0959-frame-rate-cap)
+
+- **The chain.** `VP64Options.ini [Performance] MaxFrameRate` (id 49, 0..1000, default 0 = no cap; D169: a default is the
+  owner's) -> the proxy's `ProxyShell::OnBoot` (`proxy/src/proxy_shell.cpp`) sets `VPSHELL_MAX_FPS` in the EXE's
+  environment before the composite loads (a value already there, a test's, is kept; one `shell: VPSHELL_MAX_FPS=N set`
+  line in vpproxy.log) -> the composite's `[composite] max_fps` (`ReadConfig`: the environment first, then
+  `shell_composite.ini`, whose shipped value is 0; clamped to 0..1000 with a `CONFIG ERROR` line otherwise).
+- **The place.** `Do_Present` / `Do_Present1` in `shell/composite/shell_composite.cpp`, for the target swap chain only
+  (the game's), after `OnPresent` (this frame's composite, taps and per-frame records are done) and before the call of
+  the real Present: `FrameCapWait`. The harness's own test-instance cap (issue 0157, `focus_guard.cpp` `LimitPresent`)
+  waits at the same point of the frame, and that is the one per-frame wait the patch already owns on the EXE's thread.
+  Why not the proxy's frame hook: the proxy sees DLL calls, not presents; a sleep there would pace Updates, not frames.
+  Why before the Present and not after it: the interval between two Present calls is what the screen shows, so waiting
+  right before it keeps the shown frames even; the next frame's camera (UpdateViews) is then sampled after the wait.
+- **The schedule.** Each frame has a slot one interval (1/N s, QPC) after the previous frame's slot; a Present before
+  its slot sleeps on a high-resolution waitable timer (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`, Windows 10 1803 and
+  later; else a plain waitable timer, else `Sleep`) until the slot. The next slot is the previous slot plus one interval,
+  so a late wake does not lower the rate; a frame that comes more than one interval after its slot starts a new schedule
+  (no burst of catch-up frames). `DXGI_PRESENT_TEST` and other swap chains never wait.
+- **Uncapped is unchanged.** With `max_fps=0` the hook runs one compare of an int (`g_cfg.maxFps > 0 || g_capFps`);
+  nothing is created, logged or timed (stand-in: no `waitable timer` line, no `frame cap 1s:` line).
+- **What it logs.** At each config read `config: frame cap: max_fps=N (...)`; at the first capped Present the timer kind
+  and `frame cap: max_fps=N in force, interval X ms`; while capped one `frame cap 1s:` line per stats interval (presents,
+  the rate, waits, wait ms, `late` = frames that came after their slot, `restarts`, `wake_over_max_ms` = the latest wake
+  after a slot); `frame cap off:` with the process totals when the cap is lifted at run time (an ini re-read).
+- **In exact lockstep** (the default since 0691) every Present shows the server's frame for that EXE frame, so the cap
+  also holds the server's pass to N a second `[I]` (measured in 5.3).
+
+### 5.2 The stand-in `[L]` (2026-11-30 05:15 EST, workstation, hidden desktop, not quiet: indication)
+
+`shell/tests/test_max_fps.py` (8 cases; with `test_config_defaults.py` 21 passed in 120 s): test_host.exe presents as fast
+as it can (VSync 0, uncapped 12,671 fps on the stand-in), the composite loaded, no server.
+
+| max_fps | host frames (first 3 s left out) | mean ms | p50 ms | p99 ms | max ms | fps | per second (composite) | wake after slot, max per second |
+|---|---|---|---|---|---|---|---|---|
+| 60 | 300 | 16.668 | 16.655 | 17.215 | 17.52 | 60.0 | 59.99-60.03 /s, every frame waited, late 0 | 0.52-0.78 ms |
+| 30 | 150 | 33.332 | 33.336 | 33.875 | 33.99 | 30.0 | 29.99-30.01 /s, late 0 | 0.51-0.94 ms |
+| 0 | 63,355 | 0.079 | 0.076 | 0.209 | 0.84 | 12,670.9 | no line | - |
+
+The high-resolution timer wakes 0.5-0.9 ms after its due time at worst per second on this machine; because the next
+slot is the previous slot plus one interval, that lateness shows only as jitter (p99 +0.55 ms at 60), not in the rate.
+A first run under heavier load (05:09) had 54.5 fps over the host's window with single frames of 42-122 ms: the
+stand-in's own stalls (the same run's capped seconds held 58-61), each a `restart` of the schedule; the test therefore
+measures the median second and the median interval, and the whole-window number comes from the testbed (5.3).
+Under MSVC ASan (2026-11-30 05:25, `shell\build.cmd asan`): `test_max_fps.py` 8 passed, no ASan report; the options unit
+tests 1398/1398 in both trees and under ASan (`options/test_asan.py`); the installer page's schema tests 31/31.
+
+### 5.3 Live on the product path, workstation: the chain works `[L]` (2026-11-30 05:27-05:34 EST; FUNCTIONAL, an indication)
+
+c5h-55-c (VP 5.5 mods form, EXE 26577625), hidden, launch `--timing`, REL55-TINY_0008 (Tiny, turn 8); 0.1b5h3's
+server.exe and x64 DLL with this branch's proxy (built at the x64 pin 79e4e8100) and composite, laid by `lay.py`; the
+option written into the helper's `VP64Options.ini`. Details and hashes: `server/evidence/0959/ws-smoke.txt`.
+
+| MaxFrameRate | proxy line | composite | Lua fps, 20 s at rest | Lua fps over the AI turn | AI turn 8->9 |
+|---|---|---|---|---|---|
+| 30 | `VPSHELL_MAX_FPS=30 set` | high-resolution timer; `frame cap 1s:` median 30.00/s, max 30.19/s, wake after slot at most 1.01 ms | 30.00 (longest frame 36 ms) | 29.52 (longest 160 ms) | 6.43 s |
+| 0 | `VPSHELL_MAX_FPS=0 set ... no frame cap` | `max_fps=0 (no cap)`, no timer, no `frame cap 1s:` line | 446.32 (longest 15 ms) | 425.12 | 5.76 s |
+
+So the whole chain holds the EXE's frames (the Lua hook counts every EXE frame) at the cap, also through an AI turn, and
+the server keeps drawing the world (the pictures in Visual Checks, issue 0959). The Tiny AI turn took 0.67 s longer
+capped at 30 (n = 1 each, a busy workstation: not a result); the huge-map number is the testbed's (5.4).
+
+### 5.4 The quiet testbed (oldpc, visible window): the cap's accuracy, the CPU per minute, the AI turn
+
+`[L]` 2026-11-30 07:39-08:30 EST, MC-B's GO #24168. oldpc (i7-6700K 4C/8T, RTX 2080, 1920 x 1080 at 60 Hz), its VP 5.5
+copy tb1-55, VSync off (job5043's `WaitForVSync = 0`), the save VP55-HUGE_0350-B (huge, turn 350, 22 majors) at the load's
+camera. One quiet headed job per launch (`server/evidence/0959/series_0959.sh`, job `job_0959.py`): the product laid by
+product_path with 0.1b5h3's server.exe and x64 DLL and this branch's proxy and composite (SHIP
+`C:/c5-64bit-work/0959/ship`, hashes in its SHA256.txt), the release's option set plus `MaxFrameRate = N` in the
+prep's VP64Options.ini (the product's own chain), 20 s settle, 10 s still, a 60 s window at rest (the Lua frame hook,
+the load sampler's per-process CPU every 2 s), then one AI turn (`turns.end_turn` + `wait_turn`, timed), the in-game exit,
+restore by SHA-256. Arms in the order P0 P60 P30 P30 P60 P0 P0 P60 P30 (n = 3 each). Every job done, rc 0, restored;
+`alone=True`, `undisturbed=False`: foreign cores 0.37-0.52 a job, with a VNC server (tvnserver.exe) using 38-97 CPU-s per
+job (MC-B #24166; spread evenly over the arms, 38-97 / 75-79 / 82-85 for P0 / P30 / P60). A first job (917f) failed at
+start in the job's own code before any prep (a RecursionError, fixed). Table: `server/evidence/0959/oldpc-an.txt`
+(`an_0959.py`, the jobs fetched to `C:/c5-64bit-work/0959/oldpc2`).
+
+| MaxFrameRate | fps at rest (60 s) | longest frame | CPU-s a minute: EXE | server.exe | both | machine busy | AI turn 350->351 |
+|---|---|---|---|---|---|---|---|
+| 0 | 134.08 [+-2.84] | 17-22 ms | 129.0 [+-6.3] | 98.2 [+-1.6] | 227.2 [+-7.4] | 65-70 % | 20.68 s [+-0.84] |
+| 60 | 60.0004 (60.0003-60.0007) | 19-22 ms | 55.5 [+-5.1] | 42.6 [+-3.2] | 98.1 [+-7.4] | 38-40 % | 18.92 s [+-0.36] |
+| 30 | 30.0000 (29.9998-30.0002) | 35 ms | 26.8 [+-1.0] | 21.5 [+-0.4] | 48.3 [+-0.7] | 26-27 % | 18.63 s [+-0.28] |
+
+(Means with t 95 % half-widths, n = 3; CPU from psutil's per-process percent, 100 = one core, x 60 / 100.)
+
+- **The cap holds** `[L]`: 60.0004 and 30.0000 fps over the 60 s windows (every job within 0.002 % of the cap; the
+  ticket's bound was 1 %); the composite's `frame cap 1s:` medians 59.97-59.98 and 29.98-29.99 per second; the longest
+  frame at 30 is one interval plus 1.7 ms.
+- **CPU per minute drops** `[L]`: EXE + server.exe 227.2 -> 98.1 CPU-s a minute at 60 (-129.1 [+-7.7], -57 %) and -> 48.3 at
+  30 (-178.9 [+-7.4], -79 %), the EXE and the server about in proportion to the frames (the server draws one picture per
+  EXE frame in exact lockstep, 5.1). Why: at rest every frame costs about the same CPU (EXE 16.0 and server 12.2 CPU-ms a
+  frame uncapped; 15.4 / 11.8 at 60; 14.9 / 11.9 at 30, counting every thread of each process), so CPU follows the frame
+  count, and the wait itself is a sleep.
+- **Uncapped is unchanged** `[I]`: the uncapped arm's 134.1 fps runs the code path of a build without the option
+  (one int compare a Present, 5.1); it is below m1440's 165 fps (frame-rate-1440p-vsync.md 3.2), a different set of
+  graphics settings (m1440 forced every option High; these jobs keep the copy's ini) and this morning's VNC load, so it
+  is not a before/after pair. A same-set A/B of a build without 0959 was not run.
+- **AI turns are not slower capped at 30 or 60** `[L]` for the number, `[I]` for the why: 18.63 / 18.92 s against
+  20.68 s uncapped (-2.05 [+-0.89] and -1.77 [+-0.91] s). Over the AI turn the uncapped EXE used about 2.0 cores and the
+  server 1.8 (the turn's own load sampler), capped at 30 0.75 and 0.75: on a 4-core machine the uncapped game's drawing
+  competes with the server's AI work; capped, the AI turn has the cores. This differs from 0157's stock-route finding (a
+  harness cap of 30 made stock AI turns 15-30 % longer, run-and-drive-the-game.md 15): on the product the release's
+  D165 options (AiUpdateTickMs 0, AiSkipVisualDrain 1, AiDrainUnordered 1) take the frame pacing out of most of the AI
+  turn `[I]`. Resolution: `wait_turn` polls every 3 s, so single turns are known to about +-1.5 s; the three-job spreads
+  (0.3-0.6 s) are smaller than the difference. Limits below 20 were not measured.
+- So the option the ticket asked for does what fork #21 wants; the scope (b) follow-up (lifting the cap in AI turns)
+  has no measured benefit at 30 or 60 on this machine.

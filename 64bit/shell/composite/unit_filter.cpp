@@ -17,6 +17,7 @@
 #include "shell_model_scene.h"
 #include "tail_read.h"   // ticket 0758: the tail's streaming-load read
 #include "landmark_box.h"   // ticket 0792: the landmark cull box in the tap's header
+#include "ring_common.h"   // ticket 0943: ring::UnderWine (ntdll's wine_get_version), the frame hand-over's Wine probe
 
 #pragma comment(lib, "bcrypt.lib")
 
@@ -240,7 +241,8 @@ static const char* const kMcNames[MC_COUNT] = { "seen_block", "seen_single", "se
 // ticket 0719: real = the driver's pointer of a cached map (data is then the staging), size = the buffer's ByteWidth, sh
 // = the shadow that holds the staging; real == nullptr for the direct path
 struct Shadow;
-struct UfOpenMap { void* res; void* data; uint32_t bytes; void* real; uint32_t size; Shadow* sh; uint32_t need; };
+// ticket 0925: whole = the staging is a constant buffer's (forwarded whole at Unmap), not 0719's write-watched one
+struct UfOpenMap { void* res; void* data; uint32_t bytes; void* real; uint32_t size; Shadow* sh; uint32_t need; uint32_t whole; };
 struct MList;
 
 // per-context tracking and counters (one writer per context: the thread that records on it)
@@ -318,6 +320,14 @@ static volatile LONG g_mDropBits;           // this frame: the bits whose draws 
 static volatile LONG g_mTapBits;            // this frame: the bits whose draws are tapped (drop bits, the server's want bits)
 static volatile LONG g_mTapAll;             // model_tap_passed (TEST ONLY)
 static int g_mapCache = 1;                  // ticket 0719, model_map_cache: 0 direct, 1 cached, 2 cached and verified (TEST ONLY)
+static int g_pubAsync = 1;                  // ticket 0876, model_publish_async: 1 = the publication's worker (default), 0 = the main thread
+static char g_pubAsyncNote[128];            // ticket 0876: a CONFIG ERROR line (logged at the first Present)
+// ticket 0876 step 2, model_merge_async (a diagnostic key, as model_publish_async; only with model_publish_async=1): 1 (the
+// default) = each placement only resolves its list's references and queues the list, and the worker merges the queue into
+// the frame (the constants' dedup by a hash table); 0 = the merge on the main thread at each placement with the linear
+// dedup (step 1); verify (TEST ONLY) = as 1, and every constant's dedup is checked against the linear search (merge_diff)
+static int g_mergeAsync = 1;
+static char g_mergeAsyncNote[128];
 static char g_mapCacheNote[96];             // ticket 0719: a CONFIG ERROR line for a bad value (logged at the first Present)
 static int g_mHold = 1;                     // ticket 0788: 1 the hold of a newly droppable key (HoldSeenBefore); 0 by C5_SHELL_MODEL_HOLD=0 (diagnostic)
 // ticket 0758: how OnUnmap reads a cached map's tail from the driver's pointer (tail_read.h TAILREAD_*), chosen once at the
@@ -339,9 +349,42 @@ static char g_tailNote[128];                // ticket 0758: a CONFIG ERROR or ca
 static int g_directLevel = TAILREAD_COPY;
 static bool g_directVerify, g_directKeySet, g_directAll;
 static char g_directNote[128];              // ticket 0878: a CONFIG ERROR or capped-level line (logged at the first Present)
+// ticket 0943: under Wine/Proton every direct map counts as write-combined (streaming loads by default). Wine's VirtualQuery
+// reports DXVK's mapped buffers as PAGE_READWRITE, so 0878's test never passes there, and those reads ran with memcpy at
+// about 19 MB/s (fork #18: 38.1 ms a frame, 11.0 ms with streaming loads on every direct map; research/08-performance/
+// proton-dxvk-frame-rate.md 2.1). The same bytes either way (0878), so no VP64Options key (D255). Chosen once at the init:
+// ring::UnderWine(); the TEST ONLY key model_direct_wine stubs the probe (1 = as under Wine, 0 = as on Windows; unset or
+// auto = the probe). model_direct_stream still overrides the level (0 = memcpy everywhere, Wine too).
+static bool g_directWine, g_directWineKeySet;
+static char g_directWineNote[96];           // ticket 0943: a CONFIG ERROR line for model_direct_wine (logged at the first Present)
+// ticket 0925: no CPU read of driver memory in the model capture (0919's proposal A; research/08-performance/
+// frame-rate-phase2.md 4.4-4.5). model_capture_staging (VPSHELL_MODEL_CAPTURE_STAGING, which the proxy sets from
+// VP64Options.ini [Performance] ModelCaptureStaging; D255: it changes bytes stock leaves undefined): 0 = off, 1 = on
+// (the default since beta 6, D340, ticket 0980: also when the key is unset or not 0 or 1, as the options file's default),
+// with model_map_cache 1 or verify:
+//  (a) a WRITE_DISCARD map of a DYNAMIC constant buffer whose memory counts as write-combined (DirectIsWc: VirtualQuery's
+//      PAGE_WRITECOMBINE / PAGE_NOCACHE, or every buffer under Wine) hands the EXE a cached staging (64-byte aligned, one
+//      per (buffer, context)); its Unmap forwards the whole buffer (ByteWidth) to the driver's pointer, and the copy reads
+//      the staging. Bytes the EXE did not write in this map reach the GPU as the staging's older bytes (undefined after
+//      WRITE_DISCARD in stock too).
+//  (b) a cached (0719) map's unwritten pages below the draws' mark (the tail) are forwarded from the staging to the
+//      driver's pointer instead of read from it (0757's route G): the GPU and the record then both hold the staging's
+//      older bytes there.
+// WRITE_NO_OVERWRITE and WRITE maps stay direct (streaming loads where write-combined): their unwritten bytes may be in use
+// by the GPU, so a staging would first need the driver's bytes (the read this avoids).
+static int g_capStage;
+static char g_capStageNote[96];             // ticket 0925: a CONFIG ERROR line for a bad value (logged at the first Present)
 static volatile LONG g_mActive;            // any of the three
 static uint32_t g_filterState2 = 0xFFFFFFFFu;
 static volatile LONGLONG g_mDrawQpc, g_mPubQpc;   // the tap's time in the draws and in the publication
+// ticket 0876: the main thread's publication step (pub_main_ms) and its waits for the worker (pub_join_ms, pub_join_waits), the
+// bytes published (pub_kb), the hand-offs to the worker (pub_async_n); the ExecuteCommandList hook's placements (place_ms, place_n)
+static volatile LONGLONG g_pubMainQpc, g_pubJoinQpc, g_pubBytes, g_placeQpc;
+static volatile LONG g_pubJoinWaits, g_pubAsyncN, g_placeN;
+// ticket 0876 step 2: the merge of the queued lists into the frame (merge_ms, merge_n lists; on the worker, or on the main
+// thread when the worker cannot be made) and the verify's dedup differences (merge_diff, model_merge_async=verify)
+static volatile LONGLONG g_mergeQpc;
+static volatile LONG g_mergeN, g_mergeDiff;
 static bool g_mUnableLogged[2];
 static uint32_t g_mFramesUnable[2], g_mFramesSet[2];
 static inline bool ModelsOff() { return g_moff || g_exc; }
@@ -537,6 +580,15 @@ static BOOL CALLBACK InitOnce(PINIT_ONCE, PVOID, PVOID*)
 	else if (!wcscmp(v, L"0")) g_mapCache = 0;
 	else if (!_wcsicmp(v, L"verify")) g_mapCache = 2;
 	else { g_mapCache = 1; _snprintf_s(g_mapCacheNote, _TRUNCATE, "CONFIG ERROR model_map_cache='%ls' (0, 1 or verify): 1", v); }
+	ReadKey(L"model_publish_async", v, 64);   // ticket 0876 (see g_pubAsync)
+	if (!v[0] || !wcscmp(v, L"1")) g_pubAsync = 1;
+	else if (!wcscmp(v, L"0")) g_pubAsync = 0;
+	else { g_pubAsync = 1; _snprintf_s(g_pubAsyncNote, _TRUNCATE, "CONFIG ERROR model_publish_async='%ls' (0 or 1): 1", v); }
+	ReadKey(L"model_merge_async", v, 64);   // ticket 0876 step 2 (see g_mergeAsync)
+	if (!v[0] || !wcscmp(v, L"1")) g_mergeAsync = 1;
+	else if (!wcscmp(v, L"0")) g_mergeAsync = 0;
+	else if (!_wcsicmp(v, L"verify")) g_mergeAsync = 2;
+	else { g_mergeAsync = 1; _snprintf_s(g_mergeAsyncNote, _TRUNCATE, "CONFIG ERROR model_merge_async='%ls' (0, 1 or verify): 1", v); }
 	g_tailCpu = TailReadLevel();   // ticket 0758 (see g_tailLevel)
 	StreamKey(L"model_tail_stream", g_tailLevel, g_tailVerify, g_tailKeySet, g_tailNote, sizeof(g_tailNote));
 	ReadKey(L"model_direct_stream", v, 64);   // ticket 0878: "all" is this key's own value (see g_directAll); the rest as the tail's
@@ -544,6 +596,18 @@ static BOOL CALLBACK InitOnce(PINIT_ONCE, PVOID, PVOID*)
 	else StreamKey(L"model_direct_stream", g_directLevel, g_directVerify, g_directKeySet, g_directNote, sizeof(g_directNote),
 	               "auto, 0, sse41, avx2, all or verify");
 	if (g_directVerify) g_directAll = true;
+	ReadKey(L"model_direct_wine", v, 64);   // ticket 0943 (see g_directWine): TEST ONLY stub of the Wine probe
+	g_directWineKeySet = !wcscmp(v, L"0") || !wcscmp(v, L"1");
+	if (g_directWineKeySet) g_directWine = v[0] == L'1';
+	else
+	{
+		g_directWine = vpframe::ring::UnderWine();
+		if (v[0] && _wcsicmp(v, L"auto")) _snprintf_s(g_directWineNote, _TRUNCATE, "CONFIG ERROR model_direct_wine='%ls' (auto, 0 or 1): auto", v);
+	}
+	ReadKey(L"model_capture_staging", v, 64);   // ticket 0925 (see g_capStage)
+	if (!wcscmp(v, L"0")) g_capStage = 0;
+	else if (!v[0] || !wcscmp(v, L"1")) g_capStage = 1;   // ticket 0980 (D340): unset = 1, as the options file's default
+	else { g_capStage = 1; _snprintf_s(g_capStageNote, _TRUNCATE, "CONFIG ERROR model_capture_staging='%ls' (0 or 1): 1", v); }
 	ReadKey(L"unit_filter_table", v, MAX_PATH);
 	if (v[0])
 	{
@@ -1066,7 +1130,9 @@ static void InterestAdd(void* res, uint32_t bytes)
 struct Shadow { void* volatile res; volatile LONG ci; uint8_t* data; uint32_t bytes, cap, epoch; volatile LONG version;
 	uint8_t* stage; uint32_t stageCap; ULONG_PTR* pages; uint8_t* old; uint32_t oldBytes, oldCap;
 	uint32_t lastPages, lastMapBytes; uint8_t lastCached;   // verify diagnostics: the last Unmap's written pages, length, path
-	void* rgnRes; uint32_t rgnWc; };   // ticket 0878: DirectIsWc's answer for this buffer (rgnRes == res: asked)
+	void* rgnRes; uint32_t rgnWc;      // ticket 0878: DirectIsWc's answer for this buffer (rgnRes == res: asked); ticket 0943:
+	                                   // bit 0 VirtualQuery flagged it, bit 1 it is read as write-combined (flagged or under Wine)
+	uint8_t* cst; uint32_t cstCap; };  // ticket 0925: a constant buffer's staging (64-byte aligned), forwarded whole
 static const unsigned kShadows = 1024;
 static Shadow g_sh[kShadows];
 static SRWLOCK g_shLock = SRWLOCK_INIT;
@@ -1102,6 +1168,12 @@ static volatile LONG g_tailDiff;
 static volatile LONG g_mapDirectWc, g_directDiff, g_directVq;   // direct_vq: VirtualQuery calls (the region caches' misses)
 static volatile LONGLONG g_directBytes, g_directQpc, g_directVBytes;
 static volatile LONG g_directWcLogged, g_directCachedLogged;
+// ticket 0925: map_cb (WRITE_DISCARD maps of DYNAMIC constant buffers the copy wants, whatever their path), map_cb_staged
+// (of them, handed a staging by model_capture_staging), map_noover (WRITE_NO_OVERWRITE and WRITE maps the copy wants: always
+// direct), cb_fwd_kb (the constant-buffer stagings forwarded whole, inside fwd_ms), tail_fwd_kb (tail pages forwarded from
+// the staging instead of read, inside tail_ms)
+static volatile LONG g_mapCb, g_mapCbStaged, g_mapNoover;
+static volatile LONGLONG g_cbFwdBytes, g_tailFwdBytes;
 // verify only: every read of a copy into a record compared with the direct path's copy of the same bytes (the driver's
 // memory read after the forward): rec_kb compared, rec_diff reads that differ, rec_noold reads with no direct copy to compare
 static volatile LONG g_recDiff, g_recNoOld;
@@ -1197,16 +1269,41 @@ static void KnowType(ID3D11DeviceContext* c, UfCtx* s)
 	if (imm) InterlockedExchange(&g_immCi, SlotIndex(s));
 }
 
-// ticket 0719: the buffer's ByteWidth when a WRITE_DISCARD map of it may be cached (DYNAMIC, not a constant buffer), else 0
-static uint32_t CacheableBytes(ID3D11Resource* r)
+// ticket 0719: the buffer's ByteWidth when a WRITE_DISCARD map of it may be cached (DYNAMIC, not a constant buffer), else 0.
+// Ticket 0925: cb = a DYNAMIC constant buffer (its ByteWidth is then returned too: model_capture_staging's whole staging)
+static uint32_t CacheableBytes(ID3D11Resource* r, bool& cb)
 {
+	cb = false;
 	D3D11_RESOURCE_DIMENSION dim = D3D11_RESOURCE_DIMENSION_UNKNOWN;
 	r->GetType(&dim);
 	if (dim != D3D11_RESOURCE_DIMENSION_BUFFER) return 0;
 	D3D11_BUFFER_DESC d = {};
 	static_cast<ID3D11Buffer*>(r)->GetDesc(&d);
-	if (d.Usage != D3D11_USAGE_DYNAMIC || (d.BindFlags & D3D11_BIND_CONSTANT_BUFFER)) return 0;
+	if (d.Usage != D3D11_USAGE_DYNAMIC) return 0;
+	cb = (d.BindFlags & D3D11_BIND_CONSTANT_BUFFER) != 0;
 	return d.ByteWidth;
+}
+
+// ticket 0925: a constant buffer's staging of at least `size` bytes for this shadow (64-byte aligned: the EXE may write a
+// mapped constant buffer with aligned SSE stores, and the driver's pointer it replaces is at least 16-byte aligned); false =
+// the direct path. Counted in stage_kb and under kStageMaxBytes with 0719's stagings.
+static bool CbStageEnsure(Shadow* sh, uint32_t size)
+{
+	if (sh->cst && sh->cstCap >= size) return true;
+	const uint32_t need = (size + 63u) & ~63u;
+	if (!need || (uint64_t)g_stageBytes + need > kStageMaxBytes) { InterlockedIncrement(&g_stageFail); return false; }
+	uint8_t* p = (uint8_t*)_aligned_malloc(need, 64);
+	if (!p) { InterlockedIncrement(&g_stageFail); return false; }
+	memset(p, 0, need);
+	if (sh->cst)
+	{
+		memcpy(p, sh->cst, sh->cstCap);   // the older bytes stay (a larger buffer at the same address: its first part)
+		_aligned_free(sh->cst);
+		InterlockedExchangeAdd64(&g_stageBytes, -(LONGLONG)sh->cstCap);
+	}
+	sh->cst = p; sh->cstCap = need;
+	InterlockedExchangeAdd64(&g_stageBytes, need);
+	return true;
 }
 
 // ticket 0719: a staging of at least `size` bytes for this shadow (write-watched, 64 KB granular); false = the direct path
@@ -1247,6 +1344,8 @@ static bool WrittenPages(Shadow* sh, uint32_t size, bool reset, ULONG_PTR& n, UL
 	return GetWriteWatch(reset ? WRITE_WATCH_FLAG_RESET : 0, sh->stage, size, (PVOID*)sh->pages, &n, &gran) == 0 && gran;
 }
 
+static bool DirectIsWc(Shadow* sh, const void* p, uint32_t bytes);
+
 static void OnMap(ID3D11DeviceContext* c, ID3D11Resource* r, D3D11_MAP type, D3D11_MAPPED_SUBRESOURCE* mp)
 {
 	MaybeMFault(MFF_MAP);
@@ -1265,11 +1364,28 @@ static void OnMap(ID3D11DeviceContext* c, ID3D11Resource* r, D3D11_MAP type, D3D
 	}
 	if (!at) { InterlockedIncrement(&g_omFull); return; }
 	if (at->res == r && at->real) InterlockedDecrement(&g_cachedOpen);   // mapped again without an Unmap: the older one is gone
-	at->res = r; at->data = data; at->bytes = bytes; at->real = nullptr; at->size = 0; at->sh = nullptr; at->need = need;
+	at->res = r; at->data = data; at->bytes = bytes; at->real = nullptr; at->size = 0; at->sh = nullptr; at->need = need; at->whole = 0;
+	if (type != D3D11_MAP_WRITE_DISCARD) InterlockedIncrement(&g_mapNoover);   // ticket 0925
 	if (g_mapCache && type == D3D11_MAP_WRITE_DISCARD)
 	{
-		const uint32_t size = CacheableBytes(r);
-		Shadow* sh = size ? ShadowMake(r, SlotIndex(s)) : nullptr;
+		bool cb = false;
+		const uint32_t size = CacheableBytes(r, cb);
+		if (size && cb)
+		{
+			// ticket 0925 (a): a constant buffer on write-combined memory gets a cached staging, forwarded whole at Unmap
+			InterlockedIncrement(&g_mapCb);
+			Shadow* csh = g_capStage ? ShadowMake(r, SlotIndex(s)) : nullptr;
+			if (csh && DirectIsWc(csh, data, bytes) && CbStageEnsure(csh, size))
+			{
+				at->real = data; at->size = size; at->sh = csh; at->data = csh->cst; at->whole = 1;
+				if (at->bytes > size) at->bytes = size;
+				InterlockedIncrement(&g_cachedOpen);
+				InterlockedIncrement(&g_mapCbStaged);
+				mp->pData = csh->cst;   // last: a fault above leaves the EXE the driver's pointer
+				return;
+			}
+		}
+		Shadow* sh = size && !cb ? ShadowMake(r, SlotIndex(s)) : nullptr;
 		if (sh && StageEnsure(sh, size))
 		{
 			if (g_mapCache == 2)
@@ -1306,6 +1422,20 @@ static void Forward(UfOpenMap& m)
 	const int64_t t0 = QpcNow();
 	Shadow* sh = m.sh;
 	uint8_t* const real = (uint8_t*)m.real;
+	if (m.whole)
+	{
+		// ticket 0925 (a): a constant buffer's staging, the whole buffer (a write to write-combined memory, no read of it)
+		memcpy(real, sh->cst, m.size);
+		if (g_mapCache == 2)
+		{
+			if (memcmp(real, sh->cst, m.size)) InterlockedIncrement(&g_verifyBad);
+			InterlockedExchangeAdd64(&g_verifyBytes, m.size);
+		}
+		sh->lastPages = 0xFFFFFFFFu;   // every page forwarded: all count as written (no tail)
+		InterlockedExchangeAdd64(&g_cbFwdBytes, (LONGLONG)m.size);
+		InterlockedExchangeAdd64(&g_fwdQpc, QpcNow() - t0);
+		return;
+	}
 	ULONG_PTR n; ULONG gran;
 	uint64_t fwd = 0, written = 0;   // written: bytes of [0, m.bytes) in the pages written
 	if (!WrittenPages(sh, m.size, true, n, gran))
@@ -1380,17 +1510,21 @@ static void TailVerify(const uint8_t* got, const uint8_t* driver, uint32_t n, co
 // calls.
 static bool DirectIsWc(Shadow* sh, const void* p, uint32_t bytes)
 {
-	if (sh->rgnRes == sh->res) return sh->rgnWc != 0;
+	if (sh->rgnRes == sh->res) return (sh->rgnWc & 2u) != 0;
 	MEMORY_BASIC_INFORMATION mi = {};
 	InterlockedIncrement(&g_directVq);
 	sh->rgnRes = sh->res;
 	sh->rgnWc = 0;
-	if (!VirtualQuery(p, &mi, sizeof(mi))) return false;
-	const bool wc = (mi.Protect & (PAGE_WRITECOMBINE | PAGE_NOCACHE)) != 0;
-	sh->rgnWc = wc;
-	if (!InterlockedExchange(wc ? &g_directWcLogged : &g_directCachedLogged, 1))
-		ULOG("model_filter: direct maps: the first %s one: protect 0x%lX type 0x%lX region %u KB, %u bytes read; read with %s", wc ? "write-combined/uncached" : "cached",
-		     mi.Protect, mi.Type, (unsigned)(mi.RegionSize / 1024), bytes, kTailReadNames[wc || g_directAll ? g_directLevel : TAILREAD_COPY]);
+	// ticket 0943: under Wine (g_directWine) every buffer is read as write-combined, whatever VirtualQuery says (bit 1 of
+	// rgnWc: the read; bit 0: flagged, which map_direct_wc counts, so a report still shows the memory's real protection)
+	if (!VirtualQuery(p, &mi, sizeof(mi))) { sh->rgnWc = g_directWine ? 2u : 0u; return g_directWine; }
+	const bool flagged = (mi.Protect & (PAGE_WRITECOMBINE | PAGE_NOCACHE)) != 0;
+	const bool wc = flagged || g_directWine;
+	sh->rgnWc = (flagged ? 1u : 0u) | (wc ? 2u : 0u);
+	if (!InterlockedExchange(flagged ? &g_directWcLogged : &g_directCachedLogged, 1))
+		ULOG("model_filter: direct maps: the first %s one: protect 0x%lX type 0x%lX region %u KB, %u bytes read; read with %s%s", flagged ? "write-combined/uncached" : "cached",
+		     mi.Protect, mi.Type, (unsigned)(mi.RegionSize / 1024), bytes, kTailReadNames[wc || g_directAll ? g_directLevel : TAILREAD_COPY],
+		     !flagged && g_directWine ? " (under Wine: read as write-combined)" : "");
 	return wc;
 }
 
@@ -1429,7 +1563,7 @@ static void OnUnmap(ID3D11DeviceContext* c, ID3D11Resource* r)
 					// memory streaming loads where the CPU has them (tail_read.h: MFENCE, then MOVNTDQA / VMOVNTDQA), else
 					// memcpy; the same bytes either way, the same thread, order and place in the hook
 					const bool wc = DirectIsWc(sh, driver, m.bytes);
-					if (wc) InterlockedIncrement(&g_mapDirectWc);
+					if (sh->rgnWc & 1u) InterlockedIncrement(&g_mapDirectWc);   // ticket 0943: flagged by VirtualQuery only
 					TailRead(wc || g_directAll ? g_directLevel : TAILREAD_COPY, sh->data, driver, m.bytes);
 					if (g_directVerify) TailVerify(sh->data, driver, m.bytes, r, 0, "direct", g_directLevel, &g_directDiff, &g_directVBytes);
 					InterlockedExchangeAdd64(&g_directBytes, m.bytes);
@@ -1437,7 +1571,10 @@ static void OnUnmap(ID3D11DeviceContext* c, ID3D11Resource* r)
 				// ticket 0719: a cached map's pages the EXE did not write, inside the part the draws have read so far ([0, need)),
 				// come from the driver's memory as before (the EXE's draws read up to 512 bytes past what a map wrote, live
 				// 2026-11-24 verify launch: the GPU then reads the driver's older bytes, and so must the record)
-				if (m.data != driver && sh->lastPages != 0xFFFFFFFFu)
+				// Ticket 0925 (b), model_capture_staging=1: those pages are written from the staging to the driver's memory
+				// instead (the shadow already holds the staging's bytes there): the GPU and the record then read the same
+				// older bytes, and nothing is read from the driver
+				if (m.data != driver && !m.whole && sh->lastPages != 0xFFFFFFFFu)
 				{
 					const uint32_t lim = m.need < m.bytes ? m.need : m.bytes;
 					uint32_t pi = 0, runAt = 0, runEnd = 0;
@@ -1449,12 +1586,27 @@ static void OnUnmap(ID3D11DeviceContext* c, ID3D11Resource* r)
 						if (!written) { if (runEnd != a) runAt = a; runEnd = e; }
 						if ((written || e == lim) && runEnd > runAt)
 						{
-							// ticket 0758: streaming loads where the CPU has them (tail_read.h), the same bytes as memcpy
 							const int64_t q0 = QpcNow();
-							TailRead(g_tailLevel, sh->data + runAt, driver + runAt, runEnd - runAt);
-							InterlockedExchangeAdd64(&g_tailQpc, QpcNow() - q0);
-							if (g_tailVerify) TailVerify(sh->data + runAt, driver + runAt, runEnd - runAt, r, runAt);
-							InterlockedExchangeAdd64(&g_tailBytes, runEnd - runAt);
+							if (g_capStage)
+							{
+								uint8_t* const dst = (uint8_t*)driver + runAt;   // ticket 0925 (b): the cached map's real pointer
+								memcpy(dst, sh->stage + runAt, runEnd - runAt);
+								InterlockedExchangeAdd64(&g_tailQpc, QpcNow() - q0);
+								if (g_mapCache == 2)
+								{
+									if (memcmp(dst, sh->stage + runAt, runEnd - runAt)) InterlockedIncrement(&g_verifyBad);
+									InterlockedExchangeAdd64(&g_verifyBytes, runEnd - runAt);
+								}
+								InterlockedExchangeAdd64(&g_tailFwdBytes, runEnd - runAt);
+							}
+							else
+							{
+								// ticket 0758: streaming loads where the CPU has them (tail_read.h), the same bytes as memcpy
+								TailRead(g_tailLevel, sh->data + runAt, driver + runAt, runEnd - runAt);
+								InterlockedExchangeAdd64(&g_tailQpc, QpcNow() - q0);
+								if (g_tailVerify) TailVerify(sh->data + runAt, driver + runAt, runEnd - runAt, r, runAt);
+								InterlockedExchangeAdd64(&g_tailBytes, runEnd - runAt);
+							}
 							runAt = runEnd = 0;
 						}
 					}
@@ -1499,6 +1651,9 @@ struct MList
 	VPModelTapConst* k; uint64_t* kh; uint32_t nk, capk, capkh;
 	VPModelTapTarget t[VPSHELL_MODELTAP_MAX_TARGETS]; uint32_t nt;
 	uint32_t dropped[2], passedTapped, lost;
+	// ticket 0876 step 2: a frame's constants by content (open addressing on kh, the index into k; only a merge target has
+	// one): nht entries, those of k[0..nht); nht != nk means the frame was cleared since, and the table is rebuilt
+	uint32_t* ht; uint32_t capht, nht;
 };
 
 static bool Grow(void** p, uint32_t* cap, uint32_t need, size_t elem)
@@ -1512,14 +1667,37 @@ static bool Grow(void** p, uint32_t* cap, uint32_t need, size_t elem)
 	return true;
 }
 
-static MList* ListNew() { return (MList*)calloc(1, sizeof(MList)); }
 static void ListFree(MList* l)
 {
 	if (!l) return;
-	free(l->d); free(l->r); free(l->ref); free(l->k); free(l->kh);
+	free(l->d); free(l->r); free(l->ref); free(l->k); free(l->kh); free(l->ht);
 	free(l);
 }
 static void ListClear(MList* l) { l->nd = l->nr = l->nref = l->nk = l->nt = 0; l->dropped[0] = l->dropped[1] = l->passedTapped = l->lost = 0; }
+// ticket 0876 step 2: the lists the worker has merged come back here, cleared with their capacity, for the draw path's next
+// list (the immediate context's, handed over at each placement, and the deferred contexts'); any thread, under the lock
+static const uint32_t kListPool = 96;
+static MList* g_listPool[kListPool];
+static uint32_t g_listPoolN;
+static SRWLOCK g_listPoolLock = SRWLOCK_INIT;
+static MList* ListNew()
+{
+	MList* l = nullptr;
+	AcquireSRWLockExclusive(&g_listPoolLock);
+	if (g_listPoolN) l = g_listPool[--g_listPoolN];
+	ReleaseSRWLockExclusive(&g_listPoolLock);
+	return l ? l : (MList*)calloc(1, sizeof(MList));
+}
+static void ListRecycle(MList* l)
+{
+	if (!l) return;
+	ListClear(l);
+	AcquireSRWLockExclusive(&g_listPoolLock);
+	const bool kept = g_listPoolN < kListPool;
+	if (kept) g_listPool[g_listPoolN++] = l;
+	ReleaseSRWLockExclusive(&g_listPoolLock);
+	if (!kept) ListFree(l);
+}
 
 static int ListTarget(MList* l, const uint32_t t6[6])
 {
@@ -2406,14 +2584,68 @@ static void ResolveRefs(MList* l)
 	l->nref = 0;
 }
 
-// append l (references resolved) to the frame, constants deduplicated by content, targets merged (render thread)
-static void Place(MList* l)
+// ---- ticket 0876 step 2: the frame's constants by content, a hash table over k (frame-cost-exe-side.md section 13) ----
+// A frame's constants are pairwise different (every one is added only after a search of all before it found no equal one),
+// so at most one entry equals a list's constant: the table finds the same index j as the linear search, and the frame's
+// bytes are the same. Open addressing with linear probing, a load of at most 1/2, the slot from the 64-bit content hash kh.
+static const uint32_t kKhEmpty = 0xFFFFFFFFu;
+static inline uint32_t KhSlot(uint64_t h) { return (uint32_t)((h * 0x9E3779B97F4A7C15ull) >> 32); }
+static void KhInsert(MList& f, uint32_t j)
+{
+	const uint32_t m = f.capht - 1;
+	uint32_t i = KhSlot(f.kh[j]) & m;
+	while (f.ht[i] != kKhEmpty) i = (i + 1) & m;
+	f.ht[i] = j;
+}
+// room for f.nk + add entries (rebuilt from k[0..nk) when the frame was cleared or the table grows); false = no memory
+static bool KhPrepare(MList& f, uint32_t add)
+{
+	const uint64_t need = (uint64_t)f.nk + add;
+	bool rebuild = f.nht != f.nk;
+	if (!f.capht || need * 2 > f.capht)
+	{
+		uint64_t nc = f.capht ? f.capht : 256;
+		while (need * 2 > nc) nc *= 2;
+		if (nc > 0x40000000ull) return false;
+		void* q = realloc(f.ht, (size_t)nc * 4);
+		if (!q) return false;
+		f.ht = (uint32_t*)q; f.capht = (uint32_t)nc; rebuild = true;
+	}
+	if (rebuild)
+	{
+		memset(f.ht, 0xFF, (size_t)f.capht * 4);
+		for (uint32_t j = 0; j < f.nk; ++j) KhInsert(f, j);
+		f.nht = f.nk;
+	}
+	return true;
+}
+static uint32_t KhFind(const MList& f, uint64_t h, const float (*rows)[4], uint32_t nrows)
+{
+	const uint32_t m = f.capht - 1;
+	for (uint32_t i = KhSlot(h) & m;; i = (i + 1) & m)
+	{
+		const uint32_t j = f.ht[i];
+		if (j == kKhEmpty) return f.nk;
+		if (f.kh[j] == h && f.k[j].rows == nrows && !memcmp(f.r[f.k[j].firstRow], rows, (size_t)nrows * 16)) return j;
+	}
+}
+static uint32_t KhLinear(const MList& f, uint64_t h, const float (*rows)[4], uint32_t nrows)
+{
+	uint32_t j = 0;
+	for (; j < f.nk; ++j)
+		if (f.kh[j] == h && f.k[j].rows == nrows && !memcmp(f.r[f.k[j].firstRow], rows, (size_t)nrows * 16)) break;
+	return j;
+}
+
+// append l (references resolved) to the frame f, constants deduplicated by content, targets merged; dedup 0 = the linear
+// search (the code before 0876 step 2), 1 = the hash table, 2 = the hash table checked against the linear search
+// (merge_diff). The render thread at each placement (Place), or the publication's worker for the queued lists (MergeQueue).
+static void MergeInto(MList& f, MList* l, int dedup)
 {
 	if (!l || !l->nd) { if (l) ListClear(l); return; }
-	ResolveRefs(l);
-	MList& f = g_frame;
 	if (!Grow((void**)&f.d, &f.capd, f.nd + l->nd, sizeof(VPModelTapDraw)) || !Grow((void**)&f.r, &f.capr, f.nr + l->nr, 16) ||
-	    !Grow((void**)&f.k, &f.capk, f.nk + l->nk, sizeof(VPModelTapConst)) || !Grow((void**)&f.kh, &f.capkh, f.nk + l->nk, 8))
+	    !Grow((void**)&f.k, &f.capk, f.nk + l->nk, sizeof(VPModelTapConst)) || !Grow((void**)&f.kh, &f.capkh, f.nk + l->nk, 8) ||
+	    (dedup && !KhPrepare(f, l->nk)))
 	{
 		// cannot happen within the budget; the dropped draws of l lose their records: counted (LOUD at the stats line)
 		f.lost += l->dropped[0] + l->dropped[1];
@@ -2429,10 +2661,14 @@ static void Place(MList* l)
 	{
 		const VPModelTapConst& k = l->k[i];
 		const uint64_t h = VPModelHash64(l->r[k.firstRow], (size_t)k.rows * 16);
-		uint32_t j = 0;
-		for (; j < f.nk; ++j)
-			if (f.kh[j] == h && f.k[j].rows == k.rows && !memcmp(f.r[f.k[j].firstRow], l->r[k.firstRow], (size_t)k.rows * 16)) break;
-		if (j == f.nk) { f.k[j] = k; f.k[j].firstRow += rowBase; f.k[j].uses = 0; f.kh[j] = h; f.nk++; }
+		const float (*rows)[4] = l->r + k.firstRow;
+		const uint32_t j = dedup ? KhFind(f, h, rows, k.rows) : KhLinear(f, h, rows, k.rows);
+		if (dedup == 2 && KhLinear(f, h, rows, k.rows) != j) InterlockedIncrement(&g_mergeDiff);
+		if (j == f.nk)
+		{
+			f.k[j] = k; f.k[j].firstRow += rowBase; f.k[j].uses = 0; f.kh[j] = h; f.nk++;
+			if (dedup) { KhInsert(f, j); f.nht = f.nk; }
+		}
 		f.k[j].uses += k.uses;
 		if (km) km[i] = j;
 	}
@@ -2460,6 +2696,137 @@ static void Place(MList* l)
 	ListClear(l);
 }
 
+// the placement with the merge on this thread (render thread): model_publish_async=0, model_merge_async=0
+static void Place(MList* l)
+{
+	if (!l || !l->nd) { if (l) ListClear(l); return; }
+	ResolveRefs(l);
+	MergeInto(g_frame, l, 0);
+}
+
+// ticket 0876 step 2, model_merge_selftest=1 (TEST ONLY): synthetic frames of many lists (constants of 4, 7 and 22 rows
+// from a small or a large set of contents, so most are duplicates or most are new; a frame with a few thousand distinct
+// constants grows the hash table; a cleared frame rebuilds it) merged with the linear dedup into one frame and with the hash
+// table into another, compared byte for byte. Logged once at the first Present ("merge self-test: ...").
+static uint32_t StRand(uint32_t& s) { s = s * 1664525u + 1013904223u; return s >> 8; }
+static MList* StList(uint32_t seed, uint32_t contents)
+{
+	MList* l = (MList*)calloc(1, sizeof(MList));
+	if (!l) return nullptr;
+	uint32_t s = seed;
+	const uint32_t nd = 1 + StRand(s) % 40;
+	for (uint32_t i = 0; i < nd; ++i)
+	{
+		if (!Grow((void**)&l->d, &l->capd, l->nd + 1, sizeof(VPModelTapDraw)) || !Grow((void**)&l->r, &l->capr, l->nr + 4 + 44, 16) ||
+		    !Grow((void**)&l->k, &l->capk, l->nk + 2, sizeof(VPModelTapConst)) || !Grow((void**)&l->kh, &l->capkh, l->nk + 2, 8))
+			{ ListFree(l); return nullptr; }
+		uint32_t t6[6] = { 1920, 1080, 1, 28 + StRand(s) % 3, 1920, 1080 };
+		const int target = ListTarget(l, t6);
+		VPModelTapDraw& d = l->d[l->nd];
+		memset(&d, 0, sizeof(d));
+		d.skinId0 = StRand(s); d.cls = (uint8_t)(StRand(s) % 4); d.flags = (uint8_t)(StRand(s) & 1);
+		d.target = target < 0 ? 0u : (uint32_t)target; d.instanceCount = 1; d.instRow = l->nr; d.instRows = 4;
+		d.vsCb1 = d.psCb1 = 0xFFFFFFFFu;
+		for (uint32_t r = 0; r < 4; ++r) for (int c = 0; c < 4; ++c) l->r[l->nr + r][c] = (float)(StRand(s) % 1000);
+		l->nr += 4;
+		for (int stage = 0; stage < 2; ++stage)
+		{
+			const uint32_t pick = StRand(s) % 4;
+			if (pick == 0) continue;
+			if (stage == 1 && pick == 1 && d.vsCb1 != 0xFFFFFFFFu) { d.psCb1 = d.vsCb1; continue; }   // one buffer in both stages
+			const uint32_t rows = pick == 1 ? 4u : pick == 2 ? 7u : 22u, content = StRand(s) % contents;
+			VPModelTapConst& k = l->k[l->nk];
+			k.firstRow = l->nr; k.rows = rows; k.stage = stage ? VPMODEL_STAGE_PS : VPMODEL_STAGE_VS; k.uses = 1;
+			l->kh[l->nk] = 0;
+			for (uint32_t r = 0; r < rows; ++r) for (int c = 0; c < 4; ++c) l->r[l->nr + r][c] = (float)(content * 131 + r * 7 + c);
+			l->nr += rows;
+			if (stage) d.psCb1 = l->nk++; else d.vsCb1 = l->nk++;
+		}
+		if (d.flags & 1) l->dropped[d.cls & 1]++; else l->passedTapped++;
+		l->nd++;
+	}
+	return l;
+}
+static bool StSame(const MList& a, const MList& b)
+{
+	return a.nd == b.nd && a.nr == b.nr && a.nk == b.nk && a.nt == b.nt && a.lost == b.lost && a.passedTapped == b.passedTapped &&
+	       !memcmp(a.dropped, b.dropped, sizeof(a.dropped)) && !memcmp(a.d, b.d, (size_t)a.nd * sizeof(VPModelTapDraw)) &&
+	       !memcmp(a.r, b.r, (size_t)a.nr * 16) && !memcmp(a.k, b.k, (size_t)a.nk * sizeof(VPModelTapConst)) &&
+	       !memcmp(a.kh, b.kh, (size_t)a.nk * 8) && !memcmp(a.t, b.t, (size_t)a.nt * sizeof(VPModelTapTarget));
+}
+static void MergeSelfTest(char* out, size_t outN)
+{
+	MList fa, fb;
+	memset(&fa, 0, sizeof(fa)); memset(&fb, 0, sizeof(fb));
+	static const uint32_t kContents[8] = { 3, 40, 5000, 40, 100000, 1, 40, 700 };
+	uint32_t lists = 0, maxConsts = 0, maxCap = 0, bad = 0, badFrame = 0, seed = 0x0876u;
+	for (uint32_t frame = 0; frame < 8 && !bad; ++frame)
+	{
+		const uint32_t nl = frame == 2 || frame == 4 ? 120 : 1 + StRand(seed) % 60;
+		for (uint32_t i = 0; i < nl && !bad; ++i)
+		{
+			const uint32_t ls = StRand(seed);
+			MList* la = StList(ls, kContents[frame]);
+			MList* lb = StList(ls, kContents[frame]);
+			if (!la || !lb) { bad = 1; badFrame = frame; ListFree(la); ListFree(lb); break; }
+			MergeInto(fa, la, 0);
+			MergeInto(fb, lb, 1);
+			ListFree(la); ListFree(lb);
+			lists++;
+			if (!StSame(fa, fb)) { bad = 1; badFrame = frame; }
+		}
+		if (fa.nk > maxConsts) maxConsts = fa.nk;
+		if (fb.capht > maxCap) maxCap = fb.capht;
+		ListClear(&fa); ListClear(&fb);   // the next frame: fb's table is rebuilt (nht != nk)
+	}
+	free(fa.d); free(fa.r); free(fa.k); free(fa.kh); free(fa.ht);
+	free(fb.d); free(fb.r); free(fb.k); free(fb.kh); free(fb.ht);
+	if (bad) _snprintf_s(out, outN, _TRUNCATE, "LOUD: merge self-test: the frames DIFFER (frame %u, after %u lists)", badFrame, lists);
+	else _snprintf_s(out, outN, _TRUNCATE, "merge self-test: %u lists in 8 frames, up to %u constants a frame, table up to %u slots: the frames are equal",
+	                 lists, maxConsts, maxCap);
+}
+
+// ---- ticket 0876 step 2: the placement queue (render thread). ResolveRefs stays at the execution (a later Map of the same
+// buffer in the frame replaces the shadow's bytes); the resolved lists are queued in execution order and the publication's
+// worker merges them into its frame (MergeQueue). The immediate context's list is handed over (the draw path takes a new one
+// from the pool on demand); a command list's records are owned already. ----
+struct ListQ { MList** v; uint32_t n, cap, nd; };
+static ListQ g_placeQ;   // the render thread's: this frame's resolved lists
+static ListQ g_mergeQ;   // the worker's (swapped with g_placeQ at each hand-off; joined before the next)
+static bool g_pubThreadFailed;   // the worker cannot be made (PubEnsureThread): the main thread merges and writes
+static uint32_t g_lostDropped;   // dropped draws without a record (no memory, the slot), LOUD at a Present
+static inline bool MergeQueued() { return g_pubAsync && g_mergeAsync && !g_pubThreadFailed; }
+static void QRecycle(ListQ& q)
+{
+	for (uint32_t i = 0; i < q.n; ++i) ListRecycle(q.v[i]);
+	q.n = q.nd = 0;
+}
+static void Enqueue(MList* l)
+{
+	if (!l) return;
+	if (!l->nd) { ListRecycle(l); return; }
+	ResolveRefs(l);
+	if (!Grow((void**)&g_placeQ.v, &g_placeQ.cap, g_placeQ.n + 1, sizeof(MList*)))
+	{
+		// no memory for the queue's slot (it keeps its capacity: not after the first frames): the list's dropped draws
+		// lose their records, as a merge without memory (counted, LOUD at the next Present)
+		InterlockedExchangeAdd((volatile LONG*)&g_lostDropped, (LONG)(l->dropped[0] + l->dropped[1]));
+		ListRecycle(l);
+		return;
+	}
+	g_placeQ.v[g_placeQ.n++] = l;
+	g_placeQ.nd += l->nd;
+}
+// the immediate context's records so far: queued (handed over) when it holds draws, else cleared in place
+static void EnqueueImm()
+{
+	MList* l = g_immList;
+	if (!l) return;
+	if (!l->nd) { ListClear(l); return; }
+	g_immList = nullptr;
+	Enqueue(l);
+}
+
 static void OnFinishList(ID3D11DeviceContext* c, ID3D11CommandList* cl)
 {
 	UfCtx* s = SlotFind(c);
@@ -2483,13 +2850,18 @@ static void OnFinishList(ID3D11DeviceContext* c, ID3D11CommandList* cl)
 static void OnExecuteList(ID3D11CommandList* cl)
 {
 	MaybeMFault(MFF_EXECUTE);
-	Place(g_immList);   // the immediate context's draws so far come first (execution order)
+	const int64_t t0 = QpcNow();   // ticket 0876: the tail's placement work (place_ms, place_n)
+	const bool queued = MergeQueued();   // ticket 0876 step 2: resolve and queue (the worker merges), else merge here
+	if (queued) EnqueueImm(); else Place(g_immList);   // the immediate context's draws so far come first (execution order)
 	MList* l = nullptr;
 	AcquireSRWLockExclusive(&g_clLock);
 	for (int i = 0; i < kClRecs; ++i)
 		if (g_clRecs[i].cl == cl) { l = g_clRecs[i].list; g_clRecs[i].cl = nullptr; g_clRecs[i].list = nullptr; break; }
 	ReleaseSRWLockExclusive(&g_clLock);
-	if (l) { Place(l); ListFree(l); }
+	if (l && queued) Enqueue(l);
+	else if (l) { Place(l); ListFree(l); }
+	InterlockedIncrement(&g_placeN);
+	InterlockedExchangeAdd64(&g_placeQpc, QpcNow() - t0);
 }
 
 // ---- the detours' bodies ----
@@ -2869,8 +3241,7 @@ static uint32_t g_slotBytes;
 static uint64_t g_frameSeq;
 static uint32_t g_setResult = VPMSET_NONE, g_setReads, g_framesTruncated, g_framesUnacked, g_published;
 static uint32_t g_lastSetGenTried, g_lastSetResultLogged = 0xFFFFFFFFu;
-static uint32_t g_lostDropped;
-static bool g_lostLogged, g_missLogged;
+static bool g_lostLogged, g_missLogged;   // g_lostDropped: with the placement queue (ticket 0876 step 2)
 static const char* const kSetResultNames[VPMSET_RESULT_COUNT] = { "none", "ok", "cannot open", "magic", "version", "bounds", "hash", "torn",
 	"another server", "generation", "no memory" };
 
@@ -2997,19 +3368,50 @@ static bool IncompleteSinceLast()
 	return moved;
 }
 
-// write the frame just ended into its slot, then the control block
-static void Publish(const UnitFilterEnv& e, uint32_t latchedBits, uint32_t wantBits)
+// ---- ticket 0876: the publication off the main thread (model_publish_async; frame-cost-exe-side.md section 10) ----
+// Step 0 found the publication (a view of a 4 MB slot mapped and unmapped, its pages touched, four copies, the hash of the
+// image) to be the one large part of the patch's own work in the Present hook: 0.37 ms a present on oldpc's huge save,
+// 0.67 ms on the workstation's Large T200. With model_publish_async=1 (the default) the main thread only takes what this
+// Present decides (the frame number, the landmark box, the identity set's fields), swaps the frame's lists with the
+// worker's and wakes it; the worker writes the slot and the control block as the main thread did. The order the server
+// relies on is kept: (1) the composite's taps-done mark (tapPresent and <base>.Tap, ticket 0713) is set only once both the
+// main thread's taps and the worker's publication are written (UnitFilter_TapsDone, a count-down of two), and (2) the
+// composite joins the worker (UnitFilter_PublishJoin) before it publishes the next camera (UpdateViews or Present), so a
+// server never decides a frame on the older model frame. model_publish_async=0 = the main thread writes it (before 0876).
+struct PubJob
+{
+	uint64_t seq;            // the frame number (g_frameSeq, taken by the main thread)
+	uint64_t presentCount;
+	uint32_t latched, want;
+	uint32_t setGen, setKeys, setRes, setReads;
+	uint32_t boxFlags, boxCalls; int16_t box[2][4];
+};
+static MList g_pubList;                        // the worker's lists (swapped with g_frame at each hand-off)
+static PubJob g_pubJob;
+static HANDLE g_pubThread, g_pubGo, g_pubIdle;  // the worker, its wake (auto) and its idle (manual, set while idle)
+static volatile LONG g_pubBusy;                 // 1 from a hand-off until the worker is idle again
+static volatile LONG g_pubParties;              // the taps-done count-down of a handed-off Present (2: main + worker)
+static bool g_pubHanded;                        // main thread: this Present's publication went to the worker
+static void (*volatile g_pubDoneFn)(int64_t);
+static volatile LONGLONG g_pubDoneN;
+
+// ticket 0876 step 2: merge the queued lists of a frame into f in their execution order (the hash table's dedup), then
+// recycle nothing: the caller recycles the queue. The worker (into g_pubList) or the main thread (into g_frame)
+static void MergeQueue(MList& f, ListQ& q)
+{
+	if (!q.n) return;
+	const int64_t t0 = QpcNow();
+	for (uint32_t i = 0; i < q.n; ++i) MergeInto(f, q.v[i], g_mergeAsync == 2 ? 2 : 1);
+	if (f.lost) { InterlockedExchangeAdd((volatile LONG*)&g_lostDropped, (LONG)f.lost); f.lost = 0; }
+	InterlockedExchangeAdd(&g_mergeN, (LONG)q.n);
+	InterlockedExchangeAdd64(&g_mergeQpc, QpcNow() - t0);
+}
+
+// write one frame into its slot, then the control block (the main thread with model_publish_async=0, else the worker)
+static void PubWrite(const MList& f, const PubJob& j)
 {
 	if (!g_ctl || ModelsOff()) return;
 	const int64_t t0 = QpcNow();
-	MList& f = g_frame;
-	if (!g_dataMap)
-	{
-		wchar_t n[64]; _snwprintf_s(n, _TRUNCATE, VPSHELL_MODELTAP_DATA_FMT, GetCurrentProcessId());
-		const uint64_t bytes = (uint64_t)VPSHELL_MODELTAP_SLOTS * g_slotBytes;
-		g_dataMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, (DWORD)(bytes >> 32), (DWORD)bytes, n);
-		if (!g_dataMap) { char w[96]; _snprintf_s(w, _TRUNCATE, "data section: CreateFileMapping %lu", GetLastError()); TapFail(VPMTAP_FAIL_SECTION, w); return; }
-	}
 	const uint32_t hdr = sizeof(VPModelTapFrame);
 	uint32_t drawOff = hdr, rowOff = drawOff + f.nd * (uint32_t)sizeof(VPModelTapDraw);
 	uint32_t constOff = rowOff + f.nr * 16u, targetOff = constOff + f.nk * (uint32_t)sizeof(VPModelTapConst);
@@ -3018,31 +3420,25 @@ static void Publish(const UnitFilterEnv& e, uint32_t latchedBits, uint32_t wantB
 	if (total > g_slotBytes || f.nd > VPSHELL_MODELTAP_MAX_DRAWS || f.nk > VPSHELL_MODELTAP_MAX_CONSTS)
 	{
 		// the per-frame budget keeps this from happening; if it does, the frame goes out empty and its dropped draws are lost
-		truncated = f.nd; g_lostDropped += f.dropped[0] + f.dropped[1];
+		truncated = f.nd; InterlockedExchangeAdd((volatile LONG*)&g_lostDropped, (LONG)(f.dropped[0] + f.dropped[1]));
 		nd = nr = nk = nt = 0; rowOff = constOff = targetOff = total = hdr; g_framesTruncated++;
 		if (!g_lostLogged) { g_lostLogged = true; ULOG("model_filter: LOUD: a frame of %u draws does not fit the %u-KB slot: its dropped draws have no record", f.nd, g_slotBytes / 1024); }
 	}
-	g_frameSeq++;
-	const uint32_t slot = (uint32_t)(g_frameSeq % VPSHELL_MODELTAP_SLOTS);
+	const uint32_t slot = (uint32_t)(j.seq % VPSHELL_MODELTAP_SLOTS);
 	const uint64_t at = (uint64_t)slot * g_slotBytes;
 	uint8_t* v = (uint8_t*)MapViewOfFile(g_dataMap, FILE_MAP_WRITE, (DWORD)(at >> 32), (DWORD)at, g_slotBytes);
 	if (!v) { char w[96]; _snprintf_s(w, _TRUNCATE, "data section: MapViewOfFile %lu", GetLastError()); TapFail(VPMTAP_FAIL_VIEW, w); return; }
 	VPModelTapFrame* h = (VPModelTapFrame*)v;
 	memset(h, 0, sizeof(*h));
 	h->version = VPSHELL_MODELTAP_VERSION; h->headerBytes = hdr; h->drawBytes = sizeof(VPModelTapDraw);
-	h->frameSeq = g_frameSeq; h->presentCount = (uint64_t)e.presentCount;
+	h->frameSeq = j.seq; h->presentCount = j.presentCount;
 	h->drawCount = nd; h->rowCount = nr; h->constCount = nk; h->targetCount = nt;
 	h->drawOffset = drawOff; h->rowOffset = rowOff; h->constOffset = constOff; h->targetOffset = targetOff;
 	h->imageBytes = total;
-	h->setGeneration = g_set ? g_set->generation : 0;
-	h->latchedBits = latchedBits; h->wantBits = wantBits;
+	h->setGeneration = j.setGen;
+	h->latchedBits = j.latched; h->wantBits = j.want;
 	h->dropped[0] = nd ? f.dropped[0] : 0; h->dropped[1] = nd ? f.dropped[1] : 0; h->passedTapped = nd ? f.passedTapped : 0; h->truncated = truncated;
-	{   // ticket 0792: the landmark cull box of this frame (landmark_box.cpp read it at this Present)
-		uint32_t bf = 0, bc = 0; int16_t bx[2][4];
-		LandmarkBox_TapBox(&bf, bx, &bc);
-		if (IncompleteSinceLast() && bf) bf |= VPMTAP_BOX_INCOMPLETE;
-		h->boxFlags = bf; memcpy(h->box, bx, sizeof(h->box)); h->boxCalls = bc;
-	}
+	h->boxFlags = j.boxFlags; memcpy(h->box, j.box, sizeof(h->box)); h->boxCalls = j.boxCalls;   // ticket 0792 (taken at the Present)
 	if (nd) memcpy(v + drawOff, f.d, (size_t)nd * sizeof(VPModelTapDraw));
 	if (nr) memcpy(v + rowOff, f.r, (size_t)nr * 16);
 	if (nk) memcpy(v + constOff, f.k, (size_t)nk * sizeof(VPModelTapConst));
@@ -3054,10 +3450,10 @@ static void Publish(const UnitFilterEnv& e, uint32_t latchedBits, uint32_t wantB
 	UnmapViewOfFile(v);
 	g_published++;
 	const uint64_t ack = g_ctl->ackFrameSeq;
-	if (ack + VPSHELL_MODELTAP_SLOTS < g_frameSeq && g_ctl->ackServerPid) g_framesUnacked++;
+	if (ack + VPSHELL_MODELTAP_SLOTS < j.seq && g_ctl->ackServerPid) g_framesUnacked++;
 	static uint64_t s_seq, s_fnv, s_pc; static uint32_t s_slot, s_bytes, s_gen, s_keys, s_res, s_reads, s_trunc, s_unacked; static float s_pub;
-	s_seq = g_frameSeq; s_fnv = fnv; s_pc = (uint64_t)e.presentCount; s_slot = slot; s_bytes = total;
-	s_gen = g_set ? g_set->generation : 0; s_keys = g_set ? g_set->count : 0; s_res = g_setResult; s_reads = g_setReads;
+	s_seq = j.seq; s_fnv = fnv; s_pc = j.presentCount; s_slot = slot; s_bytes = total;
+	s_gen = j.setGen; s_keys = j.setKeys; s_res = j.setRes; s_reads = j.setReads;
 	s_trunc = g_framesTruncated; s_unacked = g_framesUnacked;
 	s_pub = (float)((double)(QpcNow() - t0) * 1e6 / (double)(g_freq ? g_freq : 1));
 	CtlWrite([](VPShellModelTapControl* c) {
@@ -3065,8 +3461,122 @@ static void Publish(const UnitFilterEnv& e, uint32_t latchedBits, uint32_t wantB
 		LARGE_INTEGER q; QueryPerformanceCounter(&q); c->publishedQpc = q.QuadPart;
 		c->setGenerationApplied = s_gen; c->setKeysApplied = s_keys; c->setResult = s_res; c->setReads = s_reads;
 		c->framesTruncated = s_trunc; c->framesUnacked = s_unacked; c->publishUs = s_pub; });
+	InterlockedExchangeAdd64(&g_pubBytes, (LONGLONG)total);
 	InterlockedExchangeAdd64(&g_mPubQpc, QpcNow() - t0);
 }
+
+// the main thread's part: what this Present decides (false = nothing to publish)
+static bool PubPrepare(const UnitFilterEnv& e, uint32_t latchedBits, uint32_t wantBits, PubJob& j)
+{
+	if (!g_ctl || ModelsOff()) return false;
+	if (!g_dataMap)
+	{
+		wchar_t n[64]; _snwprintf_s(n, _TRUNCATE, VPSHELL_MODELTAP_DATA_FMT, GetCurrentProcessId());
+		const uint64_t bytes = (uint64_t)VPSHELL_MODELTAP_SLOTS * g_slotBytes;
+		g_dataMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, (DWORD)(bytes >> 32), (DWORD)bytes, n);
+		if (!g_dataMap) { char w[96]; _snprintf_s(w, _TRUNCATE, "data section: CreateFileMapping %lu", GetLastError()); TapFail(VPMTAP_FAIL_SECTION, w); return false; }
+	}
+	memset(&j, 0, sizeof(j));
+	j.seq = ++g_frameSeq;
+	j.presentCount = (uint64_t)e.presentCount;
+	j.latched = latchedBits; j.want = wantBits;
+	const SetTable* t = g_set;
+	j.setGen = t ? t->generation : 0; j.setKeys = t ? t->count : 0; j.setRes = g_setResult; j.setReads = g_setReads;
+	{   // ticket 0792: the landmark cull box of this frame (landmark_box.cpp read it at this Present)
+		uint32_t bf = 0, bc = 0;
+		LandmarkBox_TapBox(&bf, j.box, &bc);
+		if (IncompleteSinceLast() && bf) bf |= VPMTAP_BOX_INCOMPLETE;
+		j.boxFlags = bf; j.boxCalls = bc;
+	}
+	return true;
+}
+
+static void PubPartyDone()
+{
+	if (InterlockedDecrement(&g_pubParties) != 0) return;
+	void (*fn)(int64_t) = g_pubDoneFn;
+	if (fn) fn((int64_t)InterlockedCompareExchange64(&g_pubDoneN, 0, 0));
+}
+
+static DWORD WINAPI PubThreadMain(void*)
+{
+	for (;;)
+	{
+		if (WaitForSingleObject(g_pubGo, INFINITE) != WAIT_OBJECT_0) return 1;
+		__try { MergeQueue(g_pubList, g_mergeQ); PubWrite(g_pubList, g_pubJob); }   // ticket 0876 step 2: the merge first
+		__except (EXCEPTION_EXECUTE_HANDLER) { UfAsanAfterSeh(); OnException("model publication (worker)", GetExceptionCode()); }
+		PubPartyDone();
+		QRecycle(g_mergeQ);   // the merged lists back to the pool (after the taps-done mark: the server's wait comes first)
+		InterlockedExchange(&g_pubBusy, 0);
+		SetEvent(g_pubIdle);
+	}
+}
+
+// the worker, made at the first hand-off (never in DllMain); false = it cannot be made (the main thread writes, LOUD once)
+static bool PubEnsureThread()
+{
+	if (g_pubThread) return true;
+	if (g_pubThreadFailed) return false;
+	g_pubGo = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+	g_pubIdle = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+	if (g_pubGo && g_pubIdle)
+		g_pubThread = CreateThread(nullptr, 64 * 1024, PubThreadMain, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+	if (!g_pubThread)
+	{
+		g_pubThreadFailed = true;
+		ULOG("model_filter: LOUD: the publication's worker thread cannot be made (%lu): the main thread publishes (model_publish_async=0's path)", GetLastError());
+		return false;
+	}
+	ULOG("model_filter: the model publication runs on its worker thread (model_publish_async=1, ticket 0876)");
+	return true;
+}
+
+// wait until the worker's publication of the last hand-off is written (any thread but the worker)
+static void PubJoin()
+{
+	if (!InterlockedCompareExchange(&g_pubBusy, 0, 0)) return;
+	const int64_t t0 = QpcNow();
+	WaitForSingleObject(g_pubIdle, INFINITE);
+	InterlockedIncrement(&g_pubJoinWaits);
+	InterlockedExchangeAdd64(&g_pubJoinQpc, QpcNow() - t0);
+}
+
+// the frame just ended: published by the worker (model_publish_async=1) or here; g_frame is cleared by the caller, the
+// placement queue (ticket 0876 step 2) recycled by the caller when it was not handed to the worker
+static void Publish(const UnitFilterEnv& e, uint32_t latchedBits, uint32_t wantBits)
+{
+	PubJoin();   // the previous hand-off (written long before this: the camera publish joins it)
+	PubJob j;
+	if (!PubPrepare(e, latchedBits, wantBits, j)) return;
+	if (g_pubAsync && PubEnsureThread())
+	{
+		MList t = g_pubList; g_pubList = g_frame; g_frame = t;   // the lists change owner; the caller clears g_frame
+		ListQ q = g_mergeQ; g_mergeQ = g_placeQ; g_placeQ = q;   // step 2: the queue too (the worker's is empty after the join)
+		g_pubJob = j;
+		g_pubDoneFn = nullptr;
+		InterlockedExchange(&g_pubParties, 2);
+		InterlockedExchange(&g_pubBusy, 1);
+		ResetEvent(g_pubIdle);
+		g_pubHanded = true;
+		InterlockedIncrement(&g_pubAsyncN);
+		SetEvent(g_pubGo);
+		return;
+	}
+	MergeQueue(g_frame, g_placeQ);   // step 2: lists queued before the worker failed to start (its first hand-off)
+	PubWrite(g_frame, j);
+}
+
+void UnitFilter_TapsDone(void (*done)(int64_t presents), int64_t presents)
+{
+	if (!done) return;
+	if (!g_pubHanded) { done(presents); return; }
+	g_pubHanded = false;
+	InterlockedExchange64(&g_pubDoneN, presents);
+	InterlockedExchangePointer((PVOID volatile*)&g_pubDoneFn, (PVOID)done);
+	PubPartyDone();
+}
+
+void UnitFilter_PublishJoin(void) { PubJoin(); }
 
 // filterState2's half for one bit (filterState's encoding), in filterState's order (issue 4761)
 static uint32_t ModelState(const UnitFilterEnv& e, uint32_t bit, bool asks)
@@ -3121,9 +3631,13 @@ static void ModelOnPresent(const UnitFilterEnv& e, uint32_t word, bool live, uin
 	}
 	// the frame just ended: its last immediate draws, then the publication (only while something is tapped)
 	const uint32_t frameBits = (uint32_t)g_mDropBits, frameWant = (uint32_t)g_mTapBits;
-	Place(g_immList);
-	if (g_frame.nd || g_mTapBits || g_mTapAll) Publish(e, frameBits, frameWant);
-	g_lostDropped += g_frame.lost;
+	const int64_t tPub = QpcNow();   // ticket 0876: the main thread's publication step (pub_main_ms)
+	if (MergeQueued() || g_placeQ.n) EnqueueImm(); else Place(g_immList);   // ticket 0876 step 2: resolved and queued
+	InterlockedExchangeAdd((volatile LONG*)&g_lostDropped, (LONG)g_frame.lost);   // before the lists may go to the worker
+	g_frame.lost = 0;
+	if (g_frame.nd || g_placeQ.nd || g_mTapBits || g_mTapAll) Publish(e, frameBits, frameWant);
+	QRecycle(g_placeQ);   // step 2: lists not handed to the worker (nothing published, the filter off, or merged here)
+	InterlockedExchangeAdd64(&g_pubMainQpc, QpcNow() - tPub);
 	if (g_lostDropped && !g_lostLogged) { g_lostLogged = true; ULOG("model_filter: LOUD: %u dropped draws lost their records (no memory or the slot)", g_lostDropped); }
 	if (g_placeMiss && !g_missLogged) { g_missLogged = true; ULOG("model_filter: LOUD: %ld rows of deferred records could not be resolved at their placement (written as 0)", g_placeMiss); }
 	static bool s_holdFullLogged;   // ticket 0788
@@ -3410,6 +3924,20 @@ void UnitFilter_OnPresent(const UnitFilterEnv& env)
 		                    "the identity set (dropped without a server to draw it)");
 		if (g_mfault) ULOG("model_filter: model_filter_fault=%d (TEST ONLY: one access violation in that model path)", g_mfault);
 		if (g_mapCacheNote[0]) ULOG("model_filter: %s", g_mapCacheNote);   // ticket 0719
+		if (g_pubAsyncNote[0]) ULOG("model_filter: %s", g_pubAsyncNote);   // ticket 0876
+		if (!g_pubAsync) ULOG("model_filter: model_publish_async=0 - the model publication runs on the main thread in the Present hook (the path before 0876)");
+		if (g_mergeAsyncNote[0]) ULOG("model_filter: %s", g_mergeAsyncNote);   // ticket 0876 step 2
+		if (g_pubAsync && g_mergeAsync == 0)
+			ULOG("model_filter: model_merge_async=0 - the model records are merged on the main thread at each ExecuteCommandList (0876 step 1's path)");
+		else if (g_pubAsync && g_mergeAsync == 2)
+			ULOG("model_filter: model_merge_async=verify - TEST ONLY: every constant's dedup is checked against the linear search (merge_diff)");
+		else if (!g_pubAsync && g_mergeAsync != 1)
+			ULOG("model_filter: model_merge_async is used only with model_publish_async=1: the merge runs on the main thread");
+		{
+			wchar_t st[16];
+			ReadKey(L"model_merge_selftest", st, 16);   // ticket 0876 step 2 (TEST ONLY, see MergeSelfTest)
+			if (!wcscmp(st, L"1")) { char r[200]; MergeSelfTest(r, sizeof(r)); ULOG("model_filter: %s", r); }
+		}
 		if (!g_mHold) ULOG("model_filter: C5_SHELL_MODEL_HOLD=0 - DIAGNOSTIC: a draw is dropped the first frame its key is droppable (ticket 0788's one-frame holes come back)");
 		if (g_mapCache != 1)
 			ULOG("model_filter: model_map_cache=%s", g_mapCache == 0 ? "0 (every Map hands the EXE the driver's memory; the copy reads it there)"
@@ -3422,8 +3950,22 @@ void UnitFilter_OnPresent(const UnitFilterEnv& env)
 			ULOG("model_filter: direct read: %s (this CPU: %s)%s", kTailReadNames[g_directLevel], kTailReadNames[g_tailCpu],
 			     g_directVerify ? "; model_direct_stream=verify - TEST ONLY: every direct map read with it (cached memory too), read again with memcpy and compared"
 			     : g_directAll ? "; model_direct_stream=all - TEST ONLY: every direct map read with it (cached memory too)"
-			     : g_directKeySet ? "; model_direct_stream - TEST ONLY: the level forced (on write-combined/uncached memory; memcpy on cached)"
+			     : g_directKeySet ? (g_directWine ? "; model_direct_stream - TEST ONLY: the level forced (on every direct map: under Wine)"
+			                                      : "; model_direct_stream - TEST ONLY: the level forced (on write-combined/uncached memory; memcpy on cached)")
+			     : g_directWine ? "; on every direct map: under Wine/Proton every direct map counts as write-combined"
 			     : "; on write-combined/uncached memory, memcpy on cached");
+			if (g_directWineNote[0]) ULOG("model_filter: %s", g_directWineNote);   // ticket 0943
+			if (g_directWineKeySet)
+				ULOG("model_filter: model_direct_wine=%d - TEST ONLY: the Wine probe stubbed (as %s; the probe says %s)", g_directWine ? 1 : 0,
+				     g_directWine ? "under Wine" : "on Windows", vpframe::ring::UnderWine() ? "Wine" : "Windows");
+			if (g_capStageNote[0]) ULOG("model_filter: %s", g_capStageNote);   // ticket 0925
+			if (g_capStage)
+				ULOG("model_filter: model_capture_staging=1%s", g_mapCache == 0
+				     ? " has no effect: model_map_cache=0 (every map direct)"
+				     : g_directWine ? ": constant-buffer maps get a cached staging forwarded whole (under Wine/Proton: every one), and the "
+				                      "cached maps' tail is forwarded from the staging; nothing is read from the driver's memory there"
+				     : ": constant-buffer maps on write-combined/uncached memory get a cached staging forwarded whole, and the cached maps' "
+				       "tail is forwarded from the staging; nothing is read from the driver's memory there");
 		if (g_geomTestFull || g_geomTestMaxBytes || g_geomTestChanged)
 			ULOG("model_filter: LOUD: model_geom_test=%s - TEST ONLY: the geometry section %s", g_geomTestFull ? "full" : g_geomTestChanged ? "changed" : "oversize",
 			     g_geomTestFull ? "never has room" : g_geomTestChanged ? "reads every copy as changed" : "refuses buffers over the test size");
@@ -3431,6 +3973,7 @@ void UnitFilter_OnPresent(const UnitFilterEnv& env)
 			ULOG("model_filter: LOUD: model_geom_test=bytes:%u - TEST ONLY: the geometry section holds %u bytes of data", g_geomTestBytes,
 			     g_geomDataBytes);
 	}
+	g_pubHanded = false;   // ticket 0876: set again by this Present's hand-off (UnitFilter_TapsDone reads it)
 	__try { OnPresent(env); }
 	__except (EXCEPTION_EXECUTE_HANDLER) { UfAsanAfterSeh(); OnException("Present", GetExceptionCode()); }
 }
@@ -3519,10 +4062,16 @@ struct MfSum { uint32_t mc[MC_COUNT]; uint32_t bufInit, bufNoInit, texInit, texN
 	placeMiss, budgetFail, omFull, shFull, intFull, clFull, clStale, resFull, rbNew, rbHashed, rbFailed, rbFull, rbNotKeyable, rbPending, writeCleared,
 	mapCached, mapDirect, stageFail, wwFail, verifyBad, latePages, recDiff, recNoOld,   // ticket 0719
 	tailDiff,   // ticket 0758
-	mapDirectWc, directDiff, directVq;   // ticket 0878
+	mapDirectWc, directDiff, directVq,   // ticket 0878
+	pubJoinWaits, pubAsyncN, placeN,     // ticket 0876
+	mergeN, mergeDiff,                   // ticket 0876 step 2
+	mapCb, mapCbStaged, mapNoover;       // ticket 0925
 	uint64_t rbBytes, hashBytes, hashQpc, copyBytes, copyQpc, drawQpc, pubQpc, fwdBytes, fwdQpc, verifyBytes, unwrittenBytes, recBytes, tailBytes,
 	tailQpc, tailVBytes,   // ticket 0758
-	directBytes, directQpc, directVBytes; };   // ticket 0878
+	directBytes, directQpc, directVBytes,   // ticket 0878
+	pubMainQpc, pubJoinQpc, pubBytes, placeQpc,   // ticket 0876
+	mergeQpc,      // ticket 0876 step 2
+	cbFwdBytes, tailFwdBytes; };   // ticket 0925
 static void MSum(MfSum& s)
 {
 	memset(&s, 0, sizeof(s));
@@ -3540,6 +4089,10 @@ static void MSum(MfSum& s)
 	s.fwdBytes = g_fwdBytes; s.fwdQpc = g_fwdQpc; s.verifyBytes = g_verifyBytes; s.unwrittenBytes = g_unwrittenBytes; s.recBytes = g_recBytes; s.tailBytes = g_tailBytes;
 	s.tailDiff = g_tailDiff; s.tailQpc = g_tailQpc; s.tailVBytes = g_tailVBytes;   // ticket 0758
 	s.mapDirectWc = g_mapDirectWc; s.directDiff = g_directDiff; s.directVq = g_directVq; s.directBytes = g_directBytes; s.directQpc = g_directQpc; s.directVBytes = g_directVBytes;   // ticket 0878
+	s.pubJoinWaits = g_pubJoinWaits; s.pubAsyncN = g_pubAsyncN; s.placeN = g_placeN;   // ticket 0876
+	s.pubMainQpc = g_pubMainQpc; s.pubJoinQpc = g_pubJoinQpc; s.pubBytes = g_pubBytes; s.placeQpc = g_placeQpc;
+	s.mergeN = g_mergeN; s.mergeDiff = g_mergeDiff; s.mergeQpc = g_mergeQpc;   // ticket 0876 step 2
+	s.mapCb = g_mapCb; s.mapCbStaged = g_mapCbStaged; s.mapNoover = g_mapNoover; s.cbFwdBytes = g_cbFwdBytes; s.tailFwdBytes = g_tailFwdBytes;   // ticket 0925
 }
 static void MLog(void (*log)(const char*, ...), const char* what, const MfSum& s, const UfSum& u, double el)
 {
@@ -3562,7 +4115,9 @@ static void MLog(void (*log)(const char*, ...), const char* what, const MfSum& s
 	    "om_full=%u sh_full=%u int_full=%u cl_full=%u cl_stale=%u res_full=%u lost=%u rb_new=%u rb_hashed=%u rb_failed=%u rb_full=%u rb_notkeyable=%u rb_pending=%u rb_kb=%llu write_cleared=%u "
 	    "map_cache=%d map_cached=%u map_direct=%u fwd_kb=%llu fwd_ms=%.2f unwritten_kb=%llu tail_kb=%llu stage_kb=%llu stage_fail=%u ww_fail=%u verify_kb=%llu "
 	    "verify_bad=%u late_pages=%u rec_kb=%llu rec_diff=%u rec_noold=%u tail_read=%s tail_ms=%.3f tail_vkb=%llu tail_diff=%u "
-	    "map_direct_wc=%u direct_kb=%llu direct_ms=%.3f direct_read=%s%s direct_vq=%u direct_vkb=%llu direct_diff=%u progs %s",
+	    "map_direct_wc=%u direct_kb=%llu direct_ms=%.3f direct_read=%s%s direct_vq=%u direct_vkb=%llu direct_diff=%u "
+	    "pub_async=%d pub_async_n=%u pub_kb=%llu pub_main_ms=%.3f pub_join_ms=%.3f pub_join_waits=%u place_ms=%.3f place_n=%u merge_async=%d merge_ms=%.3f merge_n=%u merge_diff=%u "
+	    "capture_staging=%d map_cb=%u map_cb_staged=%u map_noover=%u cb_fwd_kb=%llu tail_fwd_kb=%llu progs %s",
 	    what, el, g_mDropBits, g_mTapBits, g_mTapAll, (LONG)ModelsOff(), ModelsOff() ? " off_why=" : "", ModelsOff() ? (g_exc ? "exception" : g_moffWhy) : "",
 	    g_mpath2, fs2, t ? t->generation : 0u, t ? t->count : 0u, g_setResult, s.setReads, s.published, (unsigned long long)g_frameSeq, s.truncated, s.unacked,
 	    g_mFramesUnable[0], g_mFramesUnable[1], mc, s.bufInit, s.bufNoInit, s.texInit, s.texNoInit, s.texNoId,
@@ -3574,7 +4129,12 @@ static void MLog(void (*log)(const char*, ...), const char* what, const MfSum& s
 	    (unsigned long long)(s.recBytes / 1024), s.recDiff, s.recNoOld, kTailReadNames[g_tailLevel], (double)s.tailQpc * 1000.0 / f,
 	    (unsigned long long)(s.tailVBytes / 1024), s.tailDiff,
 	    s.mapDirectWc, (unsigned long long)(s.directBytes / 1024), (double)s.directQpc * 1000.0 / f, kTailReadNames[g_directLevel],   // ticket 0878
-	    g_directAll ? "/all" : "", s.directVq, (unsigned long long)(s.directVBytes / 1024), s.directDiff, progs);
+	    g_directAll ? "/all" : g_directWine ? "/wine" : "", s.directVq, (unsigned long long)(s.directVBytes / 1024), s.directDiff,
+	    g_pubAsync && !g_pubThreadFailed ? 1 : 0, s.pubAsyncN, (unsigned long long)(s.pubBytes / 1024), (double)s.pubMainQpc * 1000.0 / f,   // ticket 0876
+	    (double)s.pubJoinQpc * 1000.0 / f, s.pubJoinWaits, (double)s.placeQpc * 1000.0 / f, s.placeN,
+	    MergeQueued() ? g_mergeAsync : 0, (double)s.mergeQpc * 1000.0 / f, s.mergeN, s.mergeDiff,   // ticket 0876 step 2
+	    g_mapCache ? g_capStage : 0, s.mapCb, s.mapCbStaged, s.mapNoover, (unsigned long long)(s.cbFwdBytes / 1024),   // ticket 0925
+	    (unsigned long long)(s.tailFwdBytes / 1024), progs);
 }
 static void ModelStatsLines(void (*log)(const char*, ...), double el, const UfSum& cur, const UfSum& d)
 {
@@ -3592,6 +4152,9 @@ static void ModelStatsLines(void (*log)(const char*, ...), double el, const UfSu
 	dd.unwrittenBytes = c.unwrittenBytes - prev.unwrittenBytes; dd.recBytes = c.recBytes - prev.recBytes; dd.tailBytes = c.tailBytes - prev.tailBytes;
 	dd.tailQpc = c.tailQpc - prev.tailQpc; dd.tailVBytes = c.tailVBytes - prev.tailVBytes;   // ticket 0758
 	dd.directBytes = c.directBytes - prev.directBytes; dd.directQpc = c.directQpc - prev.directQpc; dd.directVBytes = c.directVBytes - prev.directVBytes;   // ticket 0878
+	dd.pubMainQpc = c.pubMainQpc - prev.pubMainQpc; dd.pubJoinQpc = c.pubJoinQpc - prev.pubJoinQpc; dd.pubBytes = c.pubBytes - prev.pubBytes;   // ticket 0876
+	dd.placeQpc = c.placeQpc - prev.placeQpc; dd.mergeQpc = c.mergeQpc - prev.mergeQpc;   // ticket 0876 step 2
+	dd.cbFwdBytes = c.cbFwdBytes - prev.cbFwdBytes; dd.tailFwdBytes = c.tailFwdBytes - prev.tailFwdBytes;   // ticket 0925
 	MLog(log, "1s", dd, d, el);
 	MLog(log, "totals", c, cur, el);
 	prev = c;

@@ -417,6 +417,15 @@ struct EmitterParams
 	// are not (nothing would end them). 0 = off. (The fight clock ends a fight when the choreography requests victory,
 	// so the victory clip runs after the fight's OwnerEnd; unit-combat-server.md 11.2.)
 	double victoryTail = 3.0;
+	// 5077 (unit-combat-server.md 18.59): stock's last rider home leaves its run by the run stop (1440) after the fight's
+	// end (the simulation's teardown sends its stand request from the run loop), heard at End + 0.12-0.15 s and about
+	// 0.9 s later [L W168's stock arm, W206's stock row]; the choreography asks that stand in the fight's last step
+	// (CombatParams::rider_stand_by_shuffle). After a fight's Natural end a unit's run-stop clip (1440, or its B variant
+	// 2440) that started no later than runStopTailStart after the end has its one-shot sounds and effects sent for
+	// runStopTail seconds, owned by the unit as the victory tail's (loops not; counted runStopTail). 0 = off: dropped as
+	// noFight, the rule before 5077.
+	double runStopTail = 2.0;
+	double runStopTailStart = 0.15;
 	// true (lead-0042 #8019, matching stock): a fighting figure's Movement clips (the approach run, run stop, shuffle,
 	// turns) are the server's: stock's fight sound has the run loops of the approach (exe-audio.md 9), and under route S
 	// the EXE's own figure stands still (Combat off), so nobody else plays them. false: 1.6's table strictly by action
@@ -471,6 +480,7 @@ struct EmitterCounters
 	uint64_t unknownScript = 0;              // a sound name not in the ScriptTable: not sent
 	uint64_t loopUnknown = 0;                // sounds sent as one-shots because no ScriptTable was given
 	uint64_t victoryTail = 0;                // records sent in a victory tail (owned by the unit)
+	uint64_t runStopTail = 0;                // 5077: run-stop triggers taken after their fight's end (owned by the unit)
 	uint64_t unresolved = 0;                 // a name with a variable that has no value: not sent
 	uint64_t namesRefused = 0;               // names the sink refused (too long, table full): not sent
 	uint64_t noPosition = 0;                 // no bone, figure or unit position: not sent
@@ -642,6 +652,8 @@ private:
 	std::vector<Pending> pending_;
 	std::vector<srvunits::OwnerEnd> ends_;           // this frame's, applied at endFrame after its triggers
 	std::map<UnitKey, double> tails_;                // victory tails: unit -> until (now_ seconds)
+	std::map<UnitKey, double> stopTails_;            // 5077: run-stop tails: unit -> its fight's Natural end (now_ seconds)
+	bool runStopTail(const TriggerIn& t) const;      // 5077: the trigger is of a run stop that started in that window
 	std::map<ThinKey, double> thin_;                 // 0798: one-shot credits of units that played at a rate above 1
 	std::map<ThinFigKey, double> thinFig_;           // 0798: their figures' last sent one-shot per script (real s)
 	double now_ = 0;                                 // the sum of the frames' dt

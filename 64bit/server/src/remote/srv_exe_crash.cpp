@@ -10,6 +10,8 @@
 // ticket 4966: the build the report names; by path, so every test builder of this file finds it without a new /I
 #include "../../../exebuild/include/vp_exe_build.h"
 #include "../../../shell/common/vp_overlays.h"   // ticket 0877: RTSS and the known overlays (header only, by path)
+#include "../../../shell/common/vp_adapters.h"   // ticket 0942: the DXGI adapters and each process's (header only, by path)
+#include "../../../shell/common/vp_build_origin.h"   // ticket 0953: "DLL build: official | local (...)" (header only)
 #include <windows.h>
 #include <ctype.h>
 #include <stdio.h>
@@ -580,6 +582,22 @@ std::string SystemText()
 	// ticket 0877 (fork issue #14): the known hook modules in server.exe and the overlay programs running
 	s += VpOverlays::ModulesLine("server.exe");
 	s += VpOverlays::ProgramsLine();
+	// ticket 0942 (fork issue #14's hybrid-graphics case): the DXGI adapters, the adapter of the EXE's composite device
+	// (shell_composite.log: VPSHELL_LOG, else VPSHELL_OUT_DIR, else <player>\Logs as the proxy's OutDirFor; the EXE's
+	// shell_composite.<pid>.log of a refused rename, ticket 0385, is not looked for) and this server's (its server.log)
+	std::wstring composite = EnvW(L"VPSHELL_LOG");
+	if(composite.empty())
+	{
+		const std::wstring out = EnvW(L"VPSHELL_OUT_DIR");
+		std::string how;
+		const std::wstring player = out.empty() ? PlayerDir(&how) : std::wstring();
+		if(!out.empty())
+			composite = out + L"\\shell_composite.log";
+		else if(!player.empty())
+			composite = player + L"\\Logs\\shell_composite.log";
+	}
+	const std::wstring run = Acp(SrvRunDir() ? SrvRunDir() : "");
+	s += VpAdapters::Lines(composite, run.empty() ? std::wstring() : run + L"\\server.log");
 	return s;
 }
 
@@ -884,7 +902,8 @@ bool WriteReport(const Crash& c, std::wstring* dir)
 	                  "names the mods the game loaded)\n"
 	                : "\n[mods]\n(not read: the server writes this report; Lua.log among the attachments names the mods the "
 	                  "game loaded)\n";
-	r += "\n[system]\n" + SystemText();
+	// ticket 0953 (D338): the first line of [system], from the pack's manifest beside server.exe (attached above)
+	r += "\n[system]\n" + VpBuildOrigin::FileLine(ServerDir() + L"\\manifest.json") + SystemText();
 	r += "\n[attachments] (in this folder)\n";
 	for(size_t i = 0; i < attached.size(); ++i)
 		r += attached[i] + "\n";

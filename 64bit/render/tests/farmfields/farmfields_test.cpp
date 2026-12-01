@@ -8,6 +8,7 @@
 // the area block), the change between two productions, and the compose's refusals.
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -887,6 +888,186 @@ C5R_TEST(compose_closes_and_extends_the_walk)
     CHECK(decal::hasWalk(out));
 }
 
+// ---- 0891: a pillaged farm's Crops_Damage copy draws over its field ----
+
+// The fixture's layout with every field of a pillaged plot made as the real layout makes it (farmfields.cpp, the
+// fields loop): the continent's field, then a Crops_Damage copy of the same outline right after it.
+Made madeWithDamageCopies(const LayoutInput& in)
+{
+    Made m;
+    squareLayout(in, m.layout);
+    std::vector<FieldPolygon> fields;
+    for (const FieldPolygon& f : m.layout.fields) {
+        if (in.plots[f.plot].state != FarmState::Pillaged) {
+            fields.push_back(f);
+            continue;
+        }
+        FieldPolygon base = f;
+        base.category = kEurope;
+        base.child = 0;
+        FieldPolygon dmg = f;
+        dmg.category = kDamage;
+        dmg.child = 0;
+        fields.push_back(base);
+        fields.push_back(dmg);
+    }
+    m.layout.fields = fields;
+    CHECK_OK(checkLayout(in, m.layout));
+    CHECK_OK(makeDecals(in, m.layout, m.decals));
+    CHECK_OK(checkDecals(in, m.decals));
+    return m;
+}
+
+// The position in a tile's draw order of the field (category `cat`) owned by plot `owner`, or -1.
+int drawPos(const decal::DecalSet& s, const decal::TileDecalList& list, const FarmDecals& farm, size_t farmBase, uint32_t owner,
+            uint32_t cat)
+{
+    for (size_t k = 0; k < list.indices.size(); ++k) {
+        const uint32_t i = list.indices[k];
+        if (i < farmBase || i - farmBase >= farm.decals.size() || farm.owner[i - farmBase] != owner || farm.track[i - farmBase]) continue;
+        uint32_t c = 0, child = 0;
+        std::string attr;
+        if (parseFarmTypesRef(s.textures[s.decals[i].texture[0]], c, child, attr) && c == cat) return static_cast<int>(k);
+    }
+    return -1;
+}
+
+// The tile holding a decal's rectangle centre.
+void tileOf(const decal::Decal& d, int& ox, int& oy)
+{
+    ox = 64 * static_cast<int>((d.rect[0] + d.rect[2]) * 0.5f / 64);
+    oy = 64 * static_cast<int>((d.rect[1] + d.rect[3]) * 0.5f / 64);
+}
+
+C5R_TEST(pillaged_damage_copy_draws_over_its_field)
+{
+    // VP's farm_types.xml priorities (Crops_Damage 0.51, Crops_Asia 0.8, the rest 0.5) through the server's own reader
+    const std::vector<std::pair<std::string, std::string>> attrs = {
+        {"crops_europe/0/albedo", "e.dds"},       {"crops_europe/0/priority", "0.5"}, {"crops_africa/0/albedo", "a.dds"},
+        {"crops_africa/0/priority", "0.5"},       {"crops_asia/0/albedo", "s.dds"},   {"crops_asia/0/priority", "0.8"},
+        {"crops_damage/0/albedo", "d.dds"},       {"crops_damage/0/priority", "0.51"}, {"crops_wheat/0/albedo", "w.dds"},
+        {"crops_half_built/0/albedo", "h.dds"}};
+    LayoutInput in = input();
+    in.types = farmTypesFromAttributes(attrs);
+    CHECK_EQ(in.types.priorityOf(kDamage, 0), 0.51f);
+    CHECK_EQ(in.types.priorityOf(kAsia, 0), 0.8f);
+    CHECK_EQ(in.types.priorityOf(kHalfBuilt, 0), kFieldPriority);   // no priority attribute: the default
+    in.plots = {plot(1, 1, FarmState::Pillaged, 4), plot(2, 1, FarmState::Built, 2), plot(7, 3, FarmState::Built, 3)};
+    const Made m = madeWithDamageCopies(in);
+    // the records carry each variant's priority: the damage copy 0.51, the Asia field 0.8, the Europe field 0.5
+    size_t damage = 0;
+    for (size_t i = 0; i < m.decals.decals.size(); ++i) {
+        if (m.decals.track[i]) continue;
+        uint32_t c = 0, child = 0;
+        std::string attr;
+        CHECK(parseFarmTypesRef(m.decals.textures[m.decals.decals[i].texture[0]], c, child, attr));
+        CHECK_EQ(m.decals.decals[i].priority, in.types.priorityOf(c, child));
+        damage += c == kDamage;
+    }
+    CHECK_EQ(damage, static_cast<size_t>(1));
+    // a wrong priority on the damage copy is refused (kPriority), as on any field
+    {
+        FarmDecals d = m.decals;
+        for (size_t i = 0; i < d.decals.size(); ++i)
+            if (!d.track[i] && d.decals[i].priority == 0.51f) d.decals[i].priority = kFieldPriority;
+        expectDecalsBroken(in, d, Invariant::kPriority, "field");
+    }
+    // both draw paths of the server's decal set put the damage copy after (over) its field
+    decal::DecalSet empty;
+    empty.generation = 1;
+    std::memcpy(empty.worldRect, in.worldRect, sizeof empty.worldRect);
+    const decal::DecalSet walkTap = tapSetWithWalkAndArea();
+    for (int path = 0; path < 2; ++path) {
+        decal::DecalSet out;
+        ComposeStats st;
+        CHECK_OK(composeFarmSet(path == 0 ? empty : walkTap, true, m.decals, nullptr, out, &st));
+        CHECK_EQ(decal::hasWalk(out), path == 1);
+        const size_t base = out.decals.size() - m.decals.decals.size();
+        int ox = 0, oy = 0;
+        tileOf(out.decals[base], ox, oy);   // the pillaged plot's field is the first farm decal
+        const decal::TileDecalList list = decal::decalsForTile(out, ox, oy);
+        const int field = drawPos(out, list, m.decals, base, 0, kEurope), dmg = drawPos(out, list, m.decals, base, 0, kDamage);
+        CHECK(field >= 0 && dmg >= 0);
+        CHECK(dmg > field);
+        // the tap's own reading of the composed set counts the damage copy and the Asia field as farm fields
+        CHECK_EQ(tapFarmCount(out).fields, m.layout.fields.size());
+    }
+    // the control: with every field at 0.5 (the server before 0891) the tie puts the damage copy first, under its field,
+    // on both paths (small decals newest first; the walk's cell newest first, then a stable sort of 32 or fewer)
+    LayoutInput flat = in;
+    for (uint32_t c = 0; c < kCategoryCount; ++c) flat.types.priority[c].clear();
+    const Made f = madeWithDamageCopies(flat);
+    for (int path = 0; path < 2; ++path) {
+        decal::DecalSet out;
+        ComposeStats st;
+        CHECK_OK(composeFarmSet(path == 0 ? empty : walkTap, true, f.decals, nullptr, out, &st));
+        const size_t base = out.decals.size() - f.decals.decals.size();
+        int ox = 0, oy = 0;
+        tileOf(out.decals[base], ox, oy);
+        const decal::TileDecalList list = decal::decalsForTile(out, ox, oy);
+        const int field = drawPos(out, list, f.decals, base, 0, kEurope), dmg = drawPos(out, list, f.decals, base, 0, kDamage);
+        CHECK(field >= 0 && dmg >= 0);
+        CHECK(dmg < field);
+    }
+    // the producer's input changes when only a priority does (a new production follows)
+    LayoutInput other = in;
+    other.types.priority[kDamage][0] = 0.6f;
+    CHECK(!sameInput(in, other));
+    CHECK(sameInput(in, in));
+}
+
+// 0891: FarmPlot::fieldLook decides the Crops_Damage copies of the real layout (the server's latch for
+// [Extras] FixPillageAtOnce = 0): kFollowState as before, kIntact none even when pillaged, kDamaged copies even when built.
+C5R_TEST(field_look_decides_the_damage_copies)
+{
+    FarmPlot p = plot(1, 1, FarmState::Pillaged, 4);
+    CHECK(fieldsDamaged(p));
+    p.fieldLook = FieldLook::kIntact;
+    CHECK(!fieldsDamaged(p));
+    p.state = FarmState::Built;
+    CHECK(!fieldsDamaged(p));
+    p.fieldLook = FieldLook::kDamaged;
+    CHECK(fieldsDamaged(p));
+    p.fieldLook = FieldLook::kFollowState;
+    CHECK(!fieldsDamaged(p));
+
+    auto damageOf = [](const LayoutInput& in, uint32_t plotIndex) {
+        FarmLayout l;
+        FarmDecals d;
+        CHECK_OK(produce(in, l, d));
+        size_t n = 0;
+        for (const FieldPolygon& f : l.fields) n += f.plot == plotIndex && f.category == kDamage;
+        return n;
+    };
+    LayoutInput in = input();
+    const uint32_t pillaged = 3;   // plot (0, 3) pillaged (art 4)
+    uint32_t built = static_cast<uint32_t>(in.plots.size());   // the first built plot that the real layout gives fields
+    {
+        FarmLayout l;
+        FarmDecals d;
+        CHECK_OK(produce(in, l, d));
+        for (uint32_t i = 0; i < in.plots.size() && built == in.plots.size(); ++i)
+            if (in.plots[i].state == FarmState::Built)
+                for (const FieldPolygon& f : l.fields)
+                    if (f.plot == i) {
+                        built = i;
+                        break;
+                    }
+    }
+    CHECK(built < in.plots.size());
+    if (built >= in.plots.size()) return;
+    CHECK(in.plots[pillaged].state == FarmState::Pillaged && in.plots[built].state == FarmState::Built);
+    const size_t before = damageOf(in, pillaged);
+    CHECK(before > 0);
+    CHECK_EQ(damageOf(in, built), static_cast<size_t>(0));
+    LayoutInput latched = in;
+    latched.plots[pillaged].fieldLook = FieldLook::kIntact;
+    latched.plots[built].fieldLook = FieldLook::kDamaged;
+    CHECK(!sameInput(in, latched));
+    CHECK_EQ(damageOf(latched, pillaged), static_cast<size_t>(0));
+    CHECK(damageOf(latched, built) > 0);
+}
+
 C5R_TEST(compose_refusals)
 {
     const LayoutInput in = input();
@@ -1003,6 +1184,33 @@ C5R_TEST(farm_types_from_attributes)
     CHECK_EQ(t.children(kWheat), 0u);                            // the malformed keys are ignored
     CHECK_EQ(t.children(kDamage), 2u);
     CHECK_EQ(t.children(kCategoryCount), 0u);
+    // 0891: no priority attribute anywhere: every child at the default, one entry per child
+    for (uint32_t c = 0; c < kCategoryCount; ++c) {
+        CHECK_EQ(t.priority[c].size(), static_cast<size_t>(t.children(c)));
+        for (uint32_t k = 0; k < t.children(c); ++k) CHECK_EQ(t.priorityOf(c, k), kFieldPriority);
+    }
+    CHECK_EQ(t.priorityOf(kAfrica, 99), kFieldPriority);           // past the end
+    CHECK_EQ(t.priorityOf(kCategoryCount, 0), kFieldPriority);     // no such category
+    // the priority attribute: a decimal in the C locale, blanks around allowed; anything else the default
+    const std::vector<std::pair<std::string, std::string>> pa = {
+        {"crops_damage/0/priority", "0.51"}, {"crops_asia/0/priority", " 0.8 "}, {"crops_africa/0/priority", "0,7"},
+        {"crops_africa/1/priority", ""},     {"crops_africa/2/priority", "x"},   {"crops_africa/3/priority", "1e40"},
+        {"crops_africa/4/priority", "nan"},  {"crops_africa/5/priority", "0.25"}, {"crops_europe/2/priority", "1"},
+        {"crops_africa/6/albedo", "a6.dds"}};
+    const FarmTypes q = farmTypesFromAttributes(pa);
+    CHECK_EQ(q.priorityOf(kDamage, 0), 0.51f);
+    CHECK_EQ(q.priorityOf(kAsia, 0), 0.8f);
+    CHECK_EQ(q.priorityOf(kAfrica, 0), kFieldPriority);   // "0,7": trailing text
+    CHECK_EQ(q.priorityOf(kAfrica, 1), kFieldPriority);   // empty
+    CHECK_EQ(q.priorityOf(kAfrica, 2), kFieldPriority);   // not a number
+    CHECK_EQ(q.priorityOf(kAfrica, 3), kFieldPriority);   // beyond a float
+    CHECK_EQ(q.priorityOf(kAfrica, 4), kFieldPriority);   // not finite
+    CHECK_EQ(q.priorityOf(kAfrica, 5), 0.25f);
+    CHECK_EQ(q.priorityOf(kAfrica, 6), kFieldPriority);   // a child with no priority attribute
+    CHECK_EQ(q.children(kAfrica), 7u);
+    CHECK_EQ(q.children(kEurope), 3u);                    // a priority alone makes the child, as any attribute
+    CHECK_EQ(q.priorityOf(kEurope, 2), 1.0f);
+    CHECK_EQ(q.priorityOf(kEurope, 0), kFieldPriority);
 }
 
 C5R_TEST(farm_plot_of_a_record)
@@ -1098,6 +1306,145 @@ C5R_TEST(producer_updates_changes_marks_and_compose_cache)
     other = in;
     other.worldRect[3] = 1000.0f;
     CHECK(!sameInput(in, other));
+}
+
+// ---- the block seams (ticket 0889, farm-fields-layout.md 18.4): cut instead of drop ----
+
+namespace {
+
+const double kYs = 1.1547344;   // sample y = layout y x this (layout.h kLayoutYScale)
+
+// The plot whose centre is nearest to the sample-frame point (x, y), measured in layout units, on a w x h map.
+bool nearestPlot(double x, double y, int32_t w, int32_t h, int32_t& px, int32_t& py)
+{
+    const int32_t r0 = static_cast<int32_t>(std::floor((y - 128.0) / 64.0 + 0.5));
+    double best = 1e300;
+    bool found = false;
+    for (int32_t r = r0 - 1; r <= r0 + 1; ++r) {
+        if (r < 0 || r >= h) continue;
+        const int32_t xc = static_cast<int32_t>(std::floor((x - 32.0 - 32.0 * (r & 1)) / 64.0 + 0.5));
+        for (int32_t c = xc - 1; c <= xc + 1; ++c) {
+            if (c < 0 || c >= w) continue;
+            float pc[2];
+            plotCentre(c, r, pc);
+            const double dx = pc[0] - x, dy = (pc[1] - y) / kYs;
+            if (dx * dx + dy * dy < best) {
+                best = dx * dx + dy * dy;
+                px = c;
+                py = r;
+                found = true;
+            }
+        }
+    }
+    return found;
+}
+
+bool insideCorners(const std::vector<float>& c, double x, double y)
+{
+    bool in = false;
+    const size_t n = c.size() / 2;
+    for (size_t i = 0, j = n - 1; i < n; j = i++) {
+        const double xi = c[2 * i], yi = c[2 * i + 1], xj = c[2 * j], yj = c[2 * j + 1];
+        if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) in = !in;
+    }
+    return in;
+}
+
+struct SeamCount {
+    uint32_t blockRim = 0, blockRimBare = 0;   // samples within 6 L of a plot of another 4 x 4 block
+    uint32_t sameRim = 0, sameRimBare = 0;     // within 6 L of another plot of the same block
+    uint32_t all = 0, doubled = 0;             // every sample of a farm hex; those under two or more fields
+};
+
+// Every farm plot's own hex sampled on a 2-L grid (a field's Crops_Damage copy is not a second field).
+SeamCount countSeams(const LayoutInput& in, const FarmLayout& l)
+{
+    SeamCount s;
+    for (const FarmPlot& p : in.plots) {
+        float pc[2];
+        plotCentre(p.x, p.y, pc);
+        for (int iy = -20; iy <= 20; ++iy)
+            for (int ix = -20; ix <= 20; ++ix) {
+                const double x = pc[0] + 2.0 * ix, y = pc[1] + 2.0 * iy * kYs;
+                int32_t qx = 0, qy = 0;
+                if (!nearestPlot(x, y, static_cast<int32_t>(in.mapW), static_cast<int32_t>(in.mapH), qx, qy) || qx != p.x || qy != p.y)
+                    continue;
+                uint32_t cover = 0;
+                for (const FieldPolygon& f : l.fields)
+                    if (f.category != kDamage && insideCorners(f.corners, x, y)) ++cover;
+                ++s.all;
+                if (cover >= 2) ++s.doubled;
+                int kind = 0;   // 0 inside, 1 rim of the same block, 2 rim facing another block
+                const double off[4][2] = {{6, 0}, {-6, 0}, {0, 6 * kYs}, {0, -6 * kYs}};
+                for (const auto& o : off) {
+                    int32_t rx = 0, ry = 0;
+                    if (!nearestPlot(x + o[0], y + o[1], static_cast<int32_t>(in.mapW), static_cast<int32_t>(in.mapH), rx, ry)) continue;
+                    if (rx == p.x && ry == p.y) continue;
+                    if (rx / 4 != p.x / 4 || ry / 4 != p.y / 4) kind = 2;
+                    else if (kind == 0) kind = 1;
+                }
+                if (kind == 2) {
+                    ++s.blockRim;
+                    s.blockRimBare += cover ? 0 : 1;
+                } else if (kind == 1) {
+                    ++s.sameRim;
+                    s.sameRimBare += cover ? 0 : 1;
+                }
+            }
+    }
+    return s;
+}
+
+} // namespace
+
+// Dense farmland (every plot of a 16 x 12 map's inner 14 x 10 a farm): before ticket 0889 the rim of a farm facing another
+// 4 x 4 layout block was 20.5-22.1 % bare against 3.2-3.3 % for a rim facing the same block (farm_coverage.py, three
+// seeds; farm-fields-layout.md 18.1). With the cut the two rims must be alike, and no farm land doubly covered beyond a
+// trace; every production passes checkLayout.
+C5R_TEST(dense_farmland_has_no_bare_block_seam)
+{
+    for (uint32_t seed : {12345u, 0u, 987654321u}) {
+        LayoutInput in = input(seed);
+        in.plots.clear();
+        for (int32_t y = 1; y < 11; ++y)
+            for (int32_t x = 1; x < 15; ++x) in.plots.push_back(plot(x, y, FarmState::Built, 4));
+        FarmLayout l;
+        CHECK_OK(layoutFarms(in, l));
+        CHECK_OK(checkLayout(in, l));
+        const SeamCount s = countSeams(in, l);
+        const double block = s.blockRim ? double(s.blockRimBare) / s.blockRim : 0.0;
+        const double same = s.sameRim ? double(s.sameRimBare) / s.sameRim : 0.0;
+        const double twice = s.all ? double(s.doubled) / s.all : 0.0;
+        std::printf("seed %u: %zu fields; rim facing another block bare %.1f %% of %u, same block %.1f %% of %u; doubly covered %.2f %%\n",
+                    seed, l.fields.size(), 100 * block, s.blockRim, 100 * same, s.sameRim, 100 * twice);
+        CHECK(s.blockRim > 1000 && s.sameRim > 1000);
+        CHECK(block < same + 0.04);   // was 17-19 points above (18.1)
+        CHECK(block < 0.08);
+        CHECK(twice < 0.005);
+    }
+}
+
+// The cut only acts between two blocks' graphs: the farms of one 4 x 4 block (no farm in any other block, so one graph)
+// keep whole faces only: no field doubly covered, and every field a face of at least 10 L^2 (a cut piece can be smaller).
+C5R_TEST(one_block_farms_are_not_cut)
+{
+    LayoutInput in = input(4242);
+    in.plots.clear();
+    for (int32_t y = 4; y < 8; ++y)
+        for (int32_t x = 4; x < 8; ++x) in.plots.push_back(plot(x, y, FarmState::Built, 3));
+    FarmLayout l;
+    CHECK_OK(layoutFarms(in, l));
+    CHECK_OK(checkLayout(in, l));
+    CHECK(l.fields.size() > 50);
+    const SeamCount s = countSeams(in, l);
+    CHECK_EQ(s.doubled, 0u);
+    for (const FieldPolygon& f : l.fields) {
+        double a2 = 0;
+        const size_t n = f.corners.size() / 2;
+        for (size_t i = 0; i < n; ++i)
+            a2 += f.corners[2 * i] * f.corners[2 * ((i + 1) % n) + 1] - f.corners[2 * ((i + 1) % n)] * f.corners[2 * i + 1];
+        CHECK(std::fabs(a2) * 0.5 / kYs >= 10.0);
+    }
 }
 
 // ---- the span text (the scene bundle's render_farmfields_state, ticket 4852) ----

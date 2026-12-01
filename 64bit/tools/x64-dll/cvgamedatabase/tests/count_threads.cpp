@@ -1,14 +1,13 @@
-// Two-thread test of Database::Connection::Count (issue 0165).
+// Multi-thread test of Database::Connection::Count (a requirement of SPEC.md section 6: Count is called from
+// several threads on one Connection).
 //
-// The server's crash of queue ticket 0153: two threads Count the same table on one Connection; one resets or steps the
-// kept "select count(*)" statement while the other reads its column, and sqlite3_column_int dereferences a NULL result
-// row (read of 0x24). This program does exactly that, without the game: one Connection on a scratch database with a
-// 12-row table "Months", one UPDATE that changes a row (so sqlite3_changes() is not 0 and every Count steps the kept
-// statement, as in the game after its post-processing writes), then N threads call Count("Months") in a loop.
+// One Connection on a scratch database with a 12-row table "Months" and one UPDATE that changes a row (so the most
+// recent change count is not 0 and every Count has to count again, as in the game after its post-processing writes),
+// then N threads call Count("Months", true) in a loop for the given time.
 //
 // Usage: count_threads <scratch database file> <threads> <milliseconds>
 // Output: one line "count_threads: threads N, calls C, wrong W, ms M" and exit 0 when every call returned 12; exit 1
-// when a call returned anything else; the process dies with 0xC0000005 when the race hits the column read.
+// when a call returned anything else; a crash (for example 0xC0000005) fails too.
 // Layout-agnostic like ab/dbquery.cpp: the Connection is built with placement new into a large buffer.
 #define CvGameDatabaseAPI __declspec(dllimport)
 #include <windows.h>
@@ -69,8 +68,7 @@ int main(int argc, char** argv)
 
 	memset(&g_buf, 0xCD, sizeof(g_buf));
 	g_pConn = ::new (static_cast<void*>(&g_buf)) Connection();
-	// SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX: serialized mode, as the game's connection
-	// (the library is built THREADSAFE=1; the crash dump showed the connection mutex in use).
+	// OPEN_READWRITE | OPEN_CREATE | OPEN_FULLMUTEX: serialized mode, as the game's connection.
 	if (!g_pConn->Open(szFile, 0x00000002 | 0x00000004 | 0x00010000))
 	{
 		fprintf(stderr, "count_threads: cannot open %s\n", szFile);

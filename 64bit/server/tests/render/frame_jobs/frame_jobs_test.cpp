@@ -9,6 +9,10 @@
 //       join-thread       a join on another thread than the fork, fatal checks -> exit 0xF1
 //       writer-fatal      MC #12834: a second thread claims a FrameJobsOneWriter another holds, fatal checks -> exit 0xF1
 //
+// Ticket 0922 (2026-11-29): the busy watch (BusyWatch, FrameJobsProgressWord) and the TEST ONLY stall
+// (FrameJobsArmTestStall, server.cfg test_frame_job_stall): a 2-s stall inside a job, worker and inline, progress 1|0;
+// the render thread spinning or asleep; a ticking loop never busy (about 12 s of the run).
+//
 // What each test proves is named at its head with the rule (R1-R9 of the Architect's frame-jobs advice, section 4).
 #include "srv_frame_jobs.h"
 #include <stdio.h>
@@ -16,6 +20,7 @@
 #include <string.h>
 #include <algorithm>
 #include <map>
+#include <mutex>
 #include <stdexcept>
 #include <xmmintrin.h>
 
@@ -561,6 +566,189 @@ static void TestPriority()
 	SetThreadPriority(GetCurrentThread(), old);
 }
 
+
+// ---- ticket 0922: the busy watch and the TEST ONLY stall ----------------------------------------------------------
+// The publisher stand-in records what the host (srv_render_host.cpp BusyPublish) would write (vp_frame.h busy fields and the heartbeat).
+struct BusyRecord
+{
+	std::mutex mu;
+	int busySamples = 0, beats = 0, ends = 0, calls = 0;
+	bool lastBusy = false;
+	uint64_t firstProgress = 0, lastProgress = 0;
+	DWORD lastThread = 0;
+};
+
+static void RecordPublish(void* ctx, int64_t, bool busy, uint64_t progress, bool moved)
+{
+	BusyRecord* r = static_cast<BusyRecord*>(ctx);
+	std::lock_guard<std::mutex> lk(r->mu);
+	r->calls++;
+	if(busy)
+	{
+		if(r->busySamples == 0)
+			r->firstProgress = progress;
+		r->busySamples++;
+		if(moved)
+			r->beats++;
+	}
+	else
+		r->ends++;
+	r->lastBusy = busy;
+	r->lastProgress = progress;
+	r->lastThread = GetCurrentThreadId();
+}
+
+static int64_t QpcNow()
+{
+	LARGE_INTEGER c;
+	QueryPerformanceCounter(&c);
+	return c.QuadPart;
+}
+
+// A job that stalls 2,000 ms inside its run (the TEST ONLY stall: the path server.cfg test_frame_job_stall takes), the
+// render thread blocked in the join, the watch at the product's timing (after 500 ms, every 100 ms).
+// progress: the stall reports progress every 50 ms (a working server: the word moves in nearly every sample, a heartbeat
+// each) or sleeps in one piece (a frozen server: the word never moves, no heartbeat).
+static void TestBusyWatchJob(int workers, bool progress)
+{
+	FrameJobs pool;
+	FrameJobs::Options o;
+	o.workers = workers;
+	std::string why;
+	CHECK(pool.start(o, why));
+	BusyRecord rec;
+	BusyWatch watch;
+	BusyWatchOptions bo;   // the product's 500 / 100 ms (vp_frame.h VPFRAME_BUSY_AFTER_MS / _EVERY_MS)
+	CHECK(watch.start(&RecordPublish, &rec, bo, why));
+	CHECK(!watch.renderTick(QpcNow()).ended);   // registers this thread (the render thread)
+	const uint64_t stalls0 = FrameJobsTestStalls();
+	FrameJobsArmTestStall(2000, progress, 0);
+	FrameJob job("busy");
+	int ran = 0;
+	pool.fork(job, [&ran](FrameJob&) { ran++; });
+	if(workers)
+		Sleep(100);   // the worker claims it (the stall is inside the run): the render thread then waits in the join
+	const FrameJobResult& r = pool.join(job);
+	CHECK(ran == 1 && r.ran);
+	CHECK(r.inlineRun == (workers == 0));
+	CHECK(FrameJobsTestStalls() == stalls0 + 1);
+	CHECK(r.jobMs >= 1900.0);   // the stall is inside the job's own time
+	CHECK(watch.busy());        // still busy: the loop has not ticked since
+	BusyEpisode ep;
+	{
+		std::lock_guard<std::mutex> lk(rec.mu);
+		printf("busy watch, %d workers, progress %d: busy samples %d, heartbeats %d (inline %d)\n", workers, progress ? 1 : 0,
+		       rec.busySamples, rec.beats, r.inlineRun ? 1 : 0);
+		// (job time - 500) / 100 samples, +-3 for the sampler's phase and timer slack (Sleep(50) slices take 50-63 ms)
+		const int expect = (int)((r.jobMs - 500.0) / 100.0);
+		CHECK(rec.busySamples >= expect - 3 && rec.busySamples <= expect + 3);
+		CHECK(rec.lastBusy);
+		CHECK(rec.ends == 0);
+		if(progress)
+		{
+			CHECK(rec.beats >= rec.busySamples - 2);   // the first sample is the baseline; slices of 50 ms < 100 ms
+			CHECK(rec.lastProgress != rec.firstProgress);
+		}
+		else
+		{
+			CHECK(rec.beats == 0);
+			CHECK(rec.lastProgress == rec.firstProgress);
+		}
+	}
+	ep = watch.renderTick(QpcNow());
+	CHECK(ep.ended);
+	CHECK(ep.ms >= 1900.0 && ep.ms < 4000.0);
+	CHECK(ep.samples >= 12);
+	if(progress)
+		CHECK(ep.longestFrozenMs < 400.0);
+	else
+		CHECK(ep.moved == 0 && ep.longestFrozenMs >= 1200.0);
+	CHECK(!watch.busy());
+	CHECK(watch.episodes() == 1);
+	{
+		std::lock_guard<std::mutex> lk(rec.mu);
+		CHECK(rec.ends == 1 && !rec.lastBusy);
+		CHECK(rec.lastThread == GetCurrentThreadId());   // the episode's end is published by the render thread
+	}
+	watch.stop();
+}
+
+// The render thread itself away (no job): working (it spins: its cycles count) and frozen (one sleep).
+static void TestBusyWatchRenderThread()
+{
+	for(int working = 0; working < 2; ++working)
+	{
+		BusyRecord rec;
+		BusyWatch watch;
+		BusyWatchOptions bo;
+		std::string why;
+		CHECK(watch.start(&RecordPublish, &rec, bo, why));
+		watch.renderTick(QpcNow());
+		if(working)
+			SpinUs(1500 * 1000);
+		else
+			Sleep(1500);
+		const BusyEpisode ep = watch.renderTick(QpcNow());
+		CHECK(ep.ended);
+		std::lock_guard<std::mutex> lk(rec.mu);
+		printf("busy watch, render thread %s: busy samples %d, heartbeats %d\n", working ? "spinning" : "asleep", rec.busySamples,
+		       rec.beats);
+		CHECK(rec.busySamples >= 7 && rec.busySamples <= 12);
+		if(working)
+			CHECK(rec.beats >= rec.busySamples - 2);
+		else
+			CHECK(rec.beats == 0);
+		watch.stop();
+	}
+}
+
+// A loop that ticks every 50 ms is never busy; one that never ticked (before the render loop) is not either.
+static void TestBusyWatchQuiet()
+{
+	BusyRecord rec;
+	BusyWatch watch;
+	BusyWatchOptions bo;
+	std::string why;
+	CHECK(watch.start(&RecordPublish, &rec, bo, why));
+	Sleep(800);   // no tick yet
+	for(int i = 0; i < 24; ++i)
+	{
+		CHECK(!watch.renderTick(QpcNow()).ended);
+		Sleep(50);
+	}
+	watch.stop();
+	std::lock_guard<std::mutex> lk(rec.mu);
+	CHECK(rec.calls == 0);
+	CHECK(watch.episodes() == 0);
+}
+
+// The stall is taken by the job run afterRuns + 1, once; disarmed costs nothing; FrameJob::progress moves the word.
+static void TestStallArming()
+{
+	FrameJobs pool;
+	FrameJobs::Options o;
+	o.workers = 1;
+	std::string why;
+	CHECK(pool.start(o, why));
+	const uint64_t s0 = FrameJobsTestStalls();
+	FrameJobsArmTestStall(300, false, 3);
+	FrameJob job("arm");
+	double ms[6] = {};
+	for(int i = 0; i < 6; ++i)
+	{
+		pool.fork(job, [](FrameJob&) {});
+		ms[i] = pool.join(job).jobMs;
+	}
+	CHECK(ms[0] < 200 && ms[1] < 200 && ms[2] < 200);
+	CHECK(ms[3] >= 250);
+	CHECK(ms[4] < 200 && ms[5] < 200);
+	CHECK(FrameJobsTestStalls() == s0 + 1);
+	FrameJobsArmTestStall(0, false, 0);   // disarm (nothing armed now)
+	const uint64_t w0 = FrameJobsProgressWord();
+	FrameJob::progress(5);
+	CHECK(FrameJobsProgressWord() != w0);
+}
+
 static int Child(const char* which)
 {
 	if(!strcmp(which, "writer-fatal"))
@@ -637,6 +825,13 @@ int main(int argc, char** argv)
 	TestCounters();
 	TestChurn();
 	TestDeterminism();
+	TestStallArming();          // ticket 0922
+	TestBusyWatchQuiet();
+	TestBusyWatchRenderThread();
+	TestBusyWatchJob(1, true);  // the worker path (0916's: the render thread waits in the join)
+	TestBusyWatchJob(1, false);
+	TestBusyWatchJob(0, true);  // the inline path (render_frame_jobs=0, 2-core machines)
+	TestBusyWatchJob(0, false);
 	if(g_fails)
 	{
 		printf("frame_jobs_test: FAILED: %d of %d checks\n", g_fails, g_checks);

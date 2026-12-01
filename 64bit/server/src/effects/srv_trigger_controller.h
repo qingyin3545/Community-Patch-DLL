@@ -59,7 +59,7 @@ inline void triggersOf(const c5r::unitanim::Controller& c, const TriggerEmitter&
 {
 	triggersOf(c.triggers(), em, out);
 	for(TriggerIn& t : out)
-		t.rate = c.rateOf(c5r::unitanim::Controller::UnitKey(t.player, t.unit));
+		t.rate = static_cast<float>(c.rateOf(c5r::unitanim::Controller::UnitKey(t.player, t.unit)));
 }
 
 }  // namespace srveffects

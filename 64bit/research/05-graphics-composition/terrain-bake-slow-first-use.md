@@ -458,6 +458,187 @@ What it shows:
 - Indication, not a PERFORMANCE.md grade-A timing claim: 2 runs per cell; the claim made is the count (decal reads in
   bakes 54-61 -> 0), which is exact.
 
+### 7.6 The install waits count only time without load progress (ticket 0958, 2026-11-30)
+
+**Fault [L, 0900's arm B, c5h-55-a on the saturated F:, 2026-11-29 16:42:16, report `C:/c5-64bit-work/0900/v4/box1/
+20261129-164310`].** The server ended the game (code render-decals, exit 5): "no decal set within 20000 ms after the load
+(... control block present, state NONE, generation 0; ... 75940 ms after the field, counted from the EXE's first map scene
+of the load; the slow-load bound 120000 ms, ticket 0491)". The field came at server time 435 s, the EXE's first map scene
+55.8 s later (491.4 s, "copy of Present 22": the EXE had presented 22 times in the whole load), the failure 20.2 s after
+that scene. Of those 20.2 s, **17.7 s were a stall of the server's own render loop** (render.log 16:42:15.297 "the
+server's render loop did not run for 17669 ms"; frame 24's submission 16,118.6 ms, the scene draw; `pass long`
+busy_ms=19466.9): the decal reader was not even polled. The decal tap in the EXE (state NONE) had not published yet; the
+composite's log shows it at state 2 (READY), generation 1, 370 decals by 16:42:53 (its "cost over 600 Presents" line), so
+the set came about 35-55 s after the first map scene on that disk. The second game of the arm (box2) ended at the model
+layer's open, 600 s (0947, `city-renderer.md` 21). [L]
+
+**The bounds in `srv_render_scene.cpp` that ended the game on time alone (item 1 of the ticket) [C, main ab35a875b]:**
+
+| wait | bound (product) | counted from | can a slow disk reach it? |
+|---|---|---|---|
+| decals: no decal set (`Scene::decalPoll`) | `decalWaitMs` 20,000 ms (`g_decalWaitMs`, render_test_decal_wait_ms); x `kDecalSlowFactor` 6 = 120 s | the EXE's first map scene of the load with an overlay source (0491), else the field; the slow bound from the field | yes: 0900 box1 |
+| shadow: no shadow tap section, state Absent (`Scene::shadowPoll`) | `shadowWaitMs` 20,000 ms (`g_shadowWaitMs`) | the first field with a valid camera grid | hardly: the composite makes `Local\VPShellShadowTap.<pid>` at its first Present (`shell/composite/shadow_tap.cpp` `ShadowTap_OnPresent` -> `OpenSection`), i.e. in the front end, long before a field; on box1 the source went ABSENT -> WAITING at server time 260.6 s, the field came at 435 s. The bound catches a composite without the tap |
+| ice: no ice tap section, state Absent (`Scene::icePoll`) | `iceWaitMs` 0 = none in the product (`g_iceWaitMs`), only when set | the first field | as the shadow's (`ice_tap.cpp` `IceTap_OnPresent` -> `OpenControl`) |
+
+Not in this file and not changed by 0958 (other tickets' files): the fog's install wait (`srv_fow_scene.cpp`, 10 s of the
+fog's own time after `kInstallPresents` = 30 map frames, slow bound x `kInstallSlowFactor` 12; server stalls above 1 s left
+out since 0429), the forest's cut-tap wait (`server/src/forest/srv_forest_scene.cpp`, `cutWaitMs` 20 s of wall time after
+the field, fatal through `ForestFatalStep`) and its feature-ids wait (`idsWaitMs` 10 s of wall time after the first plot
+table, fatal), the farm fields' ids wait (20 s, LOUD only, not fatal), and the model bits' install bound (`render_models_install_ms`
+30 s, server stalls counted 250 ms each; the open's ceiling is 0947's). The two forest waits are wall-time bounds of the
+same kind; whether a slow disk reaches them is not measured (on box1 the cut tap was READY at 320 s, before the field) [C].
+*Correction 2026-11-30 (ticket 0961): the two forest waits now run on the same clock (section 7.7); this paragraph
+described them before that change.*
+
+**The change [C, `srv_render_scene.h` `LoadProgress`, `LoadWaitClock`; `srv_render_scene.cpp` `Scene::loadProgressMark`].**
+Each of the three waits runs on a `LoadWaitClock` that counts only time without load progress:
+- the EXE's reads are the load's progress: `GetProcessIoCounters(...).ReadTransferCount` of the EXE (the pid of the tap
+  block, a `PROCESS_QUERY_LIMITED_INFORMATION` handle opened once per pid; every byte its read calls asked for, from the
+  disk or the cache; mapped-file page-ins are not counted), sampled at most every 20 ms; `kLoadProgressBytes` (256 KiB)
+  more since the last mark is a mark. The decal tap's own published change (its control block's seqlock word moved, the
+  state not FAILED) is a mark of the decal wait too;
+- no time counts within `kLoadProgressHoldMs` (1,000 ms) after a mark, so an EXE that reads 256 KiB per second or more
+  holds the clock for as long as it reads;
+- of one step (two render-loop iterations) at most `kLoadWaitStepCapMs` (1,000 ms) counts: a stall of the server itself
+  (box1's 17.7 s) counts 1 s, as the fog's 0429 rule.
+So `decalWaitMs` (both its counts: from the first map scene and the 120-s slow bound from the field), `shadowWaitMs` and
+`iceWaitMs` are now **no-progress bounds**: that long without the EXE reading and without the tap moving ends the game
+with the same report (D118). A tap that never publishes while the EXE plays (no reads) ends the game after the same time
+as before. Defaults unchanged (`srv_render_host.cpp` untouched). The failure text keeps its words and adds "N ms of it
+without load progress, M ms held by progress, S ms of the server's own stalls not counted; the reads of pid P: X MB in
+all, K marks of 256 KiB; ticket 0958"; one note "decals: no decal set ... the wait goes on: ..." when the wall time passes
+a bound while progress holds the count; one note naming the pid whose reads count. The wait's 0491 record moved from a
+static map into Scene's members. **Risk accepted:** an EXE that reads for ever without the tap publishing is never ended by
+these waits; no such case is known (the reads stop when the load ends). The tap republishing FAILED in a loop is no mark.
+TEST ONLY: `C5_RENDER_LOAD_PROGRESS_PID` (environment of server.exe): unset = the EXE (the product), `0` = no reads counted
+(only the server's own stalls left out), N = the reads of pid N.
+
+**Tests [L, workstation, 2026-11-30, clang-cl release, `C:/c5-64bit-work/0958/build`]:**
+- `server/tests/render/shadow/test_scene_shadow.cpp` (built by `build_scene_shadow.py`): `load_wait_clock` (the marks; a
+  load reading every 496 ms for 300 s counts 0 ms; after the last mark the 20,000-ms bound is passed 21,000-21,032 ms later;
+  a 17,669-ms server stall counts 1,000 ms; a mark inside a step holds only its part), `shadow_absent_progress` and
+  `ice_absent_progress` (this process as the EXE reads a temp file at 3.2 MB/s: the 200-ms Absent bound is held for 1.5 s;
+  after the reads stop the wait ends at least 1,200 ms later, its text naming the time without progress),
+  `shadow_absent_no_reads` (`C5_RENDER_LOAD_PROGRESS_PID=0`: the same reads hold nothing, the wait ends within 1 s). All 17
+  cases pass, the six wait cases three more times in a row; the wrappers `test_scene_shadow.py` and `scene_ice_test.py` list
+  the new cases.
+- `server/tests/render/test_decal_wiring.py` (render_host_test.exe, the fake decal tap): new
+  `test_install_wait_holds_while_the_load_progresses[reads|tap]`: a helper process as the EXE reading for 5 s, or the
+  control block NONE republished every 300 ms for 5 s, holds the 1,500-ms wait (no failure, the "wait goes on" note); once
+  the progress stops the wait ends fatal once, the text naming the counted and held times. The rig sets
+  `C5_RENDER_LOAD_PROGRESS_PID=0` for the other cases (the pytest process, named as the EXE, reads the logs it waits on);
+  `test_install_wait_counts_from_the_exes_first_map_scene` matches the longer text. 23 passed.
+
+**Live [L, 2026-11-30 00:32-01:10 EST, workstation, EXE 26577625, the 0.1b5h3 installer laid (x64 DLL 79e4e8100) with only
+`VP64/server.exe` swapped by SHA-256 (552b8bcd..., this branch at f4d123a46, built against 0870's 79e4e8100 deps),
+modpack55 instances, `server/evidence/0958/drv_0958.sh`; logs `C:/c5-64bit-work/0958/run/inst-*/logs-*`, not in git]:**
+
+| arm | instance, load | decal bound | field | first set applied | first map scene | result |
+|---|---|---|---|---|---|---|
+| A | c5h-55-mpk (C:), copy of MPK55-STD-T0019 | product 20 s | 00:42:03.689 | 00:42:04.764 (published 3.8 s before, in the server's 4.2-s stall at the field) | 00:42:05.164 | normal |
+| B | the same | render_test_decal_wait_ms=100 | 00:47:54.370 | 00:47:55.083 | about 00:47:55.4 (the shadow's first triple) | normal |
+| C1 | c5h-55-mpk2 (F:), the same save | product | 00:57:27.136 | 00:57:28.171 | 00:58:01.468 (34 s after the field) | normal |
+| C2 | c5h-55-mpk2, new game Continents Huge, 21 AIs, 12 minors | product | 01:03:08.876 | 01:03:08.277 (before the field) | 01:03:13.348 | normal |
+| C3 | as C2, F: loaded by `fload.py` (4 threads of unbuffered reads of a free instance's install) | 2000 ms | 01:09:10.848 | 01:09:10.298 (before the field) | 01:09:26.675 | normal |
+
+In all five the decal tap's first set came at or before the server's first decal poll after the field, so the wait never
+started (no "install waits" note, no LOUD line): **a standard load is unchanged**, also on F: and with bounds of 100 ms and
+2 s that the old rule would have applied. **Not reproduced live:** a set that comes late after the field, as on 0900's
+box1 (43-civ VP in the mods form, 25 AIs, F: shared with another huge load; the composite's set 35-55 s after the first map
+scene). Why the set was that late there (the EXE's decal batches still moving while it loaded, ticket 0491's mechanism, is
+the likely cause [I]) and whether the 43-civ mods form is needed to get it is not established; the "load longer than 20 s
+completes" half of the acceptance rests on the offline tests above. A live arm for it needs 0900's setup (mods55 instance,
+the 43-civ build, a parallel huge load on F:). *Reached live by ticket 0961 (7.7, arm B5, 2026-11-30): with a second game
+loading on F: at the same time the first decal set came 85.2 s after the field, with the EXE's first map scene, and the
+load completed normally on this server; alone on F: (with a read-only drive load) it did not come late.*
+
+### 7.7 The forest's cut-tap and feature-ids waits on the same clock (ticket 0961, 2026-11-30)
+
+**What was left [C, main d2811eae4].** `server/src/forest/srv_forest_scene.cpp` had two install bounds that ended the game
+(fatal 5 through `ForestFatalStep`, D118) on wall time alone: the cut-tap wait in `ForestScene::pollCut` (no cut-mask grid
+`cutWaitMs` = 20,000 ms after the first field; the tap OFF never one) and the feature-ids wait in `ForestScene::drawStage` (no
+published FEATURE_FOREST / FEATURE_JUNGLE ids `idsWaitMs` = 10,000 ms after the first plot table; checked only once a field
+and the layouts are there). Neither had been seen to fire on a slow load; both would count a stall of the server itself (0900
+box1's 17.7 s) in full.
+
+**The change [C, branch `task-0961-forest-waits`].** Both waits are no-progress bounds on 0958's clock:
+- `ForestScene::LoadWaits` (defined in the .cpp, held by `std::unique_ptr` from `srv_forest_scene.h`; the .cpp includes
+  `srv_render_scene.h` for `LoadWaitClock`, `LoadProgress` and the three constants, so there is one definition of the rule; the
+  header cannot include `srv_render_scene.h`, which includes it) has one clock per wait;
+- marks: the EXE's reads (`GetProcessIoCounters` of `m_exePid`, the pid `setExePid` gives, sampled at most every 20 ms, a mark
+  per 256 KiB: the same signal as Scene's, sampled by the forest's own handle) and each wait's own source moving: for the cut
+  wait the reader's `producerState()` changing (not to FAILED) or its torn / refused / accepted counts moving; for the ids wait
+  the published ids' generation (`ForestFeatureIdsNow`) or the plot table's generation moving;
+- the cut clock starts with `m_cutWaitFromMs` (a new reader with a field, or the first field) and stops once a grid came, the
+  tap is OFF or the bound is 0; the ids clock starts at the first plot table and is stepped at every `poll()` (every loop
+  iteration) and at `drawStage`, stops once the ids are resolved or set by the host; the bound is still checked in
+  `drawStage` as before;
+- `cutWaitMs`, `idsWaitMs` and their defaults are unchanged; `srv_render_host.cpp` untouched (5073 holds it).
+The failure texts keep their words and add "N ms after the field / after the first plot table, N ms of it without load
+progress, M ms held by progress, S ms of the server's own stalls not counted; the reads of pid P: X MB in all, K marks of 256
+KiB; ticket 0961"; one note per wait when the wall time passes the bound while progress holds it ("forest: no cut-mask grid
+... the wait goes on: ..." / "forest: the feature ids not published ... the wait goes on: ..."); one note naming the pid whose
+reads count ("forest: install waits: the reads of pid P are the load's progress ..."), written at the first step of either
+wait. `C5_RENDER_LOAD_PROGRESS_PID` (TEST ONLY) as in 7.6: unset = the EXE, 0 = no reads counted, N = the reads of pid N.
+Risk accepted as in 7.6: an EXE that reads for ever without the tap or the feed publishing is never ended by these waits.
+
+**Tests [L, workstation, 2026-11-30 01:30-02:40 EST, clang-cl release, `C:/c5-64bit-work/0961/build/forest`, c5render of
+`C:/c5-64bit-work/0958/build/rt/c5render` (render/ unchanged since), install `pure_vp` copy].** `server/tests/render/forest/
+test_forest_scene.cpp`, 7 new cases: `cut_wait_reads` and `ids_wait_reads` (this process as the EXE reads a temp file at 3.2
+MB/s: the 200-ms bound is held for 1.5 s, one "the wait goes on" note; after the reads stop the wait ends 1,062-1,094 ms later,
+counted 200-280 ms, held >= 1,200 ms, fatal once with exit code 5), `cut_wait_tap_moves` (the fake producer's state NONE <->
+NO_GRID every 150 ms) and `ids_wait_ids_move` (the published forest id moving every 150 ms) hold it the same way with the reads
+not counted, `cut_wait_no_reads` and `ids_wait_no_reads` (`C5_RENDER_LOAD_PROGRESS_PID=0`: the same reads hold nothing, the
+wait ends within 1 s), `wait_server_stall` (two polls 1.6 s apart count 1,000 ms against a 1,200-ms bound; the next 200 ms
+without progress end it). The old `ids_never_published` and `cut_tap_failures` unchanged and passing. All 27 cases pass; the
+nine wait cases three more times in a row; the pytest wrapper (`test_forest_scene.py`, case list extended) 3 passed. Builders of
+`server/src/forest/*.cpp` linked: `test_forest_build.py`, `server/build_server.py` (release, `--no-proxy`, 76 s),
+`server/tools/sceneshot/build_sceneshot.py --smoke` (OK); a builder that only includes the header: `build_scene_shadow.py` (OK).
+
+**Live [L, 2026-11-30 01:51-03:30 EST, workstation, EXE 26577625, MC-B grants #23788 and #23832, server.exe 5b8e039b...
+(this branch at d2811eae4 + the change, against 0870's 79e4e8100 deps) swapped by SHA-256 into the 0.1b5h3 installer's
+layout (M3 alone ran the installer's own server.exe 65bdd381..., the 0.1b5h3 product, without 0958 and 0961),
+`server/evidence/0961/drv_0961.sh`; logs `C:/c5-64bit-work/0961/run/inst-*/logs-*`, not in git]:** arm A on C:; arms B* on
+c5h-55-a (F:, mods55) with drv_0900.sh's 43-civ player state and the 0.1b5h3 m43 variant, a new game cp + 43 Civs, Continents
+Huge, 25 AIs, 12 minors; arms M* on c5h-55-mpk2 (F:, modpack55), a new game Continents Huge, 21 AIs, 12 minors, launched
+30 s before the B arm of the same number so that both loads ran at once; `fload.py` (read only, c5h-d's install, no claim)
+during every B arm: 4 threads in B (220 MB/s over 1,800 s), 4 + 12 in B2 (the 12 threads 326 MB/s), 12 in B3-B5.
+
+| arm | load | cut grid READY | field | first decal set applied | first map scene (forest active) | result |
+|---|---|---|---|---|---|---|
+| A | c5h-55-mpk (C:), copy of MPK55-STD-T0019 | 01:59:42.342 | 01:59:47.521 | 01:59:48.391 (published 4.2 s before, in a 4.5-s server stall at the field) | 01:59:48.794 | normal |
+| B | c5h-55-a alone | 02:17:02.527 | 02:17:10.508 | 02:17:12.653 | 02:18:38.041 | normal |
+| B2 | c5h-55-a alone | 02:27:31.279 | 02:27:48.200 | 02:27:47.249 (before the field) | 02:29:25.502 | normal |
+| B3 | c5h-55-a beside M3 | 02:47:27.604 | 02:47:40.353 | 02:47:39.389 (before) | 02:48:57.728 | normal |
+| M3 | c5h-55-mpk2, installer's server (no 0958/0961) | 02:47:31.475 | 02:47:56.687 | **02:48:41.362, 44.7 s after the field**, with the EXE's first map scene (02:48:41.281, copy of Present 25); 0491's note "no decal set 20006 ms after the field, ... no map scene of the load yet" at 02:48:19.530 | 02:48:42.054 | normal |
+| B4 | c5h-55-a beside M4 | 03:05:05.328 | 03:05:19.324 | 03:05:18.779 (before) | 03:06:35.823 | normal |
+| M4 | c5h-55-mpk2, this server | 03:05:00.757 | 03:05:14.518 | 03:05:13.769 (before) | 03:06:02.564 | normal |
+| M5 | c5h-55-mpk2, this server | 03:19:15.949 | 03:19:28.982 | 03:19:28.223 (before) | 03:20:03.892 | normal |
+| B5 | c5h-55-a beside M5, this server | 03:19:39.638 | 03:19:52.881 | **03:21:18.077, 85.2 s after the field** (published 2 ms before), with the EXE's first map scene (03:21:17.806, copy of Present 20) | 03:21:17.895 | normal |
+
+Findings:
+- **Standard loads unchanged.** In every arm the cut grid came 5-25 s before the field, so the cut wait never ran; the ids
+  were resolved at the first poll after the first plot table (the "install waits: the reads of pid ..." note, no other
+  forest line); no forest wait note and no LOUD line in any arm [L].
+- **0958's late-first-decal-set path, live (B5):** the decal wait ran 85 s (from the field to the set, the scene's and the
+  forest's "install waits" notes at 03:19:55.8) and the load completed normally. The EXE held its first map scene, and with
+  it the decal tap's first set, until 85 s after the field; the set came 0.27 s after that scene, so the count from the scene
+  never neared 20 s. The field clock's 0491 note ("no decal set N ms after the field ... no map scene of the load yet"), which
+  needs 20 s of *counted* time, did not appear, while M3's old server wrote it at 20 s of wall time in the same situation: in
+  B5 the EXE's reads held at least 65 of the 85 s [L, inferred from the missing note; the counts are logged only in a failure
+  or a "wait goes on" note]. Neither arm reached a bound the old rule would have failed on (both sets came with the first map
+  scene, inside 0491's 120-s slow bound), so the "longer than 20 s and still completes" proof is this ticket's and 0958's
+  offline cases plus B5's completion.
+- **Mechanism [L, M3, B5; I for box1]:** on these loads the first decal set comes with the EXE's first map scene (the
+  composite publishes it at that Present); a late set is a late first map scene. 0900 box1's set came 35-55 s after that
+  scene, which none of these arms showed.
+- **When it happens:** 2 of 5 loads made while a second game loaded on F: at the same time had the late scene (M3 44.7 s,
+  B5 85.2 s); 0 of 2 loads alone on F: with a read-only drive load of 220-326 MB/s; 0 of 1 standard load on C:. Two game
+  loads compete for CPU and the GPU as well as the drive [I].
+- **The VP 5.5 cp-only box:** in every B arm the EXE raised `Texture Load Error ... DC45_WorkerPlanner.dds` (runbook trap)
+  4-14 s after the field and stood until pressed (24-60 s; MC-B's note, `cli.py dismiss --button OK --coordinator-override`).
+  In B5 it came while the decal wait ran (box 03:20:00-03:20:31), and the wait went on without a failure [L].
+
 ## 8. Layer textures and style inputs read off the render thread (ticket 0698, 2026-11-23)
 
 Ticket 0698 (follow-up of 7.5, MC #11209; D241: no file read on the render thread). 0642's oldpc job

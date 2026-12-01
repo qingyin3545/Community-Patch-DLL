@@ -1607,7 +1607,9 @@ temporary `64bit/` (export_deps.py's tree) and runs `python -I -B -m pytest -q -
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1. A folder passes when pytest exits 0, nothing failed, something passed, and every skip
 has a reason (pytest's "unconditional skip" is a failure). `--runners OUT` also runs the two runners (they build with
 clang-cl: start it through the lock). `test_export_suites.py` runs the three folders on HEAD (minutes: the release
-folder is the long one) and the guard's own negatives on synthetic pytest output. `CONTRIBUTING.md` 5.1 now says what
+folder is the long one) and the guard's own negatives on synthetic pytest output. (2026-11-29, ticket 0912: that one test
+took 1,354 s on a busy workstation; the tier runner runs it alone as the suite `export-contributing`, and `export-tests`
+leaves it out: validation-tiers.md section 29.) `CONTRIBUTING.md` 5.1 now says what
 runs in the export, what skips and why, and to report the skips.
 
 Results (workstation, 2026-11-28 02:40-04:05 and 11:20-12:40 EST, Python 3.11.5, under load from other teams; a network outage stopped the session from about 04:50 to 11:20):
@@ -1660,3 +1662,71 @@ The reference was not caught by the references check because the file named the 
   `test_export_suites.py`): 196 tests OK (1,369 s); `tools/harness/tests/test_safety_static.py` 55 passed.
 - Not verified: the runner's clang-cl build and its cases, here or from an export (the run through `quietlock.py run`
   was not permitted in this session); the stand-in is the one 0857 measured at 31/31 and 14/14.
+
+## 26. One test file turned three suites red: `test_instance_arm_0894.py` named an unexported script and shadowed `instance` (ticket 0949, after 0894, 2026-11-29) [C: tests, a scratch export]
+
+0894 (f39192430, merged 2026-11-29 12:38) added `tools/release/tests/test_instance_arm_0894.py`. That file is exported,
+because `tools/release/tests/` is in `[product]`. It turned three suites red on main. All three were reproduced on main
+03ae95152 (workstation, 2026-11-29 19:10-20:45 EST, Python 3.11.5):
+
+- **export-tests, 1 failure:** `test_export_deps.HeadExport.test_no_reference_to_an_unexported_file` failed on the
+  pair `tools/release/tests/test_instance_arm_0894.py -> proxy/tools/live/arm.py`. `proxy/tools/` is private by
+  omission (allow-list line 107).
+- **export-contributing, 8 failures:** these are the CONTRIBUTING 5.1 folders run inside an export, the 1,354 s test
+  `test_export_suites.HeadExport.test_contributing_5_1_folders_pass_or_skip_with_a_reason` (ticket 0912). The 8 cases
+  of the file's `Arm` class each ended in `FileNotFoundError` on `64bit/proxy/tools/live/arm.py`. Run alone on a
+  scratch export of HEAD: 8 failed, 3 passed (`StageOptions`).
+- **release-tiers, 1 failure in this cause:** `test_tier_intermediate.OldExe.test_an_instance_without_a_recorded_build_is_4390913_as_the_pool_says`
+  failed with `AttributeError: module 'instance' has no attribute 'DEFAULT_INSTANCES_ROOT'` in `tools/harness/pool.py`
+  line 97. The cause: the 0894 file put `tools/release/stages/` at the front of `sys.path` and ran a top-level
+  `import instance`. This loaded the release stage `tools/release/stages/instance.py` into `sys.modules['instance']`.
+  From then on, for the rest of the pytest session, `pool.py`'s own `import instance` (meant for
+  `tools/harness/instance.py`) returned the stage module. The other names in that folder (`pack`, `report`,
+  `branches`, `testdata` and so on) were exposed the same way. To reproduce: `pytest
+  tools/release/tests/test_instance_arm_0894.py "tools/release/tests/test_tier_intermediate.py::OldExe"` gave 1
+  failed, 17 passed before the fix and 18 passed after it. The whole folder on main: 2 failed, 995 passed in 4,465 s
+  under load.
+- **A second release-tiers failure, not this cause:** `test_validated_tier_major.Major.test_two_local_jobs_and_a_testbed`
+  failed once (`len(called('longgames'))` was 1, not 2) in the full run under load. It passed alone (2.4 s) and passed
+  beside the unfixed 0894 file (38 passed). [I] Two parallel fake local jobs, with one call record lost under load. It
+  is outside 0949's scope: ticket 0954.
+
+**Fix** (branch `task-0949-suites-red`), with no case dropped or weakened. In this repository all 11 cases still run:
+- The `Arm` cases call `export_fixture.skip_without(proxy/tools/live/arm.py, ...)` (the 0857 rule, section 24). They
+  skip only where `tracker/` and `arm.py` are both absent, and the skip names the script. Here a missing `arm.py` still
+  fails.
+- `StageOptions` imports `from stages import instance`, the name every other stage and test uses. The test no longer
+  puts `tools/release/stages/` on `sys.path`.
+- `tools/export/tests/export_refs_allow.tsv` gains the pair with its reason (test-only; skips in an export, naming it).
+- The `Arm` temporary folders are removed after each case.
+
+**Results after the fix** (2026-11-29): the file in the repository: 11 passed. The same file in a scratch export: 3
+passed, 8 skipped, each skip naming `proxy/tools/live/arm.py`. `test_export_deps.py`: 12 passed.
+- `run_suites.py --suites release-tiers` (under load): 997 passed, 0 failed (6,453 s).
+- `run_suites.py --suites export-tests --timeout 5400` (under load): 262 passed, 1 failed. The failure was the
+  contributing test, and inside it one release case, `test_validated_tier.py::Instance::test_no_free_instance_waits_then_stops`,
+  a wall-clock wait case that 0949 does not touch. It passed alone and in its whole file in a scratch export.
+- `test_export_suites.py` run again alone: 6 passed (2,031 s).
+- Note: run_suites' default `--timeout 900` stops export-tests at 900 s, because the contributing test runs
+  1,354-3,450 s (ticket 0912).
+
+Details are in `server/evidence/0949/results.txt`.
+
+**A fourth red, found after rebasing onto main 46f77aed3** (2026-11-29 23:05): 0825 (5ea0a1570, merged while 0949 ran)
+added `tools/release/iapatch.py` and its test. Both are exported, and both name `deps/i0.lock`, which is not
+exported, so `test_no_reference_to_an_unexported_file` failed again on those two pairs. Neither file is a fault in an
+export:
+- `iapatch.py` reads the pin only for its default check. `--deps` names another folder, and its per-pin patches
+  (`tools/release/ia/`) are not exported either. Its `--help` passes in an export.
+- `test_iapatch.py` skips in an export, naming the file (`export_fixture.skip_without`).
+
+Both pairs are now listed in `export_refs_allow.tsv` with these reasons. After that, `test_export_deps.py` gives 12
+passed, and `test_iapatch.py` with the 0894 file gives 44 passed together.
+
+**Final** (on main 46f77aed3 plus 0949; 2026-11-29 23:11 to 2026-11-30 00:20, three lanes, under load): all three
+suites pass. release-tiers: 1,022 passed. export-tests: 266 passed. export-contributing (0912's lane): 1 passed.
+safety-static: 55 passed.
+
+**Rule for the next test** [C]: a test in an exported folder imports a stage as `stages.<name>`, or loads a script by
+path under its own module name (as `tierlib.original` does). It never puts a module folder on `sys.path` where its
+file names can shadow another tool's top-level module.

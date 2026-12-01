@@ -38,7 +38,7 @@ Server only; nothing in `shell/`. Files: `server/src/render/landmarks/srv_models
   taken (a key's first drop is its hand-over), so offline differs from live only in hand-over frames (gap).
 - **A cut tap** (header truncated > 0: the compositor published the frame empty, `unit_filter.cpp` Publish) is not
   paired while an older complete tap exists (the history, or the last complete tap kept); the store bridges otherwise.
-- **The key**: VP64Options.ini `[Renderer] ModelStore` (id 40; id 39 is 0784's HideTreadEffect, merged first),
+- **The key**: VP64Options.ini `[Renderer] ModelStore` (id 40; id 39 was 0784's HideTreadEffect, merged first, and is a reserved row since 2026-11-30, ticket 0896, D316),
   default 1; 0 = 0709's keep exactly. server.cfg `render_models_store=0|1` overrides it (test switch),
   `render_models_store_refute` (1..16) and `render_models_store_max_entries` are test keys; `C5_RENDER_MODELS_KEEP=0`
   still turns everything off. A bundle records `render_models_store`; a bundle without it (before 0789) replays with the

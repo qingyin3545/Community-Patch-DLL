@@ -28,6 +28,7 @@ struct RingSourceStats
 	int64_t fenceDoneAtAcquire = 0;          // FENCE: the slot's value had already completed when it was taken
 	int64_t fenceCompletedMax = 0;           // the highest completed value seen (diagnostics)
 	int64_t fencePoisoned = 0;               // generations whose fence was found completed to UINT64_MAX
+	int64_t cpuFallbacks = 0;                // ticket 0875: generations opened with CPU sync by a fallback (the fence wanted)
 };
 
 class RingSource : public FrameSource
@@ -54,6 +55,18 @@ public:
 	uint32_t syncInForce() const { return m_gen ? m_ringSync : 0; }
 	const void* section() const { return m_sec; }
 	int pending() const { return m_pendN; }
+	// Ticket 0875: why the open generation runs CPU sync (VPFrameSyncWhy; 0 under the fence or with no generation) and the
+	// failing call's HRESULT / GetLastError. Test switch (stand-in only, before open()): the device answers hr to the
+	// ID3D11Device5 / ID3D11DeviceContext4 query.
+	uint32_t syncWhy() const { return m_gen ? m_why : 0; }
+	uint32_t syncWhyCode() const { return m_gen ? m_whyCode : 0; }
+	void testNoCtx4(uint32_t hr) { m_testNoCtx4 = hr; }
+	// Ticket 0809: the sample count of the composite's scene target (1..32; 0 counts as 1), sent with the size request
+	// (vp_frame.h reqSamples): a change asks for a new generation, whose world the server draws with that many samples
+	// and resolves into the single-sampled slots. drawSamples(): the open generation's answer (1 from a server before 0809).
+	void setSamples(uint32_t samples);
+	uint32_t samplesWanted() const { return m_reqSamples; }
+	uint32_t drawSamples() const { return m_gen ? m_drawSamples : 0; }
 
 private:
 	bool serverOk();
@@ -64,7 +77,11 @@ private:
 
 	ring::Logger m_log;
 	RingSourceStats m_stats;
-	uint32_t m_wantSlots, m_wantSync, m_syncOverride = 0;
+	uint32_t m_wantSlots, m_wantSync, m_cfgSync, m_syncOverride = 0;
+	// ticket 0875: VPFrameSyncWhy and its code, of this process (open), of the override (OpenSharedFence refused), of the
+	// open generation, and the reason last written as a LOUD line
+	uint32_t m_localWhy = 0, m_localCode = 0, m_overrideWhy = 0, m_overrideCode = 0, m_why = 0, m_whyCode = 0;
+	uint32_t m_loudWhy = 0, m_loudCode = 0, m_testNoCtx4 = 0;
 	ID3D11Device* m_dev = nullptr;
 	ID3D11DeviceContext* m_ctx = nullptr;
 	ID3D11Device1* m_dev1 = nullptr;
@@ -82,6 +99,7 @@ private:
 	volatile LONG m_srvGone = 0;
 
 	uint32_t m_reqW = 0, m_reqH = 0, m_reqSent = 0;
+	uint32_t m_reqSamples = 1, m_drawSamples = 1;   // ticket 0809
 	// the opened generation
 	uint32_t m_gen = 0, m_genPid = 0, m_ringSeq = 0, m_ringSync = 0, m_slotCount = 0, m_w = 0, m_h = 0;
 	uint32_t m_failedGen = 0, m_failedPid = 0;   // a generation that could not be opened (not retried)

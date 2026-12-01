@@ -426,6 +426,107 @@ def test_prepare_phase_without_a_tap_number_is_todays_loop(rig):
     assert s["camera hits"] == 0 and s["prepare passes"] == 0 and s["camera polls"] >= 45, line
 
 
+# ---- ticket 0970 (F-B of 0962, pan-coherence.md 7.4): a camera hit drains the feed once more before decide ----
+
+def _positions_totals(text):
+    """The host's `positions totals:` line (ticket 0970) as {site: {"records", "marks"}, "drawn <site>": {"frames", "lag":
+    [(value, count), ...]}} for the sites poll, prep, cam and campoll."""
+    m = re.search(r"positions totals: (.*) \(ticket 0970\)", text)
+    if not m:
+        return None
+    out = {}
+    for part in m.group(1).split(" | "):
+        site, rest = part.split(" ", 1)
+        if site == "drawn":
+            r = re.match(r"(\w+)=(\d+) lag(.*)", rest)
+            assert r, part
+            out["drawn " + r.group(1)] = {"frames": int(r.group(2)),
+                                          "lag": [(int(a), int(b)) for a, b in re.findall(r" (-?\d+):(\d+)", r.group(3))]}
+            continue
+        r = re.match(r"records=(\d+) marks=(\d+)$", rest)
+        assert r, part
+        out[site] = {"records": int(r.group(1)), "marks": int(r.group(2))}
+    return out
+
+
+@pytest.mark.parametrize("key,env,drain", [(None, None, True), ("1", None, True), ("0", None, False), (None, "0", False),
+                                           ("0", "1", True), ("0", "x", False)])
+def test_camera_hit_drains_the_records_posted_after_the_prepare(rig, monkeypatch, key, env, drain):
+    """Ticket 0970: records pushed into the feed between a prepare and the next camera (here the EXE bridge's frame marks and
+    unit positions, pushed by the test host's main thread in bursts) are taken by that camera's pass before decide: camera
+    hits whose drain took something (`camera drains`), the bridge's records counted at the site `cam`. The polls stay in
+    the prepare (every camera is still a hit). render_camera_drain=0 (the A/B arm): no drain at a camera hit, 0713's loop.
+    C5_RENDER_CAMERA_DRAIN=0|1 (TEST ONLY) wins over the key; another value is one LOUD line and the key stays."""
+    keys = {} if key is None else {"render_camera_drain": key}
+    if env is None:
+        monkeypatch.delenv("C5_RENDER_CAMERA_DRAIN", raising=False)
+    else:
+        monkeypatch.setenv("C5_RENDER_CAMERA_DRAIN", env)
+    src = ("TEST ONLY C5_RENDER_CAMERA_DRAIN=%s" % env) if env in ("0", "1") else "render_camera_drain=%d" % (1 if drain else 0)
+    cam = fx.Event(rig.section + ".Cam")
+    tap = fx.Event(rig.section + ".Tap")
+    rig.events += [cam, tap]
+    rig.sec.write_camera(fx.synth_camera(frame=1))
+    rig.tap(load_seq=1)
+    p = rig.start(seconds=7, feed_events=3000000, extra=["--feed-ui", "1"], **keys)
+    rig.wait_log(r"tap load seq 1 read")
+    rig.wait_log(r"prepare: the feed's drain and the taps' polls run on <base>.Tap")
+    _frames_with_taps(rig, 2, 101, cam, tap)
+    time.sleep(0.15)
+    assert rig.finish(p) == 0, rig.stdout()[-2000:]
+    t = rig.text()
+    s, line = fx.summary(rig.stdout())
+    # (no bound on the hits themselves: a loaded host drew 24 of the 100 cameras once, 2026-11-30; the prepare cases bound them)
+    assert s["camera hits"] >= 3 * s["camera polls"] and s["exceptions"] == 0, line
+    pos = _positions_totals(t)
+    sites = ("poll", "prep", "cam", "campoll")
+    assert pos and set(pos) == set(sites) | {"drawn " + k for k in sites}, t[-3000:]
+    assert pos["prep"]["records"] > 0 and pos["prep"]["marks"] > 0, pos
+    # a drawn frame counts once (by its newest mark's site) whatever number of marks it applied
+    drawn = sum(pos["drawn " + k]["frames"] for k in sites)
+    assert 0 < drawn <= s["draws"], (drawn, pos)
+    for k in sites:
+        assert sum(c for _, c in pos["drawn " + k]["lag"]) <= pos["drawn " + k]["frames"], pos
+    assert (pos["drawn cam"]["frames"] > 0) == drain, pos
+    assert ("LOUD: camera drain: C5_RENDER_CAMERA_DRAIN is not 0 or 1: ignored" in t) == (env == "x"), t[:3000]
+    pl = _prepare_lines(t)
+    assert pl and "cam_drains" in pl[-1], pl[-1:]
+    if drain:
+        assert "camera drain: a camera hit drains the feed once more before decide; the polls stay in the prepare " \
+               "(%s, ticket 0970)" % src in t, t[:3000]
+        assert 5 <= s["camera drains"] <= s["camera hits"], line
+        assert pos["cam"]["records"] > 0 and pos["cam"]["marks"] > 0, pos
+        assert pl[-1]["cam_drains"] > 0 and pl[-1]["cam_drain_events"] >= pl[-1]["cam_drains"], pl[-1]
+    else:
+        assert "camera drain: off: a camera hit goes to decide without a drain (%s, ticket 0970)" % src in t, t[:3000]
+        assert s["camera drains"] == 0, line
+        assert pos["cam"] == {"records": 0, "marks": 0}, pos
+        assert pl[-1]["cam_drains"] == 0 and pl[-1]["cam_drain_events"] == 0, pl[-1]
+
+
+def test_camera_drain_without_the_prepare_counts_the_polls(rig):
+    """Ticket 0970, render_prepare=0: every pass drains and polls (no camera hit, no camera drain); the bridge's records are
+    counted at the site `poll`, and the drawn frames that applied a mark have their lag values."""
+    cam = fx.Event(rig.section + ".Cam")
+    tap = fx.Event(rig.section + ".Tap")
+    rig.events += [cam, tap]
+    rig.sec.write_camera(fx.synth_camera(frame=1))
+    rig.tap(load_seq=1)
+    p = rig.start(seconds=4, feed_events=3000000, extra=["--feed-ui", "1"], render_prepare=0)
+    rig.wait_log(r"tap load seq 1 read")
+    _frames_with_taps(rig, 2, 41, cam, tap)
+    assert rig.finish(p) == 0, rig.stdout()[-2000:]
+    t = rig.text()
+    s, line = fx.summary(rig.stdout())
+    assert s["camera hits"] == 0 and s["camera drains"] == 0, line
+    assert "camera drain:" not in t
+    pos = _positions_totals(t)
+    # every pass drains and polls: the camera's passes at campoll, the others (before the first publish, timeouts) at poll
+    assert pos and pos["campoll"]["records"] > 0 and pos["campoll"]["marks"] > 0 and pos["drawn campoll"]["frames"] > 0, pos
+    assert pos["drawn prep"]["frames"] == 0 and pos["drawn cam"]["frames"] == 0, pos
+    assert pos["prep"]["records"] == 0 and pos["cam"]["records"] == 0, pos
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # issue 3312: the composite stops publishing while it goes on presenting (version 3 without lockstep, ring or depth)
 
@@ -1097,6 +1198,12 @@ def test_bad_options_file_is_no_renderer_failure(rig, tmp_path):
                                        ("render_units_defender_step", "on"),
                                        ("render_units_walk_home_nearest", "2"),   # ticket 5069 (rule A)
                                        ("render_units_walk_home_nearest", "on"),
+                                       ("render_units_type2_foot_end_after_dying", "2"),   # ticket 0849 (rule A)
+                                       ("render_units_type2_foot_end_after_dying", "on"),
+                                       ("render_units_rush_defender_makes_way", "2"),   # ticket 5073 (rule A)
+                                       ("render_units_rush_defender_makes_way", "on"),
+                                       ("render_units_rider_stand_by_shuffle", "2"),   # ticket 5077 (rule A)
+                                       ("render_units_rider_stand_by_shuffle", "on"),
                                        ("render_units_orders_after_walk", "2"),   # ticket 5065 (rule A)
                                        ("render_units_orders_after_walk", "on"),
                                        ("render_test_units_trigger_striker_weapon", "2"),   # ticket 5052 (rule A)
@@ -1115,10 +1222,18 @@ def test_bad_options_file_is_no_renderer_failure(rig, tmp_path):
                                        ("render_units_trigger_city_shot", "on"),
                                        ("render_units_attacker_step", "2"),   # ticket 5068 (rule A)
                                        ("render_units_attacker_step", "on"),
+                                       ("render_units_attacker_step_hold", "2"),   # ticket 0883 (rule A)
+                                       ("render_units_attacker_step_hold", "on"),
+                                       ("render_units_answerer_holds", "2"),   # ticket 0886 (rule A)
+                                       ("render_units_answerer_holds", "on"),
+                                       ("render_units_unplaced_from_table", "2"),   # ticket 5079 (rule A)
+                                       ("render_units_unplaced_from_table", "on"),
                                        ("render_units_trigger_city_answer", "2"),   # ticket 5063 (rule A)
                                        ("render_units_trigger_city_answer", "on"),
                                        ("render_prepare", "2"),    # ticket 0713
-                                       ("render_prepare", "on")])
+                                       ("render_prepare", "on"),
+                                       ("render_camera_drain", "2"),   # ticket 0970
+                                       ("render_camera_drain", "off")])
 def test_config_refused(rig, key, value):
     """A malformed or out-of-range render_* value refuses the start with its key and value (server.exe: a LOUD report
     line, the game goes on without the renderer); nothing is written into the section."""

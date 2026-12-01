@@ -7,6 +7,7 @@
 #include "srv_unit_intercept.h"   // issue 4986
 #include "srv_unit_moored.h"
 #include "srv_unit_placement_fix.h"   // issue 4982
+#include "srv_unit_rebase.h"          // issue 4987
 #include "../../../../render/src/extras/units/garrison_perimeter.h"   // issue 4983 (d): the placement decorator
 
 #include <cmath>
@@ -37,6 +38,8 @@ const std::vector<UnitExtraMaker>& UnitExtraMakers()
 	    []() { return MakeFixAirBases(Vp64Opt::kFixAirBases); },
 	    []() { return MakeAirInterceptPatrol(Vp64Opt::kAirInterceptPatrol); },   // look (a) until the owner picks (4986)
 	    []() { return MakePerimeterGarrisons(Vp64Opt::kPerimeterGarrisons); },   // issue 4983 (D243)
+	    []() { return MakeAirRebaseFlight(Vp64Opt::kAirRebaseFlight); },         // issue 4987 (X6c): last, so that its
+	                                                                             // root wins over a patrol's mid-flight
 	};
 	return makers;
 }

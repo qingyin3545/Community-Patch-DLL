@@ -9,7 +9,8 @@
 // the upper bound. A test that waits for a count (legacy waits, drawn cameras) ends the run when the count is reached,
 // instead of asserting how many happened in a fixed time on a loaded machine.
 // --feed-events N: the main thread (standing in for a DLL thread) pushes N events into the feed while the renderer runs,
-// so the render thread's Drain count can be checked. --feed-plots N (issue 3306): after 1 s the main thread takes a
+// so the render thread's Drain count can be checked (--feed-ui 1, ticket 0970: as the EXE bridge's frame marks and unit
+// positions, kUiMirror records 7, 6, 6, ...). --feed-plots N (issue 3306): after 1 s the main thread takes a
 // 64 x 40 plot table (BeginSnapshot / EndSnapshot, as SrvRt::LeaveUpdate does) and then patches the improvement of
 // plots 0..N-1 (as GameplayPlotStateChange does), so the changed plots reach the scene's tile-cache source
 // (TileCacheSource::onPlotsChanged). Prints "result: ..." lines; the renderer's lines go to stdout too.
@@ -84,6 +85,7 @@ int main(int argc, char** argv)
 	int feedEvents = 0, feedPlots = 0, feedDelayMs = 0, feedRounds = 1;
 	int feedTableW = 64, feedTableH = 40, feedArt = -1;   // ticket 4555: --feed-table WxH, --feed-art A (every plot's artType)
 	std::string feedField = "improvement";
+	bool feedUi = false;   // ticket 0970: --feed-ui 1
 	ULONGLONG readyAt = 0, roundAt = 0;
 	uint64_t roundDrains = 0;   // ticket 0496: the feed's drain count when the last round's last plot was patched
 	std::string gameDir = ".", runDir = ".";
@@ -122,6 +124,8 @@ int main(int argc, char** argv)
 			feedArt = atoi(v);
 		else if(a == "--feed-field")      // issue 3308: improvement (layout) | terrain | fow | owner (getters)
 			feedField = v;
+		else if(a == "--feed-ui")         // ticket 0970: --feed-events as the EXE bridge's records (below)
+			feedUi = atoi(v) != 0;
 		else if(a == "--game-dir")
 			gameDir = v;
 		else if(a == "--run-dir")
@@ -294,6 +298,27 @@ int main(int argc, char** argv)
 			e.kind = SrvFeed::kFowChanged;
 			e.plot = -1;
 			e.turn = 1;
+			if(feedUi)
+			{
+				// ticket 0970: the bridge's records as srv_remote_main.cpp's UiRecord pushes them (srv_remote.h UiRec::ToEvent):
+				// in groups of three, a frame mark (record kind 7, a[0] = the group, a[1] = 2) and two unit positions (kind 6)
+				e.kind = SrvFeed::kUiMirror;
+				e.turn = -1;
+				const int g = pushed / 3;
+				if(pushed % 3 == 0)
+				{
+					e.flags = 7;
+					e.a[0] = g;
+					e.a[1] = 2;
+				}
+				else
+				{
+					e.flags = 6;
+					e.plot = 0;
+					e.turn = 0;
+					e.a[0] = g * 2 + pushed % 3;
+				}
+			}
 			SrvFeed::Push(e);
 			++pushed;
 			if(pushed % 100)

@@ -3584,20 +3584,27 @@ bool CasePositionsQuietRule()
 	af.close(core, 131, 131, f, pl);
 	EXPECT(Kinds(f) == "arrive:1001");
 	EXPECT(LogCount("F9: the walk of unit (0, 1001)") == 1 && LogCount("LOUD") == 0);
-	// a redraw / a new composite (frame ids back to 5) restarts 1002's count from there
+	// a redraw / a new composite (frame ids back to 5); ticket 0974: 1002 has no first position, so frames do not end its walk
+	// (was: kWalkStartQuietFrames from frame 5); a unit event of turn 3 (kHoldTeleportTurns after its kind 12's turn 1) does
 	core.build(nullptr, nullptr, 132, bf, 5);
-	for(int64_t fr = 6; fr <= 5 + kWalkStartQuietFrames; ++fr)
+	for(int64_t fr = 6; fr <= 5 + 2 * kWalkStartQuietFrames; ++fr)
 		core.build(nullptr, nullptr, (double)fr, bf, fr);
-	EXPECT(core.walking(0, 1002));
-	core.build(nullptr, nullptr, 300, bf, 5 + kWalkStartQuietFrames + 1);
-	EXPECT(!core.walking(0, 1002) && core.posCounters().quietEnds == 2 && LogCount("no first position for") == 1);
+	EXPECT(core.walking(0, 1002) && core.posCounters().quietEnds == 1);
+	SrvFeed::Event t3 = Ev(5, SrvFeed::kUnitShouldDimFlag, 0, 1001, 0);   // unit seq 5 (5 was a bridge record: its own count)
+	t3.turn = 3;
+	core.onBatch(BatchOf({t3}), 300);
+	core.build(nullptr, nullptr, 300, bf, 6 + 2 * kWalkStartQuietFrames);
+	EXPECT(!core.walking(0, 1002) && core.posCounters().quietEnds == 2 && core.posCounters().quietByTurn == 1 &&
+	       LogCount("ended by the turn bound: no first position since its kind 12 of turn 1, now turn 3") == 1);
 	EXPECT(std::string(core.ledger()[1].end) == "quiet" && core.ledger()[1].firstPosSeq == 0);
 	// a teleport during a walk: place, no arrive; a removal during a walk: nothing more; a load: every walk ends, roots cleared
 	core.onBatch(MoveBatch(6, 0, 1001, 26, {Pos(7, 0, 1001, 151, 141, 2), Ev(8, SrvFeed::kUnitTeleported, 0, 1001, 27)}), 400);
 	float x, y, z;
-	EXPECT(!core.walking(0, 1001) && core.posCounters().placeEnds == 1 && !core.rootOf(0, 1001, x, y, z));
+	// ticket 0971: the teleport holds the unit at its newest position (151, 141) until the EXE posts one (was: root cleared)
+	EXPECT(!core.walking(0, 1001) && core.posCounters().placeEnds == 1 && core.rootOf(0, 1001, x, y, z) && x == 151 &&
+	       core.posCounters().teleHolds == 1);
 	core.onBatch(BatchOf({Pos(9, 0, 1001, 152, 142, 2)}), 410);   // the EXE's position after the teleport: applied (no walk)
-	EXPECT(core.rootOf(0, 1001, x, y, z) && x == 152 && core.posCounters().noWalk >= 1);
+	EXPECT(core.rootOf(0, 1001, x, y, z) && x == 152 && core.posCounters().noWalk >= 1 && core.posCounters().teleByPos == 1);
 	core.onBatch(MoveBatch(10, 0, 1002, 25), 420);
 	port.units.pop_back();
 	core.onBatch(BatchOf({Ev(11, SrvFeed::kUnitDestroyed, 0, 1002)}), 430);
@@ -3613,6 +3620,538 @@ bool CasePositionsQuietRule()
 	const std::vector<WalkRecord>& L = core.ledger();
 	EXPECT(L.size() == 6 && std::string(L[2].end) == "place" && L[3].kind == SrvFeed::kUnitTeleported && L[3].firstPosSeq == 9 &&
 	       std::string(L[4].end) == "removed" && std::string(L[5].end) == "load");
+	return true;
+}
+
+// Ticket 0971 (pan-coherence.md 7.4 F-A, unit-server-scene.md 17.6): a teleport or rebase holds the figure where the EXE
+// has it (its newest position, or the plot it left) until the EXE posts a position; an arrival, a hide, an embark, F9, a
+// load and the bound (kHoldTeleportTurns game turns, never frames) end the hold; hidden units and units after an embark
+// are not held; mode own is unchanged.
+bool CasePositionsTeleportHold()
+{
+	auto T = [](uint32_t seq, uint16_t kind, int id, int a2, int turn, int a3 = 0) {
+		SrvFeed::Event e = Ev(seq, kind, 0, id, a2, a3);
+		e.turn = turn;
+		return e;
+	};
+	FakePort port;
+	port.units = {Rec(0, 1001, 7, 23, 4, cu::kFlagVisible, 0, 100, 1), Rec(0, 1002, 7, 24, 4, cu::kFlagVisible, 0, 100, 2),
+	              Rec(0, 1003, 7, 25, 4, 0, 0, 100, 3), Rec(0, 1004, 7, 26, 4, cu::kFlagVisible, 0, 100, 4)};
+	port.players = {Player(0, 3, 5, 0)};
+	UnitsCore core(port, Log);
+	core.setDatabase(TestLookups(), nullptr);
+	AnimFeed af;
+	core.setPositionsExe(true);
+	core.setHoldVisuals(false);   // ticket 0973: this case is 0971's rule (hides and embarks end the hold); 0973's: hold_visuals
+	core.setAnimFeed(&af);
+	core.setLedger(true);
+	core.onBatch(BatchOf({T(1, SrvFeed::kUnitCreated, 1001, 7, 1), T(2, SrvFeed::kUnitCreated, 1002, 7, 1),
+	                      T(3, SrvFeed::kUnitCreated, 1003, 7, 1), T(4, SrvFeed::kUnitCreated, 1004, 7, 1)}),
+	             0);
+	BuiltFrame bf;
+	core.build(nullptr, nullptr, 0, bf, 10);
+	af.start();
+	ca::TimelineFrame f;
+	std::vector<cu::PlayerInput> pl;
+	af.close(core, 0, 10, f, pl);
+	core.onBatch(BatchOf({Mark(5, 300, 1), Pos(6, 0, 1001, 100, 200, 2)}), 10);
+	core.build(nullptr, nullptr, 10, bf, 11);
+	const cu::UnitInput* u = UnitOf(bf, 1001);
+	EXPECT(u && u->has_root && u->root_x == 100);
+	// (1) a teleport of a unit with a root: held at that root (the EXE's unit and its flag are still there); the controller
+	// still gets its place; a second teleport renews the hold
+	port.units[0].plot = 33;
+	core.onBatch(BatchOf({T(7, SrvFeed::kUnitTeleported, 1001, 33, 1)}), 20);
+	core.build(nullptr, nullptr, 20, bf, 12);
+	u = UnitOf(bf, 1001);
+	EXPECT(u && u->has_root && u->root_x == 100 && u->root_y == 200 && core.posCounters().teleHolds == 1 &&
+	       core.posCounters().teleFrames == 1);
+	af.close(core, 20, 12, f, pl);
+	EXPECT(Kinds(f) == "place:1001");
+	port.units[0].plot = 43;
+	core.onBatch(BatchOf({T(8, SrvFeed::kUnitTeleported, 1001, 43, 1)}), 30);
+	core.build(nullptr, nullptr, 30, bf, 13);
+	EXPECT(UnitOf(bf, 1001)->root_x == 100 && core.posCounters().teleRenewed == 1 && core.posCounters().teleFrames == 2);
+	// the EXE's position (its replay of the first hop): the figure follows it, the hold ends
+	core.onBatch(BatchOf({Mark(9, 301, 1), Pos(10, 0, 1001, 164, 200, 2)}), 40);
+	core.build(nullptr, nullptr, 40, bf, 14);
+	u = UnitOf(bf, 1001);
+	EXPECT(u && u->has_root && u->root_x == 164 && core.posCounters().teleByPos == 1 && core.posCounters().teleFrames == 2);
+	// (2) a unit with no position: two teleports in one batch hold it at the plot before the batch (24 = (4, 2)), however
+	// many frames pass; a unit event of turn 2 keeps it; one of turn 3 (kHoldTeleportTurns after turn 1) ends it: the
+	// unit at its plot (35 = (5, 3)), one line
+	port.units[1].plot = 35;
+	core.onBatch(BatchOf({T(11, SrvFeed::kUnitTeleported, 1002, 34, 1), T(12, SrvFeed::kUnitTeleported, 1002, 35, 1)}), 50);
+	for(int64_t fr = 15; fr < 15 + 3 * kWalkStartQuietFrames; ++fr)
+		core.build(nullptr, nullptr, (double)fr, bf, fr);
+	u = UnitOf(bf, 1002);
+	EXPECT(u && !u->has_root && u->plot_x == 4 && u->plot_y == 2 && core.posCounters().teleHolds == 2 && core.posCounters().teleRenewed == 2);
+	core.onBatch(BatchOf({T(13, SrvFeed::kUnitShouldDimFlag, 1004, 0, 2)}), 60);
+	core.build(nullptr, nullptr, 60, bf, 500);
+	EXPECT(UnitOf(bf, 1002)->plot_x == 4 && core.posCounters().teleByTurn == 0 && core.posCounters().lastTurn == 2);
+	core.onBatch(BatchOf({T(14, SrvFeed::kUnitShouldDimFlag, 1004, 0, 3)}), 70);
+	core.build(nullptr, nullptr, 70, bf, 501);
+	u = UnitOf(bf, 1002);
+	EXPECT(u && !u->has_root && u->plot_x == 5 && u->plot_y == 3 && core.posCounters().teleByTurn == 1);
+	EXPECT(LogCount("the teleport hold of unit (0, 1002) ended by the bound: no position since its teleport of turn 1, now turn 3") == 1 &&
+	       LogCount("units: positions: teleport holds at turn 3: held=2 renewed=2 not_held=0") == 1 && LogCount("LOUD") == 0);
+	// (3) a hidden unit is not held (stock does not draw it; the EXE may post no position for it)
+	port.units[2].plot = 36;
+	float x, y, z;
+	core.onBatch(BatchOf({T(15, SrvFeed::kUnitTeleported, 1003, 36, 3)}), 80);
+	EXPECT(core.posCounters().teleNotHeld == 1 && core.posCounters().teleHolds == 2 && !core.rootOf(0, 1003, x, y, z));
+	// (4) a hide ends a hold: the unit at its plot
+	port.units[1].plot = 45;
+	core.onBatch(BatchOf({T(16, SrvFeed::kUnitTeleported, 1002, 45, 3)}), 90);
+	core.build(nullptr, nullptr, 90, bf, 502);
+	EXPECT(UnitOf(bf, 1002)->plot_x == 5 && UnitOf(bf, 1002)->plot_y == 3 && core.posCounters().teleHolds == 3);
+	port.units[1].flags = 0;
+	core.onBatch(BatchOf({T(17, SrvFeed::kUnitVisibility, 1002, 0, 3)}), 100);
+	EXPECT(core.posCounters().teleByHide == 1);
+	port.units[1].flags = cu::kFlagVisible;
+	core.onBatch(BatchOf({T(18, SrvFeed::kUnitVisibility, 1002, 1, 3)}), 105);
+	core.build(nullptr, nullptr, 105, bf, 503);
+	EXPECT(UnitOf(bf, 1002) && UnitOf(bf, 1002)->plot_x == 5 && UnitOf(bf, 1002)->plot_y == 4);
+	// (5) an embark ends a hold (no boat on land) and the next teleports are not held until the unit's next position
+	port.units[0].plot = 44;
+	core.onBatch(BatchOf({T(19, SrvFeed::kUnitTeleported, 1001, 44, 3)}), 110);
+	EXPECT(core.rootOf(0, 1001, x, y, z) && x == 164 && core.posCounters().teleHolds == 4);
+	core.onBatch(BatchOf({T(20, SrvFeed::kUnitEmbark, 1001, 1, 3)}), 120);
+	EXPECT(!core.rootOf(0, 1001, x, y, z) && core.posCounters().teleByEmbark == 1);
+	port.units[0].plot = 45;
+	core.onBatch(BatchOf({T(21, SrvFeed::kUnitTeleported, 1001, 45, 3)}), 130);
+	core.build(nullptr, nullptr, 130, bf, 504);
+	EXPECT(core.posCounters().teleNotHeld == 2 && UnitOf(bf, 1001)->plot_x == 5 && UnitOf(bf, 1001)->plot_y == 4);
+	core.onBatch(BatchOf({Mark(22, 302, 1), Pos(23, 0, 1001, 320, 250, 0)}), 140);
+	// (6) a rebase holds as a teleport does; an arrival record ends the hold with the unit at its plot
+	port.units[0].plot = 46;
+	core.onBatch(BatchOf({T(24, SrvFeed::kUnitRebased, 1001, 45, 3, 46)}), 150);
+	core.build(nullptr, nullptr, 150, bf, 505);
+	EXPECT(UnitOf(bf, 1001)->has_root && UnitOf(bf, 1001)->root_x == 320 && core.posCounters().teleHolds == 5);
+	core.onBatch(BatchOf({Mark(25, 303, 1), Pos(26, 0, 1001, 320, 250, 0, true)}), 160);
+	core.build(nullptr, nullptr, 160, bf, 506);
+	EXPECT(!UnitOf(bf, 1001)->has_root && UnitOf(bf, 1001)->plot_x == 6 && core.posCounters().teleByArrival == 1);
+	// (7) a teleport and a walk in one batch: the walk leaves the plot of the hold (26), not the teleport's plot
+	port.units[3].plot = 28;
+	SrvFeed::Batch tw = BatchOf({T(27, SrvFeed::kUnitTeleported, 1004, 27, 3), T(28, SrvFeed::kUnitMoved, 1004, 0, 3, 2)});
+	SrvFeed::PathEntry pe;
+	pe.seq = 28;
+	pe.first = 0;
+	pe.length = 2;
+	tw.paths = {pe};
+	tw.pathPlots = {27, 28};
+	core.onBatch(tw, 170);
+	core.build(nullptr, nullptr, 170, bf, 507);
+	u = UnitOf(bf, 1004);
+	EXPECT(u && !u->has_root && u->plot_x == 6 && u->plot_y == 2 && core.walking(0, 1004) && core.posCounters().teleHolds == 6);
+	core.onBatch(BatchOf({Mark(29, 304, 1), Pos(30, 0, 1004, 450, 140, 0)}), 180);
+	core.build(nullptr, nullptr, 180, bf, 508);
+	EXPECT(UnitOf(bf, 1004)->has_root && UnitOf(bf, 1004)->root_x == 450 && core.posCounters().teleByPos == 2);
+	// (8) a load forgets every hold and the turn
+	port.units[1].plot = 46;
+	core.onBatch(BatchOf({T(31, SrvFeed::kUnitTeleported, 1002, 46, 3)}), 190);
+	EXPECT(core.posCounters().teleHolds == 7);
+	core.onBatch(BatchOf({Ev(32, SrvFeed::kLoadBegin, 0, 0)}), 200);
+	EXPECT(core.posCounters().teleByGone == 1 && core.posCounters().lastTurn == -1);
+	// every hold begun has ended (none open)
+	const PosCounters& p = core.posCounters();
+	EXPECT(p.teleHolds == p.teleByPos + p.teleByArrival + p.teleByTurn + p.teleByHide + p.teleByEmbark + p.teleByQuiet + p.teleByGone +
+	                          p.teleByOther);
+	// mode own: nothing held
+	FakePort p2;
+	p2.units = {Rec(0, 1001, 7, 23, 4, cu::kFlagVisible, 0, 100, 1)};
+	p2.players = port.players;
+	UnitsCore own(p2, Log);
+	own.setDatabase(TestLookups(), nullptr);
+	own.onBatch(BatchOf({T(1, SrvFeed::kUnitCreated, 1001, 7, 1)}), 0);
+	p2.units[0].plot = 33;
+	own.onBatch(BatchOf({T(2, SrvFeed::kUnitTeleported, 1001, 33, 1)}), 10);
+	own.build(nullptr, nullptr, 10, bf, 1);
+	EXPECT(UnitOf(bf, 1001)->plot_x == 3 && UnitOf(bf, 1001)->plot_y == 3 && own.posCounters().teleHolds == 0 &&
+	       own.posCounters().teleNotHeld == 0);
+	return true;
+}
+
+// Ticket 0973 (unit-server-scene.md 17.7): a held unit's visual events wait behind its teleport hold and are drawn and given
+// to the controller when the EXE shows the teleports before them: a hide, a death and removal (the unit drawn as a ghost
+// with its seed), an embark; step by step over two teleports; the bound, an arrival, a walk and a combat give them; a load
+// drops them; off: 0971's rule.
+bool CaseHoldVisuals()
+{
+	auto T = [](uint32_t seq, uint16_t kind, int id, int a2, int turn, int a3 = 0) {
+		SrvFeed::Event e = Ev(seq, kind, 0, id, a2, a3);
+		e.turn = turn;
+		return e;
+	};
+	const uint8_t V = cu::kFlagVisible;
+	FakePort port;
+	std::vector<SrvFeed::Event> creates;
+	for(int i = 0; i < 9; ++i)
+	{
+		port.units.push_back(Rec(0, 1001 + i, 7, 23 + i, 4, V, 0, 100, (uint32_t)(1 + i)));
+		creates.push_back(T((uint32_t)(1 + i), SrvFeed::kUnitCreated, 1001 + i, 7, 1));
+	}
+	port.players = {Player(0, 3, 5, 0)};
+	auto at = [&port](int id) -> SrvFeed::UnitRecord& {
+		for(SrvFeed::UnitRecord& r : port.units)
+			if(r.id == id)
+				return r;
+		return port.units[0];
+	};
+	auto drop = [&port](int id) {
+		for(size_t i = 0; i < port.units.size(); ++i)
+			if(port.units[i].id == id)
+			{
+				port.units.erase(port.units.begin() + (ptrdiff_t)i);
+				return;
+			}
+	};
+	UnitsCore core(port, Log);
+	core.setDatabase(TestLookups(), nullptr);
+	AnimFeed af;
+	core.setPositionsExe(true);
+	core.setAnimFeed(&af);
+	EXPECT(core.holdVisuals());
+	core.onBatch(BatchOf(creates), 0);
+	BuiltFrame bf;
+	core.build(nullptr, nullptr, 0, bf, 10);
+	af.start();
+	ca::TimelineFrame f;
+	std::vector<cu::PlayerInput> pl;
+	af.close(core, 0, 10, f, pl);
+	std::vector<SrvFeed::Event> roots = {Mark(10, 300, 1)};
+	for(int i = 0; i < 9; ++i)
+		roots.push_back(Pos((uint32_t)(11 + i), 0, 1001 + i, 100.0f + 10.0f * (float)i, 200, 2));
+	core.onBatch(BatchOf(roots), 10);
+	core.build(nullptr, nullptr, 10, bf, 11);
+	af.close(core, 10, 11, f, pl);
+	const PosCounters& p = core.posCounters();
+	SrvFeed::UnitRecord r;
+	const cu::UnitInput* u = nullptr;
+
+	// (1) a teleport and a hide in one batch: held (0971 read the table after the batch: hidden, not held) and the hide waits;
+	// the unit is drawn visible at its root and the controller gets only the place; the EXE's position gives the hide
+	at(1001).plot = 33;
+	at(1001).flags = 0;
+	core.onBatch(BatchOf({T(20, SrvFeed::kUnitTeleported, 1001, 33, 1), T(21, SrvFeed::kUnitVisibility, 1001, 0, 1)}), 20);
+	EXPECT(p.teleHolds == 1 && p.teleNotHeld == 0 && p.visFrozen == 1 && p.visQueued == 1 && p.visHides == 1 && core.frozen(0, 1001) &&
+	       core.visualsWaiting() == 1);
+	EXPECT(core.record(0, 1001, r) && (r.flags & V) && r.plot == 33);
+	core.build(nullptr, nullptr, 20, bf, 12);
+	u = UnitOf(bf, 1001);
+	EXPECT(u && u->has_root && u->root_x == 100 && (u->flags & V) && p.visFrozenFrames == 1);
+	af.close(core, 20, 12, f, pl);
+	EXPECT(Kinds(f) == "place:1001");
+	core.onBatch(BatchOf({Mark(22, 301, 1), Pos(23, 0, 1001, 164, 200, 2)}), 30);
+	EXPECT(p.visGiven == 1 && p.visByPos == 1 && !core.frozen(0, 1001) && p.teleByPos == 1 && core.record(0, 1001, r) && !(r.flags & V));
+	core.build(nullptr, nullptr, 30, bf, 13);
+	EXPECT(!UnitOf(bf, 1001));   // hidden with blend 0: gone at once, now
+	af.close(core, 30, 13, f, pl);
+	EXPECT(Kinds(f) == "visibility:1001");
+
+	// (2) a death in combat and the removal behind a hold: the unit is drawn from its last record with its seed (a ghost)
+	// until the EXE's position; then the controller gets destroyed and remove and the scene forgets it
+	at(1002).plot = 34;
+	core.onBatch(BatchOf({T(24, SrvFeed::kUnitTeleported, 1002, 34, 1)}), 40);
+	drop(1002);
+	core.onBatch(BatchOf({T(25, SrvFeed::kUnitDestroyedInCombat, 1002, 0, 1), T(26, SrvFeed::kUnitDestroyed, 1002, 0, 1)}), 50);
+	uint32_t seed = 0;
+	EXPECT(p.visDeaths == 1 && p.visRemovals == 1 && core.frozen(0, 1002) && core.record(0, 1002, r) && r.id == 1002 && r.plot == 34 &&
+	       !(r.flags & cu::kFlagDead) && core.seedOf(0, 1002, seed));
+	core.build(nullptr, nullptr, 50, bf, 14);
+	u = UnitOf(bf, 1002);
+	EXPECT(u && u->has_root && u->root_x == 110 && u->formation_seed == seed && p.visGhostFrames == 1);
+	af.close(core, 50, 14, f, pl);
+	EXPECT(Kinds(f) == "place:1002");
+	core.onBatch(BatchOf({Pos(27, 0, 1002, 174, 200, 2)}), 60);
+	EXPECT(p.visByPos == 3 && !core.frozen(0, 1002) && !core.record(0, 1002, r) && p.unknownUnit == 0);
+	core.build(nullptr, nullptr, 60, bf, 15);
+	EXPECT(!UnitOf(bf, 1002));
+	af.close(core, 60, 15, f, pl);
+	EXPECT(Kinds(f) == "destroyed:1002,remove:1002");
+	core.onBatch(BatchOf({Pos(28, 0, 1002, 180, 200, 2)}), 61);   // the EXE's next hop of the dead unit: not held any more
+	EXPECT(p.unknownUnit == 1);
+
+	// (3) an embark behind a hold: the land figure until the EXE's position, then the controller's model swap and the
+	// embarked art
+	at(1003).plot = 35;
+	core.onBatch(BatchOf({T(29, SrvFeed::kUnitTeleported, 1003, 35, 1)}), 70);
+	at(1003).flags = V | cu::kFlagEmbarked;
+	core.onBatch(BatchOf({T(30, SrvFeed::kUnitEmbark, 1003, 1, 1)}), 80);
+	EXPECT(p.visEmbarks == 1 && p.teleByEmbark == 0 && core.record(0, 1003, r) && !(r.flags & cu::kFlagEmbarked));
+	core.build(nullptr, nullptr, 80, bf, 16);
+	u = UnitOf(bf, 1003);
+	EXPECT(u && u->art_row.empty() && !(u->flags & cu::kFlagEmbarked) && u->root_x == 120);
+	af.close(core, 80, 16, f, pl);
+	EXPECT(Kinds(f) == "place:1003");
+	core.onBatch(BatchOf({Pos(31, 0, 1003, 184, 200, 2)}), 90);
+	core.build(nullptr, nullptr, 90, bf, 17);
+	u = UnitOf(bf, 1003);
+	EXPECT(u && u->art_row == "ART_DEF_UNIT_U_POLYNESIAN_WAR_CANOE" && (u->flags & cu::kFlagEmbarked) && u->root_x == 184);
+	af.close(core, 90, 17, f, pl);
+	EXPECT(Kinds(f) == "remove:1003,create:1003");
+
+	// (4) step by step: teleport, hide, teleport, show; the first position (the first teleport's) gives the hide, the
+	// second gives the queued teleport's place and the show
+	at(1004).plot = 36;
+	at(1004).flags = 0;
+	core.onBatch(BatchOf({T(32, SrvFeed::kUnitTeleported, 1004, 36, 1), T(33, SrvFeed::kUnitVisibility, 1004, 0, 1)}), 100);
+	at(1004).plot = 37;
+	at(1004).flags = V;
+	core.onBatch(BatchOf({T(34, SrvFeed::kUnitTeleported, 1004, 37, 1), T(35, SrvFeed::kUnitVisibility, 1004, 1, 1)}), 110);
+	EXPECT(core.visualsWaiting() == 3 && p.teleRenewed == 1 && p.teleHolds == 4);
+	af.close(core, 110, 18, f, pl);
+	EXPECT(Kinds(f) == "place:1004");
+	core.onBatch(BatchOf({Pos(36, 0, 1004, 190, 200, 2)}), 120);
+	EXPECT(core.visualsWaiting() == 2 && core.frozen(0, 1004) && core.record(0, 1004, r) && !(r.flags & V) && p.visByPos == 5);
+	core.build(nullptr, nullptr, 120, bf, 19);
+	EXPECT(!UnitOf(bf, 1004));
+	af.close(core, 120, 19, f, pl);
+	EXPECT(Kinds(f) == "visibility:1004");
+	core.onBatch(BatchOf({Pos(37, 0, 1004, 200, 200, 2)}), 130);
+	EXPECT(core.visualsWaiting() == 0 && !core.frozen(0, 1004) && p.visByPos == 7);
+	core.build(nullptr, nullptr, 130, bf, 20);
+	u = UnitOf(bf, 1004);
+	EXPECT(u && u->root_x == 200);
+	af.close(core, 130, 20, f, pl);
+	EXPECT(Kinds(f) == "place:1004,visibility:1004");
+
+	// (5) the bound: no position for kHoldTeleportTurns game turns gives the hold's events with its end
+	at(1005).plot = 38;
+	at(1005).flags = 0;
+	core.onBatch(BatchOf({T(38, SrvFeed::kUnitTeleported, 1005, 38, 1), T(39, SrvFeed::kUnitVisibility, 1005, 0, 1)}), 140);
+	EXPECT(core.frozen(0, 1005));
+	core.onBatch(BatchOf({T(40, SrvFeed::kUnitShouldDimFlag, 1009, 0, 3)}), 150);
+	EXPECT(p.visByTurn == 1 && p.teleByTurn == 1 && !core.frozen(0, 1005));
+	core.build(nullptr, nullptr, 150, bf, 21);
+	EXPECT(!UnitOf(bf, 1005));
+	EXPECT(LogCount("units: positions: visual events behind holds at turn 3: frozen=5 queued=8 (hide=3 show=1 embark=1 died=1 "
+	                "removed=1)") == 1);
+
+	// (6) a combat naming a held unit gives its queue (fights take a fighter's events as before 0973) and its later removal
+	// passes at once
+	at(1006).plot = 39;
+	SrvFeed::Batch cb = BatchOf({T(41, SrvFeed::kUnitTeleported, 1006, 39, 3), T(42, SrvFeed::kUnitDestroyedInCombat, 1006, 0, 3),
+	                             T(43, SrvFeed::kUnitCombat, 1006, 0, 3), T(44, SrvFeed::kUnitDestroyed, 1006, 0, 3)});
+	cb.combats = {Combat(43, SrvFeed::kUnitCombat, 0, 1006, 0, 1009, 0)};
+	drop(1006);
+	core.onBatch(cb, 160);
+	EXPECT(p.visByFight == 1 && p.visRemovals == 1 && !core.frozen(0, 1006) && !core.record(0, 1006, r));
+	af.close(core, 160, 22, f, pl);
+	// (5)'s place and hide, given by the bound; 1006's place has no record at the close (removed in its batch): dropped, as
+	// before 0973
+	EXPECT(Kinds(f) == "place:1005,visibility:1005,destroyed:1006,remove:1006");
+
+	// (7) an arrival record gives the queue; (8) a walk gives it before its move
+	at(1007).plot = 40;
+	at(1007).flags = 0;
+	core.onBatch(BatchOf({T(45, SrvFeed::kUnitTeleported, 1007, 40, 3), T(46, SrvFeed::kUnitVisibility, 1007, 0, 3)}), 170);
+	core.onBatch(BatchOf({Pos(47, 0, 1007, 0, 0, 0, true)}), 180);
+	EXPECT(p.visByArrival == 1 && p.teleByArrival == 1 && !core.frozen(0, 1007));
+	at(1008).plot = 41;
+	at(1008).flags = 0;
+	core.onBatch(BatchOf({T(48, SrvFeed::kUnitTeleported, 1008, 41, 3), T(49, SrvFeed::kUnitVisibility, 1008, 0, 3)}), 190);
+	at(1008).flags = V;
+	core.onBatch(MoveBatch(50, 0, 1008, 42), 200);
+	EXPECT(p.visByOther == 1 && !core.frozen(0, 1008) && core.walking(0, 1008));
+	af.close(core, 200, 23, f, pl);
+	EXPECT(Kinds(f) == "place:1007,visibility:1007,place:1008,visibility:1008,move:1008");   // 1007 did not walk: no arrive
+
+	// (9) a load drops what waits
+	at(1009).plot = 43;
+	at(1009).flags = 0;
+	core.onBatch(BatchOf({T(51, SrvFeed::kUnitTeleported, 1009, 43, 3), T(52, SrvFeed::kUnitVisibility, 1009, 0, 3)}), 210);
+	EXPECT(core.frozen(0, 1009) && core.visualsWaiting() == 1);
+	core.onBatch(BatchOf({Ev(53, SrvFeed::kLoadBegin, 0, 0)}), 220);
+	EXPECT(p.visDropped == 1 && core.visualsWaiting() == 0 && !core.frozen(0, 1009));
+	EXPECT(p.visGiven == p.visByPos + p.visByArrival + p.visByTurn + p.visByQuiet + p.visByFight + p.visByOther &&
+	       p.visQueued == p.visGiven + p.visDropped);
+	EXPECT(p.teleHolds == p.teleByPos + p.teleByArrival + p.teleByTurn + p.teleByHide + p.teleByEmbark + p.teleByQuiet + p.teleByGone +
+	                          p.teleByOther);
+
+	// off: 0971's rule (the teleport of a unit the table holds hidden after its batch is not held; nothing waits)
+	FakePort p2;
+	p2.units = {Rec(0, 1001, 7, 23, 4, V, 0, 100, 1)};
+	p2.players = port.players;
+	UnitsCore off(p2, Log);
+	off.setDatabase(TestLookups(), nullptr);
+	off.setPositionsExe(true);
+	off.setHoldVisuals(false);
+	off.onBatch(BatchOf({T(1, SrvFeed::kUnitCreated, 1001, 7, 1)}), 0);
+	off.onBatch(BatchOf({Pos(2, 0, 1001, 100, 200, 2)}), 10);
+	p2.units[0].plot = 33;
+	p2.units[0].flags = 0;
+	off.onBatch(BatchOf({T(3, SrvFeed::kUnitTeleported, 1001, 33, 1), T(4, SrvFeed::kUnitVisibility, 1001, 0, 1)}), 20);
+	EXPECT(off.posCounters().teleNotHeld == 1 && off.posCounters().visQueued == 0 && !off.frozen(0, 1001));
+	return true;
+}
+
+// F9 with a teleport hold: a walk begun while held and never shown ends by F9 with the unit at its plot.
+bool CasePositionsTeleportHoldQuiet()
+{
+	FakePort port;
+	port.units = {Rec(0, 1001, 7, 23, 4, cu::kFlagVisible, 0, 100, 1)};
+	port.players = {Player(0, 3, 5, 0)};
+	UnitsCore core(port, Log);
+	core.setDatabase(TestLookups(), nullptr);
+	core.setPositionsExe(true);
+	core.onBatch(BatchOf({Ev(1, SrvFeed::kUnitCreated, 0, 1001, 7)}), 0);
+	BuiltFrame bf;
+	core.build(nullptr, nullptr, 0, bf, 1);
+	port.units[0].plot = 24;
+	core.onBatch(BatchOf({Ev(2, SrvFeed::kUnitTeleported, 0, 1001, 24)}), 10);
+	port.units[0].plot = 26;
+	core.onBatch(MoveBatch(3, 0, 1001, 26), 20);
+	core.build(nullptr, nullptr, 20, bf, 2);
+	EXPECT(UnitOf(bf, 1001)->plot_x == 3 && core.walking(0, 1001) && core.posCounters().teleHolds == 1);
+	// ticket 0974: frames alone do not end it (was: kWalkStartQuietFrames); a unit event of turn 3 (two after the kind 12's) does
+	for(int64_t fr = 3; fr <= 3 + kWalkStartQuietFrames + 1; ++fr)
+		core.build(nullptr, nullptr, (double)fr, bf, fr);
+	EXPECT(core.walking(0, 1001) && core.posCounters().teleByQuiet == 0 && UnitOf(bf, 1001)->plot_x == 3);
+	SrvFeed::Event t3 = Ev(4, SrvFeed::kUnitShouldDimFlag, 0, 1001, 0);
+	t3.turn = 3;
+	core.onBatch(BatchOf({t3}), 30);
+	core.build(nullptr, nullptr, 30, bf, 5 + kWalkStartQuietFrames);
+	EXPECT(!core.walking(0, 1001) && core.posCounters().teleByQuiet == 1 && core.posCounters().quietByTurn == 1 &&
+	       UnitOf(bf, 1001)->plot_x == 6);
+	return true;
+}
+
+// Ticket 0974 (unit-server-scene.md 17.8): F9's start bound counts game turns, never frames (0971's bound). Under
+// AiSkipVisualDrain the EXE holds queue B for a whole AI phase (up to 245 frames on the huge t350 save), so an AI walk
+// (quick movement off) gets its first position only at the phase's end: the walk stays open, the unit at the plot it left,
+// however many frames pass. A unit event kHoldTeleportTurns game turns after the walk's newest kind 12 ends a walk that
+// never got a position (arrive, the unit at its plot, one line). Without any game turn (none since the start or a load)
+// the frame bound kWalkStartQuietFrames stays; after the first position F9's kWalkQuietFrames is unchanged.
+bool CasePositionsWalkStartTurnBound()
+{
+	auto T = [](SrvFeed::Event e, int turn) {
+		e.turn = turn;
+		return e;
+	};
+	auto Walk = [](uint32_t seq, int id, int to, int turn) {
+		SrvFeed::Batch b = MoveBatch(seq, 0, id, to);
+		b.events[0].turn = turn;
+		return b;
+	};
+	FakePort port;
+	port.units = {Rec(0, 1001, 7, 23, 4, cu::kFlagVisible, 0, 100, 1), Rec(0, 1002, 7, 24, 4, cu::kFlagVisible, 0, 100, 2),
+	              Rec(0, 1003, 7, 25, 4, cu::kFlagVisible, 0, 100, 3)};
+	port.players = {Player(0, 3, 5, 0)};
+	UnitsCore core(port, Log);
+	core.setDatabase(TestLookups(), nullptr);
+	AnimFeed af;
+	core.setPositionsExe(true);
+	core.setAnimFeed(&af);
+	core.setLedger(true);
+	core.onBatch(BatchOf({T(Ev(1, SrvFeed::kUnitCreated, 0, 1001, 7), 5), T(Ev(2, SrvFeed::kUnitCreated, 0, 1002, 7), 5),
+	                      T(Ev(3, SrvFeed::kUnitCreated, 0, 1003, 7), 5)}),
+	             0);
+	BuiltFrame bf;
+	core.build(nullptr, nullptr, 0, bf, 10);
+	af.start();
+	ca::TimelineFrame f;
+	std::vector<cu::PlayerInput> pl;
+	af.close(core, 0, 10, f, pl);
+	// (1) an AI walk of turn 5 in a 245-frame AI phase: no position until the phase's end; the walk stays open and the
+	// unit stands at the plot it left (23 = (3, 2)), as the EXE's unit and its flag do
+	port.units[0].plot = 26;
+	core.onBatch(Walk(4, 1001, 26, 5), 20);
+	int64_t fr = 11;
+	for(; fr <= 10 + 245; ++fr)
+		core.build(nullptr, nullptr, (double)fr, bf, fr);
+	const cu::UnitInput* u = UnitOf(bf, 1001);
+	EXPECT(core.walking(0, 1001) && core.posCounters().quietEnds == 0 && u && !u->has_root && u->plot_x == 3 && u->plot_y == 2);
+	af.close(core, 255, 255, f, pl);
+	EXPECT(Kinds(f) == "move:1001");
+	// a unit event of the next turn keeps it (under AiDrainUnordered = 0 the EXE's replay of turn 5 runs into turn 6)
+	core.onBatch(BatchOf({T(Ev(5, SrvFeed::kUnitShouldDimFlag, 0, 1003, 0), 6)}), 30);
+	for(; fr <= 400; ++fr)
+		core.build(nullptr, nullptr, (double)fr, bf, fr);
+	EXPECT(core.walking(0, 1001) && core.posCounters().quietEnds == 0 && UnitOf(bf, 1001)->plot_x == 3);
+	// the EXE's replay at the phase's end: its first position, then its arrival: the walk ends by the arrival, no F9
+	core.onBatch(BatchOf({Pos(6, 0, 1001, 150, 140, 2)}), 40);
+	core.build(nullptr, nullptr, (double)fr, bf, fr);
+	++fr;
+	u = UnitOf(bf, 1001);
+	EXPECT(u && u->has_root && u->root_x == 150 && core.walking(0, 1001));
+	core.onBatch(BatchOf({Pos(7, 0, 1001, 160, 140, 2, true)}), 50);
+	core.build(nullptr, nullptr, (double)fr, bf, fr);
+	++fr;
+	EXPECT(!core.walking(0, 1001) && core.posCounters().arrived == 1 && core.posCounters().quietEnds == 0);
+	af.close(core, 410, 410, f, pl);
+	EXPECT(Kinds(f) == "arrive:1001");
+	// (2) a walk the EXE never shows: 1002's walk of turn 6 is kept through 3 x kWalkStartQuietFrames frames and a unit event
+	// of turn 7, and ended by the first unit event of turn 8 (kHoldTeleportTurns after 6): arrive, the unit at its plot
+	// (36 = (6, 3)), one line
+	port.units[1].plot = 36;
+	core.onBatch(Walk(8, 1002, 36, 6), 60);
+	af.close(core, 420, 420, f, pl);
+	EXPECT(Kinds(f) == "move:1002");
+	const int64_t fr2 = fr;
+	for(; fr < fr2 + 3 * kWalkStartQuietFrames; ++fr)
+		core.build(nullptr, nullptr, (double)fr, bf, fr);
+	EXPECT(core.walking(0, 1002) && core.posCounters().quietEnds == 0 && UnitOf(bf, 1002)->plot_x == 4);
+	core.onBatch(BatchOf({T(Ev(9, SrvFeed::kUnitShouldDimFlag, 0, 1003, 0), 7)}), 70);
+	core.build(nullptr, nullptr, (double)fr, bf, fr);
+	++fr;
+	EXPECT(core.walking(0, 1002) && core.posCounters().quietEnds == 0);
+	core.onBatch(BatchOf({T(Ev(10, SrvFeed::kUnitShouldDimFlag, 0, 1003, 0), 8)}), 80);
+	core.build(nullptr, nullptr, (double)fr, bf, fr);
+	++fr;
+	u = UnitOf(bf, 1002);
+	EXPECT(!core.walking(0, 1002) && core.posCounters().quietEnds == 1 && core.posCounters().quietByTurn == 1 && u && !u->has_root &&
+	       u->plot_x == 6 && u->plot_y == 3);
+	af.close(core, 800, 800, f, pl);
+	EXPECT(Kinds(f) == "arrive:1002");
+	EXPECT(LogCount("F9: the walk of unit (0, 1002) (kind 12 seq 8) ended by the turn bound: no first position since its kind 12 of "
+	                "turn 6, now turn 8") == 1 &&
+	       LogCount("LOUD") == 0);
+	EXPECT(std::string(core.ledger().back().end) == "quiet" && core.ledger().back().firstPosSeq == 0);
+	// (3) a second kind 12 before the first position renews the bound: 1001 walks at turn 8 and again at turn 9; an event of
+	// turn 10 keeps it (9 + 2 = 11), one of turn 11 ends it
+	port.units[0].plot = 27;
+	core.onBatch(Walk(11, 1001, 27, 8), 90);
+	port.units[0].plot = 28;
+	core.onBatch(Walk(12, 1001, 28, 9), 100);
+	core.onBatch(BatchOf({T(Ev(13, SrvFeed::kUnitShouldDimFlag, 0, 1003, 0), 10)}), 110);
+	core.build(nullptr, nullptr, (double)fr, bf, fr);
+	++fr;
+	EXPECT(core.walking(0, 1001) && core.posCounters().quietEnds == 1 && UnitOf(bf, 1001)->plot_x == 6);   // left 26 = (6, 2)
+	core.onBatch(BatchOf({T(Ev(14, SrvFeed::kUnitShouldDimFlag, 0, 1003, 0), 11)}), 120);
+	core.build(nullptr, nullptr, (double)fr, bf, fr);
+	++fr;
+	EXPECT(!core.walking(0, 1001) && core.posCounters().quietEnds == 2 && UnitOf(bf, 1001)->plot_x == 8);
+	// (4) after the first position F9's frame bound is unchanged: kWalkQuietFrames drawn frames with no position end it
+	port.units[2].plot = 35;
+	core.onBatch(Walk(15, 1003, 35, 11), 130);
+	core.onBatch(BatchOf({Pos(16, 0, 1003, 300, 140, 2)}), 140);
+	const int64_t fr4 = fr;
+	for(; fr <= fr4 + kWalkQuietFrames; ++fr)
+		core.build(nullptr, nullptr, (double)fr, bf, fr);
+	EXPECT(core.walking(0, 1003) && core.posCounters().quietEnds == 2);
+	core.build(nullptr, nullptr, (double)fr, bf, fr);
+	EXPECT(!core.walking(0, 1003) && core.posCounters().quietEnds == 3 && core.posCounters().quietByTurn == 2 &&
+	       LogCount("(kind 12 seq 15) ended by the rule: no position for") == 1);
+	// (5) no game turn at all (events of turn -1 since the start): the frame bound kWalkStartQuietFrames stays
+	g_log.clear();
+	FakePort p2;
+	p2.units = {Rec(0, 1001, 7, 23, 4, cu::kFlagVisible, 0, 100, 1)};
+	p2.players = {Player(0, 3, 5, 0)};
+	UnitsCore c2(p2, Log);
+	c2.setDatabase(TestLookups(), nullptr);
+	c2.setPositionsExe(true);
+	c2.onBatch(BatchOf({T(Ev(1, SrvFeed::kUnitCreated, 0, 1001, 7), -1)}), 0);
+	c2.build(nullptr, nullptr, 0, bf, 1);
+	p2.units[0].plot = 26;
+	c2.onBatch(Walk(2, 1001, 26, -1), 10);
+	for(fr = 2; fr <= 2 + kWalkStartQuietFrames; ++fr)
+		c2.build(nullptr, nullptr, (double)fr, bf, fr);
+	EXPECT(c2.walking(0, 1001) && c2.posCounters().lastTurn == -1);
+	c2.build(nullptr, nullptr, (double)fr, bf, fr);
+	EXPECT(!c2.walking(0, 1001) && c2.posCounters().quietEnds == 1 && c2.posCounters().quietByTurn == 0 &&
+	       LogCount("ended by the rule: no first position for") == 1 &&
+	       UnitOf(bf, 1001)->plot_x == 6);
 	return true;
 }
 
@@ -4506,6 +5045,10 @@ const Case kCases[] = {
     {"positions_root", CasePositionsRoot, false},
     {"positions_walk", CasePositionsWalk, false},
     {"positions_quiet_rule", CasePositionsQuietRule, false},
+    {"positions_teleport_hold", CasePositionsTeleportHold, false},   // ticket 0971
+    {"positions_teleport_hold_quiet", CasePositionsTeleportHoldQuiet, false},
+    {"positions_walk_start_turn_bound", CasePositionsWalkStartTurnBound, false},   // ticket 0974
+    {"positions_hold_visuals", CaseHoldVisuals, false},   // ticket 0973
     {"positions_f7", CasePositionsF7, false},
     {"positions_cull", CasePositionsCull, false},
     {"load_setup_rule", CaseLoadSetupRule, false},     // ticket 0502

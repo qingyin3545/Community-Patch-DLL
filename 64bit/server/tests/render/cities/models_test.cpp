@@ -1212,9 +1212,25 @@ static void CaseModeOpenBounds()
 		m.frame(true, true);   // after the failure nothing more is written
 		CHECK(m.block.changes == ch && m.block.word == 0);
 	}
-	// (b) an open that keeps "making progress" but never ends: the ceiling render_models_open_max_ms
+	// (b) ticket 0947: a slow open that keeps making progress is never ended by time alone (default ceiling: none)
 	{
 		ModeRig m(true, false);
+		m.frame(false, false);
+		m.w.onOpenBegin(m.t);
+		int s = 0;
+		for(; s < 1500 && !m.w.failed(why); ++s)
+		{
+			m.poll(false, false, true, 1000);
+			m.w.onOpenProgress(m.t);
+		}
+		CHECK(s == 1500 && !m.w.failed(why) && m.w.openCounters().maxFatal == 0 && m.w.openCounters().stallFatal == 0);
+		m.w.onOpenEnd(true, nullptr, m.t);
+		CHECK(!m.w.failed(why) && m.w.openCounters().state == ModelOpenCounters::kOpen);
+	}
+	// (b) a progressing open past an explicit ceiling (render_models_open_max_ms=600000 set by the option): still ends it
+	{
+		ModeRig m(true, false);
+		m.w.setOpenBounds(kModelsOpenStallMsDefault, 600000.0);
 		m.frame(false, false);
 		m.w.onOpenBegin(m.t);
 		int s = 0;

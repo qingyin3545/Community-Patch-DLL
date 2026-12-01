@@ -962,6 +962,19 @@ units), also after a pillage, a removal and rebuilding, an era change with one t
 curve; 0 EXE field and track records, 0 field and margin cells. The buildings appear about 6 s after the server's
 production of the load is in force (the held farm ends).
 
+### 2.6.4 The pillaged look of a farm's fields (ticket 0891, 2026-11-29) [C unless marked]
+
+A pillaged farm in stock shows three things: the smoke (`ART_DEF_VEFFECT_FARM_PILLAGED_SMOKE_01`, the EXE's farm
+manager on state 8, above), the `PL_` building model (`farm-fields-layout.md` 16.1) and a Crops_Damage overlay over each
+field, drawn at Crops_Damage's own priority from `farm_types.xml` (VP: 0.51, over the fields' 0.5). With
+`ServerFarmFields = 1` the server makes the overlay as a second decal of the field's outline; until 0891 it drew every
+field decal at 0.5, so the overlay tied its field, sorted first and was covered: the players' "only the smoke shows"
+(0.1b5h1). Since 0891 each field takes its variant's own priority (Crops_Asia's 0.8 as well). Live [L, 2026-11-29,
+26577625, VP 5.5]: stock keeps a pillaged farm's field colour in play and shows the damage look after a reload; main's
+server never showed it; the fix shows it from the pillage on. Which of the two the server draws is `[Extras]
+FixPillageAtOnce` (ticket 0891, D328: default 1 = at once; 0 = stock's rule, the look of the load). Cause, fix, the key,
+tests and the live arms: `farm-fields-layout.md` 17.
+
 ### 2.7 The plot mask grid 0xBA392C [C]
 
 A map-wide byte mask that the landmark placers test with 0x4365E0 (point, bits). Cells are 2 world units in x and

@@ -30,7 +30,7 @@ enum LogOnce : uint32_t
 
 RingSource::RingSource(uint32_t slots, uint32_t sync)
 	: m_wantSlots(slots < VPFRAME_MIN_SLOTS ? VPFRAME_MIN_SLOTS : slots > VPFRAME_MAX_SLOTS ? VPFRAME_MAX_SLOTS : slots),
-	  m_wantSync(sync == VPSYNC_CPU ? VPSYNC_CPU : VPSYNC_FENCE)
+	  m_wantSync(sync == VPSYNC_CPU ? VPSYNC_CPU : VPSYNC_FENCE), m_cfgSync(m_wantSync)
 {
 }
 
@@ -46,11 +46,16 @@ bool RingSource::open(ID3D11Device* dev, ID3D11DeviceContext* ctx, const wchar_t
 		return false;
 	}
 	m_dev = dev; m_ctx = ctx;
-	if (FAILED(dev->QueryInterface(__uuidof(ID3D11Device5), (void**)&m_dev5)) ||
-		FAILED(ctx->QueryInterface(__uuidof(ID3D11DeviceContext4), (void**)&m_ctx4)))
+	// ticket 0875: the local reason for CPU sync (VPFrameSyncWhy) goes with every request and into the LOUD line
+	m_localWhy = m_cfgSync == VPSYNC_CPU ? VPSYNCW_CONFIG : VPSYNCW_NONE; m_localCode = 0;
+	HRESULT qi = dev->QueryInterface(__uuidof(ID3D11Device5), (void**)&m_dev5);
+	if (SUCCEEDED(qi)) qi = ctx->QueryInterface(__uuidof(ID3D11DeviceContext4), (void**)&m_ctx4);
+	if (SUCCEEDED(qi) && m_testNoCtx4) qi = (HRESULT)m_testNoCtx4;   // test switch (stand-in only)
+	if (FAILED(qi))
 	{
 		SafeRelease(m_dev5); SafeRelease(m_ctx4);
-		m_log("ring source: no ID3D11Device5/ID3D11DeviceContext4: CPU sync requested");
+		m_log("ring source: no ID3D11Device5/ID3D11DeviceContext4 (hr 0x%08lX): CPU sync requested", (unsigned long)qi);
+		if (m_cfgSync == VPSYNC_FENCE) { m_localWhy = VPSYNCW_EXE_NO_CTX4; m_localCode = (uint32_t)qi; }
 	}
 	if (m_wantSync == VPSYNC_FENCE && ring::UnderWine())
 	{
@@ -59,6 +64,7 @@ bool RingSource::open(ID3D11Device* dev, ID3D11DeviceContext* ctx, const wchar_t
 		m_wantSync = VPSYNC_CPU;
 		m_log("ring source: running under Wine: CPU sync requested (Wine cannot open a fence shared by another process)");
 	}
+	if (m_cfgSync == VPSYNC_FENCE && ring::UnderWine() && !m_localWhy) m_localWhy = VPSYNCW_EXE_WINE;
 	IDXGIDevice* xd = nullptr; IDXGIAdapter* ad = nullptr;
 	if (SUCCEEDED(dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&xd)) && SUCCEEDED(xd->GetAdapter(&ad)))
 	{
@@ -84,7 +90,7 @@ bool RingSource::open(ID3D11Device* dev, ID3D11DeviceContext* ctx, const wchar_t
 	m_claimSeq = 0;
 	pub->exePid = GetCurrentProcessId();
 	m_owner = GetCurrentThreadId();
-	m_syncOverride = 0;
+	m_syncOverride = 0; m_overrideWhy = m_overrideCode = 0;
 	m_gen = m_genPid = 0; m_failedGen = m_failedPid = 0;
 	if (m_reqW && m_reqH) writeRequest();   // a re-open asks for a fresh generation (a fresh fence handle)
 	return true;
@@ -95,11 +101,22 @@ void RingSource::writeRequest()
 	VPFramePublish* pub = VPFRAME_PUBLISH(m_sec);
 	uint32_t sync = m_syncOverride ? m_syncOverride : m_wantSync;
 	if (sync == VPSYNC_FENCE && !m_ctx4) sync = VPSYNC_CPU;
+	// ticket 0875: why CPU is asked (the override's reason first: it came after the local one)
+	uint32_t why = VPSYNCW_NONE, code = 0;
+	if (sync == VPSYNC_CPU)
+	{
+		if (m_syncOverride && m_overrideWhy) { why = m_overrideWhy; code = m_overrideCode; }
+		else if (m_localWhy) { why = m_localWhy; code = m_localCode; }
+		else why = VPSYNCW_CONFIG;
+	}
 	pub->exePid = GetCurrentProcessId();
 	pub->reqSlots = m_wantSlots;
 	pub->reqWidth = m_reqW;
 	pub->reqHeight = m_reqH;
 	pub->reqSync = sync;
+	pub->reqSyncWhy = why;
+	pub->reqSyncCode = code;
+	pub->reqSamples = m_reqSamples;   // ticket 0809
 	MemoryBarrier();
 	m_reqSent = (uint32_t)InterlockedIncrement((volatile LONG*)&pub->reqSeq);
 	if (!m_reqSent) m_reqSent = (uint32_t)InterlockedIncrement((volatile LONG*)&pub->reqSeq);   // 0 means "none"
@@ -110,6 +127,15 @@ void RingSource::request(uint32_t width, uint32_t height)
 	if (width == m_reqW && height == m_reqH && m_reqSent) return;
 	m_reqW = width; m_reqH = height;
 	if (m_sec && width && height) writeRequest();
+}
+
+void RingSource::setSamples(uint32_t samples)
+{
+	if (samples < 1) samples = 1;
+	if (samples > 32) samples = 32;
+	if (samples == m_reqSamples) return;
+	m_reqSamples = samples;
+	if (m_sec && m_reqW && m_reqH && m_reqSent) writeRequest();   // a new generation for the new count
 }
 
 bool RingSource::serverOk()
@@ -209,6 +235,7 @@ bool RingSource::ensureRing()
 			m_fence = nullptr; ok = false;
 			if (!(m_logged & kLogFence)) { m_logged |= kLogFence; m_log("ring source: fence 0x%x for pid %u not opened (0x%08lX): CPU sync requested", rg.srvFenceHandleInExe, rg.exePidForHandle, hr); }
 			m_syncOverride = VPSYNC_CPU;
+			m_overrideWhy = VPSYNCW_EXE_OPEN_FENCE; m_overrideCode = (uint32_t)hr;   // ticket 0875
 			writeRequest();
 		}
 	}
@@ -257,9 +284,46 @@ bool RingSource::ensureRing()
 	}
 	m_gen = rg.generation; m_genPid = pid; m_ringSeq = seq; m_ringSync = rg.sync; m_slotCount = rg.slotCount;
 	m_w = rg.width; m_h = rg.height;
+	m_drawSamples = rg.drawSamples ? rg.drawSamples : 1;   // ticket 0809 (a server before it leaves 0)
 	m_stats.generations++;
-	m_log("ring source: generation %u of pid %u opened: %u slots %ux%u sync %s, textures %s", m_gen, pid, m_slotCount, m_w, m_h,
-		m_ringSync == VPSYNC_FENCE ? "fence" : "cpu", m_openedVia == VPSHARED_HANDLE ? "by handle" : "by name");
+	// ticket 0875: why this generation runs CPU sync: the server's answer names it (its own failure, or our request's
+	// reason); a server before 0875 leaves 0, then our own reason
+	m_why = VPSYNCW_NONE; m_whyCode = 0;
+	if (m_ringSync == VPSYNC_CPU)
+	{
+		if (rg.syncWhy) { m_why = rg.syncWhy; m_whyCode = rg.syncWhyCode; }
+		else if (m_syncOverride && m_overrideWhy) { m_why = m_overrideWhy; m_whyCode = m_overrideCode; }
+		else if (m_localWhy) { m_why = m_localWhy; m_whyCode = m_localCode; }
+		else m_why = VPSYNCW_CONFIG;
+	}
+	const bool fallback = ring::SyncWhyIsFallback(m_why);
+	char because[200] = "";
+	if (fallback) _snprintf_s(because, _TRUNCATE, " (%s, %s 0x%08lX)", ring::SyncWhyText(m_why), ring::SyncWhyCodeName(m_why), (unsigned long)m_whyCode);
+	else if (m_why) _snprintf_s(because, _TRUNCATE, " (%s)", ring::SyncWhyText(m_why));
+	char msaa[96] = "";   // ticket 0809: only when the world is multisampled or the server could not give the count asked
+	if (m_drawSamples > 1 || m_reqSamples > 1)
+		_snprintf_s(msaa, _TRUNCATE, ", world drawn at %u samples (asked %u)", m_drawSamples, m_reqSamples);
+	m_log("ring source: generation %u of pid %u opened: %u slots %ux%u sync %s%s, textures %s%s", m_gen, pid, m_slotCount, m_w, m_h,
+		m_ringSync == VPSYNC_FENCE ? "fence" : "cpu", because, m_openedVia == VPSHARED_HANDLE ? "by handle" : "by name", msaa);
+	// ticket 0875 (epic 0686 F1): a fallback to CPU sync is LOUD, once per distinct reason of this source; the fence's
+	// return after one is a plain line. Both forms begin "ring sync:" (the diagnostic report reads the last one).
+	if (fallback)
+	{
+		m_stats.cpuFallbacks++;
+		if (m_why != m_loudWhy || m_whyCode != m_loudCode)
+		{
+			m_loudWhy = m_why; m_loudCode = m_whyCode;
+			m_log("LOUD: ring sync: cpu, not the fence (generation %u of pid %u): %s (%s 0x%08lX; %s); the server's whole GPU time "
+				"of every frame is now on the lockstep chain, about +2.8 ms a frame on NVIDIA (ticket 0875)", m_gen, pid,
+				ring::SyncWhyText(m_why), ring::SyncWhyCodeName(m_why), (unsigned long)m_whyCode,
+				m_why <= VPSYNCW_EXE_OPEN_FENCE ? "found in this process" : "the server's step, from its answer");
+		}
+	}
+	else if (m_ringSync == VPSYNC_FENCE && m_loudWhy)
+	{
+		m_log("ring sync: fence again (generation %u of pid %u; after cpu: %s)", m_gen, pid, ring::SyncWhyText(m_loudWhy));
+		m_loudWhy = VPSYNCW_NONE; m_loudCode = 0;
+	}
 	return true;
 }
 

@@ -3,6 +3,8 @@
 #include "srv_fow_scene.h"
 #include "srv_render_scene.h"
 #include "c5r/water/water.h"   // worldFromGrid: the world box bit-equal to the EXE's globals
+#include "c5r/shaders/shadersection.h"   // ticket 0870: the FOWCell programs
+#include "c5r/terrainsets/terrainsets.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -65,10 +67,266 @@ void Mul(const float* a, const float* b, float* out)
 		}
 }
 
+// ---- ticket 0870: FOWLevel 0, FOW_System's prisms (fog-of-war.md 14). Own code, written from the behaviour described
+// there (D83: no decompiler output); the programs are read from the player's EXE at run time.
+c5r::Status CellHr(HRESULT h, const char* what)
+{
+	if(SUCCEEDED(h))
+		return c5r::Status::Ok();
+	char b[160];
+	_snprintf_s(b, sizeof(b), _TRUNCATE, "%s (hr 0x%08lx)", what, (unsigned long)h);
+	return c5r::Status::fail(h == E_OUTOFMEMORY ? c5r::Err::OutOfMemory : c5r::Err::Device, b);
+}
+
+const uint32_t kCellVerts = 30, kCellIndices = 48, kCellBatch = 1024;   // cells per vertex-buffer fill
+const uint32_t kCellCap = 16384;                                        // cells per view; more are dropped (counted)
+
+// One prism in the vertex order of FOW_System's buffer: the top's six corners, then per side i (corner i to i + 1) bottom i,
+// bottom i + 1, top i, top i + 1; corners (32, -21.333), (32, 21.333), (0, 42.667), (-32, 21.333), (-32, -21.333),
+// (0, -42.667) about the plot's centre [C 0x5BB6E0].
+struct CellVertex
+{
+	float pos[3];
+	float normal[3];
+	uint32_t colour;
+	uint32_t colour1;
+	float uv[2];
+};
+// (the EXE's floats: 21.3332996 = 0x41AAAA99, 42.6665993 = 0x422AAA99)
+const float kCellCorner[6][2] = {{32.0f, -21.3332996f}, {32.0f, 21.3332996f}, {0.0f, 42.6665993f},
+                                 {-32.0f, 21.3332996f}, {-32.0f, -21.3332996f}, {0.0f, -42.6665993f}};
+const uint32_t kCellTopColour = 0xFF202020u;
+const uint32_t kCellSideColour[6] = {0xFF2C2C2Cu, 0xFF343434u, 0xFF3C3C3Cu, 0xFF444444u, 0xFF343434u, 0xFF2C2C2Cu};
+// the top's fan (4 triangles) and per side 2 triangles, as the EXE's first index list (16 triangles)
+const uint32_t kCellTopIdx[12] = {5, 1, 0, 5, 4, 1, 1, 4, 2, 4, 3, 2};
+
+class FowCellRenderer
+{
+public:
+	~FowCellRenderer() { release(); }
+	void release()
+	{
+		SafeRelease(m_vs);
+		SafeRelease(m_ps);
+		SafeRelease(m_layout);
+		SafeRelease(m_vb);
+		SafeRelease(m_ib);
+		SafeRelease(m_cb);
+		SafeRelease(m_blend);
+		SafeRelease(m_depth);
+		SafeRelease(m_raster);
+	}
+	c5r::Status init(ID3D11Device* dev, const std::wstring& exe)
+	{
+		release();
+		if(!dev)
+			return c5r::Status::fail(c5r::Err::BadLayout, "FOWCell: no device");
+		const c5r::terrainsets::ShaderSetDesc* set = c5r::terrainsets::findSet("FOWCell");
+		if(!set)
+			return c5r::Status::fail(c5r::Err::NotFound, "terrainsets has no FOWCell set");
+		const c5r::terrainsets::PassDesc* p0 = nullptr;
+		for(const auto& pd : set->passes)
+			if(pd.index == 0)
+				p0 = &pd;
+		if(!p0)
+			return c5r::Status::fail(c5r::Err::NotFound, "FOWCell pass 0 not described");
+		c5r::shaders::ShaderSection sec;
+		C5R_TRY(sec.open(exe));
+		const c5r::shaders::ShaderBlob* bv = p0->sm50[0] ? sec.findByVa(p0->sm50[0]) : nullptr;
+		const c5r::shaders::ShaderBlob* bp = p0->sm50[1] ? sec.findByVa(p0->sm50[1]) : nullptr;
+		if(!bv || bv->stage != c5r::shaders::Stage::Vertex || !bp || bp->stage != c5r::shaders::Stage::Pixel)
+			return c5r::Status::fail(c5r::Err::NotFound, "FOWCell pass 0 programs not in the EXE's .shader section");
+		C5R_TRY(CellHr(dev->CreateVertexShader(bv->bytes, bv->size, nullptr, &m_vs), "CreateVertexShader (FOWCell)"));
+		C5R_TRY(CellHr(dev->CreatePixelShader(bp->bytes, bp->size, nullptr, &m_ps), "CreatePixelShader (FOWCell)"));
+		// the EXE's vertex (stride 40, as FOWDrawMask's): POSITION float3, NORMAL float3, COLOR rgba8, a second colour,
+		// TEXCOORD float2 [C 0x5BB6E0 writes position and colour; the VS reads POSITION and COLOR]
+		const D3D11_INPUT_ELEMENT_DESC el[4] = {
+		    {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+		    {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
+		    {"COLOR", 0, DXGI_FORMAT_B8G8R8A8_UNORM, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0},
+		    {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 32, D3D11_INPUT_PER_VERTEX_DATA, 0}};
+		C5R_TRY(CellHr(dev->CreateInputLayout(el, 4, bv->bytes, bv->size, &m_layout), "CreateInputLayout (FOWCell)"));
+		D3D11_BUFFER_DESC d = {};
+		d.ByteWidth = kCellBatch * kCellVerts * sizeof(CellVertex);
+		d.Usage = D3D11_USAGE_DYNAMIC;
+		d.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+		d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		C5R_TRY(CellHr(dev->CreateBuffer(&d, nullptr, &m_vb), "CreateBuffer (FOWCell vertices)"));
+		{
+			std::vector<uint32_t> ix;
+			ix.reserve(kCellBatch * kCellIndices);
+			for(uint32_t c = 0; c < kCellBatch; ++c)
+			{
+				const uint32_t base = c * kCellVerts;
+				for(uint32_t k : kCellTopIdx)
+					ix.push_back(base + k);
+				for(uint32_t i = 0; i < 6; ++i)
+				{
+					const uint32_t b = base + 7 + 4 * i;
+					const uint32_t t[6] = {b + 1, b, b - 1, b + 1, b + 2, b};
+					ix.insert(ix.end(), t, t + 6);
+				}
+			}
+			D3D11_BUFFER_DESC id = {};
+			id.ByteWidth = (UINT)(ix.size() * sizeof(uint32_t));
+			id.Usage = D3D11_USAGE_IMMUTABLE;
+			id.BindFlags = D3D11_BIND_INDEX_BUFFER;
+			D3D11_SUBRESOURCE_DATA s = {ix.data(), 0, 0};
+			C5R_TRY(CellHr(dev->CreateBuffer(&id, &s, &m_ib), "CreateBuffer (FOWCell indices)"));
+		}
+		D3D11_BUFFER_DESC cd = {};
+		cd.ByteWidth = 64;
+		cd.Usage = D3D11_USAGE_DYNAMIC;
+		cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		cd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		C5R_TRY(CellHr(dev->CreateBuffer(&cd, nullptr, &m_cb), "CreateBuffer (FOWCell constants)"));
+		// opaque (pass 0 writes alpha 1), depth tested and written, no culling [I: the material's states not traced]
+		D3D11_BLEND_DESC b = {};
+		b.RenderTarget[0].BlendEnable = FALSE;
+		b.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+		b.RenderTarget[0].DestBlend = D3D11_BLEND_ZERO;
+		b.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+		b.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+		b.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+		b.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+		b.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+		C5R_TRY(CellHr(dev->CreateBlendState(&b, &m_blend), "CreateBlendState (FOWCell)"));
+		D3D11_DEPTH_STENCIL_DESC ds = {};
+		ds.DepthEnable = TRUE;
+		ds.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+		ds.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+		ds.FrontFace.StencilFailOp = ds.FrontFace.StencilDepthFailOp = ds.FrontFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
+		ds.FrontFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
+		ds.BackFace = ds.FrontFace;
+		C5R_TRY(CellHr(dev->CreateDepthStencilState(&ds, &m_depth), "CreateDepthStencilState (FOWCell)"));
+		D3D11_RASTERIZER_DESC r = {};
+		r.FillMode = D3D11_FILL_SOLID;
+		r.CullMode = D3D11_CULL_NONE;
+		r.DepthClipEnable = TRUE;
+		C5R_TRY(CellHr(dev->CreateRasterizerState(&r, &m_raster), "CreateRasterizerState (FOWCell)"));
+		return c5r::Status::Ok();
+	}
+	c5r::Status draw(ID3D11DeviceContext* ctx, const FowCellInput& in, FowCellStats* st)
+	{
+		if(st)
+			*st = FowCellStats();
+		if(!m_vs)
+			return c5r::Status::fail(c5r::Err::NotFound, "FOWCell: not initialised");
+		if(!ctx || !in.colour || in.width == 0 || in.height == 0)
+			return c5r::Status::fail(c5r::Err::BadLayout, "FOWCell: no context, colour target or viewport");
+		const cf::MaskInput& g = in.geometry;
+		if(!g.views || g.numViews == 0 || g.numViews > cf::kMaxViews || !g.map.states || g.map.width == 0 || g.map.height == 0)
+			return c5r::Status::fail(c5r::Err::BadLayout, "FOWCell: no views or no plot states");
+		const D3D11_VIEWPORT vp = {0.0f, 0.0f, (float)in.width, (float)in.height, 0.0f, 1.0f};
+		ctx->RSSetViewports(1, &vp);
+		ctx->RSSetState(m_raster);
+		ctx->OMSetRenderTargets(1, &in.colour, in.depth);
+		const float bf[4] = {0, 0, 0, 0};
+		ctx->OMSetBlendState(m_blend, bf, 0xFFFFFFFFu);
+		ctx->OMSetDepthStencilState(m_depth, 0);
+		const UINT stride = sizeof(CellVertex), offset = 0;
+		ctx->IASetInputLayout(m_layout);
+		ctx->IASetVertexBuffers(0, 1, &m_vb, &stride, &offset);
+		ctx->IASetIndexBuffer(m_ib, DXGI_FORMAT_R32_UINT, 0);
+		ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		ctx->VSSetShader(m_vs, nullptr, 0);
+		ctx->HSSetShader(nullptr, nullptr, 0);
+		ctx->DSSetShader(nullptr, nullptr, 0);
+		ctx->GSSetShader(nullptr, nullptr, 0);
+		ctx->PSSetShader(m_ps, nullptr, 0);
+		ctx->VSSetConstantBuffers(0, 1, &m_cb);
+		std::vector<int32_t> cells;
+		for(uint32_t v = 0; v < g.numViews; ++v)
+		{
+			FowCellRange r;
+			C5R_TRY(FowCellRanges(g.map, g.views[v].viewProj, r));
+			cells.clear();
+			uint32_t dropped = 0;
+			FowCellList(g.map, r, cells, kCellCap, dropped);
+			const uint32_t n = (uint32_t)(cells.size() / 2);
+			if(st)
+			{
+				st->cells += n;
+				st->dropped += dropped;
+				for(uint32_t c = 0; c < n; ++c)
+				{
+					const int32_t gy = cells[2 * c + 1];
+					st->offMap += (gy < 0 || gy >= (int32_t)g.map.height) ? 1u : 0u;
+				}
+			}
+			// cb0 = the view's view x projection; the prisms' vertices in world (the EXE's world matrix is a translation to
+			// HexToWorld(plot): the same positions to float rounding)
+			D3D11_MAPPED_SUBRESOURCE m = {};
+			C5R_TRY(CellHr(ctx->Map(m_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m), "Map (FOWCell constants)"));
+			memcpy(m.pData, g.views[v].viewProj, 64);
+			ctx->Unmap(m_cb, 0);
+			for(uint32_t first = 0; first < n; first += kCellBatch)
+			{
+				const uint32_t k = std::min(kCellBatch, n - first);
+				C5R_TRY(CellHr(ctx->Map(m_vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m), "Map (FOWCell vertices)"));
+				CellVertex* out = (CellVertex*)m.pData;
+				for(uint32_t c = 0; c < k; ++c)
+				{
+					float ctr[2];
+					cf::hexToWorldXY(in.world, cells[2 * (first + c)], cells[2 * (first + c) + 1], ctr);
+					CellVertex* q = out + c * kCellVerts;
+					memset(q, 0, sizeof(CellVertex) * kCellVerts);
+					for(int i = 0; i < 6; ++i)
+					{
+						q[i].pos[0] = ctr[0] + kCellCorner[i][0];
+						q[i].pos[1] = ctr[1] + kCellCorner[i][1];
+						q[i].pos[2] = kFowCellTop;
+						q[i].colour = kCellTopColour;
+					}
+					for(int i = 0; i < 6; ++i)
+					{
+						const int j = (i + 1) % 6;
+						CellVertex* s = q + 6 + 4 * i;
+						const int corner[4] = {i, j, i, j};
+						for(int e = 0; e < 4; ++e)
+						{
+							s[e].pos[0] = ctr[0] + kCellCorner[corner[e]][0];
+							s[e].pos[1] = ctr[1] + kCellCorner[corner[e]][1];
+							s[e].pos[2] = e < 2 ? 0.0f : kFowCellTop;
+							s[e].colour = kCellSideColour[i];
+						}
+					}
+				}
+				ctx->Unmap(m_vb, 0);
+				ctx->DrawIndexed(k * kCellIndices, 0, 0);
+				if(st)
+					st->draws++;
+			}
+		}
+		return c5r::Status::Ok();
+	}
+
+private:
+	ID3D11VertexShader* m_vs = nullptr;
+	ID3D11PixelShader* m_ps = nullptr;
+	ID3D11InputLayout* m_layout = nullptr;
+	ID3D11Buffer* m_vb = nullptr;
+	ID3D11Buffer* m_ib = nullptr;
+	ID3D11Buffer* m_cb = nullptr;
+	ID3D11BlendState* m_blend = nullptr;
+	ID3D11DepthStencilState* m_depth = nullptr;
+	ID3D11RasterizerState* m_raster = nullptr;
+};
+
 // c5r::fow behind FowModules
 class C5rFowModules : public FowModules
 {
 public:
+	// ticket 0870: FOWLevel 0's prisms
+	c5r::Status initCells(ID3D11Device* dev, const std::wstring& exe) override
+	{
+		m_cells.reset(new FowCellRenderer());
+		return m_cells->init(dev, exe);
+	}
+	c5r::Status drawCells(ID3D11DeviceContext* ctx, const FowCellInput& in, FowCellStats* st) override
+	{
+		return m_cells ? m_cells->draw(ctx, in, st) : c5r::Status::fail(c5r::Err::NotFound, "the cell renderer is not initialised");
+	}
 	c5r::Status initMask(ID3D11Device* dev, const std::wstring& exe, uint32_t size) override
 	{
 		m_mask.reset(new cf::MaskRenderer());
@@ -110,9 +368,11 @@ public:
 		m_mask.reset();
 		m_cloud.reset();
 		m_part.reset();
+		m_cells.reset();
 	}
 
 private:
+	std::unique_ptr<FowCellRenderer> m_cells;   // ticket 0870
 	std::unique_ptr<cf::MaskRenderer> m_mask;
 	std::unique_ptr<cf::CloudRenderer> m_cloud;
 	std::unique_ptr<cf::ParticleRenderer> m_part;
@@ -131,6 +391,97 @@ public:
 
 std::unique_ptr<FowModules> MakeC5rFowModules() { return std::unique_ptr<FowModules>(new C5rFowModules()); }
 std::unique_ptr<FowPlotTable> MakeFeedPlotTable() { return std::unique_ptr<FowPlotTable>(new FeedPlotTable()); }
+
+// ticket 0870: stock's view ranges (0x5D0370, fog-of-war.md 14.2): the footprint's min and max corners to grid plots as
+// c5r::fow::plotRangeFromCamera takes them (n = ((x + worldWidth / 2) / sx, (y + worldHeight / 2) / sy) through the inverse
+// of the hex placement, cube rounding half away from zero, the component with the largest change re-derived), then the
+// outer and the clamped inner rectangles.
+c5r::Status FowCellRanges(const cf::MapInput& map, const float viewProj[16], FowCellRange& out)
+{
+	out = FowCellRange();
+	if(map.width == 0 || map.height == 0)
+		return c5r::Status::fail(c5r::Err::BadLayout, "fow cells: empty map");
+	if(!viewProj || !Finite(viewProj, 16) || !Finite(map.hexToWorld, 16) || !Finite(map.gridScale, 2) || map.gridScale[0] == 0.0f ||
+	   map.gridScale[1] == 0.0f)
+		return c5r::Status::fail(c5r::Err::BadLayout, "fow cells: the camera or the placement not finite");
+	if(!(map.worldWidth > 0.0f) || !(map.worldHeight > 0.0f) || !std::isfinite(map.worldWidth) || !std::isfinite(map.worldHeight))
+		return c5r::Status::fail(c5r::Err::BadLayout, "fow cells: worldWidth / worldHeight not > 0");
+	cf::View v;
+	memcpy(v.viewProj, viewProj, sizeof(v.viewProj));
+	cf::Footprint fp;
+	C5R_TRY(cf::footprintFromCamera(v, fp));
+	const float* H = map.hexToWorld;
+	const double l00 = H[0] - H[8], l01 = H[1] - H[9], l10 = H[4] - H[8], l11 = H[5] - H[9];
+	const double det = l00 * l11 - l01 * l10;
+	if(!(std::fabs(det) > 1e-9))
+		return c5r::Status::fail(c5r::Err::BadLayout, "fow cells: placement not invertible");
+	auto away = [](double x) { return x < 0.0 ? std::ceil(x - 0.5) : std::floor(x + 0.5); };
+	const double lim = 1.0e6;   // a near-horizontal camera: keep the plot numbers inside int
+	auto toGrid = [&](double x, double y, int32_t& gx, int32_t& gy) {
+		const double sx = (x + 0.5 * map.worldWidth) / map.gridScale[0] - H[12];
+		const double sy = (y + 0.5 * map.worldHeight) / map.gridScale[1] - H[13];
+		const double hh[3] = {(sx * l11 - sy * l10) / det, (sy * l00 - sx * l01) / det, 0.0};
+		double h3[3] = {hh[0], hh[1], -hh[0] - hh[1]};
+		double r[3] = {away(h3[0]), away(h3[1]), away(h3[2])};
+		if(r[0] + r[1] + r[2] != 0.0)
+		{
+			int i = 0;
+			for(int k = 1; k < 3; ++k)
+				if(std::fabs(r[k] - h3[k]) > std::fabs(r[i] - h3[i]))
+					i = k;
+			r[i] = -(r[(i + 1) % 3] + r[(i + 2) % 3]);
+		}
+		const int64_t hx = (int64_t)std::max(-lim, std::min(lim, r[0])), hy = (int64_t)std::max(-lim, std::min(lim, r[1]));
+		gy = (int32_t)hy;
+		gx = (int32_t)(hx + (hy >= 0 ? hy / 2 : -((-hy + 1) / 2)));   // hx + (hy >> 1)
+	};
+	int32_t gx0, gy0, gx1, gy1;
+	toGrid(fp.x0, fp.y0, gx0, gy0);
+	toGrid(fp.x1, fp.y1, gx1, gy1);
+	const int32_t W = (int32_t)map.width, Hh = (int32_t)map.height;
+	auto clamp = [](int32_t v, int32_t hi) { return v < 0 ? 0 : v > hi ? hi : v; };
+	out.outX0 = gx0 - 1;
+	out.outY0 = gy0;
+	out.outX1 = gx1 + 1;
+	out.outY1 = gy1 + 1;
+	out.inX0 = clamp(out.outX0 - 1, W);
+	out.inY0 = clamp(out.outY0 - 1, Hh);
+	out.inX1 = clamp(out.outX1 + 1, W);
+	out.inY1 = clamp(out.outY1 + 1, Hh);
+	return c5r::Status::Ok();
+}
+
+void FowCellList(const cf::MapInput& map, const FowCellRange& r, std::vector<int32_t>& out, size_t cap, uint32_t& dropped)
+{
+	const int32_t W = (int32_t)map.width, Hh = (int32_t)map.height;
+	size_t n = 0;
+	auto add = [&](int32_t x, int32_t y) {
+		if(n >= cap)
+		{
+			dropped++;
+			return;
+		}
+		out.push_back(x);
+		out.push_back(y);
+		n++;
+	};
+	// the map's plots: unexplored ones only (FOW_System's own state grid; 2 = unexplored)
+	for(int32_t y = r.inY0 - 1; y <= r.inY1; ++y)
+		for(int32_t x = r.inX0 - 1; x <= r.inX1; ++x)
+		{
+			if(x < 0 || x >= W || y < 0 || y >= Hh || !map.states)
+				continue;
+			if(map.states[(size_t)y * W + x] == cf::PlotState::Unexplored)
+				add(x, y);
+		}
+	// the rows past the north and the south edge, every plot
+	for(int32_t y = r.inY1; y < r.outY1; ++y)
+		for(int32_t x = r.outX0; x < r.outX1; ++x)
+			add(x, y);
+	for(int32_t y = r.outY0; y < r.inY0; ++y)
+		for(int32_t x = r.outX0; x < r.outX1; ++x)
+			add(x, y);
+}
 
 int ReadFowLevel(std::string& from)
 {
@@ -238,7 +589,35 @@ void FowScene::init(ID3D11Device* dev, const FowSceneOptions& o)
 	m_maskSize = FowMaskSize(m_level);
 	const int64_t q0 = Qpc();
 	m_maskInit = m_mod->initMask(dev, o.exe, m_maskSize);
-	m_cloudInit = m_mod->initClouds(dev, o.exe, o.gameDir);
+	// ticket 0870: FOWLevel 0 is FOW_System's look (no cloud planes, t5 black, the prisms); 1-3 the cloud planes
+	m_cellInit = c5r::Status::Ok();
+	SafeRelease(m_blackBase);
+	if(m_level == 0)
+	{
+		m_cloudInit = c5r::Status::Ok();
+		m_cellInit = m_mod->initCells(dev, o.exe);
+		if(dev)
+		{
+			// stock's t5 at FOWLevel 0: a 32 x 32 RGBA8 texture of zeros (fog-of-war.md 3.6)
+			std::vector<uint32_t> zeros(32 * 32, 0u);
+			D3D11_TEXTURE2D_DESC td = {};
+			td.Width = td.Height = 32;
+			td.MipLevels = td.ArraySize = 1;
+			td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+			td.SampleDesc.Count = 1;
+			td.Usage = D3D11_USAGE_IMMUTABLE;
+			td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			D3D11_SUBRESOURCE_DATA sd = {zeros.data(), 32 * 4, 0};
+			ID3D11Texture2D* tex = nullptr;
+			if(SUCCEEDED(dev->CreateTexture2D(&td, &sd, &tex)) && tex)
+				dev->CreateShaderResourceView(tex, nullptr, &m_blackBase);
+			SafeRelease(tex);
+			if(!m_blackBase && m_cellInit.ok())
+				m_cellInit = c5r::Status::fail(c5r::Err::Device, "the black base texture (t5) could not be made");
+		}
+	}
+	else
+		m_cloudInit = m_mod->initClouds(dev, o.exe, o.gameDir);
 	// ticket 0340: the particles at FOWLevel 3 (not an install failure when they cannot start: stock falls back to level 2)
 	m_partOn = false;
 	m_partReset = false;
@@ -277,10 +656,16 @@ void FowScene::init(ID3D11Device* dev, const FowSceneOptions& o)
 	m_modInit = true;
 	// a failure here is reported at the first frame that wants to be drawn (the install, design 5.5), not at the
 	// renderer's start: the front end and the load screen draw no map
-	RNote("fog: FOWLevel %d (%s): mask %ux%u, cloud planes on (level 0 is drawn as level 1), %s; "
-	      "mask module %s, cloud module %s (%.1f ms)",
-	      m_level, m_levelFrom.c_str(), m_maskSize, m_maskSize, partNote.c_str(), m_maskInit.ok() ? "ready" : m_maskInit.str().c_str(),
-	      m_cloudInit.ok() ? "ready" : m_cloudInit.str().c_str(), QpcToMs(Qpc() - q0));
+	if(m_level == 0)
+		RNote("fog: FOWLevel 0 (%s): mask %ux%u, FOW_System's cells (no cloud planes, t5 black; ticket 0870), %s; "
+		      "mask module %s, cell module %s (%.1f ms)",
+		      m_levelFrom.c_str(), m_maskSize, m_maskSize, partNote.c_str(), m_maskInit.ok() ? "ready" : m_maskInit.str().c_str(),
+		      m_cellInit.ok() ? "ready" : m_cellInit.str().c_str(), QpcToMs(Qpc() - q0));
+	else
+		RNote("fog: FOWLevel %d (%s): mask %ux%u, cloud planes on, %s; "
+		      "mask module %s, cloud module %s (%.1f ms)",
+		      m_level, m_levelFrom.c_str(), m_maskSize, m_maskSize, partNote.c_str(), m_maskInit.ok() ? "ready" : m_maskInit.str().c_str(),
+		      m_cloudInit.ok() ? "ready" : m_cloudInit.str().c_str(), QpcToMs(Qpc() - q0));
 	if(before == kFailed || before == kWithout || before == kActive)
 		m_state = before;   // a device rebuild keeps the install's outcome
 	else
@@ -302,6 +687,7 @@ void FowScene::releaseDevice()
 		SafeRelease(q.t1);
 		q.pending = false;
 	}
+	SafeRelease(m_blackBase);   // ticket 0870
 	m_partReset = false;   // a new device: the particles start again (their module is rebuilt)
 	m_partModule = false;  // ticket 0403
 	m_pub.stop("the fog's device objects are released");   // ticket 0339 (before the mask it copies from goes)
@@ -718,6 +1104,11 @@ bool FowScene::admit(const VPShellCamera& cam, uint32_t mapW, uint32_t mapH, con
 			fail("the cloud planes (c5r::fow::CloudRenderer: FOWBaseLayer, fogcloudtile_dif_01..03.dds) could not start: " + m_cloudInit.str());
 			return false;
 		}
+		if(!m_cellInit.ok())   // ticket 0870: FOWLevel 0
+		{
+			fail("the FOWLevel-0 cells (FOW_System's FOWCell programs) could not start: " + m_cellInit.str());
+			return false;
+		}
 		if(!m_opt.overlay || !ovl)
 		{
 			fail("render_fow=1 needs the overlay pair (the mask shares its window), but render_overlay=0 (decision 5 (ii))");
@@ -1085,7 +1476,7 @@ ID3D11ShaderResourceView* FowScene::beforeWorld(ID3D11DeviceContext* ctx, const 
 	}
 	t.on = m_maskOk;
 	t.mask = m_maskOk ? m_mod->mask() : nullptr;
-	t.cloudBase = m_mod->cloudBase();
+	t.cloudBase = m_level == 0 ? m_blackBase : m_mod->cloudBase();   // ticket 0870: stock's t5 at FOWLevel 0 is black
 	t.cameraWindow = camWin;   // ticket 0674
 	t.windowViews = m_builtViews;
 	memcpy(t.windowProj, m_builtProj, sizeof(t.windowProj));
@@ -1186,6 +1577,11 @@ void FowScene::afterWorld(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
 {
 	if(m_state != kActive || !m_maskOk || !m_mod)
 		return;
+	if(m_level == 0)
+	{
+		drawCells(ctx, rtv, dsv, w, h);   // ticket 0870: FOW_System's prisms, nothing of FluidFOW's scene draws
+		return;
+	}
 	// The cloud pass writes depth (FOW CULL: 0 where no unexplored plot is near) for its planes' depth test only. Stock
 	// runs it after the models, so that depth is never read again; in the joined frame the EXE draws its models after the
 	// server's image against the server's depth, and FOW CULL's zeros hid every model on visible ground [L, 3954's live
@@ -1215,6 +1611,31 @@ void FowScene::afterWorld(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
 	}
 	cloudErrors++;
 	loud(m_lastCloudErr, st.str(), "the cloud planes failed (%lld so far): %s", (long long)cloudErrors, st.str().c_str());
+}
+
+// ticket 0870: FOWLevel 0. Stock draws FOW_System's prisms among its world systems, after the terrain and the water and
+// before the models, on the scene's depth (fog-of-war.md 14.3: test and write [I]); so they go on the scene's own depth
+// here, which the EXE's models are later drawn against, and need no copy (they write the prisms' own depth, never 0).
+void FowScene::drawCells(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, uint32_t w, uint32_t h)
+{
+	FowCellInput in;
+	in.colour = rtv;
+	in.depth = dsv;
+	in.width = w;
+	in.height = h;
+	in.geometry = m_lastIn;
+	in.geometry.numViews = m_drawViews;   // ticket 0736: only the camera's views
+	in.world = m_cloudWorld;
+	m_cellStats = FowCellStats();
+	const c5r::Status st = m_mod->drawCells(ctx, in, &m_cellStats);
+	if(st.ok())
+	{
+		cellDraws++;
+		m_lastCellErr.clear();
+		return;
+	}
+	cellErrors++;
+	loud(m_lastCellErr, st.str(), "the FOWLevel-0 cells failed (%lld so far): %s", (long long)cellErrors, st.str().c_str());
 }
 
 // ---- ticket 0340: the FOWLevel-3 particles ----
@@ -1613,6 +2034,12 @@ void FowScene::secondLine(char* out, size_t n)
 	{   // ticket 0674: frames of the second whose mask window was made from the camera (render_fow_mask_window=camera)
 		const size_t used = strlen(out);
 		_snprintf_s(out + used, n - used, _TRUNCATE, " camwin=%d viewcut=%d", m_camWinSec, m_viewCutSec);   // viewcut: ticket 0736
+	}
+	if(m_level == 0)
+	{   // ticket 0870: FOWLevel 0's prisms of the newest frame (all, of them off the map, over the cap), frames with an error
+		const size_t used = strlen(out);
+		_snprintf_s(out + used, n - used, _TRUNCATE, " cells=%u/%u/%u cellerr=%lld", m_cellStats.cells, m_cellStats.offMap,
+		            m_cellStats.dropped, (long long)cellErrors);
 	}
 	if(exeWholeLoadResets > 0)
 	{   // ticket 0897: the loads' own whole-map fog resets not taken as an override (only once there was one)

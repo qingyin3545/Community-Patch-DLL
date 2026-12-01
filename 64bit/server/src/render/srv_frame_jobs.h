@@ -118,6 +118,9 @@ public:
 
 	// Inside the job only (R6): a line for the render thread's log, written after the join.
 	void log(std::string line) { m_lines.push_back(std::move(line)); }
+	// Inside the job (any thread; ticket 0922): the job made progress (n steps). Moves FrameJobsProgressWord(), which the
+	// busy watch publishes, so a long job that keeps working is not taken for a hung server. Cheap (one relaxed add).
+	static void progress(uint32_t n = 1);
 	bool forked() const { return m_pool != nullptr; }
 	const char* name() const { return m_name; }
 	// The last join's result (also after a second join, which changes nothing).
@@ -257,6 +260,93 @@ public:
 private:
 	FrameJobs& m_pool;
 	FrameJob& m_job;
+};
+
+// ---- ticket 0922: the busy watch (a server still working is not a hung server) -------------------------------------
+// The composite ends the game when the server's heartbeat is older than lockstep_hung_ms or no frame comes for that long
+// (ticket 0691). A first launch after an install pages the server's code in from a slow disk and one frame took 48 s
+// (research/05-graphics-composition/renderer-in-server-design.md 3.2.3): the render thread waited in this pool's join, the
+// job's thread was blocked on page-ins between short runs. The watch tells such a server from a stuck one:
+//   - the progress word (FrameJobsProgressWord) is the CPU cycles of the threads that do the frame's work (every pool
+//     worker, the render thread the watch saw tick) plus every FrameJob::progress step. A thread blocked for good
+//     (deadlock, a wait that never ends) adds nothing; a thread that runs between page-in waits adds cycles each time a
+//     fault completes; a job that sleeps in slices and reports progress adds steps.
+//   - BusyWatch: a thread of its own samples every everyMs; once the render loop has not ticked for afterMs it publishes
+//     busy = 1 and the progress word, and a heartbeat only when the word moved since the previous sample (a frozen
+//     server's heartbeat ages as before, so the 0691 rule ends it). The render loop's next tick (renderTick) ends the
+//     episode (busy = 0). The publisher (srv_render_host.cpp BusyPublish: vp_frame.h VPFrameServer busy fields in the
+//     sink's .Frame section, ring or v3) writes the shared section.
+// No log here (the file's rule): the episode's numbers come back from renderTick for the render thread to log.
+uint64_t FrameJobsProgressWord();
+// The threads whose cycles count (the pool's workers register themselves; BusyWatch registers the render thread).
+void FrameJobsAddWorkThread(DWORD threadId);
+void FrameJobsRemoveWorkThread(DWORD threadId);
+
+// TEST ONLY (ticket 0922, server.cfg test_frame_job_stall / the offline suite): the job run number `afterRuns` + 1 from now
+// (counted over every pool of the process) first sleeps ms milliseconds on its thread: progress true = in 50 ms slices with a
+// FrameJob::progress step after each, false = one Sleep (a frozen thread). ms 0 disarms. One stall per arming.
+void FrameJobsArmTestStall(uint32_t ms, bool progress, uint32_t afterRuns);
+// The stalls made since start (each counted at its end).
+uint64_t FrameJobsTestStalls();
+
+struct BusyWatchOptions
+{
+	uint32_t afterMs = 500;   // the render loop's silence after which the watch publishes busy
+	uint32_t everyMs = 100;   // the sampling period
+};
+
+// One episode of busy, as renderTick returns it (ended = false: no episode ended at this tick).
+struct BusyEpisode
+{
+	bool ended = false;
+	double ms = 0;               // from the last tick before it to the tick that ended it
+	uint32_t samples = 0;        // samples while busy
+	uint32_t moved = 0;          // samples whose progress word moved (each one published a heartbeat)
+	double longestFrozenMs = 0;  // the longest run of samples without movement
+};
+
+class BusyWatch
+{
+public:
+	// Called on the watch's thread (busy samples) and on the render thread (the end of an episode), never at once: the
+	// watch holds its lock around every call. moved: the progress word moved since the previous sample (publish a heartbeat).
+	typedef void (*Publish)(void* ctx, int64_t nowQpc, bool busy, uint64_t progress, bool moved);
+	BusyWatch() { InitializeSRWLock(&m_lock); }
+	BusyWatch(const BusyWatch&) = delete;
+	BusyWatch& operator=(const BusyWatch&) = delete;
+	~BusyWatch() { stop(); }
+
+	// Starts the sampling thread. False (why) when it could not be made: no busy is ever published (the 0691 rule as before).
+	bool start(Publish fn, void* ctx, const BusyWatchOptions& o, std::string& why);
+	void stop();
+	bool running() const { return m_thread != nullptr; }
+	// The render thread at every loop iteration: the loop is alive. Registers the calling thread's cycles on the first
+	// call (and again when another thread ticks). Returns the episode it ended, if any (published busy = 0 first).
+	BusyEpisode renderTick(int64_t nowQpc);
+	// One sample at nowQpc (the thread calls it every everyMs; public for the offline suite, which drives it itself).
+	void sample(int64_t nowQpc);
+	bool busy() const { return m_busy.load(); }
+	uint64_t episodes() const { return m_episodes.load(); }
+
+private:
+	static DWORD WINAPI threadMain(void* self);
+	uint64_t progressNow();
+
+	BusyWatchOptions m_opt;
+	Publish m_fn = nullptr;
+	void* m_ctx = nullptr;
+	HANDLE m_thread = nullptr;
+	HANDLE m_stop = nullptr;
+	SRWLOCK m_lock;
+	std::atomic<int64_t> m_lastTick{0};
+	std::atomic<bool> m_busy{false};
+	std::atomic<uint64_t> m_episodes{0};
+	// under m_lock
+	DWORD m_tickThreadId = 0;
+	int64_t m_since = 0, m_lastMoveQpc = 0;
+	uint64_t m_lastProgress = 0;
+	BusyEpisode m_ep;
+	int64_t m_qpcFreq = 0;
 };
 
 }  // namespace srvrender

@@ -168,8 +168,9 @@ showed only the compositor's raw hook bytes. Now, from `shell/common/vp_overlays
 - **server.log** at kRt_Boot: `overlay: in server.exe: ...` and `overlay: in the EXE (pid N): ...` (the EXE's modules
   through a module snapshot of its pid), and the LOUD line when RTSS is in either.
 - **`vp64helper status`**: `status: overlay programs running: ...`, one `status: last game (shell_composite.log): <line>`
-  per distinct `LOUD: overlay` line of the last game's compositor log (at most 4; the compositor writes them once 0866
-  has merged and the shell part of 0877 is in), and one `status: WARNING: ...` naming RTSS with the way out. The exit
+  per distinct `LOUD: overlay` line of the last game's compositor log (at most 4; the compositor writes them since 0877
+  step 2, 2026-11-28: the scan's line, a lost hook, command lists with no Present; research/05
+  hooks-overlays-and-ceg.md section 7), and one `status: WARNING: ...` naming RTSS with the way out. The exit
   code stays the switch's.
 - **`vp64helper report`**: the programs line in `[system]`, then `overlay lines of the last game (shell_composite.log):
   <n or none>` with the lines, and the same WARNING; it is also said to the player first (after 0872's grey-world
@@ -195,4 +196,208 @@ its 32-bit stand-in EXE's modules without an error. Results: session_unit 201/20
 AddressSanitizer report), test_vp64helper 295/295 (585/585 with `--asan`), test_exe_crash_report 108/108,
 test_dll_fatal_report 45/45. Evidence: `server/evidence/0877/`. Not verified: the full proxy DLL and server.exe builds
 (`build_proxy.py`, `build_server.py`; the changed files compiled by the tests' own builders), real RTSS (never run on
-our machines), the compositor's part (waits for 0866).
+our machines). The compositor's part: step 2 (`shell/tests/test_overlay_hooks.py` 5/5, research/05
+hooks-overlays-and-ceg.md section 7).
+
+## 9. The frame hand-over's sync in both reports (ticket 0875, 2026-11-28)
+
+Epic 0686 F1: a CPU-sync fallback of the ring costs about +2.8 ms a frame on NVIDIA and was silent before 0875. Design and
+the reason codes: research/05 [shared-texture-and-compositor.md](../05-graphics-composition/shared-texture-and-compositor.md)
+section 18.
+- **Error report** (`proxy_report.cpp` `SystemText`): the last `[system]` line, `frame hand-over: ...` (the ring's
+  generation and sync, and for a fallback the step and its HRESULT), from the compositor's export `VPShell_RingSync`;
+  `frame hand-over: no compositor in this process` when none is loaded.
+- **`vp64helper report`**: after the overlay lines, `frame hand-over of the last game (shell_composite.log): <the last
+  ring generation line, or "no ring generation in the log">`, the `ring_*` keys of the log's last `pacing totals:` line,
+  and `CPU-sync fallback lines (LOUD: ring sync): <n or none>` with up to 3 distinct lines.
+- Tests: session_unit (the no-compositor line ends `SystemText`), test_vp64helper `ring_sync_cases` (2 cases). Results:
+  section 18.5 of the research/05 file.
+
+## 10. The patch's own x64 DLL is not "another game DLL" (ticket 0903, 2026-11-29)
+
+**Symptom** [L, MC-B #21947, 0875's smoke on main 16c74cb27, c5h-55-a, VP 5.5 mods form]: `[game DLL]` said
+`game DLL also in MODS: ...\MODS\(1) Community Patch\VP64\CvGameCore_Expansion2.dll` and the report's first line was
+the WARNING "Another game DLL is in your MODS folder (...)", about the patch's own 64-bit DLL. 0872's `FindGameDlls`
+(installer-notes.md section 18) left out only the helper's own folder, and the x64 folder `VP64\` sits under it.
+
+**Which layouts it hits** [C: `tools/release/pack.py` `X64_DLL_PACK`; L: the smoke's prep log, MC-B #21984]:
+- The installer's layout: **no**. The pack names the x64 DLL `CvGameCore_Expansion2_x64.dll` (issue 2606,
+  2026-11-17, installer-notes.md section 15), and the search matches only the exact name `CvGameCore_Expansion2.dll`.
+  The real 0.1b5h2 installer laid on c5h-55-c gave `game DLL also in MODS: none` (impl-0868, #21982) [L]. The premise
+  that every player's report carried the warning was an [I] and is withdrawn (MC-B #21984).
+- It does hit any `VP64\` that holds the build's name `CvGameCore_Expansion2.dll`: (a) `tools/instances/provision.py
+  set-proxy` without `--x64-name` (the default; the 0875 smoke's layout: "VP64\: server.exe, CvGameCore_Expansion2.dll,
+  ..."), so every test instance laid that way; (b) a pack built before 2606; (c) a hand copy of a build's `bin\`.
+- The installer's own Checks page (`tools/installer/patch64.iss` `OtherGameDlls`, CpDir left out) has the same shape
+  and the same three cases; it is not changed by 0903 (outside its touches; reported to the MC on thread 0903).
+
+**Fix** [C, `proxy/helper/vp64helper.cpp`]: `CheckGameDll` takes vpproxy.ini and resolves the x64 folder by the
+proxy's rule (`x64_dir=`, quotes dropped, relative to the helper's folder, a leading `.\` dropped; default `VP64`: the
+same `ResolveW` the report's `x64 folder:` line uses); `FindGameDlls` leaves out both folders (full paths, case-blind).
+A `CvGameCore_Expansion2.dll` anywhere else under MODS (two levels) is still named and still warns. Status and report
+both go through it.
+
+**Tests** [L, workstation, 2026-11-29]: `proxy/tools/test_vp64helper.py` `gamedll_cases`, layout `mods-vp64` (the
+installer's vpproxy.ini text, `x64_dir=VP64`): the pack's `_x64` name gives MODS none; the build's name in `VP64\`
+gives MODS none and no WARNING in status and in report.txt; another mod's DLL beside it is named and warns, the VP64
+one not; layout `mods-x64dir` (`x64_dir=".\Pack64"`): its DLL left out, and then a DLL in `VP64\` is named (negative).
+`python -I perf/quietlock/quietlock.py run --who <t> --what "test_vp64helper" -- python -I proxy/tools/test_vp64helper.py
+--scratch F:/c5-64bit-work/<t>/scratch --asan` -> 605/605 (clang and ASan; buildstep included). Against the source before
+the fix (main 3b69ce67b) the five checks on the build's name fail and the other 299 pass (299/304, no ASan).
+Not verified: the fixed helper on a real installer-laid install (that layout never matched; the next take after
+0.1b5h2 carries it).
+
+## 11. The DXGI adapters and each process's adapter in all three reports (ticket 0942, 2026-11-29)
+
+*impl-0942 (account A), branch `task-0942-report-adapters`. Code: `shell/common/vp_adapters.h` (header only, by
+relative path, like `vp_overlays.h`), called by `proxy/src/proxy_report.cpp` (`AdapterText`, the error report, in the
+EXE), `proxy/helper/vp64helper.cpp` (`CmdReport`, the diagnostic report) and `server/src/remote/srv_exe_crash.cpp`
+(`SystemText`, the server's report). Test: `proxy/tools/test_vp_adapters.py` with `proxy/tools/rt_tests/adapters_unit.cpp`.*
+
+**Why.** Fork issue #14's second reporter (ticket 0940; research/05
+[hooks-overlays-and-ceg.md](../05-graphics-composition/hooks-overlays-and-ceg.md) section 8): on a hybrid-graphics
+laptop the EXE drew on the integrated GPU and the server on the discrete one, every shared-texture open failed
+0x80070057, and the game ended with `render-fog`. The reports named the displays (`EnumDisplayDevices`, which on such a
+laptop lists only the GPU the panel hangs on) but not the DXGI adapters, nor which one each process used; the
+composite's `host adapter` line had been pushed out of the 64 KB log tail by the held-frame lines. 0940's report-gap
+list item 1 is this ticket.
+
+**The lines** (the last lines of `[system]` in all three reports; the error report after `SystemText`'s ring line, the
+diagnostic report after the frame hand-over lines, the server's report after the overlay lines) [C, the code and its
+tests]:
+```
+dxgi adapters: <n> (as DXGI lists them when this report was made; a LUID is new at each start of Windows)
+dxgi adapter <i>: <name>; LUID <16 hex>; dedicated video memory <m> MB[ or more (the most a 32-bit process is told)]; display outputs: <\\.\DISPLAYk (display <j>, on the desktop)>, ... | none
+renders on, the EXE (its composite device): dxgi adapter <i>, <name>, LUID <hex> (from shell_composite.log's "host adapter" line)
+renders on, the server (its device): ... (from server.log's "using adapter" line)
+rendering adapters: the EXE and the server draw on the same adapter | DIFFERENT: the EXE draws on X (LUID ..), the server on Y (LUID ..); shared textures cannot cross adapters (...) | not compared (not both known)
+```
+- **The list**: `CreateDXGIFactory1` (else `CreateDXGIFactory`) from dxgi.dll by name, `EnumAdapters` /
+  `GetDesc` / `EnumOutputs` (DXGI 1.0 types only: the proxy's and the helper's toolchain has the SDK v6.0A `dxgi.h`,
+  which has no DXGI 1.1). No device is made, no window. The output's display index `j` is the `EnumDisplayDevicesA`
+  index the reports' `display <j>` lines count, so a reader sees which adapter the panel hangs on (on an Optimus
+  laptop the discrete GPU has `display outputs: none`). An adapter whose `GetDesc` fails is listed as `(not readable:
+  0x...)`; a factory that cannot be made gives `dxgi adapters: not readable (...)`.
+- **Each process's adapter** comes from the logs every report already reads, so each report names both: the
+  compositor's `host adapter '<name>' LUID <hex>` (shell_composite.cpp, at the device's adoption) and the render host's
+  `using adapter '<name>' LUID <hex> (...)` (srv_render_host.cpp `PickAdapter`, again after a follow or a re-created
+  device: the last line wins). The file is read whole, in 64 KB pieces (constant memory, at most 512 MB), not from the
+  64 KB tail, so the held-frame lines no longer hide it. The LUID is matched against the live list; a LUID that is not
+  in it (Windows started again since the game, or the adapter is gone) is named with its log name and said so.
+- **Which files.** Error report (in the EXE): `ShellCompositeLog()` (0858's rule: VPSHELL_LOG, VPSHELL_OUT_DIR, the
+  compositor's folder; the `.<pid>.log` of a refused rename) and `<run folder>\server.log`. Diagnostic report: the
+  same `shell_composite.log` path the report attaches (`CompositeLogPath`) and the newest run folder's `server.log`.
+  Server's report: VPSHELL_LOG, else `VPSHELL_OUT_DIR\shell_composite.log` (inherited from the EXE when the proxy set
+  it before the server's start), else `<player>\Logs\shell_composite.log` (`PlayerDir`, the proxy's `OutDirFor` rule);
+  the EXE's `shell_composite.<pid>.log` is not looked for there; and its own run folder's `server.log`.
+- **Privacy**: adapter names, LUIDs, memory sizes, `\\.\DISPLAYn` names. No vendor or device id (the unit test plants
+  both in the fake and checks neither reaches a line), no serial, no path. The helper's lines go through `ScrubText`
+  like every other line.
+- **A 32-bit process is told at most 3072 MB** of dedicated video memory [L, 2026-11-29, workstation]: the RTX 4080
+  reads as 16048 MB in the x64 build of the unit test and as 3072 MB in the x86 builds (clang-cl VC9 and MSVC ASan).
+  The EXE's and the helper's lines therefore say `3072 MB or more (the most a 32-bit process is told)` at the cap; only
+  the server's report has the full size. Which adapter the server picks (the largest) is in its own `using adapter`
+  line, not in the 32-bit lists.
+
+**Not done here (0941's item 2, moved to 0942's log by the MC).** The server's fatal reason naming both adapters when a
+tap open fails with 0x80070057 needs `srv_render_scene.cpp`, `srv_render_host.cpp` or `srv_overlay_tap.cpp`, held by
+0042, 0886 and 0922 on 2026-11-29: a follow-up once they merge. The reports' `rendering adapters: DIFFERENT` line
+already names both after such a failure.
+
+**Tests [L, 2026-11-29, workstation].** `python -I perf/quietlock/quietlock.py run --who <t> --what test_vp_adapters --
+python -I proxy/tools/test_vp_adapters.py --scratch <dir> --asan` -> `test_vp_adapters: 11/11 checks passed`
+(about 1 min): `adapters_unit` 48/48 in each of three builds, x86 (clang-cl -m32, VC9 headers, SDK v6.0A), x64
+(clang-cl -m64, VS 2022) and MSVC x86 `/fsanitize=address` (its canary caught, no AddressSanitizer report). The unit:
+the LUID form; the log lines (the compositor's, the server's last after a follow, lower-case hex, CRLF, a marker
+without a LUID, a LUID on the next line, empty text); the file reader (a line across a 64 KB piece, a last line
+without a line end, a cap and a line after it, a missing file, no path); the list, use and verdict lines exactly, the
+callers' no-file reasons (no log name then: 0858's negative check in session_unit asks that a report without a
+compositor never names `shell_composite.log`); a
+fake DXGI factory (four adapters: outputs with and without a display index, none, two, a `GetDesc` failing
+0x8007000E, a LUID with a high part; `EnumAdapters` failing 0x887A0001; zero adapters; the factory failing
+0x887A0004; every fake object released); and the real dxgi.dll once (at least one adapter, all named, LUIDs unique).
+This machine: `dxgi adapter 0: NVIDIA GeForce RTX 4080; LUID 000000000000E08C; ... display outputs: \\.\DISPLAY1
+(display 0, on the desktop), \\.\DISPLAY2 (display 1, ...), \\.\DISPLAY3 (display 2, ...)`, `dxgi adapter 1: Microsoft
+Basic Render Driver; LUID 0000000000010680; dedicated video memory 0 MB; display outputs: none` `[L]`.
+The suites of the three callers, each through `quietlock.py run` (runbook 2.6, the 0877 set): `test_proxy_session.py --only
+unit --asan` 15/15 (session_unit 202/202, under ASan too; its SystemText and Write cases now carry the adapter lines);
+`test_vp64helper.py --asan` 617/617 (new: in both layouts and both builds, the live list with one line per adapter and
+both processes "not known" with fake logs that have no adapter line; then a compositor line with this machine's
+adapter 0 and a server.log whose last of two `using adapter` lines has a LUID not on this machine: `dxgi adapter 0`
+named for the EXE, the server's "not among the adapters above", `DIFFERENT` with both); `test_exe_crash_report.py`
+109/109 (new: the crash case with planted lines, both from the logs, the same adapter); `test_dll_fatal_report.py`
+45/45; `test_savemods.py` 25/25 (another builder of `srv_exe_crash.cpp`). The link of server.exe, the proxy and the
+helper: `server/build_server.py` on a git copy of `keep/pins-5.5-8459e414d` with `--unlocked` (runbook 1.1's older-pin
+route; no keep folder at ac472986a) -> `build_proxy: OK in 46 s`, `build_server: OK in 151 s`, the helper's imports
+unchanged. On that build `test_proxy_session.py --build <it>` 206/206 (139 s): the built proxy DLL's error report read the
+built server.exe's real server.log, `renders on, the server (its device): dxgi adapter 0, NVIDIA GeForce RTX 4080, LUID
+000000000000E08C (from server.log's "using adapter" line)`, and said `not known (no compositor in this process)` for the
+loader `[L]`. Evidence: `server/evidence/0942/acceptance0942.txt`.
+Not verified: a report from a real hybrid-graphics machine (none here; the laptop's EXE and server share the P3000),
+an error report written by a real failure in the EXE with a compositor, and the server's report in a real crash (the
+units only).
+
+## 12. The DLL build's origin in all three reports and in the boot's pack line (ticket 0953, 2026-11-29)
+
+*impl-0953 (account A), branch `task-0953-local-build-origin`. Decision D338 (2026-11-29, decision-log.md): every VP64
+release carries its PGO `.profdata`, so collaborators may build the x64 DLL locally and lay it into an installed pack;
+such a pack marks itself in `manifest.json` with an optional string `built.origin`. Code: `shell/common/vp_build_origin.h`
+(header only, by relative path, like `vp_overlays.h`), `proxy/src/proxy_pack.cpp` (`ParseManifest`, `Check`),
+`proxy/src/proxy_report.cpp` (`Write`), `proxy/helper/vp64helper.cpp` (`CmdReport`), `server/src/remote/srv_exe_crash.cpp`
+(the report body). The player-facing rules for a local build (which hashes to rewrite): `BUILDING.md` section 4.*
+
+**The rule [C, the code and its tests].** `built.origin` a non-empty string (after cleaning) = a local build; absent,
+empty or blank = official (`tools/release/pack.py` never writes it: the packpy stage of `test_proxy_pack.py` checks a
+release pack has none); present but not a string (a number, null, an array, an object) = not known. Cleaning: control
+characters (below 0x20, and 0x7F) become spaces, so the origin is one line; leading and trailing spaces dropped; at most
+120 bytes, cut before a UTF-8 continuation byte, then `...`. The field is optional and never fails the pack check: a
+local DLL passes or fails on its hashes like any other.
+
+**The boot's pack line** (`Check`'s `Result::why`, logged by the boot in vpproxy.log):
+`pack <dir> ok: release ..., purity ... (held open read-only; built from fork <c>, tools <c>; DLL build official|local
+(<origin>)|not known (built.origin is not a string); checked in <t> ms)`. A failure after the manifest parsed
+(no-fallback, other-dll, file-missing, hash-mismatch, an unreadable x64 DLL or purity file) carries `; manifest: DLL build
+local (<origin>)` when the manifest is not official, so a local DLL whose hash was not rewritten is named as such.
+`ProxyPack::Manifest` has `origin` (cleaned) and `buildOrigin` (`VpBuildOrigin::State`). `proxy_rt.cpp` is not changed
+(it logs `why` as before).
+
+**The report line**, the first line of `[system]` in all three reports (before `windows:`):
+```
+DLL build: official
+DLL build: local (<origin>)
+DLL build: not known (manifest.json's built.origin is not a string)
+DLL build: not known (manifest.json is not a JSON object)
+DLL build: not known (no manifest.json in the pack folder)
+DLL build: not known (manifest.json cannot be opened, error <e>)
+DLL build: not known (manifest.json cannot be read or is larger than 64 KiB)
+DLL build: not known (no pack folder known, so no manifest.json read)
+```
+Which manifest: the error report (in the EXE) the copy it attaches (the caller lists `<x64 dir>\manifest.json` among
+`Input::copies`; the line follows the first copy named `manifest.json`); the diagnostic report `<x64 dir>\manifest.json`
+(the same `x64_dir=` rule as its attachment); the server's report (exe-crash and dll-fatal) `manifest.json` beside
+server.exe. Each reads the file at report time (any share mode, at most 64 KiB), not the boot's copy: a manifest edited
+after the boot is reported as it is then. The JSON scan in the header finds `built.origin` at the top level only (a key
+`origin` elsewhere is not it), first key wins (the boot's reader refuses duplicate keys), nesting bounded at 32. No path
+is ever in the line; every report scrubs its whole text as before, so a user name in the origin becomes `<user>`. A known
+gap `[I]`: the 120-byte cut happens before the scrub, so a profile path cut in the middle in an origin could escape the
+scrub in part; collaborators are told to write `local: <who> <version>`, no path.
+
+**Tests [L, 2026-11-29, workstation].** Each through `quietlock.py run` (runbook 2.6):
+- `proxy/tools/test_proxy_pack.py --only unit --asan` -> 8/8 (pack_unit 128/128 in clang-cl x86 and under MSVC ASan; new
+  `TestOrigin`: parse official / local / blank / a number / control characters / the 120-byte cut at a character; the boot
+  line official, local, not a string (pack still ok); a local DLL with its hash not rewritten -> hash-mismatch naming the
+  origin; a release pack's failure line naming none; the header's rule on 13 texts (escapes and a surrogate pair, an origin
+  outside `built`, five malformed forms), the nesting bound, the two exact lines, and `FileLine` on files: local, read
+  while held without write sharing, official, not a string, not JSON, over 64 KiB, missing, no path, open refused
+  (error 32)). `--only packpy` -> 22/22 (new: a release pack has no `built.origin`).
+- `proxy/tools/test_proxy_session.py --only unit --asan` -> 15/15 (session_unit 206/206, ASan too): the error report's
+  `[system]` starts with `DLL build: official` for the test's manifest; a local manifest whose origin holds the seeded
+  user name and a `\n` -> `DLL build: local (local: <user> 0.1b6 second)`; a listed manifest that is missing; no
+  manifest among the copies.
+- `proxy/tools/test_vp64helper.py --asan` -> 625/625: in both layouts the first report says official; the second (mods)
+  a local origin with the fake user name scrubbed, (dlc) `built.origin: 7` -> not known.
+- `server/tests/remote/test_exe_crash_report.py --asan` -> 194/194: the crash case (no manifest beside the unit's exe)
+  -> `no manifest.json in the pack folder`; the second crash with a local manifest -> `DLL build: local (local: <user>
+  0.1b6)`. The other builders of `srv_exe_crash.cpp`: `test_dll_fatal_report.py` 45/45, `test_savemods.py` 25/25.
+Not verified: the full proxy DLL, helper and server.exe links (`build_proxy.py`, `build_server.py`; the changed files were
+compiled by the tests' own builders), a real local build laid into an installed pack, and the boot line in a live game.

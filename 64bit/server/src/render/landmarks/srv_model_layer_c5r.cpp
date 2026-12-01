@@ -1006,22 +1006,28 @@ private:
 			memcpy(rin, &s.rows[item.instRow], sizeof(rin));
 			const srvextras::BridgePlaceResult r = pl->place(rin, vb->bytes.data(), vb->bytes.size(), vb->stride);
 			const char* what = "kept";
+			uint64_t outcome = 0;   // ticket 0913: 0 kept, 1 moved, 2 dropped, 3 duplicate, 4 no axis (the detail lines' key)
 			if(r.fitFailed)
 			{
 				m_bridgeT.fitFailed++;
 				what = "kept (no bridge axis in its mesh)";
+				outcome = 4;
 				keep.push_back(item);
 			}
 			else if(r.move == srvextras::BridgeMove::Drop)
 			{
 				m_bridgeT.dropped++;
-				what = "dropped (our layout draws no road across this edge)";
+				outcome = 2;
+				what = !r.byEnds   ? "dropped (our layout draws no road across this edge)"
+				       : r.edgeKey ? "dropped (its centre far from every edge middle; its ends span this edge, which our layout does not join)"
+				                   : "dropped (its centre far from every edge middle; its ends span no hex edge)";
 			}
 			else if(r.move == srvextras::BridgeMove::Move)
 			{
 				if(!placed.insert(std::make_pair(item.target, r.edgeKey)).second)
 				{
 					m_bridgeT.duplicate++;
+					outcome = 3;
 					what = "dropped (a second bridge on this edge)";
 				}
 				else
@@ -1034,22 +1040,44 @@ private:
 					for(int k = 0; k < 4; ++k)
 						s.rows.push_back(Float4{r.rows[4 * k], r.rows[4 * k + 1], r.rows[4 * k + 2], r.rows[4 * k + 3]});
 					keep.push_back(moved);
-					what = "moved";
+					outcome = 1;
+					what = r.byEnds ? "moved (its centre far from every edge middle; fitted by its deck ends)" : "moved";
 				}
 			}
 			else
 			{
 				m_bridgeT.kept++;
-				what = "kept (not at a hex edge)";
+				what = "kept (not placeable: off the map or not finite)";
 				keep.push_back(item);
 			}
-			if(m_bridgeDetail < 24 && m_bridgeLogged.insert(item.key.vb ^ ((uint64_t)item.target << 56) ^ (uint64_t)r.move).second)
+			// ticket 0913: a kept or dropped bridge, and one placed by its deck ends, always writes its line (once per vertex
+			// buffer, target and outcome over the session, up to kBridgeAlwaysMax lines), outside the 24 lines per placer that
+			// a plain move may use (0893: the budget, used up by moves and drops, hid the one kept bridge)
+			const uint64_t lineKey = item.key.vb ^ ((uint64_t)item.target << 56) ^ (outcome << 48);
+			bool write = false;
+			if(outcome != 1 || r.byEnds)
+			{
+				if(m_bridgeAlways.size() < kBridgeAlwaysMax)
+					write = m_bridgeAlways.insert(lineKey).second;
+				else if(!m_bridgeAlwaysFull)
+				{
+					m_bridgeAlwaysFull = true;
+					RNote("models: bridges: %u kept, dropped or end-fitted bridge lines written this session; further such lines are "
+					     "not written (the totals still count them)",
+					     (unsigned)kBridgeAlwaysMax);
+				}
+			}
+			else if(m_bridgeDetail < 24 && m_bridgeLogged.insert(lineKey).second)
 			{
 				m_bridgeDetail++;
+				write = true;
+			}
+			if(write)
+			{
 				const uint64_t e = r.edgeKey ? r.edgeKey - 1 : 0;
-				RLog("models: bridge vb %016llx target %u at (%.1f, %.1f, %.1f): %s; edge plot %llu dir %llu, %.1f from its middle, "
-				     "moved %.1f, turned %.1f deg",
-				     (unsigned long long)item.key.vb, item.target, rin[12], rin[13], rin[14], what,
+				RLog("models: bridge vb %016llx target %u at (%.1f, %.1f, %.1f): %s; placer %llu; edge plot %llu dir %llu, %.1f from its "
+				     "middle, moved %.1f, turned %.1f deg",
+				     (unsigned long long)item.key.vb, item.target, rin[12], rin[13], rin[14], what, (unsigned long long)m_bridgeGen,
 				     (unsigned long long)(r.edgeKey ? e / 6 : 0), (unsigned long long)(r.edgeKey ? e % 6 : 0), r.edgeDist, r.shift,
 				     r.turnDeg);
 			}
@@ -1443,6 +1471,10 @@ private:
 	uint64_t m_bridgeGen = 0;
 	uint32_t m_bridgeDetail = 0;                // detail lines written for the placer in force
 	std::unordered_set<uint64_t> m_bridgeLogged;  // (vertex buffer, target, outcome) already written for it
+	// ticket 0913: kept, dropped and end-fitted bridges' lines, written once per (vertex buffer, target, outcome) per session
+	static const uint32_t kBridgeAlwaysMax = 4096;
+	std::unordered_set<uint64_t> m_bridgeAlways;
+	bool m_bridgeAlwaysFull = false;
 	struct BridgeTotals
 	{
 		uint64_t seen = 0, moved = 0, dropped = 0, kept = 0, duplicate = 0, fitFailed = 0, noBuffer = 0;

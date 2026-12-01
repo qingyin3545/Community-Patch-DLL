@@ -20,7 +20,10 @@ from pathlib import Path
 
 CASES = ["snapshot", "feature_change", "overflow", "ids_by_name", "ids_never_published", "visibility",
          "stage_overlay_before_trees", "render_forest_off", "install_failures", "frame_failures", "in_play_faults",
-         "field_reload", "shadow_seam", "live_window", "residency_generation", "scene_wiring", "host_config", "cut_tap_rebuild", "cut_tap_failures", "factory"]
+         "field_reload", "shadow_seam", "live_window", "residency_generation", "scene_wiring", "host_config", "cut_tap_rebuild", "cut_tap_failures",
+         # ticket 0961: the cut-tap and feature-ids waits count only time without load progress
+         "cut_wait_reads", "cut_wait_tap_moves", "cut_wait_no_reads", "ids_wait_reads", "ids_wait_ids_move", "ids_wait_no_reads",
+         "wait_server_stall", "factory"]
 
 
 def exe():

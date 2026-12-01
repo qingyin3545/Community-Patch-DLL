@@ -621,6 +621,10 @@ namespace
 	std::map<std::pair<uint32_t, int32_t>, vpipc::Handle> s_canon;
 	ICvGame1* s_pCanonGame = NULL;
 	long s_lCanonMade = 0, s_lCanonGens = 0;
+	// Ticket 0951: the permanent plot objects of this plot generation (plot index -> handle).
+	uint32_t s_uPlotGen = 0;
+	std::map<int32_t, vpipc::Handle> s_canonPlots;
+	long s_lPlotsMade = 0, s_lPlotBatches = 0;
 	// Issue 2801 (verification 2700 A5): Init / Uninit / CacheGameDatabaseData / FlushGameDatabaseData being served on
 	// any server thread (under s_csCanon), the refusals it caused and the number of such calls.
 	long s_lGenInflight = 0, s_lCanonRefused = 0, s_lGenChanges = 0;
@@ -742,6 +746,90 @@ bool Canon(uint32_t uGen, uint32_t uCode, int32_t iIndex, vpipc::Handle& h, std:
 	return bOk;
 }
 
+// Ticket 0951, kRt_PlotBatch: a run of plots with their permanent objects and the render getters' answers in one call.
+// The plot objects are permanent for one plot generation (the proxy bumps it at every call that can reallocate the
+// map's plot array: ICvGame Init/Uninit/Read, ICvMap Init/Uninit/Read and the four calls of Canon's generation); the
+// old objects stay alive and registered, so no handle is ever reused. Every answer is what the DLL's own getter gives
+// at this moment: the proxy keeps them only under the epoch rule (nothing impure crossed since).
+bool PlotBatch(uint32_t uPlotGen, int32_t iX, int32_t iY, int32_t iDX, int32_t iDY, int32_t iCount, int32_t iTeam,
+               vpipc::Writer& ret, std::string& strErr)
+{
+	MaybeOutsideTest();
+	ICvGameContext1* pCtx = Context();
+	if(!pCtx)
+		return strErr = "no context", false;
+	if(!s_bCanonInit)
+		return strErr = "not initialised", false;
+	if(iCount < 1 || iCount > vpw::kPlotBatchMax)
+		return strErr = "bad count", false;
+	EnterCriticalSection(&s_csCanon);
+	if(s_lGenInflight > 0)
+	{
+		++s_lCanonRefused;
+		LeaveCriticalSection(&s_csCanon);
+		ret.i32(-1);
+		return true;
+	}
+	if(uPlotGen != s_uPlotGen)
+	{
+		s_uPlotGen = uPlotGen;
+		s_canonPlots.clear();
+	}
+	ICvMap1* pMap = pCtx->GetMap();
+	if(!pMap)
+	{
+		LeaveCriticalSection(&s_csCanon);
+		ret.i32(0);
+		return true;
+	}
+	struct One { vpipc::Handle h; int32_t terrain, feature, improvement, fog; bool river, revealed; };
+	One a[vpw::kPlotBatchMax];
+	int32_t n = 0;
+	for(int32_t i = 0; i < iCount; ++i)
+	{
+		ICvPlot1* pPlot = pMap->GetPlot(iX + i * iDX, iY + i * iDY);
+		if(!pPlot)
+			break;
+		One& o = a[n];
+		const int32_t iIdx = pPlot->GetPlotIndex();
+		std::map<int32_t, vpipc::Handle>::const_iterator it = s_canonPlots.find(iIdx);
+		bool bKeep = false;
+		if(it != s_canonPlots.end())
+			o.h = it->second;
+		else
+		{
+			o.h = SrvRt::Register(pPlot, kT_ICvPlot1);
+			s_canonPlots[iIdx] = o.h;
+			++s_lPlotsMade;
+			bKeep = true;
+		}
+		o.terrain = (int32_t)pPlot->GetTerrainType();
+		o.feature = (int32_t)pPlot->GetFeatureType();
+		o.improvement = (int32_t)pPlot->GetImprovementType();
+		o.fog = (int32_t)pPlot->GetActiveFogOfWarMode();
+		o.river = pPlot->IsRiver();
+		o.revealed = pPlot->IsRevealed((TeamTypes)iTeam, false);
+		if(!bKeep)
+			pPlot->Destroy();  // the DLL made a fresh wrapper for this call; the registered one is the permanent object
+		++n;
+	}
+	pMap->Destroy();
+	++s_lPlotBatches;
+	LeaveCriticalSection(&s_csCanon);
+	ret.i32(n);
+	for(int32_t i = 0; i < n; ++i)
+	{
+		ret.handle(a[i].h);
+		ret.i32(a[i].terrain);
+		ret.i32(a[i].feature);
+		ret.i32(a[i].improvement);
+		ret.i32(a[i].fog);
+		ret.b(a[i].river);
+		ret.b(a[i].revealed);
+	}
+	return true;
+}
+
 void CanonInit()
 {
 	InitializeCriticalSection(&s_csCanon);
@@ -829,6 +917,7 @@ void CanonReport(FILE* f)
 {
 	fprintf(f, "local: GetScriptSystem answered here %ld, verified %ld, MISMATCHES %ld (local answers %s)\n",
 	        s_lScriptLocal, s_lScriptVerified, s_lScriptMismatch, LocalOn() ? (LocalVerify() ? "on, verify" : "on") : "off");
+	fprintf(f, "local: plot batches served %ld, permanent plot objects made %ld (ticket 0951)\n", s_lPlotBatches, s_lPlotsMade);
 	fprintf(f, "local: DLL -> engine calls outside any served call: %ld (must be 0, D30 condition 4)\n", s_lOutside);
 	fprintf(f, "lock: the DLL's GetGameCoreLock calls %ld, of them first-level %ld; lock-want first-level acquisitions %ld\n",
 	        s_lDllLockCalls, s_lDllLockFirst, s_lSyncFirst);

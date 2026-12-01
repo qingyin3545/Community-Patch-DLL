@@ -283,7 +283,8 @@ of the table: the same save gives the same bytes on every load.
 (v rows) per route state (0 road, 1 railroad, 6 / 7 with a trade route: wider bands), the u span of a texture repeat,
 13-20 samples per repeat, half widths 2.2-4.3 samples (iso); the table is in `docs/extras/roads.md` 1. Pillaged routes
 (states 2/3) use other u regions (rubble pieces): drawn with the plain band for now [C that they differ; the look not
-reproduced].
+reproduced]. *Corrected 2026-11-29 (ticket 0892, X3.15): measured and reproduced, a broken strip plus rubble stamps;
+replaced "drawn with the plain band for now".*
 
 ### X3.2 Results on the huge save (4930's gallery rules) [C, 2026-11-19 23:40-23:55]
 
@@ -429,6 +430,7 @@ test's largest reach 10 plots inside triangle clusters, still 2 away from them.
   dump of the same session. Without marks the generator works and only loses that rule; a source is open (a DLL
   message kind of X2, or a pure getter).
 - Pillaged routes (states 2/3) are drawn with the plain band; stock's rubble look (other u regions) is not reproduced.
+  *Done 2026-11-29 by ticket 0892 (X3.15).*
 - A one-plot change re-runs the whole map (tens of ms on huge) and diffs by content; an incremental re-lay of the
   affected triangle cluster and its two-plot ring is possible if the cost matters (E8, X3b).
 - Not wired: option id 18, the scene producer (the farm producer's pattern), the `render_config` record, the live
@@ -897,6 +899,261 @@ By eye [L] at the river crossing of camera 3: the deck now spans the 1.75x railr
 double track (look6); Visual Checks vc-20261127-190147-workstation-e27a (look6 crop, the first run's as its reference).
 look4's road picture retaken (not grey). Each arm took about 12 min on F: (the front end alone up to 10 min in one arm),
 against about 6 min on C:.
+
+### X3.14 Why RoadJitter barely shows, and three ways to make it show (ticket 0890, 2026-11-29)
+
+The owner's report of 0.1b5h1 (2026-11-28): little difference in the roads' bendiness between RoadJitter's lowest and
+highest values. Main at e9549f886; design `docs/extras/roads.md` 4f and 4j; scripts `server/evidence/0890/`.
+
+**What the option does [C, `server/src/extras/srv_extra_roads.cpp` `RoadStyleFor`, `render/src/extras/roads.cpp`
+`passPoint`]:**
+- It is read **only while `RoadLayout = 2`** (all connections) is in effect. Under `RoadLayout = 1` (the tidy layout)
+  and `0` it changes nothing, byte for byte. The installer's page lists `RoadJitter` under `EnableVisualAdditions`, not
+  under `RoadLayout` (X3.12), so a player can set 1-7 with layout 1 and see no change at all.
+- Under layout 2 each route plot's pass point (where its road pieces meet) moves by a fixed offset from a hash of the
+  plot: a point uniform in a disc of radius N iso samples (angle and radius from the hash, radius `N * sqrt(u)`). Plot
+  centres are 64 iso samples apart. The road between two plots is straight from pass point to pass point (both plots
+  compute the shared edge alike), and a bend at a pass point is rounded by the fillet of radius 22.
+
+**How far it moves things [C, computed from the generator's rule over all 10,240 plots of a 128 x 80 map,
+`python -I server/evidence/0890/jitterstats.py`, 2026-11-29]:**
+
+| RoadJitter | pass point offset: mean / p95 / max (share of a plot at max) | across a straight run: mean / max | segment angle off the run: mean / p95 / max | bend at a plot: mean / p95 |
+|---|---|---|---|---|
+| 3 | 2.00 / 2.93 / 3.00 (4.7 %) | 1.27 / 3.00 | 1.6 / 3.6 / 5.2 deg | 2.7 / 6.2 deg |
+| 7 (the maximum) | 4.66 / 6.84 / 7.00 (10.9 %) | 2.96 / 6.99 | 3.6 / 8.5 / 12.3 deg | 6.3 / 14.4 deg |
+| 10 (not offered) | 6.66 / 9.77 / 10.00 (15.6 %) | 4.23 / 9.99 | 5.2 / 12.2 / 17.7 deg | 9.1 / 20.7 deg |
+| 14 (not offered) | 9.32 / 13.67 / 14.00 (21.9 %) | 5.92 / 13.98 | 7.3 / 17.2 / 25.0 deg | 12.7 / 29.0 deg |
+| meander 16, 4 plots (scratch) | 8.20 / 14.96 / 20.18 (31.5 %) | 5.27 / 14.99 | 5.0 / 11.2 / 14.7 deg | 6.3 / 13.9 deg |
+| meander 24, 5 plots (scratch) | 12.38 / 22.46 / 30.42 (47.5 %) | 7.92 / 22.49 | 6.1 / 14.0 / 18.5 deg | 6.4 / 14.4 deg |
+
+**Why the effect is small:** at the maximum, 7, a pass point moves at most 10.9 % of a plot and on average 7.3 %; only
+the part across the road shows, on average 2.96 iso samples (4.6 % of a plot); a straight run then leans by 3.6 degrees
+on average and bends by 6.3 degrees at a plot, and the 22-sample fillet rounds that bend. Between 3 and 7 the mean
+sideways shift grows from 2 % to 4.6 % of a plot. The range stops at 7 because at 8 the generator's own checks start to
+fail (below), so the knob was capped where the effect is still hard to see.
+
+**Screen size:** in the offline pictures below (huge, case rc11, 2554 x 1411, the camera at half the recorded distance)
+the through-junctions of RoadJitter 0 on the row through the picture's centre stand 595, 590 and 580 px apart, so a
+plot is about 588 px wide there, 9.2 px per iso sample [L offline, measured on the picture]. RoadJitter 7 then moves a
+pass point at most 64 px, 43 px on average, 27 px sideways on average; RoadJitter 3 at most 28 px, 12 px sideways on
+average. At the zoom of the owner's own report pictures (`C:/c5-64bit-work/reports/owner-2026-11-28-h1/`, a city's
+worked-tile icons about 95-100 px apart, so about 97 px per plot if the crop was not scaled [I]) the same amounts are
+1.5 px per iso sample: RoadJitter 7 at most about 11 px, about 4.5 px sideways on average; RoadJitter 3 at most about
+4.5 px, about 2 px sideways. At a player's zoom the whole range is a wobble of a few pixels.
+
+**The generator's checks past 7 [C, `c5r_roadgen` scratch build, `python -I server/evidence/0890/sweep.py`, table
+`server/evidence/0890/sweep-2026-11-29.txt`, 2026-11-29 17:40-17:46; huge = `C5H-0301-HUGE_0350_20261119-140930`'s route
+plots, dense = 4940's every-plot-a-route Tiny scene; style line, fillet 22, merge 22, all connections]:**
+
+| Case | huge, through: crossings / long curves / max turn | huge, cross: the same | dense, through | dense, cross |
+|---|---|---|---|---|
+| jitter 7 | 0 / 0 / 7.2 | 0 / 0 / 7.2 | 0 / 0 / 7.3 | 0 / 0 / 7.3 |
+| jitter 8 | 1 / 4 / 7.4 | 1 / 1 / 7.4 | 0 / 0 / 7.4 | 0 / 0 / 7.4 |
+| jitter 10 | 9 / 11 / 7.8 | 3 / 7 / 7.8 | 0 / 1 / 7.8 | 0 / 0 / 7.8 |
+| jitter 12 | 16 / 10 / 8.1 | 7 / 6 / 8.1 | 0 / 1 / 8.1 | 0 / 0 / 8.1 |
+| jitter 14 | 25 / 13 / 8.7 | 9 / 8 / 8.7 | 1 / 0 / 8.5 | 0 / 0 / 8.5 |
+| meander 12, 4 | 0 / 4 / 7.5 | 0 / 3 / 7.5 | 0 / 0 / 6.0 | 0 / 0 / 6.0 |
+| meander 16, 4 | 0 / 8 / 8.0 | 0 / 4 / 8.0 | 0 / 0 / 6.0 | 0 / 0 / 6.0 |
+| meander 20, 4 | 2 / 10 / 8.7 | 0 / 5 / 8.7 | 0 / 0 / 5.9 | 0 / 0 / 5.9 |
+| meander 24, 5 | 0 (1 overshoot) / 10 / 8.5 | 0 (1 overshoot) / 8 / 8.5 | 0 / 1 / 6.7 | 0 / 0 / 6.7 |
+| meander 32, 6 | 2 (12 overshoots) / 10 / 9.2 | 0 (12) / 5 / 9.2 | 1 / 1 / 6.5 | 0 / 0 / 6.5 |
+| meander 16, 4 + jitter 3 | 0 / 10 / 7.9 | 0 / 5 / 7.9 | 0 / 0 / 6.3 | 0 / 0 / 6.3 |
+
+Abrupt ends 0 in every case. "Long curves" are curved stretches longer than 40 iso samples (roads.md 4a): D209's
+"curved pieces are short" rule. A crossing is a merging branch crossing its bent through-line (the case 4f fixed up to
+7). The overshoot check allows a piece's end within 23 samples of its plot centre, so meanders of 24 and more trip it by
+construction [I]. Jitter 17 and more did not run: `c5r_roadgen --jitter` also sets style (c)'s `jitter`, capped at 16.
+
+**The scratch meander [C, `server/evidence/0890/proposal-scratch.diff`, never merged]:** the pass point moves by a smooth
+offset field instead of (or on top of) the per-plot hash: per axis the mean of three plane waves of wavelength L plots
+in different directions, times the amplitude A, sampled at the wrapped plot's centre (both plots of an edge agree).
+Neighbouring plots move nearly alike, so a run swings over several plots: at 16 / 4 plots the pass points move twice as
+far sideways as at RoadJitter 7 (mean 5.3 against 3.0 iso samples, max 23 % against 11 % of a plot) while the bend at a
+plot stays the same (mean 6.3 degrees). Not periodic across a wrapped map's seam (a product version would fit the
+wavelength to the map width). The scratch build lifts lineJitter's cap from 7 to 32 too. By eye [L offline]: the
+junctions shift visibly and the lines lean at varied angles, but every leg between two pass points stays straight (the
+line style), so the meander reads as a skewed, hand-drawn lattice rather than as roads that curve; RoadJitter 7 next to
+0 is a small wobble, 3 next to 0 hard to tell apart; per-plot 14 shows kinks at each plot.
+
+**Pictures [L offline, DIAGNOSTIC, 2026-11-29 17:41-19:06]:** per case one sheet: stock, RoadLayout 1, RoadLayout 2 at
+RoadJitter 0 / 3 / 7, per-plot 10 and 14, meander 16 / 4 and 24 / 5 (junction through), same camera; sceneshot built
+from main e9549f886 (F:), the generator `F:/c5-64bit-work/0890/bin/c5r_roadgen.exe` (sha256 92a35ff3...) and the scratch
+one `c5r_roadgen_proposal.exe` (81c298f1...), install `pure_vp` (4390913), MODS of the asset root `mods548-vt`; sheets in
+`F:/c5-64bit-work/0890/previews/` (never in git); Visual Checks `--issue 0890`: huge rc11 vc-20261129-180510-workstation-4909,
+rc14 -182220-workstation-8d79, road_46_28 -183752-workstation-1950, dense -185348-workstation-da58, dense_wide
+-190544-workstation-87c3 (the dense network is placed by hand: its stock picture has no roads). The command:
+`python -I server/evidence/0890/previews.py --roadgen <roadgen> --roadgen-proposal <scratch roadgen> --sceneshot
+<sceneshot> --install <pure_vp install> --mods <asset root MODS> --work F:/c5-64bit-work/0890 --record [--resume]`
+through `quietlock.py run`; about 2.5 min per huge shot and 1-2 min per dense shot on a busy workstation (45 shots, about 85 min).
+The scratch generator: `git apply server/evidence/0890/proposal-scratch.diff`, `render/build.py --config Release --target
+c5r_roadgen`, copy the binary, `git checkout -- render/src/extras/roads.cpp`.
+
+**The proposal to the MC (the owner picks; no product code before the pick):** `docs/extras/roads.md` 4j.
+
+### X3.15 Pillaged roads and railroads (ticket 0892, impl-0892, account B, 2026-11-29)
+
+The report (players of 0.1b5h1, relayed by the owner; no picture, save or options): a pillaged road looks the same as an
+intact one, where stock draws it differently. Branch `task-0892-pillaged-road-look`. Design and options:
+`docs/extras/roads.md` 1 and 4k.
+
+**Stock's pillaged look, from its records [C, 2026-11-29 03:50-04:20 EST]:** the huge bundle
+`C5H-0301-HUGE_0350_20261119-140930_workstation` (5.4.8, the same one roads.md 1 was measured on) holds 89 route curves
+on 53 pillaged plots (feed route state 2 / 3; 21 plots with one curve, 28 with two, 4 with three).
+`server/evidence/0892/pillagebands.py` (dissection per decal) and `pillagefit.py` (fits) on its `.dtap` and `feed.bin`:
+- A pillaged plot's curves are not three-row strips (the intact ones are): each holds **a short strip on two v rows**
+  (road 0.2896 / 0.4177, u 0.2854 rising to at most 0.6597 in steps of 0.062; railroad 0.8633 / 0.9971, u 0.0103 to
+  0.3843), at most one texture repeat per curve (whole-repeat arc median 17.6 road, 18.4 railroad; full width median 2.40
+  and 3.29 iso samples, about half an intact strip's) **plus a rubble patch**: 36 triangles (one patch) or 72 (two) on
+  one texture region (road u 0.6162-0.9854, v 0.5645-0.9971; railroad u 0.2715-0.6406, v 0.4299-0.8721), laid as an
+  image: an affine fit uv -> iso has a residual of 0.3-0.9 samples on single patches, the u and v axes at 81-98 degrees,
+  never mirrored; scale median 56.5 x 21.6 (road, 23 patches) and 60.0 x 25.0 (railroad, 14), so a patch about 20.9 x 9.3
+  and 22.1 x 11.0 iso samples, its u axis along the strip (median 2.6-12.7 degrees off), its centre a median 21.5 iso
+  samples from the plot's centre (two of 37 at 0.2-1.2). Unused quads are collapsed to a point (degenerate: 40 road, 316
+  railroad triangles).
+- The texture regions (the player's `RoadsandRails_new_D.dds`, read from the install for a look, not kept): the strip
+  region is a broken road (a broken track), the patch region a broken piece of road (track) with a dark scorch.
+  `server/evidence/0892/drawroutes.py` draws a recorded session's route decals top-down with that texture (DIAGNOSTIC, F:
+  only): the stock pillaged plot reads as a narrow broken trail with scorched rubble, with gaps between its pieces.
+
+**Which option the reporters most likely had [I]:** the default, `RoadLayout` 0 (a visual addition, off unless chosen in
+the installer; options unknown, thread 0893). Under it the server draws the EXE's own route decals through the decal tap,
+and 0893's base arm [L, city-renderer.md 13.13] already shows the EXE's narrow dark pillaged trail at once, where stock
+keeps the intact curve on screen until the tile is baked again. So with the default the product does draw a pillaged
+road differently from an intact one; the report matches `RoadLayout` 1 or 2 exactly (0893's roads arm [L]: the pillaged
+road drawn as the intact band, roads-2 b/c). The live arms of this ticket: below.
+
+**Root cause [C]:** under `RoadLayout` 1 / 2, `render/src/extras/roads.cpp` `kLooks` gave `kBandRoadPillaged` and
+`kBandRailPillaged` the intact bands (a known gap since 4933, roads.md 1 and 5). Under `RoadLayout` 0 no product fault
+was found offline: the tap copies what the EXE lays (terrain-decals.md 5.1: every add and remove passes the tile
+invalidation; 0893's live run shows the EXE's pillaged decals drawn).
+
+**The fix [C, tests]:** the pillaged bands take stock's strip (`kLooks`, roads.md 1) and a rubble stamp per piece end at a
+hex edge (`RubbleLook`, roads.md 4k); the network, the centre lines, the bridges, the other plots' decals and the trees'
+cut (`intactBand`) are unchanged by a pillage. `[Extras] FixPillageAtOnce` (0891's key, id 46, D328 default 1) is read
+for our layout: 0 holds each route plot's pillaged state at the load's first read (`RoadLayoutProducer::latchPillage`);
+under `RoadLayout` 0 the key has no effect on roads (the MC's ruling, MC-B #22304). Tests (2026-11-29, workstation):
+`c5r_extras_roads` 33 run, 0 failed (`pillaged_look` new: only the pillaged band's rows and rubble region on a pillaged
+plot, the trail as wide as the band, the stamps as wide as the stamp, two stamps on a through piece and none within 5
+samples of its centre, the lines, the network, the other decals and the cut mask unchanged, deterministic; negative: an
+intact plot has none of them); `run_extras_test.py`: test_extras 176, test_roads_producer 160 passed (`TestPillageLatch`:
+on, a pillage and a repair at once; off, all held and nothing produced, another change read through, a route removed and
+rebuilt made afresh, a new load takes the table's state).
+
+**The live arms [L, 2026-11-29 04:24-05:38 EST, impl-0892 (account B); read 2026-11-30 by impl0892a (account A)]:**
+workstation instance c5h-55-c (Goldberg, EXE 26577625, VP 5.5, the Lua-channel DLL 63e997c1281765e1), a copy of the huge
+save HUGE_0350 named C5H-0892-HUGE_0350 (87fbdfecc920f89d), the product path built from this branch at fec47c48b (the
+stamps before the keep-outs below). Driver `server/evidence/0892/live_0892.sh` (picker `pillage.lua`: targets by kind and
+distance to the camera; pillage by `Plot:SetRoutePillaged`), arms stock1 (no patch), rl0, rl1, rl1off (`RoadLayout = 1`,
+`FixPillageAtOnce = 0`), rl2 (`RoadLayout = 2`, no reload); targets 1 = road (87,55) E/W, 3 = railroad (94,62) SE/NW
+(stock1 also 2 and 4). Pictures per target: a intact, b 8 s after the pillage, c after a 4-s look away and back, r after a
+save and reload (centre of the screen = the plot, checked by the hex-highlight picture m of rl0). Crop sheets:
+`crops_0892.py` (F:/c5-64bit-work/impl-0892/crops-all, Visual Checks vc-20261130-085353-workstation-d436 and
+-085354-workstation-f9e2). Restore: VP64 put back by hash (35 files), config.ini restored by hash, the five save copies
+removed by hash, `provision.py verify` clean, instance released. By eye:
+- stock1: b and c keep the intact curve (road) on screen; r shows the narrow broken trail with faint scorch patches. On
+  target 3's tile the stock pictures before the reload show neither the railroad nor the farms (that tile's improvement
+  and route decals absent until the reload; not investigated here).
+- rl0 (the default): b, c and r all show the EXE's broken trail at once: under the default the patch does draw a pillaged
+  road differently from an intact one, sooner than stock. The report matches `RoadLayout` 1 / 2 before this fix.
+- rl1, rl2: b, c, r show the new narrow broken strip with rubble at once (road and railroad).
+- rl1off: a, b, c keep the intact band; r (after the reload) shows the pillaged look: stock's rule, as designed.
+- Fault seen in rl1 / rl2 (road and railroad): beside each rubble stamp a thin rectangular lattice of lines and a small
+  bluish bit of track; offline (`drawroutes.py`) small stray bits at the stamps' ends. Cause [C]: the stamp was a full
+  rectangle over the rubble region's uv box, and the box also holds pieces of the neighbouring pictures; stock's stamp is a
+  cut-out mesh of 36 triangles with irregular uv vertices (the same mesh on every pillaged plot of the bundle; read with
+  the bundle's tap records, not copied) that misses them.
+
+**The keep-outs [C, tests, 2026-11-30 impl0892a]:** `server/evidence/0892/keepout.py` on the workstation VP install's
+`RoadsandRails_new_D.dds` (512 x 256): road box, the picture (8120 texels, the largest component) plus a bit of track at
+x 315-327 y 152-181 (356 texels) and the picture's own right end (1161 texels, kept); railroad box, the picture (9384)
+plus a dark bar x 139-141 y 110-129 (60), a dark bar x 321-327 y 112-140 (195) and a bit of road x 313-327 y 186-214 (392).
+The two boxes overlap at texels x 315-327, y 144-223: the "bit of track" in the road box is the railroad picture's right
+end and the "bit of road" in the railroad box the road picture's left end. The stamp is now a grid of cells with every
+keep-out edge a grid line, and the cells inside a keep-out are not drawn (`RubbleLook::keepOut`, `rubblePatch()`; roads.md
+4k): road 2 rectangles (the clear top rows 144-147, the bit of track with a margin to x 331, y 184), railroad 5 (the top
+rows 110-113, the bottom rows 220-223 where two rows of the light band below lie inside the box, the left column 139-141,
+the dark bar to x 318 / y 142, the bit of road from x 309, y 183-216). They remove none of the road picture and 204 texels
+of the railroad picture (its dark 3-texel left column), and every large stray. Tests: `c5r_extras_roads` 33 run, 0
+failed (`pillaged_look` adds: no rubble triangle's uv centroid inside a keep-out, on both bands; with the keep-outs
+ignored it fails, 2 checks; the railroad stamp now reaches 0.94 of its half width); offline top-down before/after on the
+huge bundle (`c5r_roadgen --style line`, `drawroutes.py --pillaged 8`): the strays are gone (Visual Checks
+vc-20261130-085337-workstation-cbfb, DIAGNOSTIC).
+
+**Offline scene harness [C offline, DIAGNOSTIC, 2026-11-30 08:55-09:08 EST impl0892a]:** `sceneshot` (a copy of 0978's build)
+on a copy of bundle 140930 with cameras aimed at the pillaged road (47,24), railroads (95,26) and (93,26) (zoom 0.5,
+fog revealed; `render/evidence/0454/4933/bundlecams.py prep/aim/use`), the decal member swapped for stock's recording or
+for `c5r_roadgen --style line` layouts (before the keep-outs: impl-0892's; after with 1-texel margins; after2 with the
+margins above; after3 with the railroad's bottom rows), install pure_vp (EXE 04cfdc71 = the bundle's pin). Sheets and
+zooms: F:/c5-64bit-work/impl-0892/harness (Visual Checks vc-20261130-090950-workstation-4bb3, -090951-...-e35d,
+-090952-...-fd42). Result: the bit of track, the dark bars and the lattice's top line are gone from after on; the wider
+margins and the bottom rows change nothing more that shows at this zoom. (93,26) is covered by a stack of units: no use.
+**Left open:** on the railroad stamp a faint light patch with a thin outline stays in every variant. The route height
+texture (`roadsandrails_new_h.dds`, the red channel) carries a noisy height pattern over the whole box, also where the
+albedo is clear, with an inner rectangle of its own; a stamp drawn over the whole box takes it with it, where stock's
+cut-out mesh covers only the picture. The likely fix is a silhouette: draw only the cells whose albedo is not clear,
+read from the player's texture at load (a CPU decode of the albedo's alpha; no texture data in the repository, D83),
+not done here [I]. *Closed 2026-11-30 by ticket 0979 (below, "The silhouette"): the cause confirmed and fixed; the road's
+faint end lines were the same pattern.*
+**Live smoke with the keep-outs [L, 2026-11-30 09:17-09:26 EST, impl0892a, MC-B's grant of c5h-55-c]:** server.exe
+3f9e4b9c... and the proxy built from this branch (`build_server.py --config release --offline` at the pin 79e4e8100, a copy
+of 0968's source and 0939's build_all output, 109 s), composite from `shell\build.cmd` of the same checkout; one arm rl1k
+(`RoadLayout = 1`, `EnableVisualAdditions = 1`; `WHO=impl0892a ADDR=dispatcher-A TARGETS="1 3" SKIP_RELOAD=1
+live_0892.sh run rl1k`), the same save copy, targets and camera as the 2026-11-29 arms. The producer re-laid the pillaged
+plot at once ("2 decals changed on 1 plots", 20 ms on the worker). Against rl1 of 2026-11-29: the road's bluish bit of
+track and the lattice's top line are gone, the railroad's dark bars beside the broken track are gone; faint short lines at
+the road stamp's ends stay (the open item above). Visual Checks vc-20261130-092738-workstation-6b2e (road) and -b9a1
+(railroad); the arm's own pictures under F:/c5-64bit-work/impl0892a/live/rl1k. TRAP: picture 1-b came out flat grey after
+4 retakes (the capture, not the game: 1-c a few seconds later is normal). Restore: lay restore ok, VP64 back by hash (35
+files), the save copy removed by hash, `provision.py verify` clean, released; the instance's DLL fd2fc01f and config.ini
+3f8363be as before. Also linked from this branch: `build_sceneshot.py --smoke` OK.
+
+**The silhouette (ticket 0979, impl-0979, account A, 2026-11-30, branch `task-0979-railroad-light-patch`).** Design and
+code: `docs/extras/roads.md` 4k ("The stamp's silhouette"); `roads.h` `RubbleSilhouettes`, `rubbleSilhouettesFromDds`,
+`rubblePatch()`; the producer's `loadRubbleFrom` (`srv_extra_roads.cpp`), called by the terrain scene with a reader over
+the install and the mods' folders (`srv_render_scene.cpp`).
+- **Cause [C, texture read 2026-11-30 on copies of the workstation VP install's `RoadsandRails_new_D.dds` (512 x 256,
+  DXT3, 9 mips) and `_H.dds` (DXT5)]:** the decal's height target is weighted by the height texture's green channel
+  (terrain-decals.md 4.1), never by the albedo's alpha. Inside the railroad box the height weight |2 g - 1| averages 0.97
+  where the albedo's alpha is 0 and 0.71 where it is not; so a stamp over the whole box moves the height everywhere in it,
+  and the picture's faint fringe (alpha 17-51 in BC2's steps of 17) moves it at full weight under an albedo drawn at under
+  20 %. That is the light patch and its outline (the height's own inner rectangle).
+- **Fix [C, tests]:** at load the producer reads the albedo on its worker (one `GameFiles` open with the mods' folders,
+  as the decal pass's view), decodes the top mip's alpha on the CPU (BC1, BC2, BC3, 32-bit RGBA, DX10 BC1-3/RGBA8/BGRA8)
+  and keeps one bit per cell of `kRubbleCellTexels` (2) texels square on the texture's own grid: drawn when a texel inside
+  the box has alpha >= `kRubbleAlphaMin` (68). Only these bits are kept (D83). The stamp draws the drawn cells outside the
+  keep-outs; its grid takes the silhouette's change lines (road 82 u + 46 v, railroad 79 + 46 on this texture). Each
+  resampled segment is a bilinear patch (point and normal interpolated linearly between the two resampled points), so a
+  row's touching cells merge into one quad and equal runs of the rows below join it, without T-junctions; a quad never
+  crosses a resampled point. No production is made before the read; a failed read is one LOUD line and the stamps keep
+  the keep-outs alone (`rubble_err` in the totals line).
+- **The study that set 2 texels and 68 [C offline, DIAGNOSTIC, 2026-11-30 10:05-10:18 EST]:** `c5r_roadgen --rubble-cell N
+  --rubble-alpha A --albedo <copy>` images of the huge bundle's plots, swapped into a copy of 0892's camera working copy of
+  bundle 140930 (`render/evidence/0454/4933/bundlecams.py`), sceneshot of this branch, install pure_vp (EXE 04cfdc71),
+  cameras road_47_24 and rail_95_26. By eye on 3x-6x crops: the keep-outs alone (plain) show the railroad's light patch with
+  its outline and the road's light end bars; 4-texel cells at alpha >= 9 remove the outlines but keep a light corner; >= 34
+  and >= 68 at 4 texels, and 2 texels at >= 9, keep short line bits; 2 texels at >= 68 show none. Per variant on the
+  texture (railroad box; road within 1 point): alpha mass not drawn 0 % (c4 a9), 2.1 % (c4 a34), 6.4 % (c4 a68), 0 % (c2 a9),
+  3.7 % (c2 a34), 9.2 % (c2 a68); height weight drawn under alpha < 34, summed over texels: 7057, 3358, 1798, 5447, 1512,
+  679. Visual Checks vc-20261130-101935-workstation-5898 (railroad), -101936-...-ae9c (its stamp ends), -101936-...-17dc
+  (road).
+- **Cost [C, `c5r_roadgen --repeat 9` on the huge map's plots, 784 route plots, 53 pillaged, workstation busy with a
+  build]:** vertices of all road decals 280,440 (keep-outs alone) -> 421,830 (the silhouette, +50 %); produce median
+  31.4 -> 51.9 ms (single thread, on the producer's worker; noisy). The read is one `GameFiles` open (1.3-1.5 s on an
+  install, terrain-surface.md 6) and a 175 KB decode, before the load's first production [I: not timed live].
+- **Tests [C, 2026-11-30]:** `c5r_extras_roads` 34 run, 0 failed (`rubble_silhouette`: cells and lines of a synthetic
+  alpha, the defaults' threshold edges, the same bits from DXT1/DXT3/DXT5/A8R8G8B8 files, truncated / wrong magic /
+  unknown FourCC refused; an opaque albedo draws byte for byte what no silhouette draws, a clear one draws no rubble, a
+  rectangle's silhouette gives every rubble triangle inside it and the rectangle's uv area per stamp; negative: with the
+  silhouette ignored in `emitPiece` 6 checks fail); `run_extras_test.py`: test_extras 176, test_roads_producer 206 passed
+  (`TestRubbleSilhouette`, plain and threaded: the read asked for `RoadsandRails_new_D.dds`, the first production waited
+  for it, the totals line, a failed read LOUD with rubble over clear texels, a null reader nothing pending).
+- **Offline harness pictures [C offline, DIAGNOSTIC, 2026-11-30 10:20-10:28 EST]:** `server/evidence/0979/shots_0979.sh`
+  (stock / plain / sil with the defaults, cameras road_47_24, rail_95_26, rail_93_26) and `sheets_0979.py`: rail_95_26
+  plain shows the light patch and outline, sil none (vc-20261130-102837-workstation-5911); road_47_24 plain the faint end
+  bars, sil none (-102838-...-3584); rail_93_26 covered by units (-102838-...-cac1). Acceptance record
+  `server/evidence/0979/acceptance.txt`.
+- Not verified: a live run of server.exe with the read (the log line, the time of the read, the look in the game).
 
 ## X9 ExperimentSharperTerrain, step 1: the one-hour offline test (ticket 4937, 2026-11-20)
 

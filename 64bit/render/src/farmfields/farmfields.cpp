@@ -11,7 +11,9 @@
 #include <cstring>
 #include <initializer_list>
 #include <limits>
+#include <locale>
 #include <map>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -289,6 +291,7 @@ struct KeptField {
     uint32_t face = 0;
     double cx = 0, cy = 0;
     uint32_t graph = 0;
+    std::vector<std::vector<double>> pieces;   // a face cut at a block seam: its convex pieces (L); empty: the whole face
 };
 
 // A face that may become a field: centred on a farm plot, triangulated, inside the world.
@@ -312,114 +315,200 @@ void boxOfPts(const std::vector<double>& p, double b[4])
     }
 }
 
-// Two triangles overlap by more than eps (a separating axis test on the six edge normals; shared edges do not count).
-bool triOverlap(const double* a, const double* b, double eps)
+// ---- the block seams: kept coverage as convex pieces, a face cut by the pieces of other graphs (ticket 0889) ----
+// farm-fields-layout.md 18.4: two blocks' graphs share no lines. A face that overlaps the kept fields of another block's
+// graph keeps only its part outside them ("cut instead of drop"), so the two graphs tile along the border with neither a
+// gap nor a double cover. The cut follows the other graph's field edges (streamlines), like any field edge.
+
+// Twice the signed area of a polygon (x, y pairs; > 0 counter-clockwise).
+double area2(const std::vector<double>& p)
 {
-    const double* t[2] = {a, b};
-    for (int s = 0; s < 2; ++s)
-        for (int e = 0; e < 3; ++e) {
-            const double* p = t[s];
-            const double nx = -(p[2 * ((e + 1) % 3) + 1] - p[2 * e + 1]), ny = p[2 * ((e + 1) % 3)] - p[2 * e];
+    double a = 0;
+    const size_t n = p.size() / 2;
+    for (size_t i = 0; i < n; ++i) a += p[2 * i] * p[2 * ((i + 1) % n) + 1] - p[2 * ((i + 1) % n)] * p[2 * i + 1];
+    return a;
+}
+
+// Two convex counter-clockwise polygons overlap by more than eps along every axis (a separating axis test on their edge
+// normals; polygons that only touch along an edge or at a point do not overlap).
+bool convexOverlap(const std::vector<double>& a, const std::vector<double>& b, double eps)
+{
+    const std::vector<double>* t[2] = {&a, &b};
+    for (int s = 0; s < 2; ++s) {
+        const std::vector<double>& p = *t[s];
+        const size_t n = p.size() / 2;
+        for (size_t e = 0; e < n; ++e) {
+            const double nx = -(p[2 * ((e + 1) % n) + 1] - p[2 * e + 1]), ny = p[2 * ((e + 1) % n)] - p[2 * e];
             const double len = std::sqrt(nx * nx + ny * ny);
             if (len <= 0) continue;
             double lo[2] = {1e300, 1e300}, hi[2] = {-1e300, -1e300};
-            for (int q = 0; q < 2; ++q)
-                for (int v = 0; v < 3; ++v) {
-                    const double d = (t[q][2 * v] * nx + t[q][2 * v + 1] * ny) / len;
+            for (int q = 0; q < 2; ++q) {
+                const std::vector<double>& r = *t[q];
+                for (size_t v = 0; v < r.size() / 2; ++v) {
+                    const double d = (r[2 * v] * nx + r[2 * v + 1] * ny) / len;
                     lo[q] = (std::min)(lo[q], d);
                     hi[q] = (std::max)(hi[q], d);
                 }
+            }
             if (hi[0] - lo[1] <= eps || hi[1] - lo[0] <= eps) return false;   // separated (or only touching)
         }
+    }
     return true;
 }
 
-// The area of two counter-clockwise triangles' intersection (Sutherland-Hodgman clipping of one by the other).
-double triIntersectionArea(const double* a, const double* b)
+// The part of convex polygon `in` on the left (left = true) or the right of the line e -> f (Sutherland-Hodgman, one edge);
+// points closer than 1e-9 L to the previous one are merged.
+void clipHalf(const std::vector<double>& in, double ex, double ey, double fx, double fy, bool left, std::vector<double>& out)
 {
-    std::vector<double> poly(a, a + 6), next;
-    for (int e = 0; e < 3 && poly.size() >= 6; ++e) {
-        const double ex = b[2 * e], ey = b[2 * e + 1], fx = b[2 * ((e + 1) % 3)], fy = b[2 * ((e + 1) % 3) + 1];
-        auto side = [&](double x, double y) { return (fx - ex) * (y - ey) - (fy - ey) * (x - ex); };   // >= 0: inside
-        next.clear();
-        const size_t n = poly.size() / 2;
-        for (size_t i = 0; i < n; ++i) {
-            const double px = poly[2 * i], py = poly[2 * i + 1];
-            const double qx = poly[2 * ((i + 1) % n)], qy = poly[2 * ((i + 1) % n) + 1];
-            const double sp = side(px, py), sq = side(qx, qy);
-            if (sp >= 0) {
-                next.push_back(px);
-                next.push_back(py);
-            }
-            if ((sp >= 0) != (sq >= 0)) {
-                const double t = sp / (sp - sq);
-                next.push_back(px + t * (qx - px));
-                next.push_back(py + t * (qy - py));
-            }
-        }
-        poly.swap(next);
-    }
-    double a2 = 0;
-    const size_t n = poly.size() / 2;
-    for (size_t i = 0; i < n; ++i) a2 += poly[2 * i] * poly[2 * ((i + 1) % n) + 1] - poly[2 * ((i + 1) % n)] * poly[2 * i + 1];
-    return a2 > 0 ? a2 * 0.5 : 0.0;
-}
-
-// The area two faces share (their ear-clip triangles, all counter-clockwise).
-double facesOverlapArea(const Candidate& a, const Candidate& b)
-{
-    if (a.box[2] <= b.box[0] || b.box[2] <= a.box[0] || a.box[3] <= b.box[1] || b.box[3] <= a.box[1]) return 0;
-    const std::vector<double>& pa = *a.pts;
-    const std::vector<double>& pb = *b.pts;
-    double sum = 0;
-    for (size_t i = 0; i + 2 < a.tris.size(); i += 3) {
-        const double ta[6] = {pa[2 * a.tris[i]], pa[2 * a.tris[i] + 1], pa[2 * a.tris[i + 1]], pa[2 * a.tris[i + 1] + 1],
-                              pa[2 * a.tris[i + 2]], pa[2 * a.tris[i + 2] + 1]};
-        for (size_t j = 0; j + 2 < b.tris.size(); j += 3) {
-            const double tb[6] = {pb[2 * b.tris[j]], pb[2 * b.tris[j] + 1], pb[2 * b.tris[j + 1]], pb[2 * b.tris[j + 1] + 1],
-                                  pb[2 * b.tris[j + 2]], pb[2 * b.tris[j + 2] + 1]};
-            if (triOverlap(ta, tb, 0.0)) sum += triIntersectionArea(ta, tb);
+    out.clear();
+    const size_t n = in.size() / 2;
+    if (n < 3) return;
+    auto side = [&](double x, double y) {
+        const double s = (fx - ex) * (y - ey) - (fy - ey) * (x - ex);
+        return left ? s : -s;
+    };
+    auto put = [&](double x, double y) {
+        const size_t m = out.size();
+        if (m >= 2 && std::fabs(out[m - 2] - x) < 1e-9 && std::fabs(out[m - 1] - y) < 1e-9) return;
+        out.push_back(x);
+        out.push_back(y);
+    };
+    for (size_t i = 0; i < n; ++i) {
+        const double px = in[2 * i], py = in[2 * i + 1];
+        const double qx = in[2 * ((i + 1) % n)], qy = in[2 * ((i + 1) % n) + 1];
+        const double sp = side(px, py), sq = side(qx, qy);
+        if (sp >= 0) put(px, py);
+        if ((sp >= 0) != (sq >= 0)) {
+            const double t = sp / (sp - sq);
+            put(px + t * (qx - px), py + t * (qy - py));
         }
     }
-    return sum;
+    if (out.size() >= 4 && std::fabs(out[0] - out[out.size() - 2]) < 1e-9 && std::fabs(out[1] - out[out.size() - 1]) < 1e-9)
+        out.resize(out.size() - 2);
+    if (out.size() < 6) out.clear();
 }
 
-// A face may share at most this part of its area with the kept faces of other blocks (the seam passes) [I: stock's own
-// fields overlap on 1.8-3.1 % of farm land, compare_huge.txt; a small overlap is the price of closing the seam's gaps].
-const double kSeamOverlapShare = 0.25;
+// The parts of convex counter-clockwise p outside convex counter-clockwise q, as convex pieces appended to out (p cut by
+// each edge of q in turn: the part right of the edge is outside q; the part left of every edge is p within q, dropped).
+void subtractConvex(const std::vector<double>& p, const std::vector<double>& q, std::vector<std::vector<double>>& out)
+{
+    std::vector<double> rest = p, piece, inside;
+    const size_t n = q.size() / 2;
+    for (size_t e = 0; e < n && rest.size() >= 6; ++e) {
+        const double ex = q[2 * e], ey = q[2 * e + 1], fx = q[2 * ((e + 1) % n)], fy = q[2 * ((e + 1) % n) + 1];
+        clipHalf(rest, ex, ey, fx, fy, false, piece);
+        if (piece.size() >= 6 && area2(piece) > 1e-12) out.push_back(piece);
+        clipHalf(rest, ex, ey, fx, fy, true, inside);
+        rest.swap(inside);
+    }
+}
 
-// The kept faces in 32-L buckets, for the seam passes.
+// A kept field's coverage: one convex piece (an ear-clip triangle of a whole face, or a piece of a cut one) and its graph.
+struct Piece {
+    uint32_t graph = 0;
+    std::vector<double> poly;   // convex, counter-clockwise (L)
+    double box[4] = {0, 0, 0, 0};
+};
+
+// A cut face keeps its pieces when they hold at least this much of the face and this many L^2, else it is dropped as a
+// sliver; a piece below kMinPieceArea is left out (a gap far below a field's size) [I: the values, ticket 0889].
+const double kMinCutShare = 0.1;
+const double kMinCutArea = 20.0;
+const double kMinPieceArea = 0.5;
+// Less overlap than this (L^2) is no overlap: the face is kept whole.
+const double kNoOverlapArea = 0.05;
+// Pass 2 (a face centred on another block's farm, clipped to its own block): its pieces of at least this many L^2 fill the
+// seam's gap [I: the value, ticket 0889].
+const double kMinFillPieceArea = 2.0;
+
+// The parts of convex counter-clockwise pieces inside the hexes of block (bx, by)'s plots on a mapW x mapH map (each piece
+// clipped by each hex: pointy-top, 64 L wide, centred on plotCentreLayout).
+std::vector<std::vector<double>> clipToBlock(const std::vector<std::vector<double>>& pieces, int32_t bx, int32_t by, uint32_t mapW,
+                                             uint32_t mapH)
+{
+    std::vector<std::vector<double>> out;
+    const double r = 64.0 / std::sqrt(3.0);
+    std::vector<double> cur, next;
+    for (int32_t y = by * kBlockPlots; y < (by + 1) * kBlockPlots && y < static_cast<int32_t>(mapH); ++y)
+        for (int32_t x = bx * kBlockPlots; x < (bx + 1) * kBlockPlots && x < static_cast<int32_t>(mapW); ++x) {
+            double c[2];
+            plotCentreLayout(x, y, c);
+            double hex[12];
+            for (int k = 0; k < 6; ++k) {   // corners at 30 + 60 k degrees: counter-clockwise, a corner on top and below
+                const double t = (30.0 + 60.0 * k) * 3.14159265358979323846 / 180.0;
+                hex[2 * k] = c[0] + r * std::cos(t);
+                hex[2 * k + 1] = c[1] + r * std::sin(t);
+            }
+            for (const std::vector<double>& p : pieces) {
+                double b[4];
+                boxOfPts(p, b);
+                if (b[2] <= c[0] - r || b[0] >= c[0] + r || b[3] <= c[1] - r || b[1] >= c[1] + r) continue;
+                cur = p;
+                for (int k = 0; k < 6 && cur.size() >= 6; ++k) {
+                    clipHalf(cur, hex[2 * k], hex[2 * k + 1], hex[2 * ((k + 1) % 6)], hex[2 * ((k + 1) % 6) + 1], true, next);
+                    cur.swap(next);
+                }
+                if (cur.size() >= 6 && area2(cur) > 1e-12) out.push_back(cur);
+            }
+        }
+    return out;
+}
+
+// The kept pieces in 32-L buckets, for the seam passes.
 class SeamIndex {
 public:
-    void add(const std::vector<Candidate>& cs, uint32_t k)
+    void add(Piece&& p)
     {
-        const Candidate& c = cs[k];
-        for (int64_t y = cell(c.box[1]); y <= cell(c.box[3]); ++y)
-            for (int64_t x = cell(c.box[0]); x <= cell(c.box[2]); ++x) b_[std::make_pair(y, x)].push_back(k);
+        boxOfPts(p.poly, p.box);
+        const uint32_t k = static_cast<uint32_t>(pieces_.size());
+        for (int64_t y = cell(p.box[1]); y <= cell(p.box[3]); ++y)
+            for (int64_t x = cell(p.box[0]); x <= cell(p.box[2]); ++x) b_[std::make_pair(y, x)].push_back(k);
+        pieces_.push_back(std::move(p));
     }
-    // True when c shares more than kSeamOverlapShare of its area with kept faces of other graphs (the faces of one
-    // graph never overlap each other). Each kept face is counted once.
-    bool overlaps(const std::vector<Candidate>& cs, const Candidate& c, double area) const
+    // The face's ear-clip triangles cut by every kept piece of another graph (the pieces of one graph never overlap each
+    // other, and a face never overlaps its own graph's faces). `cut` tells whether any piece overlapped.
+    std::vector<std::vector<double>> cutFace(const Candidate& c, bool& cut) const
     {
+        cut = false;
+        const std::vector<double>& pts = *c.pts;
+        std::vector<std::vector<double>> work, next;
+        for (size_t i = 0; i + 2 < c.tris.size(); i += 3) {
+            std::vector<double> t = {pts[2 * c.tris[i]],     pts[2 * c.tris[i] + 1],     pts[2 * c.tris[i + 1]],
+                                     pts[2 * c.tris[i + 1] + 1], pts[2 * c.tris[i + 2]], pts[2 * c.tris[i + 2] + 1]};
+            if (area2(t) < 0) {
+                std::swap(t[2], t[4]);
+                std::swap(t[3], t[5]);
+            }
+            work.push_back(std::move(t));
+        }
         std::vector<uint32_t> seen;
-        double shared = 0;
         for (int64_t y = cell(c.box[1]); y <= cell(c.box[3]); ++y)
             for (int64_t x = cell(c.box[0]); x <= cell(c.box[2]); ++x) {
                 auto it = b_.find(std::make_pair(y, x));
                 if (it == b_.end()) continue;
                 for (uint32_t k : it->second) {
-                    const Candidate& o = cs[k];
+                    const Piece& o = pieces_[k];
                     if (o.graph == c.graph || std::find(seen.begin(), seen.end(), k) != seen.end()) continue;
                     seen.push_back(k);
-                    shared += facesOverlapArea(c, o);
-                    if (shared > kSeamOverlapShare * area) return true;
+                    if (o.box[2] <= c.box[0] || c.box[2] <= o.box[0] || o.box[3] <= c.box[1] || c.box[3] <= o.box[1]) continue;
+                    next.clear();
+                    for (std::vector<double>& w : work) {
+                        if (!convexOverlap(w, o.poly, 1e-9)) {
+                            next.push_back(std::move(w));
+                            continue;
+                        }
+                        cut = true;
+                        subtractConvex(w, o.poly, next);
+                    }
+                    work.swap(next);
                 }
             }
-        return false;
+        return work;
     }
 
 private:
     static int64_t cell(double v) { return static_cast<int64_t>(std::floor(v / 32.0)); }
+    std::vector<Piece> pieces_;
     std::map<std::pair<int64_t, int64_t>, std::vector<uint32_t>> b_;
 };
 
@@ -548,22 +637,82 @@ Status layoutFarms(const LayoutInput& in, FarmLayout& out, BlockCache* cache)
             cands.push_back(std::move(c));
         }
     }
-    // the block seams (4852, farm-fields-layout.md 13): the graphs of two blocks do not share lines, so along a border
-    // a face of one block can overlap a face of the other, and a point can be left to faces whose centroids lie on the
-    // other side (each dropped by its own block). Two passes, in a fixed order (blocks by y, then x; faces in graph
-    // order): (1) a block's own faces (centroid on its farm plots), each dropped when it overlaps a kept face of an
-    // earlier block; (2) the faces of a block centred on another block's farm plot, each kept when it overlaps no kept
-    // face (filling the gap; it then belongs to the plot under its centroid). The result depends on the two graphs and
-    // the farms near the border only.
+    // the block seams (4852, farm-fields-layout.md 13; cut instead of drop, ticket 0889, 18.4): the graphs of two blocks do
+    // not share lines, so along a border a face of one block overlaps faces of the other. Two passes, in a fixed order
+    // (blocks by y, then x; faces in graph order): (1) a block's own faces (centroid on its farm plots), (2) the faces of a
+    // block centred on another block's farm plot (filling what is left; such a face belongs to the plot under its
+    // centroid). In pass 1 a face that overlaps the kept fields of another graph keeps only its part outside them (convex
+    // pieces), and is dropped when that part is a sliver (kMinCutShare, kMinCutArea), so the two graphs' own fields tile
+    // along the border with no double cover; in pass 2 a face is also cut by the kept fields and then clipped to its own
+    // block's hexes, which fills the seam's gap (land of a block whose own graph's face there is centred on another
+    // block's farm) and nothing else.
+    // The result depends on the two graphs and the farms near the border only.
     SeamIndex kept;
     std::vector<uint8_t> keep(cands.size(), 0);
+    std::vector<std::vector<std::vector<double>>> cutPieces(cands.size());   // per candidate: its pieces when cut
     for (int pass = 0; pass < 2; ++pass)
         for (size_t k = 0; k < cands.size(); ++k) {
             const Candidate& c = cands[k];
             if (c.primary != (pass == 0)) continue;
-            if (kept.overlaps(cands, c, graphs[c.graph]->faces[c.face].area)) continue;
+            bool cut = false;
+            std::vector<std::vector<double>> pieces = kept.cutFace(c, cut);
+            double whole = 0, left = 0;
+            for (size_t i = 0; i + 2 < c.tris.size(); i += 3) {
+                const std::vector<double>& p = *c.pts;
+                const std::vector<double> t = {p[2 * c.tris[i]],     p[2 * c.tris[i] + 1],     p[2 * c.tris[i + 1]],
+                                               p[2 * c.tris[i + 1] + 1], p[2 * c.tris[i + 2]], p[2 * c.tris[i + 2] + 1]};
+                whole += std::fabs(area2(t)) * 0.5;
+            }
+            for (const std::vector<double>& q : pieces) left += area2(q) * 0.5;
+            if (cut && left >= whole - kNoOverlapArea) cut = false;   // touched, not overlapped: the whole face
+            if (pass == 1) {
+                // pass 2 fills only inside the face's own block: the seam's gap is the land of block g whose face in g's
+                // graph is centred on a farm of another block (no block's pass 1 keeps it). Clipped to g's own hexes, a
+                // face never reaches the rims that the centroid rule leaves bare next to non-farm plots elsewhere (stock
+                // leaves them bare too, 18.1-18.5).
+                const BlockGraph& bg = *graphs[c.graph];
+                pieces = clipToBlock(pieces, bg.bx, bg.by, in.mapW, in.mapH);
+                double inBlock = 0;
+                for (const std::vector<double>& q : pieces) inBlock += area2(q) * 0.5;
+                if (!cut && inBlock >= whole - kNoOverlapArea) {
+                    // wholly inside its block and under no kept field: the whole face
+                } else {
+                    std::vector<std::vector<double>> big;
+                    for (std::vector<double>& q : pieces)
+                        if (area2(q) * 0.5 >= kMinFillPieceArea) big.push_back(std::move(q));
+                    if (big.empty()) continue;
+                    cutPieces[k] = big;
+                    pieces.swap(big);
+                    cut = true;
+                }
+            } else if (cut) {
+                if (left < (std::max)(kMinCutArea, kMinCutShare * whole)) continue;   // a sliver: dropped
+                std::vector<std::vector<double>> big;
+                for (std::vector<double>& q : pieces)
+                    if (area2(q) * 0.5 >= kMinPieceArea) big.push_back(std::move(q));
+                if (big.empty()) continue;
+                cutPieces[k] = big;
+                pieces.swap(big);
+            } else {   // the whole face: its triangles are its pieces in the index
+                pieces.clear();
+                const std::vector<double>& p = *c.pts;
+                for (size_t i = 0; i + 2 < c.tris.size(); i += 3) {
+                    std::vector<double> t = {p[2 * c.tris[i]],     p[2 * c.tris[i] + 1],     p[2 * c.tris[i + 1]],
+                                             p[2 * c.tris[i + 1] + 1], p[2 * c.tris[i + 2]], p[2 * c.tris[i + 2] + 1]};
+                    if (area2(t) < 0) {
+                        std::swap(t[2], t[4]);
+                        std::swap(t[3], t[5]);
+                    }
+                    pieces.push_back(std::move(t));
+                }
+            }
             keep[k] = 1;
-            kept.add(cands, static_cast<uint32_t>(k));
+            for (std::vector<double>& q : pieces) {
+                Piece pc;
+                pc.graph = c.graph;
+                pc.poly = std::move(q);
+                kept.add(std::move(pc));
+            }
         }
     std::vector<std::vector<uint8_t>> edgeBorders(graphs.size());   // per block graph: the edge borders a kept field
     for (size_t gi = 0; gi < graphs.size(); ++gi) edgeBorders[gi].assign(graphs[gi]->edges.size(), 0);
@@ -571,8 +720,10 @@ Status layoutFarms(const LayoutInput& in, FarmLayout& out, BlockCache* cache)
         if (!keep[k]) continue;
         const Candidate& c = cands[k];
         const GraphFace& face = graphs[c.graph]->faces[c.face];
-        perPlot[c.plot].push_back(KeptField{c.plot, c.face, face.cx, face.cy, c.graph});
-        for (uint32_t e : face.edges) edgeBorders[c.graph][e] = 1;
+        perPlot[c.plot].push_back(KeptField{c.plot, c.face, face.cx, face.cy, c.graph, std::move(cutPieces[k])});
+        // a cut face's edges partly lie under the other graph's fields: no track strip is laid along them [I: ticket 0889]
+        if (perPlot[c.plot].back().pieces.empty())
+            for (uint32_t e : face.edges) edgeBorders[c.graph][e] = 1;
     }
     // the fields, per plot in centroid order, each with its own stream (turn, then variant; pillaged: a damage copy)
     std::vector<Margin> margins;
@@ -605,7 +756,8 @@ Status layoutFarms(const LayoutInput& in, FarmLayout& out, BlockCache* cache)
                 f.uv.push_back(u);
                 f.uv.push_back(v);
             }
-            if (p.state == FarmState::Pillaged && nd) {
+            const size_t firstOfFace = l.fields.size();   // ticket 0889: where this face's field (and damage copy) start
+            if (fieldsDamaged(p) && nd) {   // 0891: the plot's field look (stock: as when its fields were made)
                 FieldPolygon dmg = f;
                 dmg.category = kDamage;
                 dmg.child = static_cast<uint32_t>(rng.next()) % nd;
@@ -613,6 +765,36 @@ Status layoutFarms(const LayoutInput& in, FarmLayout& out, BlockCache* cache)
                 l.fields.push_back(std::move(dmg));
             } else {
                 l.fields.push_back(std::move(f));
+            }
+            if (!kf[ord].pieces.empty()) {
+                // ticket 0889 (farm-fields-layout.md 18.4): a face cut at a block seam is drawn as its convex pieces, one
+                // field each, with the face's turn, variant and uv frame, so the pieces read as one field; a piece whose
+                // corners do not triangulate in the record's float frame is left out (checkLayout would refuse it)
+                const std::vector<FieldPolygon> whole(l.fields.begin() + static_cast<std::ptrdiff_t>(firstOfFace), l.fields.end());
+                l.fields.resize(firstOfFace);
+                std::vector<uint32_t> tris;
+                for (const std::vector<double>& q : kf[ord].pieces) {
+                    FieldPolygon piece = whole.front();
+                    piece.corners.clear();
+                    piece.uv.clear();
+                    for (size_t k = 0; k < q.size() / 2; ++k) {
+                        piece.corners.push_back(static_cast<float>(q[2 * k]));
+                        piece.corners.push_back((std::min)(w[3], (std::max)(w[1], static_cast<float>(q[2 * k + 1] * kLayoutYScale))));
+                        float u = 0, v = 0;
+                        fieldUv(q[2 * k], q[2 * k + 1], face.cx, face.cy, a, u, v);
+                        piece.uv.push_back(u);
+                        piece.uv.push_back(v);
+                    }
+                    if (piece.corners.size() < 6 || 3 * (piece.corners.size() / 2 - 2) > kMaxDecalVertices ||
+                        !earClip(piece.corners.data(), piece.corners.size() / 2, tris))
+                        continue;
+                    for (const FieldPolygon& wf : whole) {   // the field, then its damage copy when pillaged
+                        FieldPolygon made = wf;
+                        made.corners = piece.corners;
+                        made.uv = piece.uv;
+                        l.fields.push_back(std::move(made));
+                    }
+                }
             }
             Margin m;
             m.plot = i;
@@ -887,7 +1069,7 @@ Status makeDecals(const LayoutInput& in, const FarmLayout& layout, FarmDecals& o
         decal::Decal dc;
         const size_t nc = f.corners.size() / 2;
         boxOf(f.corners.data(), nc, 2, dc.rect);
-        dc.priority = kFieldPriority;
+        dc.priority = in.types.priorityOf(f.category, f.child);   // the variant's own (0891: Crops_Damage 0.51 over 0.5)
         dc.pass = kFarmPass;
         dc.texture[0] = name(farmTypesRef(f.category, f.child, "albedo"));
         dc.texture[1] = name(farmTypesRef(f.category, f.child, "heightmap"));
@@ -942,7 +1124,15 @@ Status checkDecals(const LayoutInput& in, const FarmDecals& d, Invariant* which)
         if (dc.rect[0] < w[0] || dc.rect[1] < w[1] || dc.rect[2] > w[2] || dc.rect[3] > w[3])
             return bad(Invariant::kInsideWorld, which, at + ": its rectangle is not inside the world rectangle");
         const bool track = d.track[i] != 0;
-        if (dc.pass != kFarmPass || dc.priority != (track ? kTrackPriority : kFieldPriority))
+        float wantPriority = kTrackPriority;
+        if (!track) {   // the field's child's own priority (0891); a name that is no child is kTexture's below
+            uint32_t cat = 0, child = 0;
+            std::string attr;
+            wantPriority = dc.texture[0] < d.textures.size() && parseFarmTypesRef(d.textures[dc.texture[0]], cat, child, attr)
+                               ? in.types.priorityOf(cat, child)
+                               : kFieldPriority;
+        }
+        if (dc.pass != kFarmPass || dc.priority != wantPriority)
             return bad(Invariant::kPriority, which, at + " (" + (track ? "track" : "field") + "): priority " +
                                                         std::to_string(dc.priority) + ", pass " + std::to_string(dc.pass));
         std::string why;
@@ -1001,7 +1191,7 @@ TapClass tapClass(const decal::DecalSet& set, size_t i)
     if (d.pass != kFarmPass) return TapClass::kOther;
     if (d.priority == kTrackPriority && d.texture[0] == decal::kNoTexture && d.texture[1] == decal::kNoTexture)
         return TapClass::kTrack;
-    if (d.priority == kFieldPriority && d.texture[0] < set.textures.size()) {
+    if (d.texture[0] < set.textures.size()) {   // any priority: each variant has its own (0891)
         const std::string& s = set.textures[d.texture[0]];
         const size_t np = sizeof(kRefPrefix) - 1;
         if (s.size() > np && lower(s.substr(0, np)) == kRefPrefix) return TapClass::kField;
@@ -1266,6 +1456,22 @@ Status farmChange(const FarmDecals& before, const FarmDecals& after, const float
 
 // ---- the inputs from the server's tables ----
 
+namespace {
+// A decimal float in the C locale, the whole text (surrounding blanks allowed); false when empty, not a number, followed
+// by other text or not finite.
+bool decimalFloat(const std::string& s, float& out)
+{
+    std::istringstream is(s);
+    is.imbue(std::locale::classic());
+    double v = 0;
+    if (!(is >> v)) return false;
+    is >> std::ws;
+    if (!is.eof() || !std::isfinite(v) || std::fabs(v) > 3.0e38) return false;
+    out = static_cast<float>(v);
+    return true;
+}
+} // namespace
+
 FarmTypes farmTypesFromAttributes(const std::vector<std::pair<std::string, std::string>>& attributes)
 {
     FarmTypes t;
@@ -1285,8 +1491,16 @@ FarmTypes farmTypesFromAttributes(const std::vector<std::pair<std::string, std::
         if (!num || child >= 4096) continue;   // farm_types.xml has a few dozen children; a larger index is no child
         std::vector<uint8_t>& v = t.hasSpec[cat];
         if (v.size() <= child) v.resize(child + 1, 0);
-        if (lower(k.substr(b + 1)) == "spec" && !kv.second.empty()) v[child] = 1;
+        const std::string attr = lower(k.substr(b + 1));
+        if (attr == "spec" && !kv.second.empty()) v[child] = 1;
+        if (attr == "priority") {   // 0891: the variant's own decal priority
+            std::vector<float>& pr = t.priority[cat];
+            if (pr.size() <= child) pr.resize(child + 1, kFieldPriority);
+            float p = kFieldPriority;
+            pr[child] = decimalFloat(kv.second, p) ? p : kFieldPriority;
+        }
     }
+    for (uint32_t c = 0; c < kCategoryCount; ++c) t.priority[c].resize(t.hasSpec[c].size(), kFieldPriority);
     return t;
 }
 
@@ -1313,11 +1527,13 @@ bool sameInput(const LayoutInput& a, const LayoutInput& b)
         std::memcmp(a.worldRect, b.worldRect, sizeof a.worldRect) != 0 || a.plots.size() != b.plots.size())
         return false;
     for (uint32_t c = 0; c < kCategoryCount; ++c)
-        if (a.types.hasSpec[c] != b.types.hasSpec[c]) return false;
+        if (a.types.hasSpec[c] != b.types.hasSpec[c] || a.types.priority[c] != b.types.priority[c]) return false;
     for (size_t i = 0; i < a.plots.size(); ++i) {
         const FarmPlot& p = a.plots[i];
         const FarmPlot& q = b.plots[i];
-        if (p.x != q.x || p.y != q.y || p.state != q.state || p.artType != q.artType || p.wheat != q.wheat) return false;
+        if (p.x != q.x || p.y != q.y || p.state != q.state || p.artType != q.artType || p.wheat != q.wheat ||
+            p.fieldLook != q.fieldLook)
+            return false;
     }
     return true;
 }

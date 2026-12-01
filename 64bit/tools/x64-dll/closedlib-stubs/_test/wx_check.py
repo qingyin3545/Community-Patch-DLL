@@ -17,7 +17,8 @@ sys.path.insert(0, str(HERE.parent))
 import build_stubs as bs  # noqa: E402
 
 PROBE_OWN = 'int cv64_wx_probe() { int unused = 1; return 0; }\n'
-PROBE_FORK = ('#include "fw_prelude.h"\n'
+PROBE_FORK = ('#include "sdk_prelude.h"\n'   # common/sdk_prelude.h (ticket 0933; was FireWorks/fw_prelude.h)
+              '#include <FireWorks/FFastVector.h>\n'
               'int cv64_wx_probe2() { FFastVector<unsigned long, true> v; return (int)v.size(); }\n')
 
 
@@ -30,7 +31,7 @@ def main():
     out = a.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     env = bs.vcvars_env()
-    args = bs.cpp_args(src, 'debug', 'MD') + [f'/I{HERE.parent / "FireWorks"}']
+    args = bs.cpp_args(src, "debug", "MD")
     # Control: the same fork-header probe with the fork's dirs as ordinary /I must fail, else probe 2 proves nothing.
     plain = [x.replace('/external:I', '/I') for x in args if x != '/external:W0']
     ok = True

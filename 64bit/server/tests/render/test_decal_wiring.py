@@ -119,6 +119,10 @@ def rig(tmp_path, hidden_desktop, built, exe, request, monkeypatch):
     docs = tmp_path / "docs"
     (docs / "My Games" / "Sid Meier's Civilization 5" / "MODS").mkdir(parents=True)
     monkeypatch.setenv("C5_DOCUMENTS", str(docs))
+    # ticket 0958: the rig names this process as the EXE, and this process reads (the logs it waits on); its reads would hold
+    # the install waits (srv_render_scene.h LoadWaitClock). 0 = no reads counted: the waits count the server's time, as the
+    # cases below expect; test_install_wait_holds_while_the_load_progresses names its own progress source
+    monkeypatch.setenv("C5_RENDER_LOAD_PROGRESS_PID", "0")
     r = fx.Rig(tmp_path, hidden_desktop, built, exe, request.node.name[:28].replace("[", "_").replace("]", ""))
     r.docs = docs
     yield r
@@ -483,7 +487,8 @@ def test_install_wait_counts_from_the_exes_first_map_scene(rig, tap):
                      r"ticket 0491\)")
         assert "decals cannot install" not in rig.text(), rig.text()[-2000:]
         m = rig.wait_log(r"LOUD: decals cannot install: no decal set within 1500 ms after the load .*?; (\d+) ms after the "
-                         r"field, the EXE drew no map scene of the load; the slow-load bound 9000 ms, ticket 0491\)")
+                         r"field, the EXE drew no map scene of the load; the slow-load bound 9000 ms, ticket 0491; \d+ ms of it "
+                         r"without load progress")
         assert 9000 <= int(m.group(1)) < 11000, m.group(0)
         assert time.monotonic() - t0 >= 9.0
     finally:
@@ -494,6 +499,78 @@ def test_install_wait_counts_from_the_exes_first_map_scene(rig, tap):
     t = rig.text()
     assert len(re.findall(r"LOUD: decals cannot install", t)) == 1, t[-3000:]
     assert len(re.findall(r"the EXE has drawn no map scene of the load yet", t)) == 1, t[-3000:]
+
+
+# ticket 0958: a stand-in for a loading EXE: once the file argv[3] exists, reads the file argv[1] in 64 KiB chunks
+# (unbuffered: each one a ReadFile) for argv[2] seconds, about 2-3 MB/s, then idles until it is ended (its pid stays valid)
+READER = ("import os, sys, time\n"
+          "while not os.path.exists(sys.argv[3]):\n"
+          "    time.sleep(0.01)\n"
+          "f = open(sys.argv[1], 'rb', buffering=0)\n"
+          "t = time.monotonic() + float(sys.argv[2])\n"
+          "while time.monotonic() < t:\n"
+          "    f.seek(0)\n"
+          "    f.read(65536)\n"
+          "    time.sleep(0.02)\n"
+          "time.sleep(600)\n")
+
+
+@pytest.mark.parametrize("source", ["reads", "tap"])
+def test_install_wait_holds_while_the_load_progresses(rig, tap, monkeypatch, tmp_path, source):
+    """Ticket 0958 (terrain-bake-slow-first-use.md 7.6): the decal wait counts only time without load progress. reads: no
+    control block (a composite without the tap) and an 'EXE' (C5_RENDER_LOAD_PROGRESS_PID, a helper process) that reads for
+    5 s; tap: the control block NONE, republished every 300 ms for 5 s (the tap's own progress). Either holds the 1,500-ms
+    wait (one note that the wait goes on, no failure); once the progress stops the wait ends one hold (1 s) plus the bound
+    later, fatal once, the text naming the time without progress and the time held."""
+    import subprocess
+    import sys
+    hold_s = 5.0
+    helper = None
+    go = tmp_path / "go"
+    if source == "reads":
+        tap.close()
+        tap.ctl = fx.TapSection("Local\\VPRenderTestNoDecal_%d" % os.getpid(), b"\0" * 64, 64)
+        tap.images = []
+        data = tmp_path / "load.bin"
+        data.write_bytes(b"x" * (1 << 20))
+        helper = subprocess.Popen([sys.executable, "-I", "-c", READER, str(data), str(hold_s), str(go)], creationflags=0x08000000)
+        monkeypatch.setenv("C5_RENDER_LOAD_PROGRESS_PID", str(helper.pid))
+    else:
+        tap.block(0, 0)   # NONE: the tap is there, no set yet
+    try:
+        p = start(rig, render_test_decal_wait_ms=1500)
+        cams = Cameras(rig)
+        try:
+            rig.wait_log(r"terrain: tap load seq 1 read")   # the field: the wait begins with the next camera
+            go.write_bytes(b"")
+            t0 = time.monotonic()
+            if source == "tap":
+                while time.monotonic() - t0 < hold_s:
+                    tap.block(0, 0)
+                    time.sleep(0.3)
+            else:
+                time.sleep(hold_s)
+            assert "decals cannot install" not in rig.text(), rig.text()[-2000:]
+            rig.wait_log(r"decals: no decal set \d+ ms after the field \(counted from the field\), the wait goes on: \d+ ms of it "
+                         r"without load progress")
+            m = rig.wait_log(r"LOUD: decals cannot install: no decal set within 1500 ms after the load .*?; (\d+) ms after the "
+                             r"field, counted from the field \(no overlay source\); the slow-load bound 9000 ms, ticket 0491; (\d+) ms "
+                             r"of it without load progress, (\d+) ms held by progress")
+            waited, counted, held = (int(x) for x in m.groups())
+            assert waited >= hold_s * 1000 and counted >= 1500 and held >= 2000, m.group(0)
+        finally:
+            cams.close()
+        assert rig.stop(p) == 0, rig.stdout()[-2000:]
+        out = rig.stdout()
+        assert fatal_calls(out) == 1, out[-3000:]
+        t = rig.text()
+        assert len(re.findall(r"LOUD: decals cannot install", t)) == 1, t[-3000:]
+        if source == "reads":
+            assert re.search(r"scene: install waits: the reads of pid %d are the load's progress" % helper.pid, t), t[-3000:]
+    finally:
+        if helper:
+            helper.kill()
+            helper.wait(10)
 
 
 def test_tap_off_is_loud_once_and_not_fatal(rig, tap):

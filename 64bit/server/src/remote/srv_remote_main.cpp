@@ -545,6 +545,18 @@ bool HandleRt(uint32_t method, vpipc::Reader& args, vpipc::Writer& ret, vpipc::C
 		ret.handle(h);
 		return true;
 	}
+	case vpw::kRt_PlotBatch:  // ticket 0951
+	{
+		const uint32_t uPlotGen = args.u32();
+		const int32_t iX = args.i32(), iY = args.i32(), iDX = args.i32(), iDY = args.i32();
+		const int32_t iCount = args.i32(), iTeam = args.i32();
+		if(!args.ok())
+			return SrvRt::DispatchFail(ch, ret, vpw::kStatusBadArguments, "kRt_PlotBatch: bad arguments");
+		std::string err;
+		if(!SrvRemote::PlotBatch(uPlotGen, iX, iY, iDX, iDY, iCount, iTeam, ret, err))
+			return SrvRt::DispatchFail(ch, ret, vpw::kStatusBadArguments, ("kRt_PlotBatch: " + err).c_str());
+		return true;
+	}
 	case vpw::kRt_CoreLockResume:
 	{
 		const int32_t d = args.i32();

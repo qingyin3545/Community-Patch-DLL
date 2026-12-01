@@ -1941,7 +1941,9 @@ Present) with one interlocked 64-bit write, then sets the event. Main thread, ab
 **What changes in which inputs a frame sees** [C; I where marked]: the taps a frame sees are those of the Present before
 its camera, as before (the composite writes them in that Present's hook, before the next `UpdateViews`). The feed is
 drained up to the time between that Present's last tap and the camera earlier, so an event pushed in between is drawn one
-frame later than before. Two taps finish on worker threads after the hook (the height-field copy, the cut tap's worker):
+frame later than before. *(2026-11-30, ticket 0962, section 7.3 [L]: this includes every unit position the EXE posts.
+The bridge posts them in the head of the EXE's frame, after the tap and before `UpdateViews`. So since 0713 the server's
+figures are one frame behind the unit flags of the same Present in 97-98 % of the frames. Ticket 0970 (2026-11-30, section 7.7) drains the feed once more at a camera hit, so the records posted between the prepare and the camera are drawn in that camera's frame again; the polls stay in the prepare.)* Two taps finish on worker threads after the hook (the height-field copy, the cut tap's worker):
 a result that lands between the prepare and the camera is now taken at the next frame's prepare [I: both carry
 load-time data; a frame held for the field is covered by the hold re-poll]. The model tap is paired in the draw
 (`ModelsScene::beginFrame`), not in the polls, so its pairing (`pair exact/older`, 5.11) does not move.
@@ -2636,7 +2638,24 @@ the workstation, C5R_EXE = the golden 4390913 copy on F:]. Several rig tests pan
 their field and wait for the bake-ahead while it moves:
 - `test_bake_fit.py` and `test_bake_yield.py`: 6 cases fail with the window on (4 + 2), and all 15 pass with it at 0.
   One of them, `test_fit_cuts_the_slice_to_the_camera_gap`, failed once on a borderline timing assertion (7.0 < 7.0)
-  and then passed 3 of 3 alone.
+  and then passed 3 of 3 alone. (Corrected 2026-11-29, ticket 0839: that 7.0 < 7.0 is the case's yields bound,
+  `yields < 0.5 * idle_slices` with 14 slices [I: the only comparison of the case whose two sides can both be 7.0], not
+  its slice bound. The slice bound `idle_slice_max_ms < BUDGET_MS / 2` failed separately under load, 61.5 against 50 beside 5-6
+  heavy jobs on 2026-11-27 (unit-combat-server.md, W185's rule A run 1). Since 0839 the slice bound carries 0496's
+  camera-writer-gap allowance of `test_bake_yield.py`: `BUDGET_MS / 2 + max(0, camera_gap_max_ms - 25 ms)`, where
+  `camera_gap_max_ms` is the rig's camera writer's longest gap between two writes, recorded by the case's `Cameras`
+  thread, and 25 ms is that writer's period (40 Hz; the yield rig's term is its own 10-ms period). Why it is a test
+  fault: a slice ends at the first camera that waits, and a starved writer sends none [C: `fitIdle` and `BakeFitBudget`
+  in `srv_residency_source.cpp`; a writer stalled past `kBakeFitHoldMs` = 300 ms also makes mode 1 treat the camera as
+  at rest, which runs the slice before 0703 with its whole 100-ms budget]. Runs [L, 2026-11-29 17:33-17:36, workstation,
+render_host_test.exe of branch task-0839-bake-fit-writer-gap, C5R_EXE = the golden 4390913 copy on F:, beside 10-12
+registered heavy jobs of others; no low-load window came]: the case 13 of 13 passed; `camera_gap_max_ms` 26.2-26.8
+(allowance 1.2-1.8 ms), `idle_slice_max_ms` 24.3-26.7 in 12 runs and 32.6 in one (gap 26.3: a slice longer than any
+writer gap, so the host thread itself was late there, which this allowance does not cover and the bound's 50 ms
+still did). Both files (`test_bake_fit.py`, `test_bake_yield.py`) 20 of 20 passed. `run_all.py --only render-host`:
+288 passed and 4 failed (17:36-17:57; the 4 arms of `test_residency_source.py::test_pipeline_bakes_a_real_tap`, each
+timed out waiting for the bake-ahead's end, 4 of 4 alone after), then 292 of 292 (18:14, `--no-build`, 13 jobs). Not shown: whether the 61.5 ms of
+2026-11-27 was a writer gap (this allowance) or a late host thread (not covered) [I: the run did not record the gap].)
 - `test_decal_wiring.py`: 2 cases fail. Their bake-ahead under moving cameras waits the whole 60 s (`36608 of 36608 idle
   slices capped`). The longer run then cuts the host's long totals line past `install fail`, and the test fails with a
   KeyError. With the window at 0, 19 of 19 pass.
@@ -3268,3 +3287,340 @@ recording is not known].
 - The EXE's long frames in play (100-500 ms) are not explained by these logs; stock's frames on the same turns were
   not recorded.
 - That rec2 2:29 was the post-load first unit frame is an inference without a time join.
+
+## 7. 0962: in observer mode the unit flags come loose from their figures (impl-0962, 2026-11-30) [L: the runs; C: the code; I: marked]
+
+Written 2026-11-30 by impl-0962 (account B, branch `task-0962-flags-detached` from main `54af3e47e`) for lead-0673. The
+owner's report (2026-11-30 01:3x, a minor bug): in observer mode (AI autoplay), with Quick Combat, Quick Movement and
+`[Performance] AiDrainUnordered = 1, AiSkipVisualDrain = 1, AiUpdateTickMs = 0, GameEventsOneCrossing = 1,
+HiddenEmbarks = 1`, the unit icons (flags) are often one frame detached from their units. Scripts: `server/evidence/0962/`
+(`drv0962.sh` the install, options and logs; `arm0962.sh` one arm; `probe0962.lua` the Lua probe; `an0962.py` the
+readers; `bmp2png.py` and `sheet0962.py` for reading the composite's dumps by eye). Commands: section 7.6.
+
+### 7.0 In short
+
+There are two separate faults. Both come from the same split: the EXE's UI draws the unit flags at the EXE's own unit
+positions, and the server draws the figures.
+
+1. **The server's figures run ahead of the flags by whole AI phases (cause A, the large one, from the owner's keys).** The
+   server takes the DLL's unit events as soon as the DLL makes them, and a quick move is a teleport (feed kind 13). In
+   position mode exe a teleport clears the unit's EXE root, so the figure stands at the DLL's new plot at once
+   (`unit-server-scene.md` 17.2) [C]. The EXE moves its unit, and with it the flag, only when it dispatches queue B
+   (`LocalMachineUnitPositionChanged`; EUI's `UnitFlagManager.lua` sets the flag's world position from it [C]). With
+   `AiSkipVisualDrain = 1` that happens once per game turn. With `AiDrainUnordered = 1` it happens in ONE frame. K1 below
+   has 22 frames with unit positions in 3,575 EXE frames: one per game turn, 1,388-1,635 positions each. Between them no
+   flag moves for 155 frames (p50; max 245) [L]. For the whole AI phase, every unit the AI moved has its figure at the
+   new plot and its flag at the old one. In the turn-end frame all the flags jump to their figures.
+2. **On every move the figures are one frame behind the flags (cause B, the literal "one frame").** The EXE posts its
+   unit positions in the head of its frame: after the previous Present's tap and before `UpdateViews` [L, 7.3]. Since
+   0713, a camera pass whose tap number was already prepared does not drain the feed (5.17;
+   `srv_render_host.cpp` `Loop`, the `camHit` branch) [C]. In both arms, 97-98 % of the camera passes are such hits
+   [L]. So the positions of EXE frame N reach the server's frame N+1, while the flags of Present N already show them. A
+   quick move steps one plot (64 world units) per position, so on each step the flag leads its figure by one plot for
+   one frame. A walk (quick movement off) steps about 2-4 world units a frame, too little to see.
+   *(Fixed 2026-11-30 by ticket 0970, section 7.7 [L]: a camera hit now drains the feed once more before decide. In
+   K0, 0-4 of about 1,800 drawn frames apply a position one frame late, against 74-92 % without the drain.)*
+
+Stock has neither fault: there the EXE draws the figures and the flags from the same visual state.
+
+### 7.1 Set-up [L]
+
+- **Machine and build.** Workstation, hidden Goldberg instance c5h-55-c (VP 5.5 mods, EXE 26577625), MC-B's grant
+  #23810 (02:00-03:45). The 0.1b5h3 release installer (SHA-256 `2254f531...`) was laid by `drv0962.sh install`.
+- **The DLL.** The VP 5.5 release DLL was set first (`provision.py set-dll`). The instance's own DLL `63e997c1...` is not
+  a release DLL, and the installer refused it (exit 7).
+- **The save.** A copy `C5H-0962-D237-HUGE_0350` of `C5H-0673-D237-VP55-HUGE_0350-B` (huge, turn 350).
+  `C5H-VP8P-HUGE_0350` needs mods this instance does not have (`CanLoadSavedGame = 4`). Mods cp, vp, eui.
+- **The game state.** Both quick modes were set on in game (`arm_0718.py quick`, read back `true true`). Observer mode
+  was turned on with `mt_observer.lua` (autoplay 2147483647, active player 8).
+- **Settings.** 30 fps cap (the harness's default). Test only, put back by SHA-256: `shell_composite.ini` with
+  `lockstep_csv=1` and `shot_dir`.
+- **What the pictures are.** Diagnostic pictures only (D112). No timing claim (D106).
+
+| arm | `[Performance]` | game turns | EXE frames | frames with unit positions | positions per such frame (p50 / max) | frames without one between them (p50 / p90 / max) |
+|---|---|---|---|---|---|---|
+| K1, the owner's set | AiDrainUnordered 1, AiSkipVisualDrain 1, AiUpdateTickMs 0, GameEventsOneCrossing 1, HiddenEmbarks 1 | 351-372 (about 10 s a turn) | 3,575 | **22 (0.6 %)**, one per turn | 1,530 / 1,635 | 155 / 225 / 245 |
+| K0, the drain keys off | AiDrainUnordered 0, AiSkipVisualDrain 0, AiUpdateTickMs 0, GameEventsOneCrossing 0, HiddenEmbarks 0 | 350-357 (about 35 s a turn) | 8,208 | 2,778 (33.8 %) | 2 / 51 | 7 / 20 / 141 |
+| K2 | AiDrainUnordered 0, AiSkipVisualDrain 1, the rest as K1 | 350-355 (about 28 s a turn) | 2,777 | 640 (23.0 %), in a burst after each AI phase | 1 / 290 | 7 / 7 / 299 |
+
+- **`AiUpdateTickMs = 0` in K0 too.** It is the default since D191, and it paces the AI requests, not queue B.
+- **K1's turn-end frame replays every hop.** 24,720 of the 33,365 position calls came in the same frame as the unit's
+  previous one: each unit's hops are replayed one after the other (64 world units each), and only the last one stays.
+- **K0 moves each unit one step a frame.** No unit got two positions in one frame: the stock drain lets one record per
+  unit through per frame (`../02-exe-internals/game-core-thread.md` 6.3).
+
+### 7.2 Cause A: what the keys do [L; C]
+
+- **`AiSkipVisualDrain = 1` stops the EXE's units for the whole AI phase.** It keeps the AI-turn byte at 1 through the
+  whole AI phase, and queue B moves nothing while that byte is 1 (`../08-performance/turn-time-study.md` "Option 2
+  value 2": no shrink in 41,793 polls) [L, earlier]. So the EXE's units and their flags stay where the last turn left
+  them while the DLL plays every AI player.
+- **`AiDrainUnordered = 1` moves them all in one frame.** It hands the whole backlog to the map in one frame at the
+  phase's end (option 4; K1's proxy: `end-of-phase drains 24, cleared 24`) [L].
+- **K2 isolates `AiDrainUnordered`.** With `AiSkipVisualDrain = 1` alone, the EXE still moves nothing during the AI
+  phase (no position for up to 299 frames). After the phase it drains the backlog in its own order: one step per
+  unit per frame, starting at 263-285 positions a frame and falling over about 8-10 frames, then a tail of small
+  frames. The figures lead the flags just as in K1. `AiDrainUnordered` only decides whether the catch-up takes
+  one frame or many [L].
+- **Without the keys (K0) the figure jumps ahead and back.** The EXE dispatches each AI player's records after that
+  player's `Update`, one step per unit per frame. The server still takes the teleports at the `Update` [C]. So a moved
+  unit's figure jumps to its last plot, then back to the first step when the EXE's first position for it arrives, then
+  steps with the flag, one frame behind it (cause B) [I: from the code; not pictured frame by frame].
+- **The other three keys do not take part.** `GameEventsOneCrossing`, `HiddenEmbarks` and `AiUpdateTickMs` change
+  neither the EXE's dispatch nor the server's feed of moves of units the observer sees. The observer sees every plot
+  (`turn-time-study.md` 4676) [I].
+- **Pictures** [L, DIAGNOSTIC, `C:/c5-64bit-work/0962/shots-K*`, not in git]:
+  - K1, dump `023015_28` (02:30:15, about 0.9 s after a turn-end frame at 02:30:14.1): a yellow flag over open sea west
+    of Novgorod, with no unit under it.
+  - K1, the dump of 02:30:13 (`023013_26`): two transports under that flag.
+  - So the server had already drawn the DLL's next moves, and the flag waited for the next turn's end.
+  - K0's dumps of the same sea (`shots-K0`, 02:52:09-02:52:23): every flag stays over its ship.
+
+### 7.3 Cause B: where the EXE posts the positions, against the camera [L]
+
+**The method.** `probe0962.lua` (K0, 02:54:31-02:56:14) spun 25 ms in two phases:
+1. in a `LocalMachineAppUpdate` listener, every 60th EXE frame;
+2. in the first `LocalMachineUnitPositionChanged` call of every 20th frame that had one.
+
+The composite's lockstep CSV splits each Present into two stretches (`frame-cost-exe-side.md`):
+- head = `pub(N) - present(N-1)`: the hook, Present, the message pump and the app's update, up to `UpdateViews`;
+- E = `ins(N) - pub(N)`.
+
+A spin shows up as about 25 ms more in the stretch that holds it. Readers: `an0962.py stretch --period 60` and
+`an0962.py posspin`.
+
+**The results.**
+- **Phase 1: `LocalMachineAppUpdate` runs before `UpdateViews`.** The residue mod 60 that carries the spin: head +26.6
+  ms, E +3.4 ms, against the median of all residues. In the 60 s before, without the spin, no residue was above +3.1 ms.
+- **Phase 2: the position calls run before `UpdateViews` too, and before that frame's `LocalMachineAppUpdate`.**
+  - The 29 spun frames: head p50 49.3 ms (22 of 29 above 40 ms), against 23.5 ms for the 545 other frames with
+    positions. E: 6.0 against 6.1 ms.
+  - The CSV frame of AppUpdate count F is F + 3,192. The CSV frame of a position call made at count F is F + 3,193, the
+    frame of the next AppUpdate. So the calls come before that frame's AppUpdate: the queue-B pump (0x4B4029 in
+    4390913) comes first in the app frame.
+- **The order in EXE frame N:**
+  1. Queue B is pumped; the units move and the flags take their new positions.
+  2. `LocalMachineAppUpdate`: the proxy's bridge (`proxy_ui_bridge.cpp` `Drain`) posts the frame's kind-6 records and
+     its kind-7 mark.
+  3. `UpdateViews` publishes camera N.
+  4. Present N draws the flags at the new positions.
+- **Why the server draws them a frame late.** The server's prepare pass for frame N ran at Present N-1's tap, before all
+  of this. When the tap number was prepared, the camera pass of frame N goes straight to decide without a drain [C].
+  Live, the `prepare 1s` totals: K1 `cam_hits=16417 cam_polls=449` (97.3 %), K0 `cam_hits=15910 cam_polls=262`
+  (98.4 %) [L]. So the positions are drawn in frame N+1.
+- **Before 0713.** Before 0713 (2026-11-24) the camera pass drained the feed, so frame N had them [I: from the order
+  measured here].
+
+### 7.4 What a fix needs (proposed tickets, not built)
+
+**F-B, the one-frame lag (small).** *(Built by ticket 0970, 2026-11-30: section 7.7. Key `render_camera_drain`, default 1.)*
+- **The change:** in `srv_render_host.cpp` `Loop`, a camera hit drains the feed once more before `decide` when the feed
+  holds records posted after the prepare. The polls stay in the prepare. The positions of frame N are then in frame N,
+  as before 0713.
+- **Cost:** one feed drain on the camera's path. It is usually empty, or a few kind-6 records in the human's turn. The
+  DLL's `Update` events posted between the tap and the camera are also taken then.
+- **Before a default:** measure the camera pass on the laptop or oldpc (PERFORMANCE.md).
+- **Alternatives:** none found without a server change; the EXE's order cannot be changed.
+- **Clash:** 0809 holds `srv_render_host.cpp` on 2026-11-30.
+
+**F-A, the whole-phase lead (larger).**
+- **The change:** in position mode exe the server should not move a figure on the DLL's teleport or rebase (kinds 13
+  and 30) before the EXE does. It keeps the unit at its last EXE root, or the plot it left, until the EXE posts a
+  position for it. Kind 12 already does this for walks (`unit-server-scene.md` 17.2: "a walking unit before its first
+  position stands at the plot it left").
+- **A bound is needed** for teleports the EXE never shows: a unit removed or hidden before the dispatch, or an embark
+  HiddenEmbarks skipped. The bound cannot count frames, because the EXE holds queue B for a whole AI phase (K1: up to
+  245 frames).
+- **Open [I]:** under `AiSkipVisualDrain` the other DLL-side unit changes (deaths, damage, embark art, visibility) run
+  ahead the same way. Whether they need the same hold is not known.
+- **Files:** `server/src/units/srv_units_core.{h,cpp}` (`posEvent`, `buildList`), `server/tests/units/test_scene_units.cpp`,
+  and the scene library's unit bundles (rule A).
+
+**Until F-A:** `AiSkipVisualDrain = 0` removes the whole-phase lead (K0), at the cost of the AI turn time it saves.
+
+**F-A built (ticket 0971, impl-0971, 2026-11-30; `unit-server-scene.md` 17.6):** kinds 13 and 30 hold the figure at its
+last EXE root (or the plot it left) until the EXE's position; the bound counts game turns (2), not frames; a hide, an
+embark, a removal and a load end the hold; hidden units are not held. Live on this K1 arm with that server [L]: 7,500 of
+9,418 holds ended by the EXE's own turn-end position, 0 by the bound; the ship that left its flag at dump 22 of 0962's
+K1 stays under it through its moves. The open question of the list above, answered there (17.6.4): hides (13.5 % of the
+holds), embark art (5.8 %) and deaths still run ahead and need the same hold; damage does not.
+
+### 7.5 Not verified
+
+- **No frame-by-frame recording.** The hidden workstation instance cannot be recorded (dupcap), and the composite's
+  dumps come about one a second. So cause B's one-frame offset is shown by the order of the EXE's calls and the
+  server's hit share, not by pictures of single frames. The laptop's capture (runbook 4.15), with a quick move in the
+  human's turn, would show it directly.
+- **K0's jump ahead and back (7.2)** is inferred from the code, not pictured.
+- **Coverage.** One run per arm on a shared workstation, one save (huge, turn 350), EXE 26577625 only.
+
+### 7.6 Commands
+
+```
+bash server/evidence/0962/drv0962.sh <inst> install            # the installer by hash (set the VP release DLL first)
+python -I server/evidence/0615/4914/saves_snap.py snap|put|restore --instance <inst> --work <W>/saves ...
+SHOTS_S=150 bash server/evidence/0962/arm0962.sh <inst> K1 "AiDrainUnordered=1 AiSkipVisualDrain=1 AiUpdateTickMs=0 GameEventsOneCrossing=1 HiddenEmbarks=1" 0
+bash server/evidence/0962/arm0962.sh <inst> K0 "AiDrainUnordered=0 AiSkipVisualDrain=0 AiUpdateTickMs=0 GameEventsOneCrossing=0 HiddenEmbarks=0" 1   # 1 = the busy-wait phases
+python -I -X utf8 server/evidence/0962/an0962.py probe <W>/arm-K1 [--sync HH:MM:SS.mmm=CLOCK]
+python -I -X utf8 server/evidence/0962/an0962.py stretch <lockstep.csv> --from-qpc Q --to-qpc Q --period 60
+python -I -X utf8 server/evidence/0962/an0962.py posspin <W>/arm-K0 <lockstep.csv> --pos0 49 --f-from 6660 --f-to 8350 --offset 3193 --from-qpc Q --to-qpc Q
+python -I -X utf8 server/evidence/0962/an0962.py render <run>/render.log <run>/vpproxy.log
+bash server/evidence/0962/drv0962.sh <inst> optback|iniback|remove
+```
+The arm scripts read the instance root from `pool.py list` on each step, about 40-90 s a step on a loaded workstation.
+One arm takes about 15 min on the huge save. TRAP [L]: after `Game.SetAIAutoPlay(0)`, an AI leader screen for the human
+(a deal renewal) can hold `CvGame::update` and the Lua channel, and `cli.py stop` then waits. `arm0962.sh` sends the
+player's Escape while the channel reads dead.
+
+### 7.7 0970: F-B built: a camera hit drains the feed once more before decide (impl-0970, 2026-11-30) [C: the code and tests; L: the runs; I: marked]
+
+Written 2026-11-30 by impl-0970 (account B, branch `task-0970-camera-drain` from main `0ee8047f4`, rebased on `3153993a2`
+after 5079). Scripts: `server/evidence/0970/` (`env0970.sh`, `setup0970.sh`, `drv0970.sh`, `arm0970.sh` the workstation
+arms; `an0970.py` their reader; `job0970.py`, `series0970.sh`, `cost0970.py` the laptop's cost series). Commands: runbook
+4.37 (the 0970 block).
+
+**The change [C]** (`server/src/render/srv_render_host.cpp`, `Loop`):
+- A camera pass whose tap number was prepared (0713's camera hit) now drains the feed once more before `decide`, in the
+  stage `feed`. The polls stay in the prepare. An empty feed costs one `SrvFeed::Drain` call that finds nothing (one
+  exclusive lock, a few swaps of empty vectors) and returns false; nothing else runs. A drain that took something is
+  counted: `camera drains` in the host's summary, `cam_drains=` and `cam_drain_events=` at the end of `prepare 1s:`.
+- The drain runs before `decide` and before the units' begin job is forked (0711 J1, joined in the pass before), as the
+  camera polls always did: nothing the job reads changes under it [C].
+- **Switch:** server.cfg `render_camera_drain = 1` (default) `| 0` (0 = 0713's loop, the A/B arm; a bad value refuses the
+  configuration). It is parsed beside `render_prepare` into a file-level global, as `render_shadow` is. The TEST ONLY
+  environment variable `C5_RENDER_CAMERA_DRAIN=0|1` wins over the key, for the testbed's `--env`. Any other value gives
+  one LOUD line and is ignored. The note `camera drain: ...` names the source. There is no options key.
+- **New line `positions 1s:`** (running totals, only in a second whose drains took a bridge record), and the same at an
+  orderly end as `positions totals:`. It has two parts.
+  - The bridge's unit positions (feed `kUiMirror`, record kind 6) and frame marks (kind 7) by the site of the drain that
+    took them: `poll` (a pass not woken by the camera: the 100 ms wait's timeout, the legacy poll, before the first
+    publish), `prep` (a tap pass), `cam` (a camera hit's drain), `campoll` (a camera pass that drained and polled: a
+    camera poll or a hold re-poll).
+  - Per site of the newest mark, every drawn frame that applied a mark: its camera id F minus that mark's frame
+    (`value:count`, the four most frequent).
+- **How to read the lag.** The mark's frame is the bridge's `LocalMachineAppUpdate` count, one per EXE frame. It
+  differs from the camera id by a constant c in a session. A camera pass takes the marks its own EXE frame posted before
+  UpdateViews (7.3), so its frames show c. A frame whose newest mark is one EXE frame older shows c + 1: drawn one frame
+  late. c - 1 is a later frame's mark taken by a late pass (early).
+- **Tests [L, 2026-11-30, workstation]:** `test_render_host.py`.
+  - `test_camera_hit_drains_the_records_posted_after_the_prepare` has 6 cases: key absent, 1 or 0; env 0; env 1 over key
+    0; env `x` (LOUD). The test host's new `--feed-ui 1` pushes bridge records (a mark and two positions per group, in
+    bursts of 100 every 10 ms) while the fake composite runs 100 frames with the tap event. With the drain:
+    `camera drains` from 5 up to the hits, and bridge records at `cam`. With 0: none at `cam`, 0 drains.
+  - `test_camera_drain_without_the_prepare_counts_the_polls`: with `render_prepare=0`, records only at `campoll` and
+    `poll`.
+  - `test_config_refused`: `render_camera_drain` 2 and off.
+  - The 0713 prepare cases and the config cases pass with them: 100 passed.
+
+**Live: the one-frame lag is gone [L]** (workstation, hidden c5h-55-a on F:, VP 5.5 mods, EXE 26577625, MC-B's grant
+#23931 04:10-06:00, the VP 5.5 release DLL `fd2fc01f...` (the instance's own). The 0.1b5h3 installer (`2254f531...`)
+was laid by hash with ONLY server.exe swapped for this branch's (release, pin 79e4e8100, no LTO). The save was a copy
+`C5H-0970-D237-HUGE_0350` of `C5H-0673-D237-VP55-HUGE_0350-B` (huge, turn 350). Observer autoplay with both quick modes
+on, as 0962's arm K0 (all five drain keys 0, the arm with positions in about a third of the frames), 150 s each. No
+timing claim (D106).
+
+| arm (server.exe) | render_camera_drain | drawn frames with a mark | at c (on time) | at c + 1 (one frame late) | where the newest mark was taken | camera hits / polls | hits that drained | lockstep (exact / none / noins / held) |
+|---|---|---|---|---|---|---|---|---|
+| K0d1 (`d6e1390b`, the first build) | 1 | 1,805 | 1,801 (incl. 5 at c - 1) | **4 (0.2 %)** | cam 1,691 marks, poll 108, prep 11 | 9,233 / 157 | 2,362 (68,014 events) | 9,351 / 2 / 36 / 2 |
+| K0d1b (`c3cad7c3`) | 1 | 1,801 | 1,801 (incl. 4 at c - 1) | **0 (0.0 %)** | cam 1,696, poll 94, prep 11 | 9,798 / 175 | 2,368 (71,204 events) | 9,935 / 2 / 36 / 2 |
+| K0d0 (`c3cad7c3`) | 0 | 1,743 | 137 | **1,606 (92.1 %)** | prep 1,412 (1,405 late), poll 331 (201 late) | 10,712 / 179 | 0 | 10,846 / 2 / 36 / 2 |
+| K0d0c (`1d2cc275`, campoll counted apart) | 0 | 1,585 | 416 | **1,169 (73.8 %)** | prep 303 (301 late), poll 1,243 (855 late), campoll 39 (13 late) | 8,839 / 201 | 0 | 8,995 / 2 / 36 / 2 |
+
+- **c = 7 in every arm.** The camera passes' own marks give it: the `cam` frames of K0d1 and K0d1b, and K0d0c's
+  `campoll` frames (26 at 7, 13 at 8) [L]. K0d0 has no camera site of its own (its build counted the camera polls under
+  `poll`), so 7 is taken from the other arms of the same save and steps [I]. A prepare runs at the tap, before the next
+  EXE frame's head: in the drain arms it took a frame's newest mark in only 11 of about 1,800 frames, all at c (early).
+  So in the off arms its marks are the frame's own, posted before the camera that skipped them [I: from that rate].
+- **The lag.** With the drain, 0-4 of about 1,800 frames are late. Without it, 74-92 % are late: every mark the prepare
+  or a timeout pass took after its frame's camera. The split between `prep` and `poll` follows how many passes timed
+  out in long AI-phase frames, which differed between the two off runs [I].
+- **Identity otherwise.** Every arm's composite CSV has the same kinds: every present exact but the load's 2 `none`,
+  36 `noins` and 2 `held` [L]. The camera hits stay 97-98 % of the camera passes in all four.
+- **What the drains take.** About a quarter of the camera hits find records: 2,362-2,368 of 9,233-9,798, about 29
+  events each. These are this frame's positions and marks, and the DLL's events posted between the tap and the camera.
+- **Stage means.** The `feed` stage rose from 0.002-0.003 ms to 0.005-0.007 ms per drawn frame. This is a shared
+  workstation: no timing claim (D106); the cost is measured on the laptop below.
+
+**Rule A [L]** (2026-11-30 05:03-05:20, workstation, through quietlock, `run_all.py --only offline-equals-live`, pure_vp
+4390913, the C: library copy (17 bundles, 13.07 GB, matching the F: master), asset root mods548-vt): 17 passed, 1
+failed. The failure is `C5H-0742-OVERTAKE_0009_20261125-041228_workstation`, which differs at frame 1475 in 18,450
+pixels and at frames 1525-1875 in up to 178,689. That is 0908 step 2's known gap: the same frames and pixel counts as
+`offline-scene-harness.md` "0908 step 2". The offline players do not run `Loop`, and no `Scene` code changed [C].
+
+**Cost on the laptop:** 7.7.1: about 1 us per drawn frame (the empty drain); no frame-time effect found.
+
+**Not verified.**
+- No picture of a single frame (as 7.5); the proof is the per-frame lag count.
+- K1 (the owner's keys) ran later on a server with 0971 too: 7.7.2.
+- Each arm ran once, on one save.
+
+#### 7.7.1 The cost on the laptop (PERFORMANCE.md) [L: the jobs; I: marked]
+
+**The series** [L, laptop host clock, 2026-11-30 05:46-07:20 EST, MC-B's grant #23977 / #24070, tb1-55 (VP 5.5 mods,
+its own Steam EXE build 4390913 `ba0c491b...`)]. Each job laid the 0.1b5h3 installer (`2254f531...`) by its hash,
+swapped server.exe `1137aa95...` and the proxy `e99adbe5...` (this branch at `bb6d051f2`, release, pin 79e4e8100, no
+LTO), and put every file back by hash. The jobs used `VP55-HUGE_0350-B`, base graphics, 1920 x 1080, vsync off,
+uncapped, `--settle 90 --csv`, and job0867's windows `rest` and `pan` (30 s each) in the human's turn.
+- **Arms:** `C5_RENDER_CAMERA_DRAIN=1` (d1) and `=0` (d0) through the job's environment, which the server's note
+  confirms in every job.
+- **Order:** d1 d0 d0 d1 d0 d1 d1 d0 d0 d1 d1 d0, 12 quiet headed jobs, about 7 min each. Every job had rc 0 and
+  `alone=True`. `undisturbed=False` (foreign 0.18-0.23 cores: the testbed's runner) [L].
+- **Scripts:** `series0970.sh`, `job0970.py`, `cost0970.py`. Fetched to `F:/c5-64bit-work/0970/laptop`
+  (`cost0970.json`).
+- **Steam:** buildid 4390913, StateFlags 6, TargetBuildID 26577625 and the DX11 EXE hash were the same before and
+  after every job.
+- **tb1-55 left as found:** a SHA-256 list of its 16,730 files before the first job. Both verify jobs found no product,
+  mod, install binary, DLL or save changed. Only run outputs changed: Logs, cache, `run/`, the harness's three
+  `install/*.lnk` shortcuts, `install/crashlogs/instruments.log`, and `instance.json`. In `instance.json` the DLL's
+  set-dll back rewrote `dll.source` and the DLL's `files` entry `source` to the last job's `work/dll-before` path, and
+  added to `dll.history`.
+- **The copy's DLL** stays `63e997c1...` (its instance-aware DLL), as at the snap. MC-B accepted this as restored
+  (#24123).
+
+Per arm, n = 6. Mean (sd), and d1 - d0 by Welch's 95 % interval, ms:
+
+| | d0 (no camera drain) | d1 (the camera drain) | d1 - d0 |
+|---|---|---|---|
+| rest, game-hook frame time | 14.912 (0.229) | 15.018 (0.302) | +0.106 [-0.244, +0.456] |
+| pan, game-hook frame time | 15.356 (0.169) | 15.464 (0.231) | +0.108 [-0.156, +0.372] |
+| `feed` stage per drawn frame, rest / pan | 0.000 / 0.000 | 0.001 / 0.001 | **+0.001** (every job) |
+| `prepare` stage, rest | 0.979 (0.069) | 1.003 (0.075) | +0.024 [-0.070, +0.118] |
+| server busy per pass, rest | 6.801 (0.132) | 6.840 (0.103) | +0.039 [-0.116, +0.194] |
+| server busy per pass, pan | 6.943 (0.121) | 7.014 (0.084) | +0.071 [-0.068, +0.210] |
+
+- **What it costs [L].** The drain adds about 1 us per drawn frame. This is the line's resolution: `pass 1s:` prints
+  stage means to 0.001 ms. In the human's turn with nothing moving the feed is empty: 1 camera drain of about 12,600-
+  13,800 camera hits per job took anything. So the cost is an empty `SrvFeed::Drain`, one lock and a few swaps.
+- **No frame-time effect is found.** Frame time and server busy intervals cross 0. The arm means drift upward over the
+  series by about 0.4 ms from the first jobs to the last in both arms (the laptop warming [I]). The interleaved order
+  spreads that drift over both arms.
+- **Not measured:** an AI phase with many positions per frame (K1's turn-end frame of about 1,500 positions). There
+  the drain takes those records at the camera instead of at the next prepare. The work moves to the camera; it is not
+  new work [I].
+
+#### 7.7.2 0962's K1, K2 and K0 on a server with 0970 and 0971 (lead-0673 #23997) [L: the runs; I: marked]
+
+**Set-up [L].** 2026-11-30 07:22-08:05, workstation, hidden c5h-55-c (C:, VP 5.5 mods, EXE 26577625, the VP 5.5
+release DLL `fd2fc01f...`), MC-B's grant #24126. The same driver as 7.7 (0.1b5h3 by hash, ONLY server.exe swapped, a
+save copy of `C5H-0673-D237-VP55-HUGE_0350-B`, everything back by hash). The server.exe `14ca4d30...` is this branch
+rebased on main `47c60c8ad` (0971's teleport hold merged as `e9c7fa1bd`): release, pin 79e4e8100, no LTO.
+`render_camera_drain=1`. Observer autoplay with both quick modes, 150 s per arm. No timing claim.
+
+| arm (0962's keys) | drawn frames with a mark | on time (c = 7) | one frame late | where the newest mark was taken | camera hits / polls | hits that drained | 0971's hold line (newest) | lockstep |
+|---|---|---|---|---|---|---|---|---|
+| K1 (the owner's set) | 38 | 38 | **0** | cam 21, poll 15 (13 at c - 1), campoll 2 | 7,949 / 330 | 1,576 (105,155 events) | turn 369: held 7,479, ended by position 5,968, hide 989, embark 415, gone 70, open 37 | 8,235 exact / 2 / 36 / 2 |
+| K2 | 988 | 987 | **1 (0.1 %)** | cam 946, poll 41, campoll 1 | 9,183 / 91 | 1,802 (81,430) | turn 358: held 3,246, ended by position 2,590, hide 416, embark 162, gone 37, open 41 | 9,235 / 2 / 36 / 2 |
+| K0 | 1,803 | 1,803 | **0** | cam 1,702, poll 66, campoll 26, prep 9 | 8,468 / 155 | 2,395 (51,853) | turn 357: held 2,825, ended by position 2,308, hide 355, embark 139, gone 18, open 5 | 8,590 / 2 / 36 / 2 |
+
+- **No one-frame lag in any arm.** K1 has only 38 drawn frames with a mark in 150 s, as 0962 found: one frame per AI
+  phase end, with up to about 1,600 positions (7.1). Its turn-end frames were taken partly by `poll` passes, 25,717
+  records. While the EXE's long turn-end frame runs, the server's 100 ms wait times out and drains. 13 of those frames
+  show c - 1: the pass caught the next EXE frame's mark as well, which is early, not late [I: from the value].
+- **K2's one late frame** has its newest mark taken by a camera drain at c + 1. That camera found no mark of its own
+  frame, and the mark before had reached the feed only after the camera before had drained [I: an IPC race, which also
+  existed before 0713].
+- **0971 [L].** Its hold line shows the teleports held and ended by the EXE's positions in all three arms. In K1 7,479
+  were held and 5,968 ended by a position, and 37 were open at the arm's end. So the figures wait for the EXE as 0971
+  intends, and 0970 draws the EXE's positions in their own frame.
+- **Identity:** lockstep kinds as in 7.7. Hit share 96-99 %.
+- **Not verified:** pictures of single frames (7.5). K1's flags against figures were not pictured.

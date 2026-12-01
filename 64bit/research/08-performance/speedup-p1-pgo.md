@@ -672,3 +672,219 @@ The row counts equal 12.3's (a2627c8ac) on every window. Single runs on a shared
 
 Not verified (0854): grade A timing; the 43-civ build from this profile; the D24 save test, the x64 = x86 parity of the
 release-pgo layout and the HI journeys (the beta 6 take's).
+
+## 14. Retrained on the beta 6 pin x64-vp55-defer-render-events ac472986a (ticket 0914, 2026-11-29)
+
+Ticket 0914, account B, impl-0914, branch `task-0914-pin-move-pgo` (from main 4770fb1d4, main merged at 0663425d8 and
+9baf842e5), 2026-11-29 03:39-05:xx EST, on the workstation with other teams' builds, suites and a game running (times are
+indications, COMMON 23). The pin moved from 8459e414d (section 13) to ac472986a = 8459e414d + ticket 0902's two commits:
+992940fa9 (36 city-state Lua bindings refuse a non-major player index, fork #15's fatal) and ac472986a (the refusal names
+the Lua caller); [player-limits.md](../03-dll-engine-boundary/player-limits.md) section 9.1. Re-authored by the MC with the
+public handle and pushed 2026-11-29 03:4x; tree `0f3b6d274` = impl-0902b's build-time b3eae2265 [C, `git rev-parse
+<commit>^{tree}` on a fetch of the fork]. Runbook 1.8 steps (1)-(6) as in sections 12-13, the same windows and saves (copies
+of 0774's G and L saves in `F:/c5-64bit-work/0914/saves/`, SHA-256 as in 12.1, checked), every output on F:
+(`F:/c5-64bit-work/0914/`). Scripts in the scratch folder `C:/c5-64bit-work/0914/scripts/` (not committed; the commands are
+section 12's with this ticket's paths). Marks: `[L]` workstation, `[C]` read from the build summaries.
+
+**Source.** A plain copy (`git archive` of ac472986a, the build folders only: the top-level entries of
+`keep/pins-5.5-8459e414d/src-x64-8459e414d`) at `C:/c5-64bit-work/0914/src-x64-ac472986a`; `src_fingerprint.py --dir` and
+`--git <fork copy> --commit ac472986a` both give **v1 c3fad8ae236b4fbed2176860a56ff86d90084ace5ab80f783b0383e2e429ce5a 492
+files** [C], the value impl-0902b computed on b3eae2265 (equal trees give equal fingerprints, as expected). describe
+`Release-5.5-40-gac472986a8`. The i0 pin a7949901d: v1 bd4a6bdb...5080 484 files (tree `7f6bbca50` = 6f00a4eb1's).
+
+| Step | When (EST) | Result |
+|---|---|---|
+| (0) the pin's plain release (`build_all.py --config release --offline`, C5_RELEASE=Release-5.5) and the template bin (`server/build_server.py --deps <it> --config release --offline --no-proxy`) | 03:44-04:02 | build_all OK in 666 s (dll 495 s, LTO link 345.1 s, peak private 9,618 MB); DLL **16,681,984 B, `3dfbcfd9ac6a488aa9db9f163e4aeead18ff3be68dd531b7138db1297869ecfe`**, "Release-5.5-40-gac472986a8 Copy", 22 majors; markers HIDDEN_EMBARK, SPEED_DANGER, SPEED_DANGER_DG7, DEFER_AI_DIPLOMACY + RENDER_EVENTS on; narrowing 799 / 808, 0 new; repeatability OK (186 inputs). Server 365 s, `F:/c5-64bit-work/0914/srv/bin` |
+| (1) pgo-instr (`build.py --config pgo-instr --shorten --jobs 8`, `quietlock.py run`) | 04:03-04:18 | DLL 39,098,880 B, `5b6b10f0b3c4442e3c0ee87fd0501433dac999a029929fd93d213eec089c2bd7`; compile 246 s, link 560.9 s (link place after 0 s), peak private 12,133 MB; narrowing 0 new; repeatability OK (188 inputs) |
+| (3) training (`train.py --release Release-5.5 --sets G,L,S`, `quietlock.py run`) | 04:18-04:26 | G passed, 103 s (11.77 s/turn instrumented); L passed, 213 s (7.28 s/turn); S passed, 158 s (0.695 s/turn); raw 11,582,976 / 11,579,456 / 11,549,680 B |
+| merge | 04:26 | **`vp64-ac472986a.profdata`, 11,241,992 B, SHA-256 `3816a73a42becb900b343aa2cb3b825624401eb0d414afc7af4336dc13633e62`**; 47,428 functions (8459e414d's: 47,427), 359,906 blocks, 2,171 blocks hold 90 % of the counts |
+| (4) `check_profile.py` | 04:26 | OK: 408 names with a relative file prefix in 36 files, no path or user hit in names or raw bytes; the binary form's two e-mail false positives of 12.2 again (`_N@Z.d`, `_N@Z.p`), the text form 0 findings |
+| (5) kept | 04:28 | `C:/c5-64bit-work/keep/pgo/vp64-ac472986a.profdata` (a new file and a README line; 8459e414d's and a2627c8ac's files stay); deps/dll.lock `profile`/`profile-file` replaced with train.py's lines (`profile-file = <pgo_dir>/vp64-ac472986a.profdata`); `tools/x64-dll/pgo/pgo.lock` rewritten by train.py |
+| (6) release-pgo (`build_all.py --config release-pgo --offline`, the take's form) | 04:29-04:50 | build_all OK in 1,273 s on a loaded machine (dll 629 s, link 432.2 s, peak private 10,895 MB; smoke 299 s); DLL **19,136,000 B, `40ef94d0d8873b3be0b87501f6d10c099720966c70cf934c2be395557e3aaa48`**, "Release-5.5-40-gac472986a8 Copy", 22 majors; PGO diagnostics all 0; **the retrain rule says current** (0 of 47,428 unmatched; `pgo_retrain.needed: false`, profile pin = source commit = ac472986a); `dll_profile` = the locked SHA-256; `render_events: on`; narrowing 0 new; repeatability OK (187 inputs) |
+| the take's gates | 04:51 | `tools/release/stages/build.py` `pgo_plan` (lock of this branch, commit ac472986a) and `pgo_check_built` (on the folder above): **no stop**. The same `pgo_plan` with 8459e414d's profile lines in a copy of the lock stopped: "the locked profile was trained on 8459e414d, this take builds ac472986a" [L]. `test_release_pgo.py` + `test_take_release_pgo.py` 29 passed |
+
+The release-pgo DLL is +2,454,016 B (+14.7 %) over the pin's release DLL, the share of 12.2 and 13.
+
+**Identity** [L] (`tools/x64-dll/pgo/identity.py --release Release-5.5 --sets G,L,S`, 04:51-05:04; arms pin = step (0)'s
+plain release DLL `3dfbcfd9...`, pgo = the release-pgo DLL `40ef94d0...`, instr = the pgo-instr DLL with its training
+runs reused; template bin of step (0); evidence `F:/c5-64bit-work/0914/ident/` identity.log, identity.json, idtrace-*.txt):
+
+| Window | Rows | pin = pgo | pin = instr | pgo = instr |
+|---|---|---|---|---|
+| G 350-355 | 56,752 in 15 tables | **IDENTICAL** | IDENTICAL | IDENTICAL |
+| L 200-210 | 64,684 in 16 tables | **IDENTICAL** | IDENTICAL | IDENTICAL |
+| S 0-50 | 20,249 in 16 tables | **IDENTICAL** | IDENTICAL | IDENTICAL |
+
+The row counts equal 12.3's and 13's on every window: the guard changes no game of these windows (no Lua caller there
+passes a non-major index) [L]. Single runs on a shared machine: pin G 11.19 s/turn, pgo G 10.04, pin L 6.20, pgo L 5.09,
+pin S 0.635, pgo S 0.348 s/turn; no timing claim (COMMON 23; grade A is the release candidate's).
+
+**The proxy model** [L] (`proxy/gen/regen_model.py --src C:/c5-64bit-work/0914/src-x64-ac472986a --lock deps/dll.lock
+--write`, 05:05-05:10, 336 s, every step rc 0; report `F:/c5-64bit-work/0914/regen/model-report.txt` and `.json`):
+`interfaces.json`, `slot-proof.json`, `policy-table.tsv` and the generated runtime **equal** (only `generated_at` and
+`source` move); `lua.json` and `model.json`'s copy differ in line numbers (the guard adds about 190 lines to
+`CvLuaPlayer.cpp`) and in **37 of 3,488 Lua methods**, whose `calls` gain the file-static `IsLuaMajorCivIndex` (rule
+`free_function_by_name[I]`, effect read) and whose `access_rule` names it; no method added or removed, and no method's
+`access` class or any other field changes (keyed comparison by id against main's lua.json, account A's continuation,
+2026-11-29 07:3x) [C]. The guard adds no binding, as the ticket expected. All five files of the one run committed (the
+trap of proxy-design.md). Checks 07:3x: `proxy/tools/test_policy_table.py --src <the copy> --out <scratch>` 13/13,
+`proxy/gen/tests/test_gen_inout.py` 10/10, `proxy/tools/gen_pure_list.py --check` ok (140 method keys, 29 Lua names).
+*Corrected 2026-11-29 (ticket 0923): those checks did not cover the purity step. The derivation at ac472986a dropped the
+audited pure row `Player.IsMinorCivDisplayedQuestForPlayer`, whose body the guard changed, so a plain `build_server.py` failed
+at `build_proxy` step 7 and `test_purity_drops.py` was red. The row was re-audited by hand (still pure) and the lists
+re-baselined at the pin (`research/03-dll-engine-boundary/proxy-design.md` 17.5c; the pin-move check is in runbook 1.11).*
+
+**The 32-bit release of the i0 pin** [L] (MC-B's grant #22283, after the x64 links; `quietlock.py run` + a whole-program
+link place, `server/evidence/0902/build_x86.sh <tree> release` on a detached worktree of the fork copy at a7949901d,
+07:33-07:39 EST): link 281 s, DLL **13,476,864 B, SHA-256 `a6bc5f8edbe7139b98c2784bfa2e49a081d8e702513c68096724f35d0c127485`**,
+"Release-5.5-27-ga7949901d8 Clean"; laid out with its PDB at `F:/c5-64bit-work/0914/layouts/i0ship-a7949901/`
+(SHA256.txt, README.txt) for the MC to copy to `<pins_dir>/dlls/i0ship-a7949901/`; deps/i0.lock `release` names it
+(dc6b8ad48's line kept as `release-0765`), and `tools/d10/tests/test_pin_defaults.py` passes again (6/6; it failed on
+the folder name before).
+
+Not verified (0914): grade A timing; the 43-civ build from this profile (one profile serves both, 4d); the D24 save test,
+the x64 = x86 parity of the release-pgo layout and the HI journeys (the beta 6 take's, ticket 0905); a live game on this
+pin. The archive `F:/c5-64bit-work/0854/` that keep/pgo/README.txt names for 8459e414d's profile no longer exists
+(2026-11-29 [C], `ls`); the profile itself is in keep/pgo.
+
+## 15. Retrained on the beta 6 pin x64-vp55-defer-render-events 79e4e8100 (ticket 0939, 2026-11-29)
+
+Ticket 0939, account B, impl-0939, branch `task-0939-pin-move-0926` (from main 953eb16c7), 2026-11-29 15:12-16:47
+EST, on the workstation with other teams' builds, suites and games running (times are indications, COMMON 23). The pin
+moved from ac472986a (section 14) to 79e4e8100 = ac472986a + ticket 0926's sweep (92 more Lua bindings refuse a
+non-major player index, fork #19's crash; `research/03-dll-engine-boundary/upstream-fix-batch-2.md` sections 4 and 4.6).
+Runbook 1.8 steps (1)-(6) as in sections 12-14, the same windows and saves (copies of 0914's G and L saves in
+`F:/c5-64bit-work/0939/saves/`, SHA-256 as in 12.1, checked), every output on F: (`F:/c5-64bit-work/0939/`). The three
+x64 LTO links ran one after the other on MC-B's GO (thread 0136, D121). Marks: `[L]` workstation, `[C]` read from the
+build summaries.
+
+**Source.** A plain copy (`git archive` of 79e4e8100, the top-level entries of `keep/pins-5.5-8459e414d/src-x64-8459e414d`)
+at `C:/c5-64bit-work/0939/src-x64-79e4e8100`; `src_fingerprint.py --dir` and `--git <fork copy> --commit 79e4e8100` both
+give **v1 4d54e47adf82c72e40addef35fa79b1bb399780e85458406a62957bceb743bee 493 files** [C]. describe
+`Release-5.5-41-g79e4e81006`.
+
+| Step | When (EST) | Result |
+|---|---|---|
+| (0) the pin's plain release (`build_all.py --config release --offline`, C5_RELEASE=Release-5.5) | 15:12-15:30 | build_all OK in 1,064 s (dll 613 s, LTO link 320.9 s, link place after 0 s, peak private 9,618 MB; smoke 199 s); DLL **16,679,936 B, `2f55b11b71a8c4efdf430d619b81420b6e4242840b8bcfc0af633aed78a7e9db`**, "Release-5.5-41-g79e4e81006 Copy", 22 majors; markers HiddenEmbark, SpeedDanger, DeferAIDiplomacy found, render events on; narrowing 799 sites, 0 new (9 gone); repeatability OK (186 inputs); 0 unresolved |
+| (0b) the template bin (`server/build_server.py --deps <it> --config release --offline`, with the proxy) | 15:30-16:15 | OK in 2,649 s on a loaded machine (the proxy's step 7, the full purity test, 1,149 s: `98/98 passed`, no LOUD line); `F:/c5-64bit-work/0939/srv/bin`; proxy `1996aa88...` |
+| (1) pgo-instr (`build.py --config pgo-instr --shorten --jobs 8`, `quietlock.py run`) | 15:30-15:42 | DLL 39,104,512 B, `d45fb96494f2a3c00faece0bf27cf346c1667c84cd492a3806d67a802dd933d0`; compile 178.5 s, link 368.5 s (link place after 0 s), peak private 12,141 MB; narrowing 0 new; repeatability OK (188 inputs) |
+| (3) training (`train.py --release Release-5.5 --sets G,L,S`, `quietlock.py run`) | 16:11-16:18 | G passed, 126 s (14.76 s/turn instrumented); L passed, 125 s (5.96 s/turn); S passed, 157 s (0.727 s/turn); raw 11,583,816 / 11,580,296 / 11,550,520 B |
+| merge | 16:18 | **`vp64-79e4e8100.profdata`, 11,242,832 B, SHA-256 `8fe13cfb6407a12f9c4bf51be79cc39965e76cb8d75435b87cd8d5918d86d0ca`**; 47,428 functions (ac472986a's: 47,428) |
+| (4) `check_profile.py` | 16:19 | OK: 407 names with a relative file prefix in 36 files, no path or user hit in names or raw bytes; the binary form's two e-mail false positives of 12.2 again (`_N@Z.d`, `_N@Z.p`), the text form 0 findings |
+| (5) kept | 16:20 | `C:/c5-64bit-work/keep/pgo/vp64-79e4e8100.profdata` (a new file, hash checked, and a README line; the older files stay); deps/dll.lock `profile`/`profile-file` replaced with train.py's lines (`profile-file = <pgo_dir>/vp64-79e4e8100.profdata`); `tools/x64-dll/pgo/pgo.lock` rewritten by train.py |
+| (6) release-pgo (`build_all.py --config release-pgo --offline`, the take's form) | 16:20-16:36 | build_all OK in 912 s (dll 599 s, link 380.7 s, peak private 10,903 MB; smoke 101 s); DLL **19,140,608 B, `9b90c03e0aa15898830050ac0f9ca52da7c4d2d4cea0c6d89bf9218276d11df2`**, "Release-5.5-41-g79e4e81006 Copy", 22 majors; PGO diagnostics all 0; **the retrain rule says current** (0 of 47,428 unmatched; `pgo_retrain.needed: false`, profile pin = source commit = 79e4e8100); `dll_profile` = the locked SHA-256; render events on; narrowing 0 new; repeatability OK (187 inputs) |
+| the take's gates | 16:38 | `tools/release/stages/build.py` `pgo_plan` (this branch's lock, commit 79e4e8100) and `pgo_check_built` (on the folder above): **no stop**. The same `pgo_plan` for commit ac472986a stopped: "the locked profile was trained on 79e4e8100, this take builds ac472986a" [L]. `test_release_pgo.py` + `test_vp_release.py` + `test_take_release_pgo.py` 47 passed |
+
+The release-pgo DLL is +2,460,672 B (+14.8 %) over the pin's release DLL, the share of 12.2, 13 and 14.
+
+**Identity** [L] (`tools/x64-dll/pgo/identity.py --release Release-5.5 --sets G,L,S`, 16:37-16:47; arms pin = step (0)'s
+plain release DLL `2f55b11b...`, pgo = the release-pgo DLL `9b90c03e...`, instr = the pgo-instr DLL with its training
+runs reused; template bin of step (0b); evidence `F:/c5-64bit-work/0939/ident/`, log `F:/c5-64bit-work/0939/ident.log`):
+
+| Window | Rows | pin = pgo | pin = instr | pgo = instr |
+|---|---|---|---|---|
+| G 350-355 | 56,752 in 15 tables | **IDENTICAL** | IDENTICAL | IDENTICAL |
+| L 200-210 | 64,684 in 16 tables | **IDENTICAL** | IDENTICAL | IDENTICAL |
+| S 0-50 | 20,249 in 16 tables | **IDENTICAL** | IDENTICAL | IDENTICAL |
+
+The row counts equal 12.3's, 13's and 14's on every window: the sweep changes no game of these windows (no Lua caller
+there passes a non-major index) [L]. Single runs on a shared machine: pin G 7.67 s/turn, pgo G 7.17, pin L 6.77, pgo L
+5.17, pin S 0.386, pgo S 0.269 s/turn; no timing claim (COMMON 23; grade A is the release candidate's).
+
+**The proxy model and the purity lists**: `upstream-fix-batch-2.md` 4.6 (the same row re-audited, still pure; 12 Lua
+methods read -> unknown in lua.json, a follow-up).
+
+## 16. Retrained on the beta 6 pin x64-vp55-defer-render-events c41c088bd (ticket 0981, 2026-11-30)
+
+(Corrected 2026-11-30 13:0x: the pin that ships is 126d6de1a = c41c088bd + the two CvTeam reset fixes, and its profile is
+16.2's `vp64-126d6de1a.profdata` `a74ed8f7...`; the profiles of c41c088bd (this table) and af7e1a681 (16.1) are kept but
+never locked.)
+
+Ticket 0981 (D341), account B, impl-0981, branch `task-0981-ship-0918` (from main 29eb7e6d0), 2026-11-30 10:53-11:24
+EST, on the workstation with other teams' work running (times are indications, COMMON 23). The pin moved from 79e4e8100
+(section 15) to **c41c088bd** = 79e4e8100 + ticket 0918's one commit (Lua `Game.CanHandleActions`; patch-id
+`ac8545d52aec`; `auto-cycle-pan-cost.md` section 9). Runbook 1.8 steps (1)-(6) as in sections 12-15, the same windows
+and saves (copies of 0939's G and L saves in `F:/c5-64bit-work/0981/saves/`, SHA-256 equal to 0939's), every output on F:
+(`F:/c5-64bit-work/0981/`; scripts `C:/c5-64bit-work/0981/build_{a,b,c}.sh`, `train.sh`, `ident.sh`). The three x64 LTO
+links ran one after the other on MC-B's GO (D121), with the 32-bit i0 link between (b) and (c). Training and identity
+ran headless on the workstation (MC-B, 2026-11-30: counts and identity, not timing, D106). Marks: `[L]` workstation,
+`[C]` read from the build summaries.
+
+**Source.** A plain copy (`git archive` of c41c088bd, the top-level entries of `keep/pins-5.5-8459e414d/src-x64-8459e414d`)
+at `C:/c5-64bit-work/0981/src-x64-c41c088bd`; `src_fingerprint.py --dir` and `--git <fork copy> --commit c41c088bd` both
+give **v1 06d235dd50403689250ff8030ebc069e751a3d4ee976c3e314fd7c531f882673 493 files** [C]. describe
+`Release-5.5-42-gc41c088bd1`.
+
+| Step | When (EST) | Result |
+|---|---|---|
+| (0) the pin's plain release (`build_all.py --config release --offline`, C5_RELEASE=Release-5.5) | 10:53-10:59 | build_all OK in 338 s (dll 284 s, LTO link 233.1 s, link place after 0 s, peak private 9,606 MB); DLL **16,681,472 B, `0e8c135a42ce723555dd818eded8564c7980470e4edc11792e46f7dd4f6c8d66`**, "Release-5.5-42-gc41c088bd1 Copy", 22 majors; markers HiddenEmbark, SpeedDanger, DeferAIDiplomacy, render events on; narrowing 799 sites, baseline 808, 0 new (9 gone); repeatability OK (186 inputs) |
+| (0b) the template bin (`server/build_server.py --deps <it> --config release --offline`, with the proxy) | 11:03-11:06 | OK in 205 s (the proxy's step 7, the full purity test: `98/98 passed in 109 s`); `F:/c5-64bit-work/0981/srv/bin`; proxy `99c87ee1...` |
+| (1) pgo-instr (`build.py --config pgo-instr --shorten --jobs 8`, `quietlock.py run`) | 11:00-11:07 | DLL 38,973,952 B, `d7e3db3023efb4e0d50d337205fd556510c7f7a40a67a3e284e3ab42566af3fa`; compile 65.3 s, link 332.9 s, peak private 12,137 MB; narrowing 0 new; repeatability OK (188 inputs) |
+| (3) training (`train.py --release Release-5.5 --sets G,L,S`, `quietlock.py run`) | 11:07-11:09 | G passed, 48 s (8.96 s/turn instrumented); L passed, 42 s (3.92 s/turn); S passed, 15 s (0.214 s/turn); raw 11,585,320 / 11,581,800 / 11,551,848 B |
+| merge | 11:09 | **`vp64-c41c088bd.profdata`, 11,244,248 B, SHA-256 `da0b006c52154fcc9b7e8f5934af6066e002daf98ff5090103cf3f13e927ee4d`**; 47,436 functions (79e4e8100's: 47,428; the 8 more are the batch's code) |
+| (4) `check_profile.py` | 11:09 | **FAILED, a false positive** [C]: names 47,436, 407 with a file prefix in 36 files, no path or user hit in names or raw bytes; the binary form's two e-mail false positives of 12.2 again (`_N@Z.d`, `_N@Z.p`); the text form now has 1 finding, `provenance: disassembl` at `?disassembleSpaceship@CvPlayer@@QEAAXPEAVCvPlot@@@Z`, Vox Populi's own function `CvPlayer::disassembleSpaceship`. `tools/export/check.py`'s provenance rule (`PROVENANCE_RE`, `decompil|disassembl|ghidra|path for path`) arrived on 2026-11-29 evening (0931-0933's clean-room work), after 0939's check at 16:19; 0939's profile `vp64-79e4e8100.profdata` (the one 0.1b5h3 ships) has the same name (`llvm-profdata show --all-functions | grep -ci disassembl` = 1). Not a finding about the profile; a rule fix (an allowed phrase for that name, or check_profile reading names apart from prose) is outside 0981. The private-set scan of 0944 (`tools/release/evidence/0944/profscan.py <profile> <author file>`): 5 private terms, 142,314 lines of names, **hits none** |
+| (5) kept | 11:13 | `C:/c5-64bit-work/keep/pgo/vp64-c41c088bd.profdata` (a new file, hash checked, and a README line; the older files stay); deps/dll.lock `profile`/`profile-file` replaced with train.py's lines (`profile-file = <pgo_dir>/vp64-c41c088bd.profdata`); `tools/x64-dll/pgo/pgo.lock` rewritten by train.py |
+| (6) release-pgo (`build_all.py --config release-pgo --offline`, the take's form) | 11:12-11:18 | build_all OK in 375 s (dll 330 s, link 283.7 s, peak private 10,895 MB); DLL **19,139,584 B, `165b60e63fe1823b92733ab5b6f0daf212f571bcb2a4d65d5abb810bd1e52236`**, "Release-5.5-42-gc41c088bd1 Copy", 22 majors; PGO diagnostics all 0; **the retrain rule says current** (0 of 47,436 unmatched); narrowing 0 new; repeatability OK (187 inputs); then `build_server.py` over it (`F:/c5-64bit-work/0981/srv-pgo`, proxy `80c6fead...`, step 7 cached pass for the same 27 inputs) |
+| the take's gates | 11:2x | `server/evidence/0981/pgo_gates.py`: `pgo_plan` (this branch's lock, commit c41c088bd) and `pgo_check_built` (on the folder above): **no stop**; `pgo_plan` for 79e4e8100 stops ("the locked profile was trained on c41c088bd, this take builds 79e4e8100") [L]. `test_release_pgo.py` + `test_vp_release.py` + `test_take_release_pgo.py` 47 passed; `tools/x64-dll/tests` 194 passed |
+
+The release-pgo DLL is +2,458,112 B (+14.7 %) over the pin's release DLL, the share of 12.2 to 15.
+
+**Identity against the old pin** [L] (`tools/x64-dll/pgo/identity.py --release Release-5.5 --sets G,L,S`, 11:19-11:24;
+arms old = 0939's release-pgo DLL of 79e4e8100 `9b90c03e...` (beta 6's x64 DLL before this move), rel = step (0)'s
+`0e8c135a...`, pgo = step (6)'s `165b60e6...`, instr = the pgo-instr DLL with its training runs reused; template bin of
+step (0b); evidence `F:/c5-64bit-work/0981/ident/`, log `F:/c5-64bit-work/0981/ident.log`):
+
+| Window | Rows | old = rel | old = pgo | rel = pgo | pgo = instr |
+|---|---|---|---|---|---|
+| G 350-355 | 56,752 in 15 tables | **IDENTICAL** | **IDENTICAL** | IDENTICAL | IDENTICAL |
+| L 200-210 | 64,684 in 16 tables | **IDENTICAL** | **IDENTICAL** | IDENTICAL | IDENTICAL |
+| S 0-50 | 20,249 in 16 tables | **IDENTICAL** | **IDENTICAL** | IDENTICAL | IDENTICAL |
+
+The row counts equal sections 12.3 to 15 on every window: the batch function changes no game of these windows (nothing
+in a headless game calls it; `canHandleAction` itself is unchanged, a NULL cache) [L]. The live LUA_IDENT of the new
+function against `Game.CanHandleAction` on the installer-laid smoke: `../06-tooling-and-workflows/release-builds.md` 14.
+
+### 16.1 Retrained again on the first U5-fixed head af7e1a681 (ticket 0981, 2026-11-30 11:58-12:30; replaced by 16.2)
+
+The MC's option (b) (#24356) added one commit on top of c41c088bd: **af7e1a681** (CvTeam's reset loops to
+`REALLY_MAX_TEAMS`, save-determinism.md U5 and 2a; the D24 reason: release-builds.md 14). The take's `pgo_plan` stops
+when the locked profile's pin is not the commit it builds, so the profile of the table above (c41c088bd) cannot serve a
+take of af7e1a681: retrained on it with the same windows, links one at a time through the quiet lock (MC-B's word).
+Source copy `C:/c5-64bit-work/0981/src-x64-af7e1a681`, fingerprint **v1 d31e9277...af4a 493 files** (`--dir` = `--git`),
+describe `Release-5.5-43-gaf7e1a6813`. Scripts `C:/c5-64bit-work/0981/build_b2.sh`, `train2.sh`, `build_c2.sh`, `ident2.sh`.
+
+| Step | When (EST) | Result |
+|---|---|---|
+| (1) pgo-instr | 12:02-12:08 | DLL 38,972,928 B, `914353dde0c6ae2baabf9ba3ead4821181f2b9ddf64116d57f73dc4291c75536`; compile 55.1 s, link 305.6 s; narrowing 799 / 0 new; repeatability OK |
+| (3) training G, L, S | 12:08-12:10 | G 45 s, L 52 s, S 23 s, all passed; raw 11,585,320 / 11,581,784 / 11,551,848 B |
+| merge | 12:10 | **`vp64-af7e1a681.profdata`, 11,244,232 B, SHA-256 `6d7ec671ceeb4f87c3e34526fa55bd2f72ba88aa7bf9a4cd1afe0047d9a60c9d`**, 47,436 functions |
+| (4) check_profile | 12:10 | the same false positive as above (text form: `CvPlayer::disassembleSpaceship`, binary form `_N@Z.d`/`_N@Z.p`); profscan: hits none |
+| (5) kept | 12:12 | `C:/c5-64bit-work/keep/pgo/vp64-af7e1a681.profdata` and a README line (the c41c088bd file stays there, never locked); deps/dll.lock profile lines and `tools/x64-dll/pgo/pgo.lock` |
+| (6) release-pgo + `build_server` with the proxy | 12:12-12:24 | build_all OK in 454 s (link 329.0 s); DLL **19,138,560 B, `d135eac4c022606b84be623c3dbf2367144ded8b24dcc124acda8b5b100852dd`**; PGO diagnostics all 0, retrain rule current (0 of 47,436); narrowing 0 new; `srv-pgo2`: proxy step 7 `98/98`; `test_proxy_rt` 240/240 |
+| the take's gates | 12:25 | `pgo_gates.py <deps-pgo2> af7e1a681 c41c088bd 79e4e8100`: af7e1a681 no stop, `pgo_check_built` no stop; c41c088bd and 79e4e8100 stop |
+
+**Identity** [L] (`ident2.sh`, arms old = 79e4e8100's `9b90c03e...`, c41 = c41c088bd's `165b60e6...`, pgo = af7e1a681's
+`d135eac4...`, instr = af7e1a681's pgo-instr with its training runs): **IDENTICAL** on every pair, G 56,752, L 64,684,
+S 20,249 rows: the CvTeam fix changes no play of these windows, as expected (entries 64-79 are never read).
+
+### 16.2 Retrained once more on the shipped pin 126d6de1a (the locked profile; ticket 0981, 2026-11-30 12:35-13:00)
+
+D24 on af7e1a681 still failed part 1 on one run per input: CvTeam's `m_abHasFoundPlayersTerritory`
+(`Firaxis::Array<bool, REALLY_MAX_PLAYERS>`, reset to `MAX_PLAYERS`) was the last array of the kind (save-determinism.md
+2a). The second fix commit **126d6de1a** (x64) / 77812123a (i0) moves the pin again, so the profile of 16.1 is replaced
+the same way (16.1's file is kept, never locked). Source copy `C:/c5-64bit-work/0981/src-x64-126d6de1a`, fingerprint
+**v1 1b1ee243...42b7 493 files** (`--dir` = `--git`), describe `Release-5.5-44-g126d6de1a5`. Scripts `*-3.sh`.
+
+| Step | When (EST) | Result |
+|---|---|---|
+| i0 32-bit release (first, one link at a time) | 12:35-12:39 | `3918795153676d32...972e`, link 222 s |
+| (1) pgo-instr | 12:40-12:48 | DLL `d8cf86882ec3c6da66fdbcf92bbebdcdc655b8b36e3e141fd14f01c481676c63`, link 283.1 s; narrowing 0 new; repeatability OK |
+| (3) training G, L, S | 12:48-12:50 | G 43 s, L 45 s, S 15 s, all passed |
+| merge | 12:50 | **`vp64-126d6de1a.profdata`, 11,244,232 B, SHA-256 `a74ed8f70896646f8baa2e798f69203ff7d64512d81bbfc8a07d25c2df0fb812`**, 47,436 functions |
+| (4) check_profile | 12:50 | the same single false positive (`disassembleSpaceship`); profscan: hits none |
+| (5) kept | 12:51 | `keep/pgo/vp64-126d6de1a.profdata` and a README line; dll.lock profile lines and `pgo.lock` |
+| (6) release-pgo + `build_server` with the proxy | 12:51-12:59 | build_all OK in 362 s (link 270.7 s); DLL **19,139,072 B, `c67b360e7c51b99b5aabdfc722657abf5013799f7ddfa46d67cac5bd3e97f45f`**; PGO diagnostics 0, retrain rule current; narrowing 799 / 0 new; `srv-pgo3` proxy step 7 `98/98`; `test_proxy_rt` 240/240 |
+| the take's gates | 13:0x | `pgo_gates.py <deps-pgo3> 126d6de1a af7e1a681 c41c088bd 79e4e8100`: the pin no stop, `pgo_check_built` no stop; the three older commits stop. `tools/x64-dll/tests`, `test_take_release_pgo.py`, `test_iapatch.py`, `tools/d10/tests`: 298 passed |
+
+**Identity** [L] (`ident2-3.sh`; old = 79e4e8100 `9b90c03e`, c41 = c41c088bd `165b60e6`, pgo = 126d6de1a `c67b360e`,
+instr = 126d6de1a's pgo-instr): **IDENTICAL** on every pair, G 56,752, L 64,684, S 20,249 rows.

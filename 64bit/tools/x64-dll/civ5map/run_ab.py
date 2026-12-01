@@ -9,16 +9,15 @@ tools/harness/exe_build.py): after Firaxis' 2026-11-19 update pass --steam-insta
 
 Steps (all output under DIR; the map files and the database are only read):
  1. typedesc.py: the game's type lists from the gameplay database (default: the release descriptor's test_db);
- 2. build three wbdump executables:
+ 2. build two wbdump executables (ours-x86 is gone since ticket 0933: the clean-room sources build for x64 only):
       closed-x86  wbdump.cpp + the fork's CvWorldBuilderMapWin32.obj + FireWorksWin32.obj   (the reference)
-      ours-x86    wbdump.cpp + closedlib-stubs/CvWorldBuilderMap/*.cpp + FireWorksWin32.obj
       ours-x64    wbdump.cpp + build_stubs.py's CvWorldBuilderMap.lib and FireWorks.lib
     (x86 in the VS 2008 environment with the DLL's flags and its PCH's _SECURE_SCL=0, x64 as build_stubs.py);
  3. run each over every map: by default every .Civ5Map under the Steam install and the Hormigas map pack and
     Play The World Extended folders of the MODS folder; plus negative inputs written to DIR/neg (a missing file,
     truncations of the largest map, an unknown version);
  4. three passes (the game's type lists with the scenario read: what the DLL does; bScenario=false; empty game
-    lists, so every type is translated to "invalid"), each comparing closed-x86 with ours-x86 and with ours-x64 line
+    lists, so every type is translated to "invalid"), each comparing closed-x86 with ours-x64 line
     by line per map (every section is a length and an FNV-1a hash of a canonical image: wbdump.cpp; for a
     difference, rerun one map with `wbdump.exe TYPES --full MAP` on each side). One explained difference: in
     version 9 the reference reads players x 256 bytes of the visibility from past the end of its block (heap
@@ -118,7 +117,7 @@ def build(a, out, log):
         return None
     env64 = bs.vcvars_env()
     args64 = [x for x in bs.cpp_args(a.src, a.config, 'MD') if x not in ('/Zl', '/WX')]
-    args64 += ['/D_ALLOW_KEYWORD_MACROS', '/I' + str(STUBS / 'FireWorks'), '/I' + str(STUBS / 'common')]
+    args64 += ['/D_ALLOW_KEYWORD_MACROS', '/I' + str(STUBS / 'common')]
     objs64 = []
     for src in ('wbdump.cpp', 'wbhost_exports.cpp', 'wbhost_fs.cpp'):
         obj = out / 'obj-x64' / (Path(src).stem + '.obj')
@@ -176,7 +175,7 @@ def build(a, out, log):
     env86 = vs2008_env()
     args86 = ['-m32', '/nologo', '/c', '/MD', '/EHsc', '/Zc:wchar_t', '/O2', '-msse3', '-Wno-everything', '/Z7']
     args86 += ['/D' + d for d in X86_DEFINES] + ['/I' + str(a.src / i) for i in X86_INCLUDES]
-    args86 += ['/I' + str(STUBS / 'FireWorks'), '/I' + str(STUBS / 'common')]
+    args86 += ['/I' + str(STUBS / 'common')]
     common = []
     # clang.cpp of the fork: the _ftol3/_ltod3 helpers the closed objects call (as the DLL's own x86 build links).
     for src in (HERE / 'wbdump.cpp', HERE / 'wbhost_exports.cpp', HERE / 'wbhost_fs.cpp', a.src / 'clang.cpp'):
@@ -187,17 +186,11 @@ def build(a, out, log):
             log('compile x86 %s: exit %d\n%s' % (src.name, rc, text[-4000:]))
             return None
         common.append(str(obj))
-    ours = []
-    for src in sorted((STUBS / 'CvWorldBuilderMap').glob('*.cpp')) + [HERE / 'wbhost_stublog.cpp']:
-        obj = out / 'obj-x86' / ('wb_' + src.stem + '.obj')
-        rc, text = run([str(bs.CLANG_CL)] + args86 + [str(src), '/Fo' + str(obj)], env=env86)
-        if rc != 0:
-            log('compile x86 %s: exit %d\n%s' % (src.name, rc, text[-4000:]))
-            return None
-        ours.append(str(obj))
+    # No ours-x86 since ticket 0933: the clean-room CvWorldBuilderMap sources are C++14 and build for x64 only (the VS
+    # 2008 headers have no std::unordered_map); the reference is compared with ours-x64 (and ours-x64-asan).
     fireworks = str(a.src / 'FirePlace' / 'lib' / 'FireWorksWin32.obj')
     closed = str(a.src / 'CvWorldBuilderMap' / 'lib' / 'CvWorldBuilderMapWin32.obj')
-    for who, extra in (('closed-x86', [closed]), ('ours-x86', ours)):
+    for who, extra in (('closed-x86', [closed]),):
         exe = out / who / 'wbdump.exe'
         exe.parent.mkdir(parents=True, exist_ok=True)
         rc, text = run([str(bs.LLD_LINK), '/nologo', '/machine:x86', '/subsystem:console', '/debug',
@@ -564,7 +557,7 @@ def main():
         return 2
     log('types from %s' % db)
     if a.skip_build:
-        exes = {w: out / w / 'wbdump.exe' for w in ('closed-x86', 'ours-x86', 'ours-x64')
+        exes = {w: out / w / 'wbdump.exe' for w in ('closed-x86', 'ours-x64')
                 + (('ours-x64-asan',) if a.asan else ())}
         if not all(e.exists() for e in exes.values()):
             log('run_ab: FAILED: --skip-build without built executables')

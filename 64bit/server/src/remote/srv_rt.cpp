@@ -80,6 +80,7 @@ namespace
 		case vpw::kRt_CoreLockResume: return "kRt_CoreLockResume";
 		case vpw::kRt_Canon: return "kRt_Canon";
 		case vpw::kRt_LockSync: return "kRt_LockSync";
+		case vpw::kRt_PlotBatch: return "kRt_PlotBatch";
 		case vpw::kRtE_DbOps: return "kRtE_DbOps";
 		case vpw::kRtE_DbFingerprint: return "kRtE_DbFingerprint";
 		case vpw::kRtE_LuaRunChunk: return "kRtE_LuaRunChunk";

@@ -5,6 +5,7 @@
 #include "srv_render_host.h"
 #include "srv_render_scene.h"
 #include "srv_v3_sink.h"
+#include "srv_frame_jobs.h"   // ticket 0922: the busy watch
 #include "srv_residency_source.h"
 #include "srv_scene_recorder.h"   // epic 0301, issue 3904
 #include "ring_sink.h"
@@ -17,7 +18,9 @@
 #include <psapi.h>
 #include <stdlib.h>
 #include <deque>
+#include <algorithm>
 #include <exception>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -53,6 +56,16 @@ bool g_bakeNoSleep = true;
 // redraw drawn, the behaviour before 0899 (the A/B arm). No server.cfg or options key.
 bool g_testRedrawDrawn = false;
 constexpr double kRedrawDeferMs = 50.0;
+// ticket 0970 (F-B of 0962, pan-coherence.md 7.4): a camera pass whose tap number was prepared (0713's camera hit) drains
+// the feed once more before decide, so the records posted between the prepare and the camera are in this camera's frame:
+// the unit positions the EXE's bridge posts in the head of its frame, before UpdateViews, as before 0713. The polls stay in
+// the prepare. server.cfg render_camera_drain = 1 (default) | 0: 0 is the behaviour of 0713 to 0970 (the A/B arm; no
+// options key). Parsed by ParseHostConfig beside render_prepare, as g_shadow (HostConfig's header is not this ticket's).
+// Last parse wins. C5_RENDER_CAMERA_DRAIN=0|1 (TEST ONLY, environment, read once at Loop's start) wins over the key (the
+// testbed's jobs pass environment variables to the EXE and through it to the server; any other value is one LOUD line).
+bool g_cameraDrain = true;
+// The bridge's record kinds in a kUiMirror event's flags (remote/srv_remote.h UiRec: kKindUnitPosition, kKindFrameMark)
+constexpr uint16_t kUiPosition = 6, kUiFrameMark = 7;
 // ticket 0435: render_prevent_driver_threading (0 | 1): 1 creates the device with
 // D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS, so the driver runs no worker threads of its own for this
 // device and the ocean draw is byte-stable from redraw to redraw (0336, water-system.md 15); 0 = flags 0, the device before
@@ -311,9 +324,9 @@ int g_unitsProjectilePose = 1;
 // projectiles are the EXE's effects, no pixel of the server's).
 int g_unitsCityVolley = 1;
 // ticket 0795 (fallback B of 0784): render_units_props (0 default, internal until the owner's D237 check, lead-0673 #18177:
-// no player key | 1: with VP64Options.ini [Renderer] HideTreadEffect = 1 the units' model-effect props of
-// shell/common/vp_walk_effects.h are drawn at the server's figures and the shell drops the EXE's copy); unit-server-scene.md
-// 19.16. Into every bundle's render_config; no server pixel depends on it (the shell draws the props).
+// no player key | 1: the units' model-effect props of shell/common/vp_walk_effects.h are drawn at the server's figures and
+// the shell drops the EXE's copy); unit-server-scene.md 19.16. Until D316 (ticket 0896) 1 also needed VP64Options.ini
+// [Renderer] HideTreadEffect = 1; that key is gone and the tread filter is always on. Into every bundle's render_config; no server pixel depends on it (the shell draws the props).
 int g_unitsProps = 0;
 // ticket 5058 (rule A): render_units_trigger_city_era (1 default: a Sound $(WEAPON) that a city strikes takes the city's
 // weapon by its owner's era, stock's CITY_EARLY / _MID / _LATE selector, TriggerStreamConfig::cityEra, with the striker
@@ -337,12 +350,48 @@ int g_unitsTriggerCityShot = 1;
 // the survivors -> place i, the rule before 5069); unit-combat-server.md 18.50. Into every bundle's render_config;
 // sceneshot replays a bundle without it (recorded before 5069) with 0.
 int g_unitsWalkHomeNearest = 1;
+// ticket 0849 (rule A, W192; a parity fix, D255: no options-file key): render_units_type2_foot_end_after_dying (1 default:
+// in a type 2 fight the attacker's foot figures wait for the last dying figure and walk home with the defender, as
+// stock's, CombatParams::type2_foot_end_after_dying | 0: they walk home after the last landing, the rule before 0849);
+// unit-combat-server.md 18.52. Into every bundle's render_config; sceneshot replays a bundle without it (recorded before
+// 0849) with 0.
+int g_unitsType2FootEndAfterDying = 1;
+// ticket 5073 (rule A, W197; a parity fix, D255: no options-file key): render_units_rush_defender_makes_way (1 default: a
+// mounted attack's defender makes way in phase 3 as stock's, the doomed but one in 1280, the others running to stock's
+// phase-3 places, CombatParams::rush_defender_makes_way | 0: it waits for the first landing, the rule before 5073);
+// ticket 5073 Design. Into every bundle's render_config; sceneshot replays a bundle without it (recorded before 5073)
+// with 0.
+int g_unitsRushDefenderMakesWay = 1;
+// ticket 5077 (rule A, W207; a parity fix, D255: no options-file key): render_units_rider_stand_by_shuffle (1 default: a
+// type 2 rider asked to stand from its run requests the shuffle first and its stand after the switch, as stock's request
+// sender, CombatParams::rider_stand_by_shuffle | 0: the stand straight from the run, the rule before 5077);
+// unit-combat-server.md 18.59. Into every bundle's render_config; sceneshot replays a bundle without it (recorded before
+// 5077) with 0.
+int g_unitsRiderStandByShuffle = 1;
 // ticket 5068 (rule A, W176; a parity fix, D255: no options-file key): render_units_attacker_step (1 default: in a type 2
 // fight every attacking land figure of a non-rush member charges in phase 3, those without a strike to a rank behind the
 // strikers until the first landing and to the reach after it, CombatParams::attacker_step | 0: only the figures holding a
 // strike move, the rule before 5068); unit-combat-server.md 18.49. Into every bundle's render_config; sceneshot replays a
 // bundle without it (recorded before 5068) with 0.
 int g_unitsAttackerStep = 1;
+// ticket 0883 (rule A; a parity fix, D255: no options-file key): render_units_attacker_step_hold (1 default: after the
+// first landing a type 2 attacking figure without a strike that has an own figure close in front keeps a rank behind,
+// as stock's, CombatParams::attacker_step_hold | 0: every such figure closes in to the reach, the rule before 0883);
+// unit-combat-server.md 18.57. Into every bundle's render_config; sceneshot replays a bundle without it (recorded
+// before 0883) with 0.
+int g_unitsAttackerStepHold = 1;
+// ticket 0886 step 2 (rule A, W202; a parity fix, D255: no options-file key): render_units_answerer_holds (1 default: an
+// attacker that can answer, stock's types 1 and 4, strikes from where it stands and a type 4 defender's figures come to
+// it, CombatParams::answerer_holds | 0: such an attacker runs up under melee_reach, the rule before 0886);
+// unit-combat-server.md 18.54. Into every bundle's render_config; sceneshot replays a bundle without it (recorded before
+// 0886) with 0.
+int g_unitsAnswererHolds = 1;
+// ticket 5079 (rule A; a parity fix, D255: no options-file key): render_units_unplaced_from_table (1 default: a fight's unit
+// side that the renderer did not place in the frame before its start, culled in the frame the hold named it, takes its
+// start positions from the controller's input of the unit and its art | 0: such a fight has no positions, the rule
+// before 5079); unit-combat-server.md 18.56. Into every bundle's render_config; sceneshot replays a bundle without it
+// (recorded before 5079) with 0.
+int g_unitsUnplacedFromTable = 1;
 // ticket 5063 (rule A, W187; a parity fix, D255: no options-file key): render_units_trigger_city_answer (1 default: a city
 // defender answers a melee attack with its owner era's Eras.CityBombardEffectTag volley at the attacker's dying figures,
 // as stock, AnimRunner::setCityAnswer | 0: the rule before 5063, the deaths at the attacker's hit on the city, no name);
@@ -406,6 +455,16 @@ struct Host
 	bool initDone = false, failedInPlay = false, failFatalDone = false;
 	std::unique_ptr<vpframe::FrameSink> sink;
 	V3Sink* v3 = nullptr;   // the v3 sink's extras (test dump, overwritten / skipped counters); everything else via FrameSink
+	vpframe::RingSink* ring = nullptr;   // ticket 0809: the ring sink's extras (draw samples, the resolve's GPU time)
+	// ticket 0922: the busy watch (srv_frame_jobs.h) publishes into the sink's .Frame server block (both sinks; the product's
+	// is the ring sink, render_handover=ring) and, with the v3 sink, the v3 header's heartbeat. Started after the sink's
+	// open, stopped before its release (ReleaseDevice); the target's pointers are taken at the start.
+	struct BusyTarget
+	{
+		VPFrameServer* srv = nullptr;
+		volatile int64_t* hdrHeartbeat = nullptr;
+	} busyTarget;
+	BusyWatch busyWatch;
 	Scene scene;
 	// counters (read by HostSummary from another thread after the stop; plain values)
 	volatile LONG state = 0;
@@ -428,6 +487,23 @@ struct Host
 	int64_t camHits = 0;         // camera passes that went straight to decide (tapPresent equal to the prepared number)
 	int64_t camPolls = 0;        // camera passes that drained and polled first (no prepare, or a tap written since)
 	int64_t holdRepolls = 0;     // frames about to be held for EXE inputs that polled once more first (0691's rule)
+	int64_t camDrains = 0;       // ticket 0970: camera hits whose drain once more took records posted after the prepare
+	int64_t camDrainEvents = 0;  // ... and the events they took
+	// ticket 0970: the EXE bridge's unit positions (feed kUiMirror, record kind 6) and frame marks (kind 7, a[0] = the
+	// bridge's frame: one per EXE frame, LocalMachineAppUpdate's count) by the site of the drain that took them (kSite*:
+	// poll, prep, cam, campoll).
+	int64_t posRecords[4] = {0, 0, 0, 0}, posMarks[4] = {0, 0, 0, 0};
+	// ticket 0970: per drawn frame that applied a mark, the frame's camera id (frameStamp F) minus the newest mark taken
+	// since the frame drawn before (posNewestMark, -1 none), counted by the site of the drain that took that mark
+	// (posNewestSite). The bridge's frame and the camera's differ by a constant c in a session. A camera pass takes the
+	// marks its EXE frame posted before its camera, so the value of the frames whose newest mark a camera pass's drain took
+	// (sites cam and campoll) is c; a frame whose newest mark only a prepare took shows c + 1 when that mark is of the frame
+	// before (drawn one frame late) and c when it is of its own frame (posted after the camera before; on time). At most
+	// kPosLagKeys values per site (a load moves c), the rest counted in posLagOther.
+	int64_t posNewestMark = -1;
+	int posNewestSite = 0;
+	std::map<int64_t, int64_t> posLag[4];
+	int64_t posLagOther[4] = {0, 0, 0, 0};
 	int64_t tapYields = 0;       // idle-bake yield checks that found a tap pending (no camera)
 	// ticket 0435: the device's creation flags; per second, the CPU wall time of a frame's submission (Scene::draw to the
 	// sink's end: every pass's D3D calls and the hand-over) and the render thread's own CPU time (GetThreadTimes)
@@ -817,13 +893,19 @@ SceneOptions SceneOpts(const HostConfig& c)
 	o.unitsOpt.triggerTerrain = g_unitsTriggerTerrain != 0;               // ticket 5052 (rule A)
 	o.unitsOpt.triggerProjectilePose = g_unitsProjectilePose != 0;        // ticket 5064 (rule A)
 	o.unitsOpt.triggerCityVolley = g_unitsCityVolley != 0;               // ticket 0742 (rule A)
-	o.unitsOpt.props = g_unitsProps != 0 && SrvOptions().HideTreadEffect() == 1;   // ticket 0795 (internal, default 0)
+	o.unitsOpt.props = g_unitsProps != 0;   // ticket 0795 (internal, default 0); the tread filter is always on since D316
 	o.unitsOpt.triggerStrikerMelee = g_unitsTriggerStrikerMelee != 0;     // ticket 5055 (rule A)
 	o.unitsOpt.triggerCityEra = g_unitsTriggerCityEra != 0;               // ticket 5058 (rule A)
 	o.unitsOpt.fightAfterWalk = g_unitsFightAfterWalk != 0;               // ticket 5066 (rule A)
 	o.unitsOpt.triggerCityShot = g_unitsTriggerCityShot != 0;             // ticket 5062 (rule A)
 	o.unitsOpt.walkHomeNearest = g_unitsWalkHomeNearest != 0;             // ticket 5069 (rule A)
+	o.unitsOpt.type2FootEndAfterDying = g_unitsType2FootEndAfterDying != 0;   // ticket 0849 (rule A)
+	o.unitsOpt.rushDefenderMakesWay = g_unitsRushDefenderMakesWay != 0;       // ticket 5073 (rule A)
+	o.unitsOpt.riderStandByShuffle = g_unitsRiderStandByShuffle != 0;         // ticket 5077 (rule A)
 	o.unitsOpt.attackerStep = g_unitsAttackerStep != 0;                   // ticket 5068 (rule A)
+	o.unitsOpt.attackerStepHold = g_unitsAttackerStepHold != 0;           // ticket 0883 (rule A)
+	o.unitsOpt.answererHolds = g_unitsAnswererHolds != 0;                 // ticket 0886 (rule A)
+	o.unitsOpt.unplacedFromTable = g_unitsUnplacedFromTable != 0;         // ticket 5079 (rule A)
 	o.unitsOpt.triggerCityAnswer = g_unitsTriggerCityAnswer != 0;         // ticket 5063 (rule A)
 	o.unitsReadyHoldMs = g_unitsReadyHoldMs;   // epic 0040, issue 4753
 	o.unitsPositions = g_unitsPositions;
@@ -866,6 +948,7 @@ std::map<std::string, std::string> RecorderRenderConfig(const HostConfig& c)
 	_snprintf_s(b, sizeof(b), _TRUNCATE, "%ux%u", c.width, c.height);
 	m["render_size"] = b;
 	m["render_depth"] = c.depth ? "1" : "0";
+	m["render_msaa"] = "1";   // ticket 0809: a recording's world is drawn single-sampled (the sink's cap while recording)
 	m["render_pass"] = std::to_string(c.pass);
 	_snprintf_s(b, sizeof(b), _TRUNCATE, "%g", c.tess);
 	m["render_tess"] = b;
@@ -950,7 +1033,13 @@ std::map<std::string, std::string> RecorderRenderConfig(const HostConfig& c)
 	m["render_units_fight_after_walk"] = std::to_string(g_unitsFightAfterWalk);   // ticket 5066 (rule A): default 1; absent = 0 in the player (a bundle before 5066)
 	m["render_units_trigger_city_shot"] = std::to_string(g_unitsTriggerCityShot);   // ticket 5062 (rule A): default 1; absent = 0 in the player
 	m["render_units_walk_home_nearest"] = std::to_string(g_unitsWalkHomeNearest);   // ticket 5069 (rule A): "1" by default; absent = 0 in the player (a bundle before 5069)
+	m["render_units_type2_foot_end_after_dying"] = std::to_string(g_unitsType2FootEndAfterDying);   // ticket 0849 (rule A): "1" by default; absent = 0 in the player (a bundle before 0849)
+	m["render_units_rush_defender_makes_way"] = std::to_string(g_unitsRushDefenderMakesWay);   // ticket 5073 (rule A): "1" by default; absent = 0 in the player (a bundle before 5073)
+	m["render_units_rider_stand_by_shuffle"] = std::to_string(g_unitsRiderStandByShuffle);   // ticket 5077 (rule A): "1" by default; absent = 0 in the player (a bundle before 5077)
 	m["render_units_attacker_step"] = std::to_string(g_unitsAttackerStep);   // ticket 5068 (rule A): "1" by default; absent = 0 in the player (a bundle before 5068)
+	m["render_units_attacker_step_hold"] = std::to_string(g_unitsAttackerStepHold);   // ticket 0883 (rule A): "1" by default; absent = 0 in the player (a bundle before 0883)
+	m["render_units_answerer_holds"] = std::to_string(g_unitsAnswererHolds);   // ticket 0886 (rule A): "1" by default; absent = 0 in the player (a bundle before 0886)
+	m["render_units_unplaced_from_table"] = std::to_string(g_unitsUnplacedFromTable);   // ticket 5079 (rule A): "1" by default; absent = 0 in the player (a bundle before 5079)
 	m["render_units_trigger_city_answer"] = std::to_string(g_unitsTriggerCityAnswer);   // ticket 5063 (rule A): "1" by default; absent = 0 in the player (a bundle before 5063)
 	m["render_arc"] = std::to_string(g_arc);   // ticket 0199 part 2: the arc's records are in feed.bin; the player draws them with 1
 	// ticket 0300 part 2: the path's records (kind 4 and 8) are in feed.bin; the player does not draw the path yet (rule A's
@@ -1182,15 +1271,90 @@ void RecorderAfterDraw(Host& h, const SceneFrame& f, const vpframe::FrameTargets
 
 void DrainD3dDebug(Host& h);   // ticket 0753 (below)
 
+// ticket 0922: the busy watch's writer (its thread at a sample, the render thread at an episode's end; never at once).
+// vp_frame.h VPFRAME_BUSY_ABI's note: the writer order; nothing once the block says FAILED or STOPPED (no heartbeat after
+// FAILED, test_render_host) or another server owns it.
+void BusyPublish(void* ctx, int64_t nowQpc, bool busy, uint64_t progress, bool moved)
+{
+	const Host::BusyTarget* t = static_cast<const Host::BusyTarget*>(ctx);
+	VPFrameServer* srv = t->srv;
+	if(!srv || srv->serverPid != GetCurrentProcessId() || srv->state == VPFS_FAILED || srv->state == VPFS_STOPPED)
+		return;
+	if(!busy)
+	{
+		srv->busy = 0;
+		MemoryBarrier();
+		InterlockedExchange64(&srv->busySinceQpc, 0);
+		return;
+	}
+	InterlockedExchange64(&srv->busyProgress, (int64_t)progress);
+	if(moved)
+		InterlockedExchange64(&srv->busyMovedQpc, nowQpc);
+	if(!srv->busy)
+		InterlockedExchange64(&srv->busySinceQpc, nowQpc);
+	MemoryBarrier();
+	srv->busy = 1;
+	if(!moved)
+		return;
+	// only forward: the render thread's own tick may have written a later value meanwhile
+	volatile int64_t* const beats[2] = {&srv->heartbeatQpc, t->hdrHeartbeat};
+	for(volatile int64_t* hb : beats)
+	{
+		if(!hb)
+			continue;
+		int64_t cur = InterlockedCompareExchange64(hb, 0, 0);
+		while(cur < nowQpc)
+		{
+			const int64_t was = InterlockedCompareExchange64(hb, nowQpc, cur);
+			if(was == cur)
+				break;
+			cur = was;
+		}
+	}
+}
+
+// ticket 0922: after the sink's open (its .Frame server block exists); busyAbi only when the watch's thread runs
+void BusyWatchStart(Host& h)
+{
+	VPFrameServer* srv = h.sink ? (VPFrameServer*)h.sink->section() : nullptr;
+	if(!srv)
+	{
+		RNote("LOUD: busy watch: the %s sink has no .Frame section: no busy is published (ticket 0922)", h.sink ? h.sink->name() : "?");
+		return;
+	}
+	h.busyTarget.srv = srv;
+	h.busyTarget.hdrHeartbeat = h.v3 && h.v3->header() ? &h.v3->header()->heartbeatQpc : nullptr;
+	srv->busy = 0;
+	srv->busySinceQpc = 0;
+	srv->busyMovedQpc = 0;
+	srv->busyProgress = 0;
+	BusyWatchOptions bo;
+	bo.afterMs = VPFRAME_BUSY_AFTER_MS;
+	bo.everyMs = VPFRAME_BUSY_EVERY_MS;
+	std::string why;
+	const bool ok = h.busyWatch.start(&BusyPublish, &h.busyTarget, bo, why);
+	MemoryBarrier();
+	srv->busyAbi = ok ? VPFRAME_BUSY_ABI : 0u;
+	if(ok)
+		RNote("busy watch on (%s sink): after %u ms without a render-loop tick the server block says busy with a progress word "
+		      "(sampled every %u ms; a heartbeat only when it moved), so the composite tells a working server from a hung one "
+		      "(ticket 0922)", h.sink->name(), bo.afterMs, bo.everyMs);
+	else
+		RNote("LOUD: %s (ticket 0922)", why.c_str());
+}
+
 // Everything that belongs to one device. On failure: the reason (VPFSF_*) and the text; nothing is left half-created.
 void ReleaseDevice(Host& h)
 {
+	h.busyWatch.stop();   // ticket 0922: before the section it writes goes
+	h.busyTarget = Host::BusyTarget();
 	h.recOvl = nullptr;   // epic 0301, issue 3904: the scene's overlay source goes with the device
 	h.scene.releaseDevice();
 	if(h.sink)
 		h.sink->release();
 	h.sink.reset();
 	h.v3 = nullptr;
+	h.ring = nullptr;
 	if(h.ctx)
 	{
 		h.ctx->ClearState();
@@ -1273,11 +1437,18 @@ uint32_t CreateDevice(Host& h, std::string& why)
 	sc.slots = h.cfg.ringSlots;
 	sc.sync = h.cfg.ringSync;
 	sc.adapterLuid = h.luid;
+	// ticket 0809: the world at the composite's scene sample count, capped by render_msaa_max; a recording draws
+	// single-sampled (its frame dumps read the targets as single-sampled textures, and the offline player draws so)
+	sc.maxSamples = h.rec ? 1u : h.cfg.msaaMax;
+	if(h.rec && h.cfg.msaaMax > 1)
+		RNote("render: the recorder is on: the world is drawn single-sampled whatever MSAASamples is (render_msaa_max %u not used; "
+		      "ticket 0809)", h.cfg.msaaMax);
 	if(h.cfg.handover == "ring")
 	{
 		vpframe::RingSink* r = new vpframe::RingSink();
 		r->setLog(&RingLog, nullptr);
 		h.sink.reset(r);
+		h.ring = r;
 	}
 	else
 	{
@@ -1297,6 +1468,7 @@ uint32_t CreateDevice(Host& h, std::string& why)
 		ReleaseDevice(h);
 		return VPFSF_SECTION;
 	}
+	BusyWatchStart(h);   // ticket 0922
 	SceneOptions so = SceneOpts(h.cfg);
 	if(g_bakeYield)   // issue 0140: h (and h.scene) lives as long as the residency, which calls this on the render thread
 	{
@@ -1817,6 +1989,13 @@ void SecondLine(Host& h)
 	     (long long)h.bakeChecks, (unsigned)h.deviceFlags, submitN, submitMs, submitMaxMs, rtCpuMs, h.paceFallback ? 1 : 0, (long long)h.paceFallbacks, (long long)h.paceResumes,
 	     (long long)h.waitsFallback, h.v3 ? (long long)h.v3->overwritten() : 0LL, h.v3 ? (long long)h.v3->skipped() : 0LL, h.v3 ? h.v3->acquireMaxMsAndReset() : 0.0,
 	     (long long)h.feedDrains, (long long)h.feedEvents, (long long)h.feedChanged, h.feedGen);
+	// ticket 0809: the multisampled world's resolve (a line only while the ring draws with more than one sample)
+	if(h.ring && h.ring->drawSamples() > 1)
+	{
+		int64_t n = 0;
+		const double ms = h.ring->takeResolveGpuMs(&n);
+		RLog("msaa 1s: samples=%u resolve_timed=%lld resolve_gpu_ms=%.3f", h.ring->drawSamples(), (long long)n, ms);
+	}
 }
 
 // issue 3312: Presents without a publish before event pacing gives up on the composite. A publishing composite writes the
@@ -1911,12 +2090,59 @@ bool TapPending(Host& h)
 
 // The event feed: the renderer's only game input (counted; the tap source counts changed plots). Epic 0301, issue 3904:
 // through h.feed (LiveFeed() = SrvFeed::Drain; the recording feed with render_test_record)
-void DrainFeed(Host& h, SrvFeed::Batch& batch)
+// The drain's site (ticket 0970): kSitePoll a pass not woken by the camera that drained and polled (the wait's timeout, the
+// legacy poll, a pass before the first publish), kSitePrepare a tap pass, kSiteCamera a camera hit's drain, kSiteCamPoll
+// a camera pass that drained and polled (a camera poll, a hold re-poll)
+enum { kSitePoll = 0, kSitePrepare = 1, kSiteCamera = 2, kSiteCamPoll = 3, kSites = 4 };
+const char* const kSiteNames[kSites] = {"poll", "prep", "cam", "campoll"};
+constexpr size_t kPosLagKeys = 64;
+
+// Ticket 0970: the bridge's positions and marks of one drain, by site (Host::posRecords; one pass over the events)
+void TallyPositions(Host& h, const SrvFeed::Batch& batch, int site)
+{
+	for(const SrvFeed::Event& e : batch.events)
+	{
+		if(e.kind != SrvFeed::kUiMirror)
+			continue;
+		if(e.flags == kUiPosition)
+			h.posRecords[site]++;
+		else if(e.flags == kUiFrameMark)
+		{
+			h.posMarks[site]++;
+			if((int64_t)e.a[0] >= h.posNewestMark)
+			{
+				h.posNewestMark = (int64_t)e.a[0];
+				h.posNewestSite = site;
+			}
+		}
+	}
+}
+
+// Ticket 0970: a drawn frame applied the marks taken since the frame drawn before (Host::posLag)
+void PositionsDrawn(Host& h, int64_t frameId)
+{
+	if(h.posNewestMark < 0)
+		return;
+	const int64_t lag = frameId - h.posNewestMark;
+	h.posNewestMark = -1;
+	std::map<int64_t, int64_t>& m = h.posLag[h.posNewestSite];
+	auto it = m.find(lag);
+	if(it != m.end())
+		it->second++;
+	else if(m.size() < kPosLagKeys)
+		m[lag] = 1;
+	else
+		h.posLagOther[h.posNewestSite]++;
+}
+
+// True when the drain took something (the feed held events or changed plots since the drain before)
+bool DrainFeed(Host& h, SrvFeed::Batch& batch, int site)
 {
 	if(h.feed->drain(batch))
 	{
 		h.feedDrains++;
 		h.feedEvents += (int64_t)batch.events.size();
+		TallyPositions(h, batch, site);
 		h.feedChanged += (int64_t)batch.changedPlots.size();
 		h.feedGen = batch.snapshotGen;
 		if(!batch.changedPlots.empty())
@@ -1930,7 +2156,9 @@ void DrainFeed(Host& h, SrvFeed::Batch& batch)
 		h.scene.arcFeed(batch);      // ticket 0199 part 2: the arc's spawn and remove records (nothing with render_arc=0)
 		h.scene.pathFeed(batch);     // ticket 0300 part 2: the path's nodes and show / hide (nothing with render_path=0)
 		h.scene.modelsFeed(batch);   // ticket 4875: a load clears the model bits (nothing with both model keys 0)
+		return true;
 	}
+	return false;
 }
 
 // The scene's taps and the fatal steps (the polls).
@@ -1955,12 +2183,12 @@ void PollScene(Host& h)
 }
 
 // The drain and the polls, with the tap number read before them (stage: `prepare` in a tap pass, else feed and polls).
-void TakeInputs(Host& h, SrvFeed::Batch& batch, bool prepare)
+void TakeInputs(Host& h, SrvFeed::Batch& batch, bool prepare, int site)
 {
 	if(PrepareOn(h))
 		h.prepTap = TapPresent(h);
 	PassTo(h, prepare ? vppacing::kStPrepare : vppacing::kStFeed);   // ticket 0688
-	DrainFeed(h, batch);
+	DrainFeed(h, batch, site);
 	PassTo(h, prepare ? vppacing::kStPrepare : vppacing::kStPolls);   // ticket 0688
 	PollScene(h);
 }
@@ -1970,9 +2198,66 @@ void PrepareSecondLine(Host& h)
 	if(!h.cfg.prepare)
 		return;
 	RLog("prepare 1s: on=%d tap_event=%d tap_present=%lld prepared=%lld prepare_passes=%lld prepare_nothing=%lld cam_hits=%lld "
-	     "cam_polls=%lld hold_repolls=%lld tap_yields=%lld",
+	     "cam_polls=%lld hold_repolls=%lld tap_yields=%lld cam_drains=%lld cam_drain_events=%lld",
 	     PrepareOn(h) ? 1 : 0, h.tapEv ? 1 : 0, (long long)TapPresent(h), (long long)h.prepTap, (long long)h.prepPasses,
-	     (long long)h.prepNothing, (long long)h.camHits, (long long)h.camPolls, (long long)h.holdRepolls, (long long)h.tapYields);
+	     (long long)h.prepNothing, (long long)h.camHits, (long long)h.camPolls, (long long)h.holdRepolls, (long long)h.tapYields,
+	     (long long)h.camDrains, (long long)h.camDrainEvents);
+}
+
+// Ticket 0970: per site the bridge's records and marks taken; then per site of the newest mark the drawn frames' lag values
+// (camera id - newest mark), the four most frequent with their counts ("value:count", most frequent first); running totals
+std::string PositionsText(const Host& h)
+{
+	std::string out;
+	char b[160];
+	for(int site = 0; site < kSites; ++site)
+	{
+		_snprintf_s(b, sizeof(b), _TRUNCATE, "%s%s records=%lld marks=%lld", site ? " | " : "", kSiteNames[site],
+		            (long long)h.posRecords[site], (long long)h.posMarks[site]);
+		out += b;
+	}
+	for(int site = 0; site < kSites; ++site)
+	{
+		std::vector<std::pair<int64_t, int64_t>> top(h.posLag[site].begin(), h.posLag[site].end());
+		std::sort(top.begin(), top.end(), [](const std::pair<int64_t, int64_t>& a, const std::pair<int64_t, int64_t>& c) {
+			return a.second != c.second ? a.second > c.second : a.first < c.first;
+		});
+		int64_t n = h.posLagOther[site];
+		for(const auto& v : top)
+			n += v.second;
+		_snprintf_s(b, sizeof(b), _TRUNCATE, " | drawn %s=%lld lag", kSiteNames[site], (long long)n);
+		out += b;
+		if(top.empty())
+			out += " -";
+		for(size_t i = 0; i < top.size() && i < 4; ++i)
+		{
+			_snprintf_s(b, sizeof(b), _TRUNCATE, " %lld:%lld", (long long)top[i].first, (long long)top[i].second);
+			out += b;
+		}
+		if(top.size() > 4)
+		{
+			_snprintf_s(b, sizeof(b), _TRUNCATE, " (+%zu values)", top.size() - 4);
+			out += b;
+		}
+		if(h.posLagOther[site])
+		{
+			_snprintf_s(b, sizeof(b), _TRUNCATE, " (+%lld unkeyed)", (long long)h.posLagOther[site]);
+			out += b;
+		}
+	}
+	return out;
+}
+
+// Ticket 0970: "positions 1s:" in a second whose drains took a bridge record (nothing without the bridge's positions)
+void PositionsSecondLine(Host& h, int64_t& lastSeen)
+{
+	int64_t n = 0;
+	for(int site = 0; site < kSites; ++site)
+		n += h.posRecords[site] + h.posMarks[site];
+	if(n == lastSeen)
+		return;
+	lastSeen = n;
+	RLog("positions 1s: %s (ticket 0970)", PositionsText(h).c_str());
 }
 
 // Ticket 0899: "redraws 1s:" in a second with a redraw of a published camera or a timed first wake: the redraws left out
@@ -2019,6 +2304,22 @@ void Loop(Host& h)
 			RNote("redraws: a redraw of a camera already published is left out under lockstep while a new camera came within %.0f ms "
 			      "(ticket 0899)", kRedrawDeferMs);
 	}
+	{   // ticket 0970 (g_cameraDrain's comment): C5_RENDER_CAMERA_DRAIN=0|1 (TEST ONLY, environment) wins over the key
+		char v[8] = {};
+		const DWORD n = GetEnvironmentVariableA("C5_RENDER_CAMERA_DRAIN", v, sizeof(v));
+		const bool envSet = n == 1 && (v[0] == '0' || v[0] == '1');
+		if(envSet)
+			g_cameraDrain = v[0] == '1';
+		else if(n)
+			RNote("LOUD: camera drain: C5_RENDER_CAMERA_DRAIN is not 0 or 1: ignored (ticket 0970)");
+		const char* from = envSet ? (g_cameraDrain ? "TEST ONLY C5_RENDER_CAMERA_DRAIN=1" : "TEST ONLY C5_RENDER_CAMERA_DRAIN=0")
+		                          : (g_cameraDrain ? "render_camera_drain=1" : "render_camera_drain=0");
+		if(h.tapEv)
+			RNote(g_cameraDrain ? "camera drain: a camera hit drains the feed once more before decide; the polls stay in the prepare "
+			                      "(%s, ticket 0970)"
+			                    : "camera drain: off: a camera hit goes to decide without a drain (%s, ticket 0970)", from);
+	}
+	int64_t posSeen = 0;   // ticket 0970: the positions line's last total
 	HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
 	if(!timer)
 		RNote("no high-resolution waitable timer (error %lu): legacy pacing sleeps 1 ms", GetLastError());
@@ -2032,6 +2333,13 @@ void Loop(Host& h)
 		PassRoll(h, now);   // ticket 0688: the pass before counted, this one begins
 		PassTo(h, vppacing::kStPolls);
 		h.sink->tick(now);
+		{
+			// ticket 0922: the loop is alive; an episode it ends is logged here (the render thread)
+			const BusyEpisode ep = h.busyWatch.renderTick(now);
+			if(ep.ended)
+				RNote("busy watch: the render loop was away %.1f ms: %u samples busy, the progress word moved in %u (a heartbeat "
+				      "each), longest without movement %.1f ms (ticket 0922)", ep.ms, ep.samples, ep.moved, ep.longestFrozenMs);
+		}
 		if(h.sink->takeResized())
 			h.scene.markDirty();
 		// the composite moved to another adapter: shared textures cannot cross adapters, so follow it (not a lost device)
@@ -2084,17 +2392,30 @@ void Loop(Host& h)
 		{
 			if(TapPresent(h) != h.prepTap)
 			{
-				TakeInputs(h, batch, true);
+				TakeInputs(h, batch, true, kSitePrepare);
 				h.prepPasses++;
 			}
 			else
 				h.prepNothing++;
 		}
 		else if(camHit)
+		{
 			h.camHits++;
+			// ticket 0970: the records posted after the prepare (the EXE's unit positions of this frame) before decide
+			if(g_cameraDrain)
+			{
+				PassTo(h, vppacing::kStFeed);
+				const int64_t ev0 = h.feedEvents;
+				if(DrainFeed(h, batch, kSiteCamera))
+				{
+					h.camDrains++;
+					h.camDrainEvents += h.feedEvents - ev0;
+				}
+			}
+		}
 		else
 		{
-			TakeInputs(h, batch, false);
+			TakeInputs(h, batch, false, woke == kWokeCamera ? kSiteCamPoll : kSitePoll);
 			if(prepOn && woke == kWokeCamera)
 				h.camPolls++;
 		}
@@ -2106,7 +2427,7 @@ void Loop(Host& h)
 		if(!tapPass && !drawIt && camHit && h.scene.holdFrameId())
 		{
 			h.holdRepolls++;
-			TakeInputs(h, batch, false);
+			TakeInputs(h, batch, false, kSiteCamPoll);
 			PassTo(h, vppacing::kStDecide);
 			drawIt = h.scene.decide(fr);
 		}
@@ -2131,6 +2452,8 @@ void Loop(Host& h)
 			if(!h.rec)
 				h.scene.forkFrameJobs(fr);
 			const bool drawn = DrawFrame(h, fr, now);
+			if(drawn)
+				PositionsDrawn(h, fr.frameId);   // ticket 0970
 			h.scene.joinFrameJobs();
 			DrainD3dDebug(h);   // ticket 0753 (TEST ONLY: nothing without render_test_d3d_debug=1)
 			if(!drawn)
@@ -2165,6 +2488,7 @@ void Loop(Host& h)
 			PassSecondLine(h);   // ticket 0688: "pass 1s:"
 			PrepareSecondLine(h);   // ticket 0713: "prepare 1s:"
 			RedrawSecondLine(h);    // ticket 0899: "redraws 1s:"
+			PositionsSecondLine(h, posSeen);   // ticket 0970: "positions 1s:"
 			secStart = t1;
 		}
 		if(QpcToMs(t1 - lastMem) >= 10000.0)
@@ -2393,6 +2717,12 @@ DWORD WINAPI ThreadProc(void* pv)
 		ReleaseDevice(h);
 		FinishRecorder(h, "the render thread ends");   // epic 0301, issue 3904
 	}
+	// ticket 0970: the bridge's positions by the drain that took them (nothing without the bridge's positions)
+	int64_t posAny = 0;
+	for(int site = 0; site < kSites; ++site)
+		posAny += h.posRecords[site] + h.posMarks[site];
+	if(posAny)
+		RNote("positions totals: %s (ticket 0970)", PositionsText(h).c_str());
 	char tot[2048];
 	h.scene.totalsLine(tot, sizeof(tot));
 	RNote("%s", tot);
@@ -2464,6 +2794,12 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 			c.ringSync = VPSYNC_CPU;
 		else
 			return bad("render_sync", v, "fence or cpu");
+	}
+	if(!(v = get("render_msaa_max")).empty())   // ticket 0809
+	{
+		if(!ParseInt(v, 1, 8, n))
+			return bad("render_msaa_max", v, "1..8 (1 = the world single-sampled at every MSAASamples)");
+		c.msaaMax = (uint32_t)n;
 	}
 	if(!(v = get("render_luid")).empty())
 	{
@@ -2808,6 +3144,7 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 		rc.jitter = g_roadJitter;
 		rc.roadConn = g_roadConn[0];   // ticket 0807
 		rc.railConn = g_roadConn[1];
+		rc.pillageAtOnce = Vp64Opt::Extra(SrvOptions(), Vp64Opt::kFixPillageAtOnce).on ? 1 : 0;   // ticket 0892 (D328)
 		srvextras::RoadLayoutChoiceSlot() = rc;
 	}
 	// epic 0431, ticket 4554: render_forest and its test keys (the block comment at g_forest)
@@ -2890,7 +3227,13 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 	g_unitsFightAfterWalk = 1;        // ticket 5066 (rule A): default 1
 	g_unitsTriggerCityShot = 1;       // ticket 5062 (rule A): default 1
 	g_unitsWalkHomeNearest = 1;       // ticket 5069 (rule A): default 1
+	g_unitsType2FootEndAfterDying = 1;   // ticket 0849 (rule A): default 1
+	g_unitsRushDefenderMakesWay = 1;     // ticket 5073 (rule A): default 1
+	g_unitsRiderStandByShuffle = 1;      // ticket 5077 (rule A): default 1
 	g_unitsAttackerStep = 1;          // ticket 5068 (rule A): default 1
+	g_unitsAttackerStepHold = 1;      // ticket 0883 (rule A): default 1
+	g_unitsAnswererHolds = 1;         // ticket 0886 (rule A): default 1
+	g_unitsUnplacedFromTable = 1;     // ticket 5079 (rule A): default 1
 	g_unitsTriggerCityAnswer = 1;     // ticket 5063 (rule A): default 1
 	if(!(v = get("render_units")).empty())
 	{
@@ -3125,11 +3468,47 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 			return bad("render_units_walk_home_nearest", v, "0 or 1");
 		g_unitsWalkHomeNearest = v == "1" ? 1 : 0;
 	}
+	if(!(v = get("render_units_type2_foot_end_after_dying")).empty())   // ticket 0849 (rule A)
+	{
+		if(v != "1" && v != "0")
+			return bad("render_units_type2_foot_end_after_dying", v, "0 or 1");
+		g_unitsType2FootEndAfterDying = v == "1" ? 1 : 0;
+	}
+	if(!(v = get("render_units_rush_defender_makes_way")).empty())   // ticket 5073 (rule A)
+	{
+		if(v != "1" && v != "0")
+			return bad("render_units_rush_defender_makes_way", v, "0 or 1");
+		g_unitsRushDefenderMakesWay = v == "1" ? 1 : 0;
+	}
+	if(!(v = get("render_units_rider_stand_by_shuffle")).empty())   // ticket 5077 (rule A)
+	{
+		if(v != "1" && v != "0")
+			return bad("render_units_rider_stand_by_shuffle", v, "0 or 1");
+		g_unitsRiderStandByShuffle = v == "1" ? 1 : 0;
+	}
 	if(!(v = get("render_units_attacker_step")).empty())   // ticket 5068 (rule A)
 	{
 		if(v != "1" && v != "0")
 			return bad("render_units_attacker_step", v, "0 or 1");
 		g_unitsAttackerStep = v == "1" ? 1 : 0;
+	}
+	if(!(v = get("render_units_attacker_step_hold")).empty())   // ticket 0883 (rule A)
+	{
+		if(v != "1" && v != "0")
+			return bad("render_units_attacker_step_hold", v, "0 or 1");
+		g_unitsAttackerStepHold = v == "1" ? 1 : 0;
+	}
+	if(!(v = get("render_units_answerer_holds")).empty())   // ticket 0886 (rule A)
+	{
+		if(v != "1" && v != "0")
+			return bad("render_units_answerer_holds", v, "0 or 1");
+		g_unitsAnswererHolds = v == "1" ? 1 : 0;
+	}
+	if(!(v = get("render_units_unplaced_from_table")).empty())   // ticket 5079 (rule A)
+	{
+		if(v != "1" && v != "0")
+			return bad("render_units_unplaced_from_table", v, "0 or 1");
+		g_unitsUnplacedFromTable = v == "1" ? 1 : 0;
 	}
 	if(!(v = get("render_units_trigger_city_answer")).empty())   // ticket 5063 (rule A)
 	{
@@ -3347,6 +3726,14 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 		if(v != "0" && v != "1")
 			return bad("render_prepare", v, "0 or 1");
 		c.prepare = v == "1";
+	}
+	// ticket 0970: a camera hit's drain (g_cameraDrain; absent = 1)
+	g_cameraDrain = true;
+	if(!(v = get("render_camera_drain")).empty())
+	{
+		if(v != "0" && v != "1")
+			return bad("render_camera_drain", v, "0 or 1");
+		g_cameraDrain = v == "1";
 	}
 	// ticket 0711 (J1): the frame-jobs pool (srv_frame_jobs.h ParseFrameJobsKey; absent = auto)
 	{
@@ -3619,13 +4006,14 @@ std::string HostSummary()
 	            "render: handover %s, state %s%s%s, draws %lld, published %lld, busy %lld, not ready %lld, sink errors %lld, draw errors %lld, "
 	            "lost devices %lld, rebuilds %lld, exceptions %lld, cameras skipped %lld, waits event %lld legacy %lld idle %lld, "
 	            "pace fallbacks %lld resumes %lld, feed drains %lld events %lld changed plots %lld, prepare passes %lld nothing %lld "
-	            "camera hits %lld camera polls %lld hold repolls %lld tap yields %lld, redraws skipped %lld redraws drawn %lld%s%s",
+	            "camera hits %lld camera polls %lld camera drains %lld hold repolls %lld tap yields %lld, redraws skipped %lld redraws drawn %lld%s%s",
 	            h->cfg.handover.c_str(), kStateNames[st < 6 ? st : 0], st == VPFS_FAILED ? " " : "",
 	            st == VPFS_FAILED ? kFailNames[(uint32_t)h->failReason < 7 ? h->failReason : 0] : "", (long long)h->draws,
 	            (long long)h->published, (long long)h->busy, (long long)h->notReady, (long long)h->sinkErrors, (long long)h->drawErrors,
 	            (long long)h->lost, (long long)h->rebuilds, (long long)h->exceptions, (long long)h->camerasSkipped, (long long)h->waitsEvent,
 	            (long long)h->waitsLegacy, (long long)h->waitsIdle, (long long)h->paceFallbacks, (long long)h->paceResumes, (long long)h->feedDrains, (long long)h->feedEvents, (long long)h->feedChanged,
-	            (long long)h->prepPasses, (long long)h->prepNothing, (long long)h->camHits, (long long)h->camPolls, (long long)h->holdRepolls,
+	            (long long)h->prepPasses, (long long)h->prepNothing, (long long)h->camHits, (long long)h->camPolls, (long long)h->camDrains,
+	            (long long)h->holdRepolls,
 	            (long long)h->tapYields, (long long)h->redrawsSkipped, (long long)h->redrawsDrawn, h->failText.empty() ? "" : "; ", h->failText.c_str());
 	return b;
 }

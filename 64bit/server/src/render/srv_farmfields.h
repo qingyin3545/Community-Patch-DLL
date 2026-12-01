@@ -41,6 +41,7 @@
 #include "c5r/farmfields/footprint.h"   // ticket 4853: the fields' cut mask
 #include "c5r/farmfields/layout.h"
 #include <condition_variable>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -110,6 +111,10 @@ struct FarmFieldsOptions
 	                             // fields, D118's spirit); the tap's set stays in use
 	bool useFeedPlayers = true;  // ticket 0653: the owners' eras from the feed's player rows (SrvFeed::CopyPlayers at each table
 	                             // read, Batch::players in onBatch); false: only setOwnerEra (tests)
+	int pillageAtOnce = -1;      // ticket 0891: -1 = [Extras] FixPillageAtOnce in effect (SrvOptions, read once); 0 = as
+	                             // stock: a farm's fields keep the damage look of the first production that held the plot
+	                             // in this load (a pillage or a repair in play shows from the next load on); 1 = the
+	                             // fields follow the pillaged state at once. The farm buildings follow the state either way
 };
 
 class FarmFieldsProducer
@@ -284,6 +289,10 @@ private:
 	bool m_haveTable = false;
 	uint64_t m_lastDropped = 0;
 	int m_farmId = -1, m_wheatId = -1;
+	// ticket 0891: per farm plot of this load (y * width + x), whether its fields were made damaged (the pillaged state at
+	// the first table read that held the farm); dropped with the farm and at a new load. Used while pillageAtOnce is off.
+	std::map<uint32_t, bool> m_fieldsMadeDamaged;
+	bool pillageAtOnce() const;   // FarmFieldsOptions::pillageAtOnce resolved ([Extras] FixPillageAtOnce for -1)
 	uint32_t m_idsGen = 0xFFFFFFFFu;   // the srv_farm_ids.h generation last applied
 	bool m_haveWorld = false, m_haveTypes = false;
 	uint32_t m_loadSeq = 0;

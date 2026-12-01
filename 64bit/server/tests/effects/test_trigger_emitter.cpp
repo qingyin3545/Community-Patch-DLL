@@ -721,6 +721,49 @@ static void testVictoryTail()
 	CHECK(r.sink.bad == 0);
 }
 
+// 5077 (EmitterParams::runStopTail): after a Natural end a unit's run-stop clip (1440 / 2440) that started no later than
+// runStopTailStart after the end has its one-shots sent, owned by the unit, for runStopTail (stock's last rider home plays
+// its 1440 after End); a stop that started later, another movement clip, a stop past the window, or the knob at 0: not
+// sent (noFight), the rule before 5077
+static void testRunStopTail()
+{
+	Rig r;
+	r.begin();
+	r.em->fightStarted(F(7, 651, 1, 10, 2, 20));
+	r.em->ownerEnds({E(7, 651, FightEnd::Natural)});
+	r.em->endFrame();
+	const TriggerIn early = T(1, 10, 0, 95, TrigType::Sound, 1440, "AS3D_ONE", 0.03f);   // clip time 0.25: began by the end
+	const TriggerIn bvar = T(1, 10, 1, 96, TrigType::Sound, 2440, "AS3D_ONE", 0.03f);
+	const TriggerIn run = T(1, 10, 2, 97, TrigType::Sound, 1400, "AS3D_ONE", 0.03f);
+	r.step({early, bvar, run});
+	CHECK(r.em->counters().runStopTail == 2 && r.em->counters().noFight == 1 && r.em->counters().victoryTail == 0);
+	const std::vector<VPTrigRecord> st = r.sink.of(VPTRIG_SOUND_START);
+	CHECK(st.size() == 2 && st[0].owner == 0 && st[0].fightSeq == 0 && st[0].player == 1 && st[0].unit == 10);
+	for(int k = 0; k < 26; ++k)
+		r.step();   // about 0.9 s after the end
+	TriggerIn second = early;
+	second.clipTime = 0.95f;   // the same stop's second foot trigger
+	const TriggerIn late = T(1, 10, 1, 98, TrigType::Sound, 1440, "AS3D_ONE", 0.03f);   // began about 0.7 s after the end
+	r.step({second, late});
+	CHECK(r.em->counters().runStopTail == 3 && r.em->counters().noFight == 2);
+	for(int k = 0; k < 40; ++k)
+		r.step();   // past runStopTail (2 s)
+	TriggerIn gone = early;
+	gone.clipTime = 2.4f;
+	r.step({gone});
+	CHECK(r.em->counters().runStopTail == 3 && r.em->counters().noFight == 3);
+	CHECK(r.sink.bad == 0);
+	EmitterParams p;   // off: the rule before 5077
+	p.runStopTail = 0;
+	Rig o(p);
+	o.begin();
+	o.em->fightStarted(F(7, 651, 1, 10, 2, 20));
+	o.em->ownerEnds({E(7, 651, FightEnd::Natural)});
+	o.em->endFrame();
+	o.step({early});
+	CHECK(o.em->counters().runStopTail == 0 && o.em->counters().noFight == 1 && o.sink.of(VPTRIG_SOUND_START).empty());
+}
+
 static void testUnknownScriptsAndNames()
 {
 	Rig r;
@@ -1694,6 +1737,7 @@ int main(int argc, char** argv)
 	testOwnerEnds();
 	testLateOwner();   // 4783
 	testVictoryTail();
+	testRunStopTail();   // 5077
 	testUnknownScriptsAndNames();
 	testBoneTransformAndScale();
 	testApi();

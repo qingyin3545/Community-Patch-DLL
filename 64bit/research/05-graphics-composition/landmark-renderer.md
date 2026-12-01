@@ -804,6 +804,6 @@ no bridge draw and no other new geometry (P6_road_nobb against P6_none); the rou
   stops after step 1 for a CPU-built bridge (4879). The pontoon bridge's three SPECIAL rows were not re-checked in the
   library here.
 - The bend rule (how End1 / Mid / End2 are stretched and turned along the crossing, whether Mid repeats on a longer
-  span, the deck height 12.50) [I]; the ANC set at earlier eras; a crossing on another player's plot; a pillaged
-  route's bridge.
+  span, the deck height 12.50) [I]; the ANC set at earlier eras; a crossing on another player's plot. *(A pillaged
+  route's bridge: live by 0893, 2026-11-29, city-renderer.md 13.13: the EXE re-lays it with a new bend on its edge.)*
 - The textures by content (4871's export has no texture dumps; re-export the capture to compare t0 / t1 bytes).

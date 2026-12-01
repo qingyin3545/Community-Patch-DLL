@@ -1089,8 +1089,13 @@ guard; `proxy/src/proxy_farm_guard.cpp` (key `tread_filter`), `proxy/src/proxy_s
   0x28, which is why the group's pattern is only its 0x28 registration (a head-to-site pattern failed there).
 - **Key and option.** `tread_filter` (default 0) in `[composite]` of `shell_composite.ini`, `VPSHELL_TREAD_FILTER` in
   the EXE's environment first, read by the proxy every second; it acts only while the composite is loaded. The proxy's
-  boot (`proxy_shell.cpp`) sets `VPSHELL_TREAD_FILTER` = `[Renderer] HideTreadEffect` (default 1; options id 39, D255)
-  when `ServerUnits = 1`; with `ServerUnits = 0` nothing is set and the EXE draws its units and their treads together.
+  boot (`proxy_shell.cpp`) sets `VPSHELL_TREAD_FILTER=1` whenever `ServerUnits = 1` (log line `shell:
+  VPSHELL_TREAD_FILTER=1 set in the EXE's environment: ServerUnits = 1, so the EXE's landship tread effect is dropped
+  (ticket 0784; always, D316)`); with `ServerUnits = 0` nothing is set and the EXE draws its units and their treads
+  together. `tread_filter` in `[composite]` stays a test switch only. (Corrected 2026-11-30, ticket 0896, D316 [C by the
+  diff]: it was `VPSHELL_TREAD_FILTER` = `[Renderer] HideTreadEffect` (default 1; options id 39, D255); the owner made the
+  filter a bug fix with no option on 2026-11-28; id 39 is a reserved row, and a player's `HideTreadEffect = ...` line is
+  an unknown option, one warning in `vpproxy.log`, no effect.)
 - **Lines and counters** (`FgStats::tread*`): the key line of the proxy gains `tread_filter=N (from)`; `farm_guard:
   treads (ticket 0784): on: ...` / `off: ...` at each change; the swap, retire and restore lines; at most every 30 s while
   the dropped count moves `farm_guard: treads (ticket 0784): N type-0x28 records through the filter in this process:

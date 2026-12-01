@@ -145,6 +145,15 @@ void UnitFilter_OnExecuteList(ID3D11DeviceContext* c, ID3D11CommandList* cl);
 // Render thread, every Present of the target (after the camera block was published): path 2 once, the liveness check, the
 // latch of the mode word for the draws until the next Present, the consumer fields of VPShellMode.
 void UnitFilter_OnPresent(const UnitFilterEnv& env);
+// Ticket 0876, optional key model_publish_async (not in shell_composite.ini; [composite] or VPSHELL_MODEL_PUBLISH_ASYNC): 1 (the
+// default) = UnitFilter_OnPresent hands the model publication (the slot's map, copies, hash, unmap and the control block) to a
+// worker thread; 0 = the main thread writes it in the Present hook (the path before 0876). Render thread, right after
+// UnitFilter_OnPresent: done(presents) is called once this Present's taps are all written: at once when nothing went to the
+// worker, else by whichever of the main thread and the worker finishes last (done may run on the worker; it must be safe there).
+void UnitFilter_TapsDone(void (*done)(int64_t presents), int64_t presents);
+// Ticket 0876: wait until the publication of the last hand-off is written (no wait when none is pending). The composite calls it
+// before it publishes a camera (UpdateViews or Present) and before it closes what done() uses. Any thread but the worker.
+void UnitFilter_PublishJoin(void);
 // Control thread, every 500 ms: a latch older than 1 s (no Present of the target meanwhile: the Present hook switched off,
 // the target gone) is cleared, so drops never outlive the Present that checked the server. Also hands the log function
 // over early (a creation before the first Present logs too).

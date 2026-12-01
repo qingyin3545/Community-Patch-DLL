@@ -61,8 +61,11 @@ public:
 		m_o.m_bc1Bakes++;
 		if(!m_o.m_inSettle)
 		{
-			m_o.m_bakeTimes.push(QpcToMs(Qpc() - t0));
+			const double ms = QpcToMs(Qpc() - t0);
+			m_o.m_bakeTimes.push(ms);
 			m_o.m_fit.bakeSamples++;
+			if(m_o.m_bakeKind == kKindIdle)
+				m_o.m_idleBakeTimes.push(ms);   // ticket 0882: the post-load period's bake estimate
 		}
 		return st;
 	}
@@ -317,6 +320,20 @@ ResidencySource::ResidencySource(const ResidencySourceConfig& c) : m_cfg(c)
 			strcpy_s(m_ialHoldSource, "C5_RENDER_IDLE_BAKE_AFTER_LOAD_HOLD_MS, a test switch");
 		}
 	}
+	// ticket 0882: ResidencySourceConfig::postLoadFit, else C5_RENDER_POST_LOAD_FIT (0, 1, 2; TEST ONLY), else
+	// kPostLoadFitDefault; a value the variable cannot take is named in init's line and the default stays
+	m_plf.mode = kPostLoadFitDefault;
+	if(m_cfg.postLoadFit >= 0 && m_cfg.postLoadFit <= 2)
+		m_plf.mode = m_cfg.postLoadFit;
+	else
+	{
+		char e[16] = {};
+		const DWORD k = GetEnvironmentVariableA("C5_RENDER_POST_LOAD_FIT", e, sizeof(e));
+		if(k == 1 && e[0] >= '0' && e[0] <= '2')
+			m_plf.mode = e[0] - '0';
+		else if(k > 0)
+			m_plfBadEnv = true;
+	}
 	// ticket 0712: ResidencySourceConfig::prepAhead, else C5_RENDER_PREP_AHEAD (0, 1), else 0 (off until the laptop series);
 	// C5_RENDER_PREP_VERIFY=1 (TEST ONLY) checks every hit against the inline computation
 	m_prepMode = 0;
@@ -387,7 +404,8 @@ void ResidencySource::noteSteps(int kind)
 // After idle: lane 1 only (the near list is the last frame's). The offline players' settle requests nothing.
 void ResidencySource::requestPrep(bool afterDraw)
 {
-	if(!m_prepMode || !m_pipe || m_inSettle || !m_pipe->prepOn())
+	// ticket 0882: also inside the post-load period in its mode 1 (prep ahead's own mode 0 otherwise)
+	if((!m_prepMode && !(m_plfActive && m_plf.mode == 1)) || !m_pipe || m_inSettle || !m_pipe->prepOn())
 		return;
 	const size_t kAhead = 6;   // about the bakes of the next slices and frames (one bake a slice under lockstep, 0703)
 	m_res.nextBakes(m_hintNear, m_hintAhead, kAhead);
@@ -432,7 +450,9 @@ void ResidencySource::stepsLine(double nowMs)
 	if(n)
 	{
 		static const char* const kName[kKinds] = {"predraw", "idle", "held", "near", "settle"};
-		std::string line = "pipeline steps 1s: prep_ahead=" + std::to_string(m_prepMode);
+		// ticket 0882: post_load=1 in a second that ended inside the post-load period (its prep ran in mode 1)
+		std::string line = "pipeline steps 1s: prep_ahead=" + std::to_string(m_prepMode) + " post_load=" +
+		                   std::to_string((int)m_plfActive);
 		char b[640];
 		for(int k = 0; k < kKinds; ++k)
 		{
@@ -448,9 +468,10 @@ void ResidencySource::stepsLine(double nowMs)
 			            (long long)a.waits, (long long)a.misses, (long long)a.firstUse);
 			line += b;
 		}
-		if(m_prepMode)
+		// ticket 0882: and once the post-load period has asked the worker for a product
+		const c5r::bake::PrepCounters c = m_pipe->prepCounters();
+		if(m_prepMode || (m_plf.mode == 1 && c.requested > 0))
 		{
-			const c5r::bake::PrepCounters c = m_pipe->prepCounters();
 			_snprintf_s(b, sizeof(b), _TRUNCATE,
 			            " | prep tot requested=%llu replaced=%llu made=%llu failed=%llu discarded=%llu hits=%llu waits=%llu "
 			            "timeouts=%llu claimed=%llu misses=%llu evicted_unused=%llu invalidations=%llu join_ms=%.2f join_max_ms=%.2f "
@@ -537,7 +558,9 @@ c5r::Status ResidencySource::init(ID3D11Device* dev, ID3D11DeviceContext* ctx)
 			// ticket 0698: the layer textures and the style inputs read by the pipeline's loader thread (mode 1)
 			pc.loadAhead = m_layerLoadMode == 1 ? c5r::bake::LoadAhead::Thread : c5r::bake::LoadAhead::Off;
 			// ticket 0712: prep ahead (mode 1), its TEST ONLY check
-			pc.prepAhead = m_prepMode == 1 ? c5r::bake::PrepAhead::Thread : c5r::bake::PrepAhead::Off;
+			// ticket 0882: and for the post-load period's prep (mode 1); the worker starts at the first request and requestPrep
+			// asks outside the period only with prep ahead's own mode 1, so a bake there computes inline (a miss) as before
+			pc.prepAhead = m_prepMode == 1 || m_plf.mode == 1 ? c5r::bake::PrepAhead::Thread : c5r::bake::PrepAhead::Off;
 			pc.prepVerify = m_prepVerify;
 			pipe = new c5r::bake::PipelineBaker(pc);
 			m_baker.reset(pipe);
@@ -677,6 +700,23 @@ c5r::Status ResidencySource::init(ID3D11Device* dev, ID3D11DeviceContext* ctx)
 		      m_ial.on() ? "" : " (no window: it does nothing)");
 	else
 		RNote("residency: idle bakes after a load: rest hold off (%s; ticket 0822)", m_ialHoldSource);
+	// ticket 0882
+	if(m_plfBadEnv)
+		RNote("LOUD: residency: C5_RENDER_POST_LOAD_FIT is not 0, 1 or 2: the default (%d) is used", kPostLoadFitDefault);
+	if(m_plf.on() && !m_cfg.res.yield)
+	{
+		RNote("residency: post-load bake-ahead: off (render_bake_yield=0 or no host yield; mode %d asked; ticket 0882)", m_plf.mode);
+		m_plf.mode = 0;
+	}
+	else if(m_plf.on())
+		RNote("residency: post-load bake-ahead: mode %d (ticket 0882, C5_RENDER_POST_LOAD_FIT): from a load's first drawn frame to its "
+		      "bake-ahead's end (at most %.0f s) every idle slice is fitted between cameras (0703's fit, mode 2)%s",
+		      m_plf.mode, kPostLoadFitMaxMs / 1000.0,
+		      m_plf.mode == 2 ? "; no prep ahead (the fit only, an A/B arm)"
+		      : m_pipe ? ", with prep ahead's worker making the next bakes' CPU products (0712) in the period"
+		               : "; no prep ahead (the stand-in baker has no pipeline): the fit only");
+	else
+		RNote("residency: post-load bake-ahead: mode 0 (off: the slices before 0882; ticket 0882, C5_RENDER_POST_LOAD_FIT)");
 	return st;
 }
 
@@ -769,6 +809,8 @@ void ResidencySource::onField(ID3D11Device* dev, const c5r::heightfield::HeightG
 	m_drawnSinceField = false;
 	m_fitGapOpen = false;   // ticket 0703: the gap across a load is not a camera gap
 	ialNote(m_ial.onField(loadSeq, QpcToMs(Qpc())));   // ticket 0749: a new load arms the window
+	plfNote(m_plf.onField(loadSeq, QpcToMs(Qpc())), QpcToMs(Qpc()));   // ticket 0882: and the post-load period
+	m_aheadDoneSeen = m_stoppedSeen = false;   // ticket 0882: read again after this field (m_pendingAt = 0 above)
 	// issue 4305: the same field again (tiles kept) with other styles: those tiles are baked again
 	if(sameSize && stylesBefore.size() == m_tileStyle.size())
 		for(size_t i = 0; i < m_tileStyle.size(); ++i)
@@ -1140,6 +1182,7 @@ void ResidencySource::beforeDraw(ID3D11DeviceContext* ctx, c5r::terrain::Rendere
 	// ticket 0424: the field's first drawn frame (Scene::draw; the held frames' preparations do not count): what it baked
 	// before its draw, the acceptance's "first-draw bake"
 	m_drawnSinceField = true;
+	m_firstDrawMs = camMs;   // ticket 0882: the post-load period's end is reported from here
 	const int64_t b0 = m_res.stats().bakes;
 	const int64_t q0 = Qpc();
 	forwardDraw(ctx, r, view, budgetMs);
@@ -1258,10 +1301,20 @@ void ResidencySource::idle(ID3D11DeviceContext* ctx, double budgetMs)
 			budgetMs = m_ial.cap(budgetMs, QpcToMs(Qpc()), m_drawnSinceField, m_inSettle, m_fitMovingMs, &e);
 			ialNote(e);
 		}
-		if(m_inSettle || m_fitMode == 0)   // ticket 0703: the offline players and mode 0 as before
+		// ticket 0882: from a load's first drawn frame to its bake-ahead's end the slice is fitted between cameras (mode 2)
+		m_plfActive = false;
+		if(m_plf.on() && !m_inSettle && (m_plf.armed || m_plf.open()))
+		{
+			pollStats();
+			PostLoadBakeAhead::Event e = PostLoadBakeAhead::kNone;
+			const double now = QpcToMs(Qpc());
+			m_plfActive = m_plf.step(now, m_drawnSinceField, m_inSettle, m_aheadDoneSeen, m_stoppedSeen, &e);
+			plfNote(e, now);
+		}
+		if(m_inSettle || (m_fitMode == 0 && !m_plfActive))   // ticket 0703: the offline players and mode 0 as before
 			m_res.idle(ctx, budgetMs);
 		else
-			fitIdle(ctx, budgetMs);
+			fitIdle(ctx, budgetMs, m_plfActive ? 2 : m_fitMode);
 		requestPrep(false);   // ticket 0712: the next slices' bakes
 		stepsLine(QpcToMs(Qpc()));
 	}
@@ -1318,6 +1371,49 @@ void ResidencySource::ialNote(IdleAfterLoadWindow::Event e)
 		      m_ial.seq, m_ial.lastHoldAfterMs, (long long)m_ial.lastHoldHeld);
 }
 
+// ---- ticket 0882: the post-load bake-ahead inside the frame budget (srv_bake_idle.h, ResidencySourceConfig::postLoadFit) -
+void ResidencySource::plfNote(PostLoadBakeAhead::Event e, double nowMs)
+{
+	if(e == PostLoadBakeAhead::kNone)
+		return;
+	c5r::bake::PrepCounters pc;
+	const bool havePrep = prepCounters(pc);
+	const StepAgg& idle = m_stepTot[kKindIdle];
+	if(e == PostLoadBakeAhead::kOpened)
+	{
+		m_plfAt.fit = m_fit;
+		m_plfAt.idleBakes = idle.n;
+		m_plfAt.hits = idle.hits;
+		m_plfAt.waits = idle.waits;
+		m_plfAt.bc1 = m_bc1Bakes;
+		m_plfAt.workerMs = havePrep ? pc.workerMs : 0;
+		m_plfAt.firstDrawMs = m_firstDrawMs;
+		// a new map's camera gaps: the last load's samples are not this one's (the bake estimate carries over)
+		m_gaps = FitRing();
+		m_gaps.cap = 16;
+		RNote("residency: post-load bake-ahead of load seq %u: fitted between cameras from %.0f ms after the first drawn frame "
+		      "(mode %d%s; ticket 0882)", m_plf.seq, nowMs - m_firstDrawMs, m_plf.mode,
+		      m_plf.mode == 1 && m_pipe ? ", prep ahead on in the period" : ", the fit only");
+		return;
+	}
+	const char* why = e == PostLoadBakeAhead::kClosedDone      ? "the bake-ahead is complete"
+	                  : e == PostLoadBakeAhead::kClosedStopped ? "the residency stopped"
+	                  : e == PostLoadBakeAhead::kClosedBound   ? "the bound passed"
+	                                                           : "a new load";
+	const BakeFitCounters& c = m_fit;
+	const BakeFitCounters& a = m_plfAt.fit;
+	const double worker = havePrep ? pc.workerMs - m_plfAt.workerMs : 0;
+	const int64_t bakes = idle.n - m_plfAt.idleBakes;
+	RNote("residency: post-load bake-ahead of load seq %u: ended (%s) %.0f ms after the first drawn frame, the period %.0f ms: "
+	      "%lld bakes (%lld idle); fit admitted %lld cut %lld deferred %lld forced %lld legacy %lld; prep worker %.0f ms (%.1f %% of "
+	      "one core), idle bakes from a product %lld, waited %lld of %lld (ticket 0882)",
+	      m_plf.lastSeq, why, nowMs - m_plfAt.firstDrawMs, m_plf.lastMs, (long long)(m_bc1Bakes - m_plfAt.bc1), (long long)bakes,
+	      (long long)(c.admitted - a.admitted),
+	      (long long)(c.cut - a.cut), (long long)(c.deferred - a.deferred), (long long)(c.forced - a.forced),
+	      (long long)(c.legacy - a.legacy), worker, m_plf.lastMs > 0 ? 100.0 * worker / m_plf.lastMs : 0.0,
+	      (long long)(idle.hits - m_plfAt.hits), (long long)(idle.waits - m_plfAt.waits), (long long)bakes);
+}
+
 double ResidencySource::FitRing::pct(double p) const
 {
 	if(n <= 0)
@@ -1331,7 +1427,7 @@ double ResidencySource::FitRing::pct(double p) const
 	return s[k];
 }
 
-void ResidencySource::fitIdle(ID3D11DeviceContext* ctx, double budgetMs)
+void ResidencySource::fitIdle(ID3D11DeviceContext* ctx, double budgetMs, int mode)
 {
 	const double now = QpcToMs(Qpc());
 	if(m_idleSeq != m_drawSeq)
@@ -1350,8 +1446,14 @@ void ResidencySource::fitIdle(ID3D11DeviceContext* ctx, double budgetMs)
 	}
 	const int64_t b0 = m_bc1Bakes;
 	const bool moving = now - m_fitMovingMs < kBakeFitHoldMs;
-	const double bakeEst = m_bakeTimes.n >= kBakeFitMinSamples ? m_bakeTimes.pct(0.75) : -1;
-	if((m_fitMode == 1 && !moving) || bakeEst < 0 || m_fitReadyMs < 0)
+	// ticket 0882: inside the post-load period the bake estimate is the median of the idle bakes alone (with prep ahead
+	// they leave about 2.4-2.5 ms on the laptop's thread, the predraw, held and near bakes inline 4-5 ms) and the gap's the
+	// median (0703's 75th / 25th percentiles admitted a bake in few gaps there: 18 bakes a second on beta 5's laptop arm
+	// f2p1, terrain-bake-residency.md 10.3)
+	const bool plf = m_plfActive;
+	const FitRing& bakeRing = plf && m_idleBakeTimes.n >= kBakeFitMinSamples ? m_idleBakeTimes : m_bakeTimes;
+	const double bakeEst = bakeRing.n >= kBakeFitMinSamples ? bakeRing.pct(plf ? kPostLoadFitBakePct : 0.75) : -1;
+	if((mode == 1 && !moving) || bakeEst < 0 || m_fitReadyMs < 0)
 	{   // at rest (mode 1), no bake estimate yet, or no frame drawn yet: the slice as before
 		m_res.idle(ctx, budgetMs);
 		if(m_bc1Bakes != b0 || m_pending)
@@ -1364,7 +1466,7 @@ void ResidencySource::fitIdle(ID3D11DeviceContext* ctx, double budgetMs)
 		fitLine(now);
 		return;
 	}
-	const double gapEst = m_gaps.n >= kBakeFitMinSamples ? m_gaps.pct(0.25) : -1;
+	const double gapEst = m_gaps.n >= kBakeFitMinSamples ? m_gaps.pct(plf ? kPostLoadFitGapPct : 0.25) : -1;
 	m_fit.gapMs = gapEst;
 	m_fit.bakeMs = bakeEst;
 	const double since = m_fitAdmitMs >= 0 ? now - m_fitAdmitMs : -1;
@@ -1426,10 +1528,12 @@ void ResidencySource::fitLine(double nowMs)
 	{
 		const BakeFitCounters& c = m_fit;
 		const BakeFitCounters& l = m_fitLast;
-		RLog("residency fit 1s: mode=%d moving=%d gap_ms=%.2f bake_ms=%.2f admitted=%lld cut=%lld deferred=%lld deferred_gaps=%lld "
+		// ticket 0882: mode = the fit's mode of this second's calls (2 inside the post-load period), plf = inside it
+		RLog("residency fit 1s: mode=%d plf=%d moving=%d gap_ms=%.2f bake_ms=%.2f admitted=%lld cut=%lld deferred=%lld deferred_gaps=%lld "
 		     "forced=%lld legacy=%lld fit_bakes=%lld gap_samples=%lld bake_samples=%lld | tot admitted=%lld cut=%lld deferred=%lld "
 		     "forced=%lld legacy=%lld fit_bakes=%lld",
-		     m_fitMode, (int)(nowMs - m_fitMovingMs < kBakeFitHoldMs), c.gapMs, c.bakeMs, (long long)(c.admitted - l.admitted),
+		     m_plfActive ? 2 : m_fitMode, (int)m_plfActive, (int)(nowMs - m_fitMovingMs < kBakeFitHoldMs), c.gapMs, c.bakeMs,
+		     (long long)(c.admitted - l.admitted),
 		     (long long)(c.cut - l.cut), (long long)(c.deferred - l.deferred), (long long)(c.deferredGaps - l.deferredGaps),
 		     (long long)(c.forced - l.forced), (long long)(c.legacy - l.legacy), (long long)(c.fitBakes - l.fitBakes),
 		     (long long)(c.gapSamples - l.gapSamples), (long long)(c.bakeSamples - l.bakeSamples), (long long)c.admitted,
@@ -1469,14 +1573,23 @@ bool ResidencySource::pending()
 		return true;
 	if(!m_ok || !m_field || !m_res.hasField())
 		return false;
+	pollStats();
+	return m_pending;
+}
+
+void ResidencySource::pollStats()
+{
+	if(!m_ok || !m_field || !m_res.hasField())
+		return;
 	// stats() walks every tile (10,752 on the huge map): at most every 100 ms
 	const int64_t now = Qpc();
 	if(m_pendingAt && QpcToMs(now - m_pendingAt) < 100.0)
-		return m_pending;
+		return;
 	m_pendingAt = now;
 	const c5r::bake::ResidencyStats& s = m_res.stats();
 	m_pending = !s.stopped && (!s.aheadDone || s.pending > 0);
-	return m_pending;
+	m_aheadDoneSeen = s.aheadDone;   // ticket 0882
+	m_stoppedSeen = s.stopped;
 }
 
 // epic 0301, issue 3903: the settle call (srv_residency_source.h; offline-scene-harness.md 6)

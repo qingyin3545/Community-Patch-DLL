@@ -18,7 +18,9 @@ import subprocess
 from pathlib import Path
 
 CASES = ["shadow_copies", "shadow_none_is_todays_picture", "shadow_qualities_bound", "shadow_refused_keeps_last_good",
-         "shadow_failed_is_fatal_once", "shadow_off_loud_once", "shadow_absent_bound", "options"]
+         "shadow_failed_is_fatal_once", "shadow_off_loud_once", "shadow_absent_bound", "options",
+         # ticket 0958: the Absent wait counts only time without load progress
+         "load_wait_clock", "shadow_absent_progress", "shadow_absent_no_reads"]
 
 
 def exe():

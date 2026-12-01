@@ -1373,6 +1373,18 @@ int OptionsFromBundle(const Args& a, const sb::Manifest& m, SceneOptions& o, std
 		// absent, a bundle recorded before 5069, or "0": rank i -> place i, the rule before 5069)
 		o.unitsOpt.walkHomeNearest = get("render_units_walk_home_nearest") == "1";
 		Emit("sceneshot: render_config: units walk_home_nearest %d", o.unitsOpt.walkHomeNearest ? 1 : 0);
+		// ticket 0849 (rule A): the type 2 foot attacker's release as recorded (render_units_type2_foot_end_after_dying
+		// "1": it waits for the last dying figure; absent, a bundle recorded before 0849, or "0": after the last landing)
+		o.unitsOpt.type2FootEndAfterDying = get("render_units_type2_foot_end_after_dying") == "1";
+		Emit("sceneshot: render_config: units type2_foot_end_after_dying %d", o.unitsOpt.type2FootEndAfterDying ? 1 : 0);
+		// ticket 5073 (rule A): the mounted attack's defender as recorded (render_units_rush_defender_makes_way "1": it
+		// makes way in phase 3; absent, a bundle recorded before 5073, or "0": it waits for the first landing)
+		o.unitsOpt.rushDefenderMakesWay = get("render_units_rush_defender_makes_way") == "1";
+		Emit("sceneshot: render_config: units rush_defender_makes_way %d", o.unitsOpt.rushDefenderMakesWay ? 1 : 0);
+		// ticket 5077 (rule A): the riders' stand as recorded (render_units_rider_stand_by_shuffle "1": from a run by the
+		// shuffle; absent, a bundle recorded before 5077, or "0": straight from the run)
+		o.unitsOpt.riderStandByShuffle = get("render_units_rider_stand_by_shuffle") == "1";
+		Emit("sceneshot: render_config: units rider_stand_by_shuffle %d", o.unitsOpt.riderStandByShuffle ? 1 : 0);
 		// ticket 5052 (rule A): the trigger stream's names as recorded (render_test_units_trigger_striker_weapon "1" /
 		// render_test_units_trigger_terrain "1"; absent, a bundle recorded before 5052, or "0": the rules before 5052). They
 		// change trigger names only, never a drawn pixel (sceneshot opens no trigger stream), so absent stays 0 although
@@ -1410,6 +1422,18 @@ int OptionsFromBundle(const Args& a, const sb::Manifest& m, SceneOptions& o, std
 		// recorded before 5068, or "0": only the attacking figures holding a strike moved)
 		o.unitsOpt.attackerStep = get("render_units_attacker_step") == "1";
 		Emit("sceneshot: render_config: units attacker_step %d", o.unitsOpt.attackerStep ? 1 : 0);
+		// ticket 0883 (rule A): the type 2 attacker's rank hold as recorded (render_units_attacker_step_hold "1"; absent,
+		// a bundle recorded before 0883, or "0": every figure without a strike closed in to the reach)
+		o.unitsOpt.attackerStepHold = get("render_units_attacker_step_hold") == "1";
+		Emit("sceneshot: render_config: units attacker_step_hold %d", o.unitsOpt.attackerStepHold ? 1 : 0);
+		// ticket 0886 (rule A): an answering attacker's hold as recorded (render_units_answerer_holds "1"; absent, a bundle
+		// recorded before 0886, or "0": an attacker that can answer ran up under melee_reach)
+		o.unitsOpt.answererHolds = get("render_units_answerer_holds") == "1";
+		Emit("sceneshot: render_config: units answerer_holds %d", o.unitsOpt.answererHolds ? 1 : 0);
+		// ticket 5079 (rule A): a culled fight side's start positions as recorded (render_units_unplaced_from_table "1";
+		// absent, a bundle recorded before 5079, or "0": such a fight had no positions)
+		o.unitsOpt.unplacedFromTable = get("render_units_unplaced_from_table") == "1";
+		Emit("sceneshot: render_config: units unplaced_from_table %d", o.unitsOpt.unplacedFromTable ? 1 : 0);
 		// ticket 5063 (rule A): a city defender's answer to a melee attack as recorded (render_units_trigger_city_answer
 		// "1"; absent, a bundle recorded before 5063, or "0": the attacker's deaths at its hit on the city, no name)
 		o.unitsOpt.triggerCityAnswer = get("render_units_trigger_city_answer") == "1";

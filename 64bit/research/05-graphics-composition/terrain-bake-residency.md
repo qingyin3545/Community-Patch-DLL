@@ -838,3 +838,270 @@ slope sources (`prepCpu`), never the height pages; `warmPages` builds height pag
 `onField`, after `setMap`, through the same `pages()` source the bakes use. The only hand-resolved conflicts were the
 tests' tail of `render/tests/bake/bake_test.cpp` (both blocks kept, 0712's first) and the section README.
 Results on the merged head are in `server/evidence/0712/acceptance.txt` item 6.
+
+## 10. The post-load bake-ahead against the slack between cameras (ticket 0882, 2026-11-28) [L: logs as marked; C: code; I: marked]
+
+Written 2026-11-28 from 19:00 EST by the 0882 implementer (account B, branch `task-0882-idle-bakes-budget`). Input:
+0867's triage (`research/08-performance/frame-rate-triage.md` 5.1: on the laptop's Huge T350 save beta 5 runs about 58
+fps in the first ~80 s after a load against 64 at rest, and the server's `idle` stage is its largest there).
+**Current state (2026-11-28 23:4x)**: step 1 (the post-load period: 0703's fit with the period's own estimates and
+0712's prep ahead, default on) takes 0.82 ms off the early window at an unchanged bake-ahead pace, but leaves +0.95 ms
+over rest against the 0.3 bar (10.4, grade A). **Corrected 2026-11-29 (ticket 0899, 10.5):** the remainder is not the
+tap pass pushed by the fitted bakes (0882's reading, kept in 10.4) but redraws of the camera already published, 3-11 a
+second in P1's early window, which the composite never takes; 0899 leaves them out under lockstep (10.5): on the laptop
+(grade A, 2026-11-29) early - rest is then -0.06 ms [-0.46, +0.35] against +0.73 [+0.54, +0.91] with the redraws drawn.
+
+### 10.1 Step 0: per second, the idle slice against the slack (read only) [L: 0867's laptop jobs, 2026-11-28 14:00-16:20 EST]
+
+Data: the product arms of 0867's fetched laptop jobs (`F:/c5-64bit-work/0867/laptop`, `laptop2`, `laptop3`; never
+committed), beta 5 laid by its installer, Quadro P3000, 1530 x 835, uncapped (VSync off), the shipped logs only
+(`lockstep_csv=0`, so no per-pass rows exist; the finest grain is the 1-s lines). Beta 5 was cut before 0749 merged
+(render.log has no `idle bakes after load` line): its post-load slices are the plain ones, and at rest 0749's window
+does not change them on main either (the window caps only moving slices; 0822's rest hold defaults to 0) [C].
+Readers: `perf/evidence/0882/step0_0882.py <arm folder> --from-meas` (per second from the load's first drawn frame:
+composite `stats` and `lockstep 1s`, render.log `pass 1s` and `terrain 1s`), `step0_all.sh` (every product launch),
+`steps_0882.py <render.log>` (the `pipeline steps 1s` step times). Outputs in `perf/evidence/0882/out/` (gitignored).
+
+Per presented frame (the server runs about 2 passes a frame at rest, a tap pass and a camera pass, and about 1 while an
+idle bake holds the thread, so per-pass means are not like with like): E = the composite's frame - the EXE's wait for
+the server's picture (the EXE's own work); Df = the server's busy time without its idle stage, per frame; idle = the
+idle stage per frame; **slack = E - Df**, the time per frame a background slice can take before the next camera waits.
+
+| Huge T350 base, uncapped (job) | window | frame | wait | E | Df | idle | slack | slices ending with a camera waiting | bakes a slice |
+|---|---|---|---|---|---|---|---|---|---|
+| `144616-6451` | early (30-58 s after the first draw) | 16.84 | 3.98 | 12.86 | 11.10 | 5.70 | 1.77 | 99.4 % | 1.00 |
+| `144616-6451` | rest (153-181 s) | 14.93 | 0.62 | 14.31 | 12.89 | 0.01 | 1.42 | - | - |
+| `155343-a3b0` | early | 17.73 | 4.38 | 13.35 | 11.76 | 6.00 | 1.59 | 99.7 % | 1.00 |
+| `155343-a3b0` | rest | 16.32 | 0.50 | 15.82 | 13.95 | 0.01 | 1.87 | - | - |
+| `151415-2f34` (low settings) | early | 16.23 | 3.60 | 12.63 | 10.14 | 6.04 | 2.49 | 99.6 % | 1.00 |
+| `151415-2f34` (low settings) | rest | 14.30 | 0.30 | 14.00 | 12.11 | 0.01 | 1.88 | - | - |
+| `153928-2df5` (`ring_sync=cpu`) | early | 21.41 | 7.64 | 13.78 | 14.85 | 6.53 | -1.07 | 99.9 % | 1.00 |
+
+- **The slack between two cameras is 1.4-2.5 ms a frame, before, during and after the bake-ahead** (CPU sync: none).
+  Uncapped on this machine the server's own work per frame (11-14 ms with the tap pass) nearly fills the EXE's (13-16
+  ms): the server waits 1.0 ms a pass at rest, 0.01 ms while it bakes.
+- **An idle bake is 4.6-4.9 ms** on the render thread (`pipeline steps 1s` idle kind, n = 7,416-7,545 a load: prep 2.3-2.4,
+  normals 0.6, post 0.9-1.1, GPU timer 0.4, blend 0.1-0.2). So **no whole bake fits the slack**: every slice makes exactly
+  one bake (the residency's per-call budget is 4.0 ms, `budget 4.0 ms per call` at init, and the first bake already
+  passes it) and 99 % of them end with a camera waiting (`terrain 1s` yields / idle slices). The frame pays idle - slack
+  = 3.5-4.4 ms of every early frame, which is the EXE's measured wait (3.6-4.4 ms) [L]. The early-window frame is only
+  1.5-1.9 ms longer than the rest window's, not the whole wait, because the EXE's own work E is 1.4-2.5 ms shorter in
+  those seconds [L the numbers; I: part of the EXE's work, its GPU side, overlaps its wait].
+- **Which key bounds each slice**: the residency's per-call budget (4.0 ms, `render_bake_budget_ms`) together with the
+  host's yield (`render_bake_yield=1`: the slice ends before its next bake once a camera waits). The token bucket (rate
+  400/s, burst 16) never binds: 58-67 bakes a second. 0749's window and 0822's hold do not act at rest (above) [C, L].
+- **The bake-ahead's length**: 82.6-88.8 s after the first draw for 7,416-7,545 idle bakes (68.4 s in the 15-s-settle
+  job `143214-bc21`; 101.8 s with CPU sync), about 34-37 s of render-thread time [L].
+- **A bake with its CPU products made ahead** (0712's prep ahead, 9; default off) would leave 1.7-1.9 ms on the render
+  thread (the same lines: total - prep - normals): about the slack. Without it, bounding each slice by the slack, as
+  0703's fit does (8.2), admits no bake in almost any gap, and the fit's bound of one bake per 250 ms
+  (`kBakeFitMaxDeferMs`) sets the pace: about 4 bakes a second, so **the ~7,500 bakes would take about 30 minutes**
+  instead of 85 s [I: arithmetic from these numbers], with pans into tiles not yet baked paying their bakes before the
+  draw meanwhile. That is why step 1's form was put to the MC before it was built (10.2).
+- Large T200 (21 civilisations): its bake-ahead ends 16-17 s after the first draw, before the early window; its slack
+  at rest is -0.6-0.1 ms a frame (the server is the slower side there, the units stage, 0867 P2) [L].
+
+### 10.2 Step 1: the post-load period (the MC's option B, #21333, 2026-11-28 19:35) [C: `server/src/render/srv_bake_idle.h`, `srv_residency_source.{h,cpp}`]
+
+The question (#21328) offered (A) 0703's fit until the bake-ahead ends, (B) A plus 0712's prep ahead only during it, (C) A
+with a tuned rate floor, (D) no code. The MC chose B: "it must stay minutes, not half an hour".
+- **The period** (`PostLoadBakeAhead`, header-only beside 0749's window, tested by `server/tests/render/bake_idle/`): a
+  field of a new load sequence arms it; the first live `idle()` call after that field's first drawn frame opens it; the
+  first call that reads the residency's `aheadDone` (or `stopped`, or `kPostLoadFitMaxMs` = 600 s after the start) closes
+  it; a new load's field closes an open one. A field of the same load again (a live edit applied whole) changes nothing.
+  `settle()` (the offline players) never opens it and is never inside it. The residency's state comes from
+  `pollStats()`, pending()'s 100-ms cache of `stats()` (a walk of every tile), reset at each field.
+- **Inside it** every live idle slice goes through 0703's `fitIdle` as its mode 2 (a bake starts only when it is expected
+  to end 0.3 ms before the next camera; one bake at the latest 250 ms after the last admitted slice), whatever
+  `C5_RENDER_BAKE_FIT` says. 0749's moving cap and 0822's rest hold are applied to the budget first, as before. The camera
+  gap samples are cleared at the period's start (a new map's gaps; the bake estimate carries over). The period's
+  estimates differ from 0703's (10.3): the gap is the median (not the 25th percentile) of the last 16 clean gaps, the bake
+  the median of the last 32 idle bakes alone (not the 75th percentile of every BC1 bake; the predraw, held and near bakes
+  compute inline and are twice as long); with fewer than 4 idle bakes the all-kinds ring is used.
+- **Prep ahead in the period (mode 1)**: the pipeline is built with its prep worker (`PrepAhead::Thread`) when the period's
+  mode is 1, and `requestPrep` asks for the next bakes' products only inside the period (or with 0712's own mode 1). The
+  worker starts at the first request; outside the period a bake finds no product and computes inline (counted as a miss in
+  `pipeline steps 1s`). The bytes are the same either way (`prepCpu` is the one code path, 9.1) [C].
+- **Switch**: `ResidencySourceConfig::postLoadFit`, -1 = `C5_RENDER_POST_LOAD_FIT` (TEST ONLY: 0 off = the slices before
+  0882, 1 the default = fit + prep ahead, 2 the fit only), else 1. No server.cfg or options key (MC #21333); off without
+  the host's yield, as the fit. A value the variable cannot take: one LOUD line, the default.
+- **Lines** (render.log, server.log): init `residency: post-load bake-ahead: mode N (...)`; per load `residency: post-load
+  bake-ahead of load seq S: fitted between cameras from T ms after the first drawn frame (mode N, ...)` and `... ended
+  (the bake-ahead is complete | the residency stopped | the bound passed | a new load) T ms after the first drawn frame,
+  the period P ms: B bakes (I idle); fit admitted A cut C deferred D forced F legacy L; prep worker W ms (X % of one
+  core), idle bakes from a product H, waited V of I`. The 1-s lines carry it too: `residency fit 1s: mode=2 plf=1 ...`
+  and `pipeline steps 1s: prep_ahead=0 post_load=1 ...` (the prep totals are written whenever the period's mode is 1).
+- Tests: `bake_idle_test.cpp` (the period's life, its ends, a live edit, off and settle, mode 2 without prep);
+  `test_bake_fit.py` `test_post_load_*` (the default fits the bake-ahead at rest, off keeps the slices, a bad value, no
+  yield, the bound with cameras faster than a bake); 0703's cases there run with the period off (an autouse fixture).
+
+### 10.3 The beta 5 env arms on the laptop (before the step 1 build)
+
+MC-B #21341: four product-only jobs one at a time, 2026-11-28 19:38-20:1x EST, `perf/evidence/0882/series0882.sh` with
+`job0882.py` (fetched to `F:/c5-64bit-work/0882/laptop-env`, read with `ab0882.py`), beta 5 laid by its installer on
+tb1-55, Huge T350 base, uncapped, early window 30 s from the set-up, then 90 s still, rest 30 s, pan 30 s; one launch
+an arm (an indication, not grade A). The arms set beta 5's own switches: f0p0 as shipped; f2p1 `C5_RENDER_BAKE_FIT=2` +
+`C5_RENDER_PREP_AHEAD=1` (the step 1 mechanism with 0703's estimates and without the period's scoping); f2p0 the fit
+alone; f0p1 prep ahead alone. Game-hook frame time, ms:
+
+| arm | early | rest | pan | early - rest | land tiles resident at the run's end (of 5,345) | bake-ahead end |
+|---|---|---|---|---|---|---|
+| f0p0 (job `193815-8719`) | 17.29 | 15.22 | 13.82 | +2.07 | 5,345 | 84.1 s after the first drawn frame |
+| f2p1 (`194559-2733`) | 15.95 | 16.20 | 16.80 | -0.26 | 4,180 at 241 s | not reached (about 5 min at its pace [I]) |
+| f2p0 (`195338-6e8b`) | 16.05 | 16.33 | 16.98 | -0.28 | 1,380 at 240 s | not reached (about 16 min [I]) |
+| f0p1 (`200125-58e0`) | 16.72 | 15.75 | 16.88 | +0.97 | 5,345 | 58.1 s |
+
+- **The fit takes the early window's cost away** (early 15.95-16.05 against 17.29) but, with 0703's estimates, slows
+  the bake-ahead so much that the rest window of the same run is still inside it and 1.0-1.1 ms longer than the shipped
+  run's rest, whose bake-ahead had ended [L, one launch an arm]: the cost moved, it did not go. The pan windows (13.8-17.0
+  ms) are not comparable at one launch an arm: f0p1's pan, after its bake-ahead, is 16.9 too, and 0867's Huge pans spread
+  by sd 2.8 fps (frame-rate-triage.md 5.1).
+- **Prep ahead alone** (f0p1) shortens the bake-ahead (58.1 s against 84.1) and the early window's cost (+0.97 ms over
+  its rest, against +2.07): an idle bake with a product leaves less on the render thread, but every slice still makes
+  one bake whether it fits or not [L, one launch].
+- **Why so few bakes fit** [L: f2p1's `residency fit 1s` and `pipeline steps 1s`]: the gap estimate (p25 of 16 clean
+  gaps) was 2.4-4.3 ms and the bake estimate (p75 of the last 32 BC1 bakes of every kind) 2.8-3.9 ms, so most calls
+  deferred (tot: admitted 292, cut 2,696, deferred 17,846, forced 712); the bake-ahead went at about 4 bakes a second
+  (the bound) with bursts of 35-75 a second. With prep ahead 96 % of the idle bakes took a product (hits 3,867, waits
+  1,266, misses 214 of the run), and an idle bake with a product took **2.35-2.54 ms** on the render thread (post 1.7-1.8
+  ms, against 0.9-1.1 in the shipped run's inline bakes [I: GPU or CPU contention, not split]); the worker used 19.4 s
+  of CPU in the run's ~4 min (about 8 % of one core).
+- So step 1 uses its own estimates inside the period (10.2): the median of the clean gaps and the median of the idle
+  bakes alone (`kPostLoadFitGapPct`, `kPostLoadFitBakePct`, 0.5 each); 0703's percentiles stay outside it.
+
+### 10.4 Grade A on the laptop: the step 1 build, period on (P1) against off (P0) [L: 2026-11-28 21:35-23:5x EST]
+
+MC-B #21611. Branch at `46e3cb3fe`: `server/build_server.py` release on the 8459e414d pin (no LTO of the DLL), server.exe
+`3d06e8a3...`, proxy `bf27ecf0...`, swapped by hash into beta 5's installer-laid layout on tb1-55 (the composite's
+manifest rewritten; all three files back by hash after each job, `job0882.py`), Huge T350 base, uncapped, early 30 s
+from the set-up, then 240 s still, rest 30 s, pan 30 s; arms P1 (the default) and P0 (`C5_RENDER_POST_LOAD_FIT=0`, the
+same build's slices before 0882), order P1 P0 P0 P1 P1 P0 P0 P1 P1 P0 P0 P1, quiet headed jobs one at a time
+(`series0882.sh`, fetched to `F:/c5-64bit-work/0882/laptop-a`, read with `ab0882.py`).
+
+All 12 jobs rc 0, every swapped file and the DLL back by hash; `undisturbed=False` in every quiet record (Defender,
+MemCompression; foreign 0.2-0.25 cores): grade A by count and interleaving, with that noted. Game-hook frame time, ms;
+mean (sd) [95 % t interval], n = 6 an arm; P1 - P0 by Welch:
+
+| | P0 (period off) | P1 (the default) | P1 - P0 |
+|---|---|---|---|
+| early window (30 s from the set-up, inside the bake-ahead) | 17.78 (0.57) [17.17, 18.38] | 16.96 (0.22) [16.73, 17.19] | **-0.82 [-1.43, -0.21]** |
+| rest (after the bake-ahead) | 16.25 (0.39) [15.83, 16.66] | 16.01 (0.39) [15.60, 16.41] | -0.24 [-0.75, +0.27] |
+| pan (after the bake-ahead) | 16.57 (0.18) [16.39, 16.76] | 16.68 (0.34) [16.32, 17.03] | +0.10 [-0.27, +0.47] |
+| **early - rest, per launch** | +1.53 (0.66) [+0.84, +2.22] | **+0.95 (0.29) [+0.65, +1.25]** | -0.58 [-1.29, +0.14] |
+| bake-ahead's end after the load's first drawn frame, s (residency's line) | 87.9 (3.2) [84.5, 91.3] | 91.5 (2.0) [89.4, 93.7] | +3.6 [+0.0, +7.2] |
+| the period's end line, after the first drawn frame | - | 84.1-88.6 s | |
+| prep worker, share of one core in the period | - | 20.8-24.4 % | |
+| server / EXE CPU in the early window, % of one core (meas0867's sampler) | 165 / 184 | 198 / 208 | |
+| gray_frames / gray_tiles in the pan window (composite) | 0 / 0 in every launch | 0 / 0 in every launch | |
+
+- **The ticket's bar is not met**: P1's early window is +0.95 ms over its own rest window [+0.65, +1.25], the bar is
+  0.3. It is 0.82 ms faster than P0's early window, the bake-ahead stays at its pace (+3.6 s, about 4 %), the rest and
+  pan windows do not move (intervals across 0), and no pan after the bake-ahead shows a grey tile [L].
+- P0 here (this build with the period off: main's slices) costs +1.53 early against beta 5's +2.07 in 0867's jobs:
+  not compared, other builds and sessions.
+- The worker adds about a third of a core in the period (server 198 % against 165 %), and the EXE's CPU rises with its
+  frame rate (208 against 184 %) [L; I: the EXE runs more frames].
+
+**Why the early window still costs in P1** [L: the first P1 job's render.log, `20261128-213406-c942`]: the period kept
+the bake-ahead's pace (84.8 s; fit cut 4,453, deferred 3,599, forced 18; 4,949 of 5,352 idle bakes from a product; worker
+18.8 s, 22.2 % of one core), but in the early window the EXE's wait was 1.45 ms a frame (rest 0.53) and its own work
+15.18 (rest 14.71). `prepare 1s` counts `tap_yields` +52 a second in the period and 0 at rest: the fitted bake starts at
+the first idle() call after the publish, the EXE's tap (<base>.Tap, ticket 0713) arrives while it runs, and the tap's
+prepare (about 1.2 ms a pass at rest) is pushed toward the next camera, or into the camera pass (`cam_polls` +7 a
+second). The clean gap the fit measures (publish to the next camera) contains that tap pass, so the window is too long
+by about the prepare's length; an idle bake with a product took 2.26 ms against a per-frame slack (E - Df) of 1.65 ms.
+**Corrected 2026-11-29 (0899, 10.5):** the tap push happens but costs nothing measurable (the prepare and polls stages
+together are 2.45 ms per drawn frame in P1's early windows against 2.65 at rest); the cost is the redraws of 10.5.
+
+**Proposed next step (0882's, 2026-11-28; superseded by 10.5)**: measure the gap to the first wake by the tap or the
+camera, whichever comes first (the host knows `h.wokeBy`; `srv_render_host.cpp`, 0849's and 5073's file), or admit no
+period bake before this gap's tap pass has run; then the same series. Prep ahead stays useful on its own (10.3: f0p1).
+
+### 10.5 The remainder: redraws of a camera already published (ticket 0899, 2026-11-29) [L: logs as marked; C: code]
+
+Written 2026-11-29 from 10:21 EST by the 0899 implementer (account A, branch `task-0899-bake-tap-gap`).
+
+**What the early window pays for** [L: read only, the 12 jobs of 10.4, `F:/c5-64bit-work/0882/laptop-a`; readers
+`perf/evidence/0899/winstage0899.py` (per window, the server's stage sums per drawn frame from render.log's `pass 1s`,
+`terrain 1s`, `prepare 1s`) and `perf/evidence/0899/redraws0899.py` (per window, the server's terrain draws against the
+new camera blocks and the composite's frames)]. Per window, mean of the 1-s lines inside meas0867's window:
+
+| arm | window | server draws / s | new camera blocks / s | redraws / s (draws - blocks) | composite frames / s |
+|---|---|---|---|---|---|
+| P1, 6 jobs | early | 62.6-68.8 | 58.1-60.5 | **3.1, 4.4, 5.0, 5.4, 5.8, 10.7** | 57.1-59.6 |
+| P0, 6 jobs | early | 54.7-58.6 | 54.5-58.5 | 0.1-0.3 | 54.5-58.6 |
+| both | rest | 59.6-65.6 | the same | 0.0 | the same |
+| both | pan | 58.7-62.1 | the same | 0.0-0.2 | the same |
+
+- In P1's early window the server draws 3-11 frames a second more than the EXE presents. Each is a redraw of the camera
+  it has just published: `Scene::decide` draws the same frame stamp again when the scene is dirty, here because an idle
+  bake re-baked a visible tile (`Residency::takeVisibleChanged`, issue 3308's "draw again with the last camera"). In P0
+  the slice bakes until a camera waits, so the dirty scene is drawn by that camera's pass; in P1 the fit cuts the slice
+  to one bake that ends before the camera, the next pass (the 0-ms wait of 0414 after a slice that baked, woken by
+  nothing, `kWokeOther`) takes the inputs and decides, and draws the published camera again [L counts; C code].
+- Under exact lockstep (D242) the composite waits for each frame id at its insertion and has taken that frame before
+  the redraw is published, so a redraw is never presented [C: vp_frame.h's insertion rule]. A camera pass costs about
+  10 ms of server time on this machine (rest: busy 13.2-14.2 ms per frame, of which prepare 2.6-3.3): 5.5 redraws a
+  second are about 55 ms a second, **about 0.9 ms of every presented frame, the whole remainder of 10.4 (+0.95)** [I:
+  arithmetic from these counts].
+- The tap push of 10.4 is real (`tap_yields` +0.74-0.84 per drawn frame in P1's early window) but its cost does not show:
+  the prepare and polls stages together are 2.10+0.35 to 2.64+0.29 ms per drawn frame in P1's early windows against
+  2.64-3.30 at rest [L]. The fitted bakes themselves (one a frame, idle stage 2.0-2.9 ms per drawn frame) use the rest
+  window's wait (2.1-2.7 ms per frame) [L].
+
+**The change** [C: `server/src/render/srv_render_host.cpp` `SkipRedraw`, `PublishLockstep`, `g_testRedrawDrawn`]: after
+`decide`, a frame whose id equals the last published one (a redraw: a camera not drawn yet, held by the fog or the field,
+is never one) is left out when the publish block says `lockstep = 1`, the host has no recorder and no pacing fallback,
+and a new camera was drawn less than 50 ms ago (`kRedrawDeferMs`). The scene stays dirty, so the next camera's frame
+shows what changed. Without lockstep, with a recorder (the offline players: rule A is unchanged by construction), under
+the pacing fallback, or once no new camera came for 50 ms (a still EXE, the rigs' single camera), the redraw is drawn
+as before. `C5_RENDER_REDRAW_DRAWN=1` (TEST ONLY, environment, read once): every redraw drawn, the behaviour before
+0899; another value: one LOUD line and the default. No server.cfg or options key. Lines: init `redraws: ...`; once a
+second with a redraw or a timed wake `redraws 1s: skipped drawn | tot skipped drawn | first_wake tap_n tap_ms cam_n
+cam_ms` (the first wake after a drawn frame's pass, by the tap or the camera, and its mean time after the pass's end:
+0882's proposed measurement, a diagnostic only); the exit summary adds `redraws skipped N redraws drawn N`.
+
+**Tests** [L: `server/tests/render/test_redraw_skip.py`, 4 cases, render-host rig of this branch, 2026-11-29 10:37,
+26 s]: a still EXE (one camera, published under lockstep) with fitted idle re-bakes of visible tiles (the feed's
+second round, `C5_RENDER_BAKE_FIT=2`): every redraw is drawn and published (37 redraws drawn, 0 left out); the same
+re-bakes with a new frame of the same view at 60 Hz: 17 redraws left out, 0 drawn, every camera drawn (223 draws =
+cameras; 4 cameras skipped as newer ones came); the same with `C5_RENDER_REDRAW_DRAWN=1`: 0 left out, 16 drawn; a bad
+value: LOUD, the default. The same 4 under MSVC ASan (12:04, `bin-asan`): 4 passed, no ASan report. The suites of every
+builder of `srv_render_host.cpp` (`tools/exebuild/compiled_by.py`): render-host 291/292 (the one failure is 0414's
+`test_no_pacing_wait_while_the_slice_bakes`, which fails the same with `C5_RENDER_REDRAW_DRAWN=1`: with 0882's period on,
+its single camera gives the fit no gap sample and both of its runs bake at the 250 ms bound, 68.2 s for 256 bakes, so its
+0.5 ms-a-bake bound cannot hold; the test now runs with the period off, 1 passed), fow 3, overlay 3, shadow-ice 6,
+forest 3, scenebundle-programs 4 programs, scenebundle-py 40; units, units extras, unitfeed and farm fields linked; rule
+A (offline-equals-live) 18 passed (2026-11-29 11:48-12:02) [L].
+
+**Grade A on the laptop** [L: 2026-11-29 10:43-13:20 EST]. This branch's server.exe `86a21af6...` and proxy (release,
+the 8459e414d pin as 0882's swap; runbook 1.1) swapped by hash into beta 5's installer-laid layout on tb1-55 (`job0882.py`,
+every swapped file and the DLL back by hash after each job), Huge T350 base, uncapped, 1920 x 1080, early 30 s from the
+set-up, then 240 s still, rest 30 s, pan 30 s; arms S (the default: redraws of a published camera left out) and R
+(`C5_RENDER_REDRAW_DRAWN=1`: the redraws drawn, main's behaviour), order S R R S S R R S S R R S, quiet headed jobs one at
+a time (`perf/evidence/0899/series0899.sh`, fetched to `F:/c5-64bit-work/0899/laptop-a`, read with
+`perf/evidence/0882/ab0882.py` and `perf/evidence/0899/welch0899.py`). All 12 jobs rc 0; `undisturbed=False` in every
+quiet record (foreign 0.25-0.31 cores), as in 10.4. Game-hook frame time, ms; mean (sd) [95 % t interval], n = 6 an arm;
+S - R by Welch:
+
+| | R (redraws drawn, before 0899) | S (the default) | S - R |
+|---|---|---|---|
+| early window (inside the bake-ahead) | 14.29 (0.12) [14.17, 14.42] | 13.68 (0.34) [13.32, 14.04] | **-0.62 [-0.98, -0.26]** |
+| rest | 13.57 (0.13) [13.43, 13.70] | 13.73 (0.32) [13.40, 14.07] | +0.17 [-0.18, +0.51] |
+| pan | 14.16 (0.18) [13.97, 14.35] | 14.18 (0.43) [13.72, 14.63] | +0.01 [-0.46, +0.48] |
+| **early - rest, per launch** | +0.73 (0.18) [+0.54, +0.91] | **-0.06 (0.38) [-0.46, +0.35]** | -0.78 [-1.19, -0.38] |
+| redraws of a published camera in the early window, per s (draws - camera blocks) | 5.7-12.6 | 0.0 in every launch | |
+| bake-ahead's end after the load's first drawn frame, s | 83.6 (1.4) [82.2, 85.0] | 78.1 (4.2) [73.6, 82.5] | -5.5 [-10.0, -1.1] |
+| server / EXE CPU in the early window, % of one core | 209 / 220 | 206 / 226 | |
+| gray_frames / gray_tiles in the pan window | 0 / 0 in every launch | 0 / 0 in every launch | |
+
+- **The early window now costs nothing over rest**: S's early - rest is -0.06 ms [-0.46, +0.35], an interval across 0;
+  R, the same build with the redraws drawn, keeps +0.73 [+0.54, +0.91] (0882's P1 +0.95 on 2026-11-28). Rest and pan do
+  not move (S - R intervals across 0). Leaving the redraws out also shortens the bake-ahead by 5.5 s (the render thread
+  has the redraws' time for bakes: the fit admitted 162-667 slices a run in S against 163-289 in R) [L].
+- This session's frame times are about 2.5 ms shorter than 2026-11-28's (10.4: rest 16.0-16.3 ms; here 13.4-14.4) on the
+  same machine, save and beta 5 layout [L; I: another laptop state (power, thermal or the display), not split]: the
+  sets are not compared, only the arms inside each.
+- `redraws 1s` in S's early window: 4-12 redraws left out a second, 0 drawn; at rest 0 and 0. The first wake after a drawn
+  pass is the tap 2.2-2.3 ms after the pass's end inside the bake-ahead (a bake runs first) and 1.5-1.6 ms at rest [L:
+  `20261129-104156-8078` render.log].

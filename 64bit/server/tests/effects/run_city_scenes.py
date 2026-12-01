@@ -26,6 +26,7 @@ import subprocess
 import sys
 
 END_BAR = 4.5
+REFORM_START = 0.22   # 0972: CombatParams::reform_start_s
 ATT = 5901
 CITY = '63:city:0:51:15:-:20:200'
 CASES = {
@@ -75,9 +76,11 @@ def run_one(a, exe, out, att, k, off):
         first = min((float(s['time']) for s in steps if s['state'].lower() == 'strike'), default=1e9)
         d['approach'] = sum(1 for s in steps if s['state'].lower() in ('charge', 'approach'))
         # moves before the first strike, other than phase 1's reform runs (stock reforms before a city attack too)
-        reform = set((s['figure'], round(float(s['time']), 3)) for s in steps if s['state'].lower() == 'reform')
+        # (0972: the attacker's reform runs on a city leave up to CombatParams::reform_start_s, 0.22 s, after its Reform step)
+        reform = [(s['figure'], float(s['time'])) for s in steps if s['state'].lower() == 'reform']
         d['moved'] = sum(1 for m in moves if float(m['t0']) < first - 1e-6 and
-                         (m['figure'], round(float(m['t0']), 3)) not in reform)
+                         not any(fig == m['figure'] and t - 1e-3 <= float(m['t0']) <= t + REFORM_START + 1e-3
+                                 for fig, t in reform))
         d['first_strike'] = first
     return d
 

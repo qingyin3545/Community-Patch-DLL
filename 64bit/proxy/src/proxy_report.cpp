@@ -4,6 +4,8 @@
 #include "proxy_report.h"
 #include "proxy_hags.h"
 #include "../../shell/common/vp_overlays.h"  // ticket 0877: RTSS and the known overlays (header only, by path)
+#include "../../shell/common/vp_adapters.h"  // ticket 0942: the DXGI adapters and each process's (header only, by path)
+#include "../../shell/common/vp_build_origin.h"  // ticket 0953: "DLL build: official | local (...)" (header only, by path)
 #include "proxy_pack.h"
 #include "proxy_session.h"
 #include <stdio.h>
@@ -402,7 +404,34 @@ std::string SystemText()
 	// ticket 0877 (fork issue #14): the known hook modules in the EXE's process and the overlay programs running
 	s += VpOverlays::ModulesLine("the EXE");
 	s += VpOverlays::ProgramsLine();
+	s += RingSyncLine();  // ticket 0875
 	return s;
+}
+
+// Ticket 0942 (fork issue #14's hybrid-graphics case): the DXGI adapters, the adapter the EXE's composite device is on
+// (this process's shell_composite.log) and the server's (the run folder's server.log), and whether they differ. The last
+// lines of [system], after SystemText (which has no run folder).
+static std::string AdapterText(const std::string& runDir)
+{
+	return VpAdapters::Lines(ShellCompositeLog(),
+	                         runDir.empty() ? std::wstring() : ProxySession::Widen(runDir) + L"\\server.log",
+	                         "no compositor in this process", "no run folder, so no server.log");
+}
+
+// Ticket 0875 (epic 0686 F1): the frame hand-over's sync in force and, when it fell back to CPU sync, the failing step and
+// its HRESULT, from the compositor of this process (shell_composite.cpp VPShell_RingSync; the same module name as
+// ShellCompositeLog). One line always.
+std::string RingSyncLine()
+{
+	typedef int(__cdecl * RingSyncFn)(char*, unsigned);
+	HMODULE m = GetModuleHandleW(L"shell_composite.dll");
+	RingSyncFn fn = m ? (RingSyncFn)GetProcAddress(m, "VPShell_RingSync") : NULL;
+	if (!m) return "frame hand-over: no compositor in this process\n";
+	if (!fn) return "frame hand-over: the compositor has no VPShell_RingSync (a compositor before ticket 0875)\n";
+	char b[512] = "";
+	fn(b, (unsigned)sizeof(b));
+	b[sizeof(b) - 1] = 0;
+	return std::string("frame hand-over: ") + b + "\n";
 }
 
 std::string Tail(const std::string& path, size_t n, std::string* why)
@@ -766,7 +795,17 @@ bool Write(const Input& in, const std::wstring& root, std::wstring* dir, std::ve
 	r += "\n[exe]\n" + ExeText();
 	r += "\n[mods] (activated, from the game's mods database)\n";
 	r += in.mods.empty() ? "(not read: " + in.modsWhy + ")\n" : in.mods;
-	r += "\n[system]\n" + SystemText();
+	r += "\n[system]\n";
+	{
+		// ticket 0953 (D338): the first line of [system], from the pack's manifest the report attaches (the caller lists
+		// <x64 dir>\manifest.json among the copies)
+		std::wstring manifest;
+		for (size_t i = 0; i < copies.size() && manifest.empty(); ++i)
+			if (_wcsicmp(BaseNameW(copies[i]).c_str(), L"manifest.json") == 0) manifest = copies[i];
+		r += VpBuildOrigin::FileLine(manifest);
+	}
+	r += SystemText();
+	r += AdapterText(in.runDir);   // ticket 0942
 	r += "\n[attachments] (in this folder)\n";
 	for (size_t i = 0; i < attached.size(); ++i) r += attached[i] + "\n";
 	if (attached.empty()) r += "(none)\n";

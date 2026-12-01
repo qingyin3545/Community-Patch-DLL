@@ -12,6 +12,10 @@
 // Ticket 0807: --conn-road-width S, --conn-rail-width S (1 .. 2), --conn-road-lanes, --conn-rail-lanes: the city
 // connections' look (LayoutOptions::connectionWidth / connectionLanes); --plain-connections: the connection plots drawn
 // in the plain bands (the comparison: no connection look).
+// Ticket 0979: --albedo FILE.dds: the pillaged bands' rubble stamps masked by the silhouette of that route albedo's alpha
+// (LayoutOptions::rubble, as server.exe reads it from the install); without it the stamps have the keep-outs alone.
+// --rubble-cell N, --rubble-alpha A (given before --albedo): the silhouette's cell size and alpha threshold instead of
+// kRubbleCellTexels / kRubbleAlphaMin (for studies of the look).
 //
 // PLOTS.bin (render/evidence/0454/4933/plotsbin.py): "C5RP", u32 version 1, u32 width, u32 height, u32 wrapX, then
 // width * height bytes of Band, then width * height bytes of the city mark.
@@ -281,6 +285,8 @@ int main(int argc, char** argv)
     };
     std::vector<Change> changes;
     LayoutOptions o;
+    uint32_t rubbleCell = kRubbleCellTexels;   // ticket 0979: --rubble-cell / --rubble-alpha before --albedo (the studies)
+    uint8_t rubbleAlpha = kRubbleAlphaMin;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
@@ -320,6 +326,22 @@ int main(int argc, char** argv)
         else if (a == "--conn-road-lanes") o.connectionLanes[0] = true;
         else if (a == "--conn-rail-lanes") o.connectionLanes[1] = true;
         else if (a == "--plain-connections") plainConnections = true;
+        // ticket 0979: the rubble stamps masked by the silhouette of this albedo (the player's RoadsandRails_new_D.dds, read
+        // from the install or a copy outside the repository; only its alpha bits are used, nothing is written from it)
+        else if (a == "--rubble-cell") rubbleCell = static_cast<uint32_t>(std::atoi(next().c_str()));
+        else if (a == "--rubble-alpha") rubbleAlpha = static_cast<uint8_t>(std::atoi(next().c_str()));
+        else if (a == "--albedo") {
+            const std::string p = next();
+            std::vector<uint8_t> bytes;
+            if (!readFile(p, bytes)) return fail("cannot read " + p);
+            std::shared_ptr<RubbleSilhouettes> s(new RubbleSilhouettes());
+            const Status st = rubbleSilhouettesFromDds(bytes.data(), bytes.size(), *s, rubbleCell, rubbleAlpha);
+            if (!st.ok()) return fail("--albedo " + p + ": " + st.str());
+            std::fprintf(stderr, "roadgen: rubble silhouettes from %s (%ux%u %s): road %ux%u cells, %zu + %zu lines; railroad %ux%u, %zu + %zu\n",
+                         p.c_str(), s->width, s->height, s->format.c_str(), s->band[0].cols, s->band[0].rows, s->band[0].uLines.size(),
+                         s->band[0].vLines.size(), s->band[1].cols, s->band[1].rows, s->band[1].uLines.size(), s->band[1].vLines.size());
+            o.rubble = s;
+        }
         else if (a == "--change") {
             Change c;
             if (std::sscanf(next().c_str(), "%d,%d,%d", &c.x, &c.y, &c.band) != 3) return std::fprintf(stderr, "usage: --change X,Y,BAND\n"), 2;

@@ -2771,3 +2771,147 @@ own server build): not a claim, PERFORMANCE.md].** From the acceptance runs' `pe
 from the extra within one-run noise; the EXE's private bytes 1,323.8-1,369.8 on, 1,330.3-1,366.0 off; ten turns 18.1 s on,
 17.2 s off (elapsed from the first sample). The offline cost (4986.3, `intercept_cost`) stays the extra's per-frame
 indication.
+
+## 4987 AirRebaseFlight (impl-4987, account A, 2026-11-29; option id 47, visual addition, default 0)
+
+Branch `task-4987-rebase-flight` from main 941528a24. The ticket: X6c of C1, cut to the rebase flight by MC #7527 (the
+strike flights out and back are epic 0042's 4777, on main since 3fbbf505d); "reusing 4777's flight path code".
+
+### 4987.1 What the DLL sends at a rebase [C, DLL fork `x64` working tree `Community-Patch-DLL-x64`, read 2026-11-29]
+
+- `CvUnit::rebase` (`CvUnit.cpp` 10219-10233) sends `GameplayUnitRebased(unit, oldPlot, targetPlot)` only when
+  `(plot()->isVisibleToWatchingHuman() || pTargetPlot->isVisibleToWatchingHuman()) && !CvPreGame::quickMovement()` and the
+  unit's special unit type is `SPECIALUNIT_FIGHTER`, then calls `setXY(target, bGroup false, bUpdate = bShow (false),
+  bShow false)`, whose `SetPosition` sends `GameplayUnitTeleported` (`CvUnit.cpp` 20972-20990). The server's feed makes
+  them kind 30 (`a[2]` the old plot, `a[3]` the new one, the record read BEFORE the move: still at the old plot) and kind 13
+  (the record at the new plot) (`srv_remote_feed.cpp` `OnUnitPlot`). Quick Movement is the pre-game option
+  `GAMEOPTION_QUICK_MOVEMENT` (`02-exe-internals/quick-combat-movement-seat.md` 1); with it on there is no kind 30 and the
+  extra draws nothing.
+- **Which units are `SPECIALUNIT_FIGHTER` in VP 5.5** [C, `Units` of the database in bundle
+  `C5H-4980-C7INTERCEPT_0009_20261122-185318_workstation`, read 2026-11-29]: every fighter and bomber (B17, Atomic Bomb,
+  Bomber, Fighter, Zero, Jet Fighter, SPAD, Stealth Bomber, Triplane, WWI Bomber); the three missiles are
+  `SPECIALUNIT_MISSILE` (no kind 30 for them).
+- **The rebase range in VP** is `GetRange() x AIR_UNIT_REBASE_RANGE_MULTIPLIER / 100` (`CvUnit.cpp` 10013-10019; the
+  comment says 200 in CP, 500 in VP): a fighter of Range 8 rebases up to 40 plots.
+- Stock draws no flight that anyone has seen: the jet fighter's `MISSION_REBASE` in 0817's run moved between two
+  recorded frames with nothing in view, in both arms [L, `unit-server-scene.md` 19.17 "Not seen"; whether Quick Movement
+  was off there is not recorded]. After the move the DLL hides the aircraft at a city it enters (`setXY`'s "entering a
+  city" `Visibility(false)`, and `updateCenterUnit` when the move updates; 4985.1; note `rebase` passes its `bShow`, false
+  when kind 30 was sent, as `setXY`'s `bUpdate`), which FixAirBases (default 1, D235) shows again.
+
+### 4987.2 The extra (`server/src/extras/units/srv_unit_rebase.{h,cpp}`) [C: code and unit tests]
+
+`MakeAirRebaseFlight(id, look)`, registered last in `UnitExtraMakers()` (after PerimeterGarrisons; it runs after
+AirInterceptPatrol, so its root wins for a patrolling aircraft rebased mid-ring). Row 47 `[Extras] AirRebaseFlight`,
+`kCatVisual`, default 0, 0-1 (the ticket's "next free id"; `git log --all -S"= 47,"` found only 0807's superseded WIP).
+
+- **The flight = 4777's flight path.** `RebaseLegs` builds the route as `c5r::unitanim::FigureMove` records exactly as
+  4777 builds an aircraft's flight (`combat.cpp` `Sim::flyHome` and the flight out): straight, `code` 1400, `air`, the
+  height `z0 -> z1` above the ground, `back` on the way down, at `MoveRate x kMoveRateUnits` (64) world units per second.
+  `RebaseFlight` hands them to `FightMotion::build` as a one-participant result (the aircraft, figure 0; a figureless
+  "city" side at the new base) and takes each frame's pose from `FightMotion::pose` (4726's evaluation: straight at a
+  constant speed, the height even along each leg, the heading `yawFacing` of the travel direction). Unit test
+  `rebase_flight_pose` checks the pose equals a FightMotion built directly over the same legs, field for field.
+- **The arcs.** The take-off arc climbs from the ground at A to the strike height over its first `arcPlots` (1.5 plots,
+  96 units) in 8 legs whose end heights follow a smoothstep; a level cruise; the landing arc comes down over the last 1.5
+  plots in 8 legs (`back`). A route shorter than two arcs splits into two halves (one plot: 32 units up, 32 down, the peak
+  still the strike height).
+- **The height: 4777's AttackAltitude**, `CombatMotion().altitude` = 90 (the EXE's default for a member without the
+  column, 4776 M1 [C]); no fighter or bomber member of VP sets `AttackAltitude` [C, the same database: only the atomic
+  bomb 110, rocket 50, guided missile 90, nuclear missile 160]. As in 4777's `FightPlacement`, the height is above the
+  ground under the aircraft (the seam's lift, 4986's hunk H2), not an absolute z (AirInterceptPatrol's look (a) flies at
+  absolute z 90).
+- **The speed: 4.8 x 64 = 307.2 units/s**, the `MoveRate` of every fighter member in VP (FIGHTER, SPAD, U_JAPANESE_ZERO,
+  WW1_FIGHTER, SMOKEY_STEAM_FIGHTER) [C, the same database; JETFIGHTER 6.0, STEALTHBOMBER 6.0, BOMBER 5.4, B17 and WW1
+  bombers 3.6, ATOMICBOMB 3.6]. The seam gives the unit extras no art tables, so the look's one `moveRate` serves every
+  aircraft: a jet or a bomber flies at the fighter's speed (a per-member rate needs the art tables in `UnitExtrasFrame`,
+  a seam hunk in `server/src/units/`, outside this ticket's touches). A 12-plot route takes 2.5 s, VP's longest (40
+  plots) 8.3 s.
+- **Which units (`ChooseRebase`):** domain air, alive (no dead or delayed-death flag), not held in a fight, of the active
+  team (`AirTeamOf`: own and team, D207; another team's never), with a flight under way, whose record's plot is the
+  flight's start or end (else it moved again: the flight is dropped, `moved`). Shown (`io.show`) while flying, though stock
+  hides it.
+- **Routes (`RouteRefusal`):** a kind 30 gives no flight when a plot is -1, both plots are one, a plot is outside the
+  grid, or the x step is more than half the map's width (a straight line would cross the whole map; the wrap is not
+  drawn). Then the aircraft is where stock has it (`noRoute`, `lastRefusal`).
+- **Time:** the flight starts at the first frame with a height field after the kind 30 (its clock); it ends at
+  `duration`, after which the aircraft is drawn as stock (hidden at B) or FixAirBases (shown at B) draws it. Kind 14
+  (destroyed) and kind 32 (load) end flights; kind 13 is not read (the DLL sends it right after kind 30 for the same
+  move). `animating()` is true while a flight exists, so the scene draws frames without a feed change.
+- **Not done:** the flying clip (H3; the formation flies in its parked pose, as AirInterceptPatrol's); the EXE's unit
+  flag and selection ring stay where the EXE has the unit (P2); a route across the x wrap; a per-member speed and height.
+
+### 4987.3 Tests [C]
+
+`server/tests/extras/units/test_air_rebase_flight.cpp` (`build_units_extras_tests.py --test test_air_rebase_flight`),
+synthetic tables on the flat 10 x 8 grid of 4986.3 (city A plot (3, 2), city B plot (7, 2), 256 units east):
+
+| Case | What it shows |
+|---|---|
+| `rebase_legs` | 17 legs for 256 units (8 up over 96, one level of 64, 8 down over 96), each straight at 307.2 units/s, continuous, `air`, code 1400, `back` on the landing arc, heights 0 -> 90 -> 0 (smoothstep 0.5 at the arc's middle); one plot: 16 legs, no level leg; no route or an unusable look: none |
+| `rebase_flight_pose` | through FightMotion: at A on the ground facing east (yaw pi/2) at 0 s, in the cruise at 0.2 s (61.44 units on, lift 90), the climb monotone, almost down at B at the end, no pose after it; equal to a FightMotion built over the same legs; a diagonal route faces its way |
+| `rebase_choice` | every kind of `ChooseRebase`; every `RouteRefusal` (not known, one plot, outside, x wrap; 5 of 10 plots drawn) |
+| `rebase_scene` | a kind 30 **with a route**: stock without the extra hides the fighter at B; with it the fighter is listed opaque at A at the first frame, in the cruise at 0.2 s, in the landing arc at 0.8 s, stock's again after 0.833 s (`animating()` false); another team's rebase untouched (E7); the ally's rebase from a carrier plot flies (D207) |
+| `rebase_no_route` | a kind 30 **without a route** (no plot, one plot, outside the grid, across the wrap): the frame equals stock's field for field, `noRoute` and the refusal named |
+| `rebase_off` | E2: the flag off and the real extra with no row give the frames of no module over a whole flight (roots, seeds, fades, no xforms); E5 `off: ServerUnits = 0`; the row check and an unusable look refused by `configure` |
+| `rebase_events` | kind 14 and kind 32 end a flight; a later kind 30 without a route ends it; moved again (record at another plot): dropped; held in a fight: no override, flies on once released; a dead aircraft not flown; no frame with a grid: the flight starts at the next frame with one |
+| `rebase_cost` | E8 indication only (2,000 units, 200 flights) |
+
+And `test_units_extras` `garrison_registered`: seven makers in id order (47 last) and the four lines of id 47 (off by the
+category switch, off by its flag, in effect, off by ServerUnits 0). `options/tests/test_options.cpp`: the count 48, the
+extra rows 18 (47 last), `TestAirRebaseFlight` (category, default, range, title, the warning, the default file), row 47 in
+epic 0455's row table (its help names "Needs ServerUnits = 1") and its place in the default file (after
+PerimeterGarrisons, before the road options).
+
+Results: 4987.4.
+
+### 4987.4 Results (2026-11-29, workstation, clang-cl x64; every build and run through `quietlock.py run`)
+
+**Builds [C].** server.exe + proxy of this branch on main's pins (x64 `ac472986a`): `build_server: OK in 718 s`
+(server.exe 00714f9c..., x64 DLL 3dfbcfd9... = the pin's), `server/evidence/0455/4987/allb_4987.sh 1` with `--src` a copy
+of a source tree at the pin and `--deps` a copy of 0914's build_all output (runbook 1.1: no shared keep folder at
+`ac472986a`; `keep/pins-5.5-8459e414d` is refused against the lock, "plain copy ... that is not the locked commit").
+
+**Unit tests [C]** (`allb_4987.sh 2a`, then `ux`): `test_air_rebase_flight` 8 of 8; `test_units_extras` 14 of 14;
+`test_air_intercept_patrol` 11 of 11; `test_fix_air_bases` 7 of 7; `test_ships_moored` 8 of 8; `test_fix_unit_placement`
+10 of 10; `test_options` x86 and x64 1342 passed, 0 failed (with docs/OPTIONS.md); the installer's
+`test_options_schema.py` OK (its pin of the last ids now ends with 47). First runs failed on the tests' own fixtures, not
+the extra: the cruise was asserted at 0.2 s (still in the take-off arc: the arc is 96 units, 0.3125 s); the fixture's
+records carried seqs above the last drained event (`FeedOutOfOrder`, LOUD); `test_units_extras`' `null_factory` counted 8
+"off" lines (9 with id 47); the schema test pinned id 46 last. Cost indication (`rebase_cost`, not a result,
+PERFORMANCE.md): a 2,000-unit build with 200 flights 365 / 532 us median without / with the extra (41 builds per arm, the
+workstation busy).
+
+**Live pair [L]** (`live_4987.sh`, c5h-55-c, EXE 26577625, VP 5.5 mods, the save `HI-KIT-MEDIEVAL-LARGE-55-T200` as a
+copy `C5H-4987-VP55-LARGE-T200`, the layout laid by `server/evidence/0600/lay.py` with vp64helper on, `ServerUnits = 1`,
+`EnableVisualAdditions = 1`, FixAirBases at its default 1; the leftover `<My Games>/VP64` of other runs moved aside by
+SHA-256 and put back by hash, MC #23279; the instance restored by hash, `verify --quick` ok, released 19:30). In each arm
+`rebase_4987.py fly`: Quick Movement off by `Network.SendGameOptions` (the save loads with it on: `PreGame.GetQuickMovement()`
+true -> false), a `UNIT_FIGHTER` created by `InitUnit` in Groningen (26,14), the scenario runner's quiet / camera
+(zoom min-1 = level 13.0) / interface hidden, then `unit:RebaseAt(32, 19)` (Rotterdam, 9 plots; the longest pair of the
+active player's 4 cities) and a burst of PrintWindow shots.
+- **on (AirRebaseFlight = 1), run on5 19:23:** `units extra AirRebaseFlight: in effect`; over the flight
+  `extras AirRebaseFlight on ov=49 shown=38 failures=0` (49 unit-frames with root, heading and lift, 38 of them shown while
+  stock hid the aircraft): the extra flew the kind 30 the DLL sent. In the frame captured 0-2.2 s after the order the
+  fighter's formation at Groningen is turned as one towards Rotterdam (north-east), at the start of the take-off arc;
+  from 2.2 s on nothing is left at Groningen (vc-20261129-192401-workstation-53f9; before -192346-0cfa).
+- **off (= 0), run off1 19:28:** `units AirRebaseFlight: off: AirRebaseFlight = 0 (from the file)`; in the frame captured
+  0-2.9 s after the order the fighter is already gone from Groningen (the DLL's teleport; no flight), as stock
+  (vc-20261129-192918-workstation-7f5d).
+- The pair sheet (before / on / off crops of Groningen): vc-20261129-193132-workstation-9a37 (DIAGNOSTIC, D112: a test
+  layout; the interface hidden).
+- **Not caught: the cruise in a picture.** A PrintWindow capture took 2-3 s on the busy workstation (the burst's
+  `dt_done`), longer than the 1.9 s flight; the frame is captured somewhere in that span. The flight's middle is shown by
+  the unit tests and the counters only. Runs on/on2/on3/on4 before it: a Lua error (`GetRange` is no Lua method of a
+  unit), `RebaseAt` false (the runner's quiet.lua had used up the fighter's moves: `SetMoves(MaxMoves())` before the
+  order), and two runs at zoom min-8 / min-4 where the fighter could not be told from the other units; their Visual
+  Checks entries say so.
+- **Trap [L]:** `rebase_4987.py`'s first ROUTE called `u:GetRange()`: not a Lua method (`GameInfo.Units[...].Range`).
+  **Trap [L]:** the scenario runner's `quiet.lua` calls `FinishMoves()` on every unit of the active player, so a later
+  rebase, move or attack of that player's unit by Lua needs its moves back first.
+
+**Rule A [C]** (`allb_4987.sh 3`, 19:39-19:56, the C: library copy, every option at its default): 17 of 18 passed; the one
+failure is `C5H-0742-OVERTAKE_0009` with exactly the numbers of 0908's documented gap (`offline-scene-harness.md` 45:
+frames 1475-1875, 18,450 / 176,532-178,691 pixels, depth equal; replayed again by this branch's player: the same,
+deterministic): main's, not this extra's (off, and no render path changed). The other builders of `vp64_options.cpp`: the
+acceptance file `server/evidence/0455/4987/acceptance-4987.txt`.

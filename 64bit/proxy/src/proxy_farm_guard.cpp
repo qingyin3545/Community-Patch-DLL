@@ -47,7 +47,7 @@ volatile LONG g_farmGuard = 1, g_farmBuilder = 1;
 volatile LONG g_farmEndPost = 1;
 volatile LONG g_farmEdge = 1;       // ticket 0657: farm_edge (the test switch of the edge placement)
 volatile LONG g_farmAreaProbe = 0;   // ticket 0655 (P1): farm_area_probe, a diagnostic (default 0)   // ticket 0655: farm_end_post (the test switch of the farm-end post)
-volatile LONG g_treadFilter = 0;     // ticket 0784 (D268): tread_filter (proxy_shell.cpp sets it from [Renderer] HideTreadEffect)
+volatile LONG g_treadFilter = 0;     // ticket 0784 (D268): tread_filter (proxy_shell.cpp sets it to 1 with ServerUnits = 1; D316)
 DWORD g_keysTick;
 int g_keysLogged = -1;
 uint32_t g_exeBase;

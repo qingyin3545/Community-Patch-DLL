@@ -8,6 +8,7 @@
 //                    "x64_dll": {"file": "CvGameCore_Expansion2.dll", "sha256": "<64 hex>"},
 //                    "purity": {"file": "purity.tsv", "sha256": "<64 hex>"},
 //                    "built": {"fork_commit": "...", "tools_commit": "..."}}       (written by tools/release/pack.py)
+//                   a local build laid into a pack adds "origin": "local: ..." to "built" (ticket 0953, D338; BUILDING.md)
 //   purity.tsv      the purity lists bound to the x64 DLL (issue 3503, README section 4)
 // x86_dlls lists every 32-bit DLL the pack fits (MC ruling 2026-11-13 22:20, thread #203: the release tag's committed
 // DLL and the DLL of the release's published installer or modpack), each with where it was read; the player's Vox
@@ -54,12 +55,18 @@ struct Manifest
 	int format;
 	std::string release, x64File, x64Sha, purityFile, puritySha, forkCommit, toolsCommit;  // hashes lower-case
 	std::vector<std::string> x86Shas, x86Origins;  // x86_dlls[i].sha256 (lower-case) and .origin, at least one
-	Manifest() : format(0) {}
+	// Ticket 0953 (D338): built.origin, optional. buildOrigin = shell/common/vp_build_origin.h's State (kOfficial: none or
+	// empty; kLocal: origin holds the text, cleaned to one line of at most 120 bytes; kNotString: there, not a string).
+	// It never fails the parse: a local build passes or fails the check on its hashes like any other.
+	std::string origin;
+	int buildOrigin;
+	Manifest() : format(0), buildOrigin(0) {}
 };
 
 // Parses a manifest's text: format first (kUnknownFormat for any number other than 1, kMissingField without one),
 // then the required fields (release, x86_dlls: a non-empty array of at most 16 objects {sha256, origin}, x64_dll.file,
 // x64_dll.sha256, purity.file, purity.sha256; built.* optional). why = one line naming the field or the JSON position.
+// Check's Result::why (the boot's pack line) names it: "DLL build official" or "DLL build local (<origin>)" (ticket 0953).
 Status ParseManifest(const std::string& text, Manifest& m, std::string& why);
 
 // SHA-256 of a file, lower-case hex. keep != NULL: the file stays open without write sharing and *keep receives the

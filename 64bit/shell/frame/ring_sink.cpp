@@ -9,6 +9,8 @@
 #include "ring_sink.h"
 #include <d3d11_4.h>
 #include <dxgi1_2.h>
+#include <d3dcompiler.h>
+#pragma comment(lib, "d3dcompiler.lib")
 
 namespace vpframe {
 
@@ -18,6 +20,22 @@ using ring::SafeRelease;
 static const uint32_t kMaxDim = 16384;
 static const uint32_t kDepthNdcZ = 1;          // shell_shared.h VPDEPTH_NDC_Z
 static const double kCpuWaitLimitMs = 2000.0;  // CPU mode: a GPU that does not finish a frame in 2 s is an error
+
+// Ticket 0809: the resolve of a multisampled world into the slot. One full-screen triangle, two targets: the colour
+// weighted by each sample's alpha (rgb = sum(c * a) / sum(a), a = mean(a)), so that the composite's straight-alpha draw
+// of the resolved texel equals the mean of drawing each sample on its own (a plain mean would darken the world's
+// transparent edges); the depth is the nearest sample (NDC z, smaller = nearer, 1.0 = nothing drawn), so the EXE's later
+// draws lose to a server edge that covers any part of the pixel.
+static const char kResolveHlsl[] =
+	"Texture2DMS<float4> C : register(t0);\n"
+	"Texture2DMS<float> D : register(t1);\n"
+	"float4 VS(uint id : SV_VertexID) : SV_Position { float2 uv = float2((id << 1) & 2, id & 2); return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); }\n"
+	"struct O { float4 c : SV_Target0; float d : SV_Target1; };\n"
+	"O PS(float4 p : SV_Position) {\n"
+	"  int2 xy = int2(p.xy); uint w, h, n; C.GetDimensions(w, h, n);\n"
+	"  float3 rgb = 0; float a = 0; float d = 1;\n"
+	"  [loop] for (uint i = 0; i < n; ++i) { float4 c = C.Load(xy, i); rgb += c.rgb * c.a; a += c.a; d = min(d, D.Load(xy, i)); }\n"
+	"  O o; o.c = float4(a > 0 ? rgb / a : float3(0, 0, 0), a / n); o.d = d; return o; }\n";
 
 RingSink::RingSink() {}
 RingSink::~RingSink() { release(); }
@@ -62,12 +80,21 @@ bool RingSink::open(ID3D11Device* dev, ID3D11DeviceContext* ctx, const SinkConfi
 	// Fence (VPSYNC_FENCE): only when the device answers ID3D11Device5 / ID3D11DeviceContext4 and a shared fence can be made.
 	// A new fence per generation (newFence): when a process that opened a shared fence ends, Windows completes that
 	// fence to UINT64_MAX [L 2026-11-13, research renderer-in-server-design.md 4.4], so a fence never outlives its consumer.
-	if (SUCCEEDED(dev->QueryInterface(__uuidof(ID3D11Device5), (void**)&m_dev5)) &&
-		SUCCEEDED(ctx->QueryInterface(__uuidof(ID3D11DeviceContext4), (void**)&m_ctx4)))
+	// Ticket 0875: the failing step is kept (m_fenceWhy); the LOUD line comes with the first generation that falls back.
+	HRESULT qi = dev->QueryInterface(__uuidof(ID3D11Device5), (void**)&m_dev5);
+	if (SUCCEEDED(qi)) qi = ctx->QueryInterface(__uuidof(ID3D11DeviceContext4), (void**)&m_ctx4);
+	if (SUCCEEDED(qi) && m_testNoCtx4) qi = (HRESULT)m_testNoCtx4;   // test switch (stand-in only)
+	if (SUCCEEDED(qi))
 	{
-		if (!newFence()) m_log("ring sink: shared fence unavailable: CPU sync only");
+		if (!newFence())
+			m_log("ring sink: shared fence unavailable: CPU sync only (%s, hr 0x%08lX)", ring::SyncWhyText(m_fenceWhy), (unsigned long)m_fenceCode);
 	}
-	else m_log("ring sink: no ID3D11Device5/ID3D11DeviceContext4: CPU sync only");
+	else
+	{
+		SafeRelease(m_dev5); SafeRelease(m_ctx4);
+		m_fenceWhy = VPSYNCW_SRV_NO_CTX4; m_fenceCode = (uint32_t)qi;
+		m_log("ring sink: no ID3D11Device5/ID3D11DeviceContext4 (hr 0x%08lX): CPU sync only", (unsigned long)qi);
+	}
 	D3D11_QUERY_DESC qd = { D3D11_QUERY_EVENT, 0 };
 	if (FAILED(dev->CreateQuery(&qd, &m_doneQuery))) { m_log("ring sink: CreateQuery failed"); release(); return false; }
 
@@ -121,15 +148,20 @@ bool RingSink::newFence()
 	if (m_fenceShared) { CloseHandle(m_fenceShared); m_fenceShared = nullptr; }
 	SafeRelease(m_fence);
 	m_fenceValue = 0;
-	if (!m_dev5 || !m_ctx4) return false;
-	HRESULT hr = m_dev5->CreateFence(0, D3D11_FENCE_FLAG_SHARED, __uuidof(ID3D11Fence), (void**)&m_fence);
-	if (SUCCEEDED(hr)) hr = m_fence->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &m_fenceShared);
+	if (!m_dev5 || !m_ctx4) return false;   // m_fenceWhy stays VPSYNCW_SRV_NO_CTX4 (open)
+	// ticket 0875: m_testRefuseFence (stand-in only) answers CreateFence with that HRESULT, as a driver that refuses it
+	HRESULT hr = m_testRefuseFence ? (HRESULT)m_testRefuseFence
+		: m_dev5->CreateFence(0, D3D11_FENCE_FLAG_SHARED, __uuidof(ID3D11Fence), (void**)&m_fence);
+	uint32_t why = VPSYNCW_SRV_CREATE_FENCE;
+	if (SUCCEEDED(hr)) { why = VPSYNCW_SRV_SHARED_HANDLE; hr = m_fence->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &m_fenceShared); }
 	if (FAILED(hr))
 	{
-		m_log("ring sink: CreateFence(SHARED)/CreateSharedHandle failed 0x%08lX", hr);
+		m_fenceWhy = why; m_fenceCode = (uint32_t)hr;
+		m_log("ring sink: %s failed 0x%08lX", why == VPSYNCW_SRV_CREATE_FENCE ? "CreateFence(SHARED)" : "CreateSharedHandle", hr);
 		SafeRelease(m_fence); m_fenceShared = nullptr;
 		return false;
 	}
+	m_fenceWhy = VPSYNCW_NONE; m_fenceCode = 0;
 	return true;
 }
 
@@ -159,13 +191,205 @@ void RingSink::releaseTextures()
 {
 	for (auto& s : m_slots)
 	{
-		SafeRelease(s.rtv); SafeRelease(s.colour); SafeRelease(s.depth);
+		SafeRelease(s.rtv); SafeRelease(s.depthRtv); SafeRelease(s.colour); SafeRelease(s.depth);
 		if (s.hColour) { CloseHandle(s.hColour); s.hColour = nullptr; }
 		if (s.hDepth) { CloseHandle(s.hDepth); s.hDepth = nullptr; }
 	}
 	SafeRelease(m_dsv); SafeRelease(m_privDepth);
+	SafeRelease(m_msRtv); SafeRelease(m_msColourSrv); SafeRelease(m_msColour);
+	SafeRelease(m_msDsv); SafeRelease(m_msDepthSrv); SafeRelease(m_msDepth);
+	m_samples = 1;
 	m_haveRing = false;
 	m_slotCount = 0;
+}
+
+// Ticket 0809: the resolve's programs and timer queries (made at the first multisampled generation, kept until release()).
+void RingSink::releaseResolve()
+{
+	SafeRelease(m_rvs); SafeRelease(m_rps);
+	for (auto& t : m_rt) { SafeRelease(t.dis); SafeRelease(t.t0); SafeRelease(t.t1); t.pending = false; }
+	m_resolveTried = false;
+	m_rtNext = 0;
+}
+
+bool RingSink::resolveProgram()
+{
+	if (m_rvs && m_rps) return true;
+	if (m_resolveTried) return false;   // failed once on this device: single-sampled from now on (logged then)
+	m_resolveTried = true;
+	ID3DBlob* b = nullptr; ID3DBlob* e = nullptr;
+	HRESULT hr = D3DCompile(kResolveHlsl, sizeof(kResolveHlsl) - 1, "ring_resolve", nullptr, nullptr, "VS", "vs_4_1", 0, 0, &b, &e);
+	if (SUCCEEDED(hr)) hr = m_dev->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &m_rvs);
+	SafeRelease(b);
+	if (SUCCEEDED(hr))
+	{
+		SafeRelease(e);
+		hr = D3DCompile(kResolveHlsl, sizeof(kResolveHlsl) - 1, "ring_resolve", nullptr, nullptr, "PS", "ps_4_1", 0, 0, &b, &e);
+		if (SUCCEEDED(hr)) hr = m_dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &m_rps);
+		SafeRelease(b);
+	}
+	if (FAILED(hr))
+	{
+		m_log("LOUD: ring sink: the multisample resolve program was not made (0x%08lX%s%s): the world is drawn single-sampled (ticket 0809)",
+			(unsigned long)hr, e ? ": " : "", e ? (const char*)e->GetBufferPointer() : "");
+		SafeRelease(e); SafeRelease(m_rvs); SafeRelease(m_rps);
+		return false;
+	}
+	SafeRelease(e);
+	D3D11_QUERY_DESC qd = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 }, qt = { D3D11_QUERY_TIMESTAMP, 0 };
+	for (auto& t : m_rt)
+		if (FAILED(m_dev->CreateQuery(&qd, &t.dis)) || FAILED(m_dev->CreateQuery(&qt, &t.t0)) || FAILED(m_dev->CreateQuery(&qt, &t.t1)))
+		{ SafeRelease(t.dis); SafeRelease(t.t0); SafeRelease(t.t1); }
+	return true;
+}
+
+uint32_t RingSink::pickSamples(uint32_t want)
+{
+	uint32_t cap = m_cfg.maxSamples ? m_cfg.maxSamples : 1;
+	if (want > cap) want = cap;
+	if (want > D3D11_MAX_MULTISAMPLE_SAMPLE_COUNT) want = D3D11_MAX_MULTISAMPLE_SAMPLE_COUNT;
+	for (uint32_t n = want; n > 1; --n)
+	{
+		UINT qc = 0, qd = 0;
+		if (SUCCEEDED(m_dev->CheckMultisampleQualityLevels(DXGI_FORMAT_B8G8R8A8_UNORM, n, &qc)) && qc &&
+			SUCCEEDED(m_dev->CheckMultisampleQualityLevels(DXGI_FORMAT_D32_FLOAT, n, &qd)) && qd)
+			return n;
+	}
+	return 1;
+}
+
+bool RingSink::makeMsTargets(uint32_t w, uint32_t h, uint32_t n)
+{
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1; td.SampleDesc.Count = n; td.SampleDesc.Quality = 0;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	HRESULT hr = m_dev->CreateTexture2D(&td, nullptr, &m_msColour);
+	if (SUCCEEDED(hr)) hr = m_dev->CreateRenderTargetView(m_msColour, nullptr, &m_msRtv);
+	if (SUCCEEDED(hr)) hr = m_dev->CreateShaderResourceView(m_msColour, nullptr, &m_msColourSrv);
+	if (SUCCEEDED(hr))
+	{
+		td.Format = DXGI_FORMAT_R32_TYPELESS;
+		td.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+		hr = m_dev->CreateTexture2D(&td, nullptr, &m_msDepth);
+	}
+	if (SUCCEEDED(hr))
+	{
+		D3D11_DEPTH_STENCIL_VIEW_DESC dv = {};
+		dv.Format = DXGI_FORMAT_D32_FLOAT; dv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DMS;
+		hr = m_dev->CreateDepthStencilView(m_msDepth, &dv, &m_msDsv);
+	}
+	if (SUCCEEDED(hr))
+	{
+		D3D11_SHADER_RESOURCE_VIEW_DESC sv = {};
+		sv.Format = DXGI_FORMAT_R32_FLOAT; sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+		hr = m_dev->CreateShaderResourceView(m_msDepth, &sv, &m_msDepthSrv);
+	}
+	for (uint32_t s = 0; s < m_slotCount && SUCCEEDED(hr); ++s)
+		hr = m_dev->CreateRenderTargetView(m_slots[s].depth, nullptr, &m_slots[s].depthRtv);
+	if (FAILED(hr))
+	{
+		m_log("LOUD: ring sink: %u-sample targets %ux%u not made (0x%08lX): the world is drawn single-sampled (ticket 0809)", n, w, h,
+			(unsigned long)hr);
+		SafeRelease(m_msRtv); SafeRelease(m_msColourSrv); SafeRelease(m_msColour);
+		SafeRelease(m_msDsv); SafeRelease(m_msDepthSrv); SafeRelease(m_msDepth);
+		for (auto& s : m_slots) SafeRelease(s.depthRtv);
+		return false;
+	}
+	return true;
+}
+
+// Ticket 0809: the multisampled world into slot s (colour and depth in one pass). The pipeline state this touches is
+// saved and put back, so the host's next frame starts from what it left (as the single-sampled path's CopyResource).
+void RingSink::resolveInto(int s)
+{
+	ID3D11DeviceContext* c = m_ctx;
+	// saved state
+	ID3D11RenderTargetView* oRtv[2] = {}; ID3D11DepthStencilView* oDsv = nullptr;
+	c->OMGetRenderTargets(2, oRtv, &oDsv);
+	ID3D11BlendState* oBlend = nullptr; float oFactor[4] = {}; UINT oMask = 0;
+	c->OMGetBlendState(&oBlend, oFactor, &oMask);
+	ID3D11DepthStencilState* oDs = nullptr; UINT oRef = 0;
+	c->OMGetDepthStencilState(&oDs, &oRef);
+	ID3D11RasterizerState* oRs = nullptr; c->RSGetState(&oRs);
+	UINT nVp = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+	D3D11_VIEWPORT oVp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+	c->RSGetViewports(&nVp, oVp);
+	ID3D11InputLayout* oIl = nullptr; c->IAGetInputLayout(&oIl);
+	D3D11_PRIMITIVE_TOPOLOGY oTopo = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED; c->IAGetPrimitiveTopology(&oTopo);
+	ID3D11VertexShader* oVs = nullptr; c->VSGetShader(&oVs, nullptr, nullptr);
+	ID3D11PixelShader* oPs = nullptr; c->PSGetShader(&oPs, nullptr, nullptr);
+	ID3D11GeometryShader* oGs = nullptr; c->GSGetShader(&oGs, nullptr, nullptr);
+	ID3D11HullShader* oHs = nullptr; c->HSGetShader(&oHs, nullptr, nullptr);
+	ID3D11DomainShader* oDsh = nullptr; c->DSGetShader(&oDsh, nullptr, nullptr);
+	ID3D11ShaderResourceView* oSrv[2] = {}; c->PSGetShaderResources(0, 2, oSrv);
+
+	ResolveTimer* t = nullptr;
+	if (m_rt[m_rtNext].dis && !m_rt[m_rtNext].pending) t = &m_rt[m_rtNext];
+	if (t) { c->Begin(t->dis); c->End(t->t0); }
+
+	ID3D11RenderTargetView* rts[2] = { m_slots[s].rtv, m_slots[s].depthRtv };
+	c->OMSetRenderTargets(2, rts, nullptr);
+	c->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+	c->OMSetDepthStencilState(nullptr, 0);
+	c->RSSetState(nullptr);
+	D3D11_VIEWPORT vp = { 0, 0, (float)m_w, (float)m_h, 0, 1 };
+	c->RSSetViewports(1, &vp);
+	c->IASetInputLayout(nullptr);
+	c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	c->VSSetShader(m_rvs, nullptr, 0);
+	c->PSSetShader(m_rps, nullptr, 0);
+	c->GSSetShader(nullptr, nullptr, 0);
+	c->HSSetShader(nullptr, nullptr, 0);
+	c->DSSetShader(nullptr, nullptr, 0);
+	ID3D11ShaderResourceView* srv[2] = { m_msColourSrv, m_msDepthSrv };
+	c->PSSetShaderResources(0, 2, srv);
+	c->Draw(3, 0);
+	ID3D11ShaderResourceView* none[2] = {};
+	c->PSSetShaderResources(0, 2, none);
+	c->OMSetRenderTargets(0, nullptr, nullptr);
+
+	if (t) { c->End(t->t1); c->End(t->dis); t->pending = true; m_rtNext = (m_rtNext + 1) % 4; }
+
+	// put back
+	c->PSSetShaderResources(0, 2, oSrv);
+	c->OMSetRenderTargets(2, oRtv, oDsv);
+	c->OMSetBlendState(oBlend, oFactor, oMask);
+	c->OMSetDepthStencilState(oDs, oRef);
+	c->RSSetState(oRs);
+	if (nVp) c->RSSetViewports(nVp, oVp);
+	c->IASetInputLayout(oIl);
+	c->IASetPrimitiveTopology(oTopo);
+	c->VSSetShader(oVs, nullptr, 0);
+	c->PSSetShader(oPs, nullptr, 0);
+	c->GSSetShader(oGs, nullptr, 0);
+	c->HSSetShader(oHs, nullptr, 0);
+	c->DSSetShader(oDsh, nullptr, 0);
+	for (auto* p : oSrv) SafeRelease(p);
+	for (auto* p : oRtv) SafeRelease(p);
+	SafeRelease(oDsv); SafeRelease(oBlend); SafeRelease(oDs); SafeRelease(oRs); SafeRelease(oIl);
+	SafeRelease(oVs); SafeRelease(oPs); SafeRelease(oGs); SafeRelease(oHs); SafeRelease(oDsh);
+
+	// earlier timings that have landed (never waits)
+	for (auto& r : m_rt)
+	{
+		if (!r.pending) continue;
+		D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj = {}; UINT64 a = 0, b = 0;
+		if (c->GetData(r.dis, &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
+		const bool ok = c->GetData(r.t0, &a, sizeof(a), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
+			c->GetData(r.t1, &b, sizeof(b), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
+		r.pending = false;
+		if (ok && !dj.Disjoint && dj.Frequency && b >= a) { m_rtSumMs += (double)(b - a) * 1000.0 / (double)dj.Frequency; m_rtN++; }
+	}
+}
+
+double RingSink::takeResolveGpuMs(int64_t* frames)
+{
+	const double ms = m_rtN ? m_rtSumMs / (double)m_rtN : -1.0;
+	if (frames) *frames = m_rtN;
+	m_rtSumMs = 0; m_rtN = 0;
+	return ms;
 }
 
 static bool MakeShared(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& td, const wchar_t* name, ID3D11Texture2D*& tex, HANDLE& h,
@@ -181,7 +405,19 @@ static bool MakeShared(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& td, const 
 	return true;
 }
 
-bool RingSink::regenerate(uint32_t slots, uint32_t w, uint32_t h, uint32_t sync, uint32_t exePid, uint32_t reqSeq)
+// Ticket 0875: false only when the process is known to have ended (no such pid, or its handle is signalled); a process
+// this one may not open counts as alive.
+static bool ProcessAlive(uint32_t pid)
+{
+	HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+	if (!h) return GetLastError() != ERROR_INVALID_PARAMETER;
+	const bool alive = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+	CloseHandle(h);
+	return alive;
+}
+
+bool RingSink::regenerate(uint32_t slots, uint32_t w, uint32_t h, uint32_t sync, uint32_t exePid, uint32_t reqSeq, uint32_t reqWhy,
+	uint32_t reqCode, uint32_t reqSamples)
 {
 	VPFrameRing* rg = VPFRAME_RING(m_sec);
 	// Answer "no ring" first, so the consumer never pairs the old generation's names with new slot records.
@@ -208,9 +444,14 @@ bool RingSink::regenerate(uint32_t slots, uint32_t w, uint32_t h, uint32_t sync,
 	}
 	uint32_t useSync = (sync == VPSYNC_CPU) ? VPSYNC_CPU : VPSYNC_FENCE;
 	uint32_t handleInExe = 0;
+	// ticket 0875: why this generation runs CPU sync (VPFrameSyncWhy) and the failing call's code
+	uint32_t why = VPSYNCW_NONE, whyCode = 0;
+	bool exeGone = false;   // the EXE named by the request has ended: its CPU generation is no fallback (no LOUD line)
+	if (useSync == VPSYNC_CPU) { why = reqWhy ? reqWhy : VPSYNCW_CONFIG; whyCode = reqWhy ? reqCode : 0; }
 	if (useSync == VPSYNC_FENCE)
 	{
-		if (!exePid || !newFence()) useSync = VPSYNC_CPU;
+		if (!exePid) { useSync = VPSYNC_CPU; why = VPSYNCW_SRV_NO_EXE_PID; }
+		else if (!newFence()) { useSync = VPSYNC_CPU; why = m_fenceWhy ? m_fenceWhy : VPSYNCW_SRV_CREATE_FENCE; whyCode = m_fenceCode; }
 		else
 		{
 			HANDLE hp = OpenProcess(PROCESS_DUP_HANDLE, FALSE, exePid);
@@ -219,8 +460,14 @@ bool RingSink::regenerate(uint32_t slots, uint32_t w, uint32_t h, uint32_t sync,
 				handleInExe = (uint32_t)(uintptr_t)dup;
 			else
 			{
-				m_log("ring sink: fence handle not duplicated into pid %u (%lu): CPU sync for this generation", exePid, GetLastError());
-				useSync = VPSYNC_CPU;
+				const DWORD err = GetLastError();
+				// ticket 0875 [L 2026-11-28 test_lockstep]: when the EXE ends, its fence completes to UINT64_MAX, tick()
+				// regenerates for the same request, and the duplicate into the ended (or ending) EXE fails (error 5): that
+				// is the game's end, not a driver's refusal
+				exeGone = !ProcessAlive(exePid);
+				m_log("ring sink: fence handle not duplicated into pid %u (%lu): CPU sync for this generation%s", exePid, err,
+					exeGone ? " (that process has ended)" : "");
+				useSync = VPSYNC_CPU; why = VPSYNCW_SRV_DUPLICATE; whyCode = err;
 			}
 			if (hp) CloseHandle(hp);
 		}
@@ -235,6 +482,11 @@ bool RingSink::regenerate(uint32_t slots, uint32_t w, uint32_t h, uint32_t sync,
 	bool ok = true;
 	// ticket 0862: the two extra bind flags below are for DXVK only; on Windows the textures stay as they were
 	const bool dxvk = ring::UnderWine();
+	// ticket 0809: the world's sample count (the request's, capped by maxSamples and the device); with more than 1 the slot
+	// depth is also a render target (the resolve writes it) and the host draws into private multisampled targets
+	m_askSamples = reqSamples ? reqSamples : 1;
+	uint32_t nSamples = m_askSamples > 1 ? pickSamples(m_askSamples) : 1;
+	if (nSamples > 1 && !resolveProgram()) nSamples = 1;
 	for (uint32_t s = 0; s < slots && ok; ++s)
 	{
 		wchar_t n[256];
@@ -245,7 +497,7 @@ bool RingSink::regenerate(uint32_t slots, uint32_t w, uint32_t h, uint32_t sync,
 		td.Format = DXGI_FORMAT_R32_FLOAT;
 		// under Wine also a render target: end()'s CopyResource from the D32 depth is a draw in DXVK (Wine, Proton), which
 		// needs a colour attachment, and DXVK cannot add that usage to a shared image later (the copy then does nothing)
-		td.BindFlags = D3D11_BIND_SHADER_RESOURCE | (dxvk ? D3D11_BIND_RENDER_TARGET : 0u);
+		td.BindFlags = D3D11_BIND_SHADER_RESOURCE | ((dxvk || nSamples > 1) ? D3D11_BIND_RENDER_TARGET : 0u);
 		if (ok) ok = ring::TexName(n, 256, m_base, pid, gen, s, L'D') && MakeShared(m_dev, td, n, m_slots[s].depth, m_slots[s].hDepth, m_log);
 	}
 	if (ok)
@@ -275,6 +527,8 @@ bool RingSink::regenerate(uint32_t slots, uint32_t w, uint32_t h, uint32_t sync,
 		return false;
 	}
 	m_slotCount = slots; m_w = w; m_h = h; m_sync = useSync;
+	m_samples = 1;
+	if (nSamples > 1 && makeMsTargets(w, h, nSamples)) m_samples = nSamples;   // else single-sampled (LOUD line logged)
 	SeqBegin(&rg->seq);
 	rg->generation = gen;
 	rg->slotCount = slots;
@@ -287,6 +541,9 @@ bool RingSink::regenerate(uint32_t slots, uint32_t w, uint32_t h, uint32_t sync,
 	rg->adapterLuid = m_cfg.adapterLuid;
 	rg->srvFenceHandleInExe = handleInExe;
 	rg->exePidForHandle = handleInExe ? exePid : 0;
+	rg->syncWhy = useSync == VPSYNC_CPU ? why : VPSYNCW_NONE;   // ticket 0875
+	rg->syncWhyCode = useSync == VPSYNC_CPU ? whyCode : 0;
+	rg->drawSamples = m_samples;   // ticket 0809
 	// the textures' NT handles in this process, kept open until releaseTextures(): the composite duplicates them from here
 	for (uint32_t s = 0; s < VPFRAME_MAX_SLOTS; ++s)
 	{
@@ -295,8 +552,40 @@ bool RingSink::regenerate(uint32_t slots, uint32_t w, uint32_t h, uint32_t sync,
 	}
 	SeqEnd(&rg->seq);
 	m_haveRing = true;
-	m_log("ring sink: generation %u: %u slots %ux%u sync %s (fence handle 0x%x in pid %u), answers request %u", gen, slots, w, h,
-		useSync == VPSYNC_FENCE ? "fence" : "cpu", handleInExe, handleInExe ? exePid : 0, reqSeq);
+	if (useSync == VPSYNC_FENCE) { why = VPSYNCW_NONE; whyCode = 0; }
+	m_why = why; m_whyCode = whyCode;
+	const bool fallback = ring::SyncWhyIsFallback(why) && !exeGone;
+	char because[200] = "";
+	if (fallback) _snprintf_s(because, _TRUNCATE, " (%s, %s 0x%08lX)", ring::SyncWhyText(why), ring::SyncWhyCodeName(why), (unsigned long)whyCode);
+	else if (why) _snprintf_s(because, _TRUNCATE, " (%s)", ring::SyncWhyText(why));
+	m_log("ring sink: generation %u: %u slots %ux%u sync %s%s (fence handle 0x%x in pid %u), answers request %u", gen, slots, w, h,
+		useSync == VPSYNC_FENCE ? "fence" : "cpu", because, handleInExe, handleInExe ? exePid : 0, reqSeq);
+	// ticket 0809: the world's sample count, when the request asked for more than one (a plain line once per distinct answer)
+	if (m_askSamples > 1 && (m_samples != m_loggedSamples))
+	{
+		m_loggedSamples = m_samples;
+		m_log("ring sink: generation %u: the world is drawn at %u samples and resolved into the slots (the composite's scene "
+			"target has %u; render_msaa_max %u) (ticket 0809)", gen, m_samples, m_askSamples, m_cfg.maxSamples);
+	}
+	// ticket 0875 (epic 0686 F1): a fallback to CPU sync is LOUD, once per distinct reason of this sink (a resize makes a
+	// generation with the same reason: the plain line above); the fence's return after one is a plain line
+	if (fallback)
+	{
+		m_cpuFallbacks++;
+		if (why != m_loudWhy || whyCode != m_loudCode)
+		{
+			m_loudWhy = why; m_loudCode = whyCode;
+			m_log("LOUD: ring sync: generation %u runs CPU sync, not the fence: %s (%s 0x%08lX; %s); the server's whole GPU time of every "
+				"frame is now on the lockstep chain, about +2.8 ms a frame on NVIDIA (ticket 0875)", gen, ring::SyncWhyText(why),
+				ring::SyncWhyCodeName(why), (unsigned long)whyCode,
+				why <= VPSYNCW_EXE_OPEN_FENCE ? "the EXE's request named it" : "the server's own step");
+		}
+	}
+	else if (useSync == VPSYNC_FENCE && m_loudWhy)
+	{
+		m_log("ring sync: generation %u runs the fence again (after CPU sync: %s)", gen, ring::SyncWhyText(m_loudWhy));
+		m_loudWhy = VPSYNCW_NONE; m_loudCode = 0;
+	}
 	return true;
 }
 
@@ -315,19 +604,21 @@ void RingSink::tick(int64_t nowQpc)
 			// Completed beyond what we signalled: a process that opened the fence ended (Windows completes it to
 			// UINT64_MAX), so it no longer orders anything. Same request, new generation, new fence.
 			m_log("ring sink: fence completed 0x%llX beyond the signalled %llu (its consumer ended): new generation", done, m_fenceValue);
-			if (!regenerate(m_slotCount, m_w, m_h, VPSYNC_FENCE, pub->exePid, m_ackReqSeq)) srv->drawErrorsTotal++;
+			if (!regenerate(m_slotCount, m_w, m_h, VPSYNC_FENCE, pub->exePid, m_ackReqSeq, 0, 0, m_askSamples)) srv->drawErrorsTotal++;
 			return;
 		}
 	}
 	uint32_t rs = pub->reqSeq;
 	MemoryBarrier();
 	uint32_t slots = pub->reqSlots, w = pub->reqWidth, h = pub->reqHeight, sync = pub->reqSync, exePid = pub->exePid;
+	uint32_t reqWhy = pub->reqSyncWhy, reqCode = pub->reqSyncCode;   // ticket 0875
+	uint32_t reqSamples = pub->reqSamples;                           // ticket 0809 (0 from a composite before it = 1)
 	MemoryBarrier();
 	if (pub->reqSeq != rs || rs == 0) return;      // being written, or no request yet
 	if (rs == m_ackReqSeq) return;                // answered (a failed answer is retried only on a new request)
 	if (!slots) slots = m_cfg.slots;
-	if (!sync) sync = m_cfg.sync;
-	if (!regenerate(slots, w, h, sync, exePid, rs))
+	if (!sync) { sync = m_cfg.sync; reqWhy = reqCode = 0; }
+	if (!regenerate(slots, w, h, sync, exePid, rs, reqWhy, reqCode, reqSamples))
 		srv->drawErrorsTotal++;
 }
 
@@ -361,9 +652,10 @@ SinkStatus RingSink::begin(const FrameInfo& f, FrameTargets& out)
 		}
 		m_begun = s;
 		m_beginQpc = Qpc();
-		out.colour = m_slots[s].rtv;
-		out.depth = m_dsv;
+		out.colour = m_samples > 1 ? m_msRtv : m_slots[s].rtv;   // ticket 0809: the multisampled targets, resolved at end()
+		out.depth = m_samples > 1 ? m_msDsv : m_dsv;
 		out.width = m_w; out.height = m_h;
+		out.samples = m_samples;
 		return SinkStatus::Ok;
 	}
 	VPFRAME_SERVER(m_sec)->skippedBusyTotal++;
@@ -382,7 +674,10 @@ SinkStatus RingSink::end(const FrameInfo& f, const DrawReport& rep)
 	if (!m_sec || m_begun < 0) return SinkStatus::Error;
 	int s = m_begun;
 	VPFrameSlot* r = VPFRAME_SLOT(m_sec, s);
-	m_ctx->CopyResource(m_slots[s].depth, m_privDepth);   // D32 -> R32F (one typeless family): the slot's NDC z
+	if (m_samples > 1)
+		resolveInto(s);                                    // ticket 0809: colour and depth of the multisampled world
+	else
+		m_ctx->CopyResource(m_slots[s].depth, m_privDepth);   // D32 -> R32F (one typeless family): the slot's NDC z
 	uint64_t fv = 0;
 	if (m_sync == VPSYNC_FENCE)
 	{
@@ -458,6 +753,8 @@ void RingSink::release()
 {
 	if (m_begun >= 0) abandon();
 	releaseTextures();
+	releaseResolve();   // ticket 0809
+	m_rtSumMs = 0; m_rtN = 0; m_loggedSamples = 0;
 	if (m_sec)
 	{
 		VPFrameServer* srv = VPFRAME_SERVER(m_sec);

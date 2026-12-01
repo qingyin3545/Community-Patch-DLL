@@ -561,6 +561,192 @@ void TestBridgePlacer()
 	      !IsBridgeTexture("great_wall_diff.dds") && !IsBridgeTexture(""));
 }
 
+// Ticket 0892 (D328): FixPillageAtOnce for our layout. 1 (the default): a pillage and a repair change the plot's band at
+// once; 0: the band keeps the pillaged state the load's first read saw until a new load; a plot whose route goes and comes
+// back is made afresh. The choice is read from RoadLayoutChoiceSlot() when the producer is made.
+static rx::Band BandAt(const RoadLayoutProducer& p, uint32_t x, uint32_t y) { return (rx::Band)p.input().plots[y * W + x].band; }
+
+void TestPillageLatch()
+{
+	const RoadLayoutChoice saved = RoadLayoutChoiceSlot();
+	SceneRoadsOptions o;
+	o.threaded = false;
+	SrvFeed::Batch b;
+	b.width = W;
+	b.height = H;
+	b.changedPlots.push_back(4 * W + 4);
+	for(int atOnce = 1; atOnce >= 0; --atOnce)
+	{
+		RoadLayoutChoiceSlot() = saved;
+		RoadLayoutChoiceSlot().pillageAtOnce = atOnce;
+		Log log;
+		TableSrc src;
+		src.rec = Table();
+		src.rec[4 * W + 7].routeState = 2;   // (7,4) pillaged in the save
+		RoadLayoutProducer p;
+		p.setLog(&Log::Fn, &log);
+		p.setOptions(o);
+		p.setTable(src.fn());
+		CHECK(p.choice().pillageAtOnce == atOnce);
+		CHECK((RoadLayoutChoiceText(p.choice()).find("FixPillageAtOnce 0") != std::string::npos) == (atOnce == 0));
+		p.setWorld(kWorld, 1, false, 0.0f, 0.0f);
+		CHECK(p.settle(5000) && p.productions == 1);
+		CHECK(BandAt(p, 4, 4) == rx::kBandRoad && BandAt(p, 7, 4) == rx::kBandRoadPillaged);   // the load's state either way
+		// pillage (4,4) and the railroad (5,6) (the pillaged bit), repair (7,4)
+		src.rec[4 * W + 4].routeState = 2;
+		src.rec[6 * W + 5].flags |= 4;
+		src.rec[4 * W + 7].routeState = 0;
+		b.snapshotGen = src.gen;
+		const bool changed = p.onBatch(b);
+		CHECK(changed == (atOnce == 1));   // off: every band held, so nothing to produce (negative of on)
+		CHECK(p.settle(5000) && p.productions == (atOnce ? 2 : 1));
+		if(atOnce)
+		{
+			CHECK(BandAt(p, 4, 4) == rx::kBandRoadPillaged && BandAt(p, 5, 6) == rx::kBandRailPillaged &&
+			      BandAt(p, 7, 4) == rx::kBandRoad);
+			CHECK(p.pillageHeld == 0);
+		}
+		else
+		{
+			CHECK(BandAt(p, 4, 4) == rx::kBandRoad && BandAt(p, 5, 6) == rx::kBandRail && BandAt(p, 7, 4) == rx::kBandRoadPillaged);
+			CHECK(p.pillageHeld == 3);
+			// another change still reads through: (8,4) road to railroad, its pillaged state unchanged
+			src.rec[4 * W + 8].route = 1;
+			src.rec[4 * W + 8].routeState = 1;
+			CHECK(p.onBatch(b) && p.settle(5000) && p.productions == 2 && BandAt(p, 8, 4) == rx::kBandRail);
+			CHECK(log.count("held at the load's pillaged state (FixPillageAtOnce 0)") == 1);
+			// the route of (4,4) removed and built again pillaged: made afresh, so drawn pillaged
+			src.rec[4 * W + 4].route = -1;
+			src.rec[4 * W + 4].routeState = 8;
+			CHECK(p.onBatch(b) && p.settle(5000) && BandAt(p, 4, 4) == rx::kBandNone);
+			src.rec[4 * W + 4].route = 0;
+			src.rec[4 * W + 4].routeState = 2;
+			CHECK(p.onBatch(b) && p.settle(5000) && BandAt(p, 4, 4) == rx::kBandRoadPillaged);
+			// a new load: every plot as the table has it now
+			p.setWorld(kWorld, 2, false, 0.0f, 0.0f);
+			CHECK(p.settle(5000));
+			CHECK(BandAt(p, 5, 6) == rx::kBandRailPillaged && BandAt(p, 7, 4) == rx::kBandRoad && p.pillageHeld == 0);
+		}
+	}
+	RoadLayoutChoiceSlot() = saved;
+}
+
+// Ticket 0979: the rubble silhouettes. loadRubbleFrom reads the route albedo through the given reader (on the worker when
+// threaded); productions wait for it, so the first one already has them; a failed read is LOUD and the stamps keep the
+// keep-outs alone. The albedo here is a synthetic DXT3 (a clear 512 x 256 texture with an opaque rectangle inside the
+// railroad's rubble box): no game file (D83).
+static std::vector<uint8_t> SyntheticAlbedo()
+{
+	const uint32_t tw = 512, th = 256;
+	std::vector<uint8_t> b(128, 0);
+	auto put = [&b](size_t off, uint32_t v) { memcpy(b.data() + off, &v, 4); };
+	memcpy(b.data(), "DDS ", 4);
+	put(4, 124);
+	put(12, th);
+	put(16, tw);
+	put(76, 32);
+	put(80, 4);
+	memcpy(b.data() + 84, "DXT3", 4);
+	for(uint32_t by = 0; by < th / 4; ++by)
+		for(uint32_t bx = 0; bx < tw / 4; ++bx)
+		{
+			uint8_t blk[16] = {0};
+			for(int i = 0; i < 16; ++i)
+			{
+				const uint32_t x = bx * 4 + (i & 3), y = by * 4 + (i >> 2);
+				if(x >= 200 && x < 260 && y >= 152 && y < 188)
+					blk[i / 2] |= (uint8_t)(15 << (4 * (i & 1)));
+			}
+			b.insert(b.end(), blk, blk + 16);
+		}
+	return b;
+}
+
+struct RubbleCount
+{
+	int tris = 0, outside = 0;
+};
+static RubbleCount RailRubble(const RoadLayoutProducer& p, uint32_t plot, const rx::RubbleSilhouette& sh)
+{
+	RubbleCount c;
+	const rx::RubbleLook* rb = rx::rubbleLook(rx::kBandRailPillaged);
+	const rx::RoadDecals& r = p.decals();
+	for(size_t k = 0; k < r.decals.size(); ++k)
+	{
+		if(r.owner[k] != plot)
+			continue;
+		const c5r::decal::Decal& d = r.decals[k];
+		for(uint32_t v = d.firstVertex; v + 2 < d.firstVertex + d.vertexCount; v += 3)
+		{
+			float uc = 0, vc = 0;
+			for(uint32_t e = 0; e < 3; ++e)
+			{
+				uc += c5r::bake::halfToFloat(r.vertices[v + e].u) / 3;
+				vc += c5r::bake::halfToFloat(r.vertices[v + e].v) / 3;
+			}
+			if(!(uc > rb->u0 && uc < rb->u1 && vc > rb->v0 && vc < rb->v1))
+				continue;
+			c.tris++;
+			c.outside += sh.filled(uc, vc) ? 0 : 1;
+		}
+	}
+	return c;
+}
+
+void TestRubbleSilhouette(bool threaded)
+{
+	const std::vector<uint8_t> dds = SyntheticAlbedo();
+	rx::RubbleSilhouettes ref;
+	CHECK(rx::rubbleSilhouettesFromDds(dds.data(), dds.size(), ref).ok());
+	SceneRoadsOptions o;
+	o.threaded = threaded;
+	const uint32_t plot = 6 * W + 5;   // the railroad's middle plot, pillaged
+	RubbleCount with, without;
+	for(int ok = 1; ok >= 0; --ok)
+	{
+		Log log;
+		TableSrc src;
+		src.rec = Table();
+		src.rec[plot].flags |= 4;
+		RoadLayoutProducer p;
+		p.setLog(&Log::Fn, &log);
+		p.setOptions(o);
+		p.setTable(src.fn());
+		int reads = 0;
+		std::string asked;
+		p.loadRubbleFrom([&](const char* name, std::vector<uint8_t>& bytes, std::string& origin, std::string& why) -> bool {
+			reads++;
+			asked = name;
+			if(!ok)
+				return why = "test: no such file", false;
+			bytes = dds;
+			origin = "test";
+			return true;
+		});
+		CHECK(p.rubblePending() == threaded);   // not threaded: read at once
+		p.setWorld(kWorld, 1, false, 0.0f, 0.0f);
+		CHECK(p.settle(5000));
+		CHECK(!p.rubblePending() && reads == 1 && asked == rx::kRouteTextures[0]);
+		CHECK(p.productions == 1);   // the first production waited for the read (none made without it)
+		CHECK(p.rubbleLoads == 1 && p.rubbleErrors == (ok ? 0 : 1));
+		CHECK((p.style().rubble != nullptr) == (ok == 1));
+		CHECK(log.count("roadlayout: rubble silhouettes from test") == ok);
+		CHECK(log.count("LOUD: roadlayout: no rubble silhouettes") == 1 - ok);
+		char tl[1024];
+		p.totalsLine(tl, sizeof(tl));
+		CHECK(strstr(tl, ok ? "rubble_silhouettes=1 rubble_reads=1 rubble_err=0" : "rubble_silhouettes=0 rubble_reads=1 rubble_err=1") != nullptr);
+		(ok ? with : without) = RailRubble(p, plot, ref.band[1]);
+		// a null reader: nothing pending, nothing read
+		RoadLayoutProducer q;
+		q.setOptions(o);
+		q.loadRubbleFrom(nullptr);
+		CHECK(!q.rubblePending() && q.rubbleLoads == 0);
+	}
+	// with the silhouette every rubble triangle lies inside it; without it (the failed read) the stamp covers clear texels
+	CHECK(with.tris > 0 && with.outside == 0);
+	CHECK(without.tris > 0 && without.outside > 0);
+}
+
 void TestFactory()
 {
 	std::unique_ptr<SceneRoads> r = MakeSceneRoadsImpl();
@@ -581,6 +767,9 @@ int main()
 	TestProducerClear();
 	TestCutOverlay();
 	TestBridgePlacer();
+	TestPillageLatch();
+	TestRubbleSilhouette(false);
+	TestRubbleSilhouette(true);
 	TestFactory();
 #ifdef EXTRAS_TEST_INJECT_FAIL
 	CHECK(false);

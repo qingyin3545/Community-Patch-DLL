@@ -11,8 +11,12 @@ Sources: the x64 commit as a plain copy (git archive) when its source fingerprin
 accepts it as the pinned source), else a detached worktree of the fork built with --unlocked; the 32-bit plain build in
 a detached worktree (version "... Clean", as the pins); the -ia build in a git archive with the instruments patch
 applied and update_commit_id.bat stubbed (9045's build9045.py). The instruments patch is --ia-patch when given, else
+the pin's own patch (ticket 0825: tools/release/ia/ia-<pin>.patch whose pin is the i0 commit or has its tree), else
 chosen by the i0 commit's base (issue 0310, IA_PATCHES): the patch resolved on the newest upstream base the i0 commit
-contains, 9045's for 5.4.8-based pins and 3515's when the i0 tree is upstream master's. A narrowing-gate failure of the x64 build is a stop of
+contains, 9045's for 5.4.8-based pins and 3515's when the i0 tree is upstream master's. The pick is checked with
+`git apply --check` (tools/release/iapatch.py) at the stage's start, before anything is compiled, and in the driver's
+preflight when the i0 commit is known before the run (ticket 0825): a patch that does not apply is a stop of CL step 3
+naming every rejected hunk. A narrowing-gate failure of the x64 build is a stop of
 CL step 7 with the new sites. Each of the three builds is recorded as it finishes, so a rerun with the same inputs
 resumes at the build that did not finish.
 
@@ -54,6 +58,7 @@ import tarfile
 import time
 from pathlib import Path
 
+import iapatch
 from take_release import REPO, StageResult, release_settings, sha256_file
 from stages import _common
 from stages.lock import lock_text
@@ -65,7 +70,8 @@ LLVM_BIN = 'C:\\Program Files\\LLVM\\bin'
 # no --ia-patch (config ia_patch = BY_BASE) the -ia step takes the patch whose base is the newest of these that the i0
 # commit contains (merge-base --is-ancestor in the fork): a 5.4.8-based pin contains only Release-5.4.8, an i0 branch
 # cut from upstream master contains ba8aafdca too. A newer master or release that 3515's patch no longer applies to
-# stops at ia-apply (CL 3) as before: resolve it, then add its row here or pass --ia-patch.
+# stops at ia-apply (CL 3) as before: resolve it, then add its row here or pass --ia-patch. Ticket 0825: these rows
+# are the fallback; a pin's own patch (tools/release/ia/ia-<pin>.patch) wins, and the pick is checked before any compile.
 BY_BASE = 'by-base'
 IA_PATCHES = (
     {'name': '9045', 'base': '7307aefdf985a4f401a7996a896283557b896e2b', 'base_name': 'Release-5.4.8',
@@ -224,10 +230,17 @@ def ia_candidates(ctx):
     return ctx.config.get('ia_patches') or IA_PATCHES   # config ia_patches: a test hook
 
 
+def ia_dir(ctx) -> Path:
+    """The per-pin instruments patches (ticket 0825); config ia_dir: a test hook."""
+    return Path(ctx.config.get('ia_dir') or iapatch.IA_DIR)
+
+
 def inputs(ctx):
     ia = ctx.config.get('ia_patch') or BY_BASE
     if ia == BY_BASE:
         sha = {c['name']: sha256_file(c['patch']) if Path(c['patch']).is_file() else None for c in ia_candidates(ctx)}
+        for _pin, p in iapatch.pin_patches(ia_dir(ctx)):   # ticket 0825: the per-pin patches are inputs too
+            sha[p.name] = sha256_file(p)
     else:
         sha = sha256_file(ia) if Path(ia).is_file() else None
     inp = {'jobs': ctx.config.get('jobs'), 'ia_patch': str(ia), 'ia_patch_sha256': sha, 'ia': ctx.config.get('ia', True)}
@@ -280,18 +293,67 @@ def pick_ia_patch(ctx, i0c):
     if given != BY_BASE:
         return Path(given), 'given (--ia-patch)'
 
-    def contains(base, commit):
-        return ctx.git('merge-base', '--is-ancestor', base, commit, check=False) is not None
-    cands = ia_candidates(ctx)
-    inside = [c for c in cands if contains(c['base'], i0c)]
-    newest = [c for c in inside if all(o is c or contains(o['base'], c['base']) for o in inside)]
-    if not newest:
-        bases = ', '.join(f"{c['base_name']} ({c['base'][:9]})" for c in cands)
-        return None, f'the i0 commit {i0c[:9]} contains none of the instruments patches\' bases ({bases})'
-    c = newest[-1]
-    if not Path(c['patch']).is_file():
-        return None, f"the instruments patch {c['patch']} (base {c['base_name']}) is missing"
-    return Path(c['patch']), f"by base: {c['base_name']} ({c['base'][:9]}), {c['name']}'s patch"
+    def git(*args):
+        out = ctx.git(*args, check=False)
+        return out.strip() if isinstance(out, str) else out
+    # ticket 0825: the pin's own patch (tools/release/ia/ia-<pin>.patch) first, then by base (issue 0310)
+    try:
+        return iapatch.pick(i0c, git, ia_candidates(ctx), ia_dir(ctx))
+    except iapatch.IaPatchError as e:
+        return None, str(e)
+
+
+def check_ia_patch(ctx, i0c, patch: Path):
+    """Ticket 0825: git apply --check of the -ia patch on the i0 commit, before anything is compiled. A StageResult
+    stop naming every rejected hunk, or None when it applies."""
+    try:
+        res = iapatch.check(ctx.fork, i0c, patch, ctx.scratch('ia-check'), git_cmd=ctx.tool('git'))
+    except (iapatch.IaPatchError, OSError) as e:
+        return StageResult.failed(f'the -ia patch check could not run: {e}')
+    ctx.say(f'-ia patch check: {res.line()}')
+    if res.ok:
+        return None
+    return StageResult.stop(res.summary(), IA_UNBLOCK, cl_step='3')
+
+
+IA_UNBLOCK = ('resolve the named hunks onto the i0 commit (as tools/release/evidence/0759/ia_resolve.py did), save the '
+              'diff as tools/release/ia/ia-<i0 commit, 9 hex>.patch (or pass --ia-patch <the resolved patch>), check it '
+              'with python -I tools/release/iapatch.py --fork <clone> --commit <i0 commit>, then run again (or --skip-ia)')
+
+
+def ia_plan(ctx, i0c):
+    """(StageResult or None, patch, choice) of the -ia build: the pick and its check (ticket 0825)."""
+    if not ctx.config.get('ia', True):
+        return None, None, 'not built (--skip-ia)'
+    patch, choice = pick_ia_patch(ctx, i0c)
+    if patch is None:
+        return StageResult.stop(f'no instruments patch for the -ia build: {choice}', IA_UNBLOCK, cl_step='3'), None, \
+            choice
+    if not patch.is_file():
+        return StageResult.stop(f'the instruments patch {patch} is missing', IA_UNBLOCK, cl_step='3'), None, choice
+    ctx.say(f'-ia instruments patch: {patch.name} ({choice})')
+    return check_ia_patch(ctx, i0c, patch), patch, choice
+
+
+def preflight(ctx):
+    """Ticket 0825: run by the driver before the first stage of a run that includes this one. When the i0 commit is
+    known before the run (--carry pins: deps/i0.lock's; else a lock stage that is ok and not run again), the -ia patch
+    is picked and checked now, so a patch that does not apply stops the take before any stage runs. Returns a
+    StageResult stop or None."""
+    if not ctx.config.get('ia', True):
+        return None
+    todo = getattr(ctx, 'todo', None) or []
+    lk = ctx.outputs_if_ok('lock') if 'lock' not in todo and 'branches' not in todo else None
+    if lk:
+        i0c = lk['i0']['commit']
+    elif ctx.config.get('carry') == 'pins':
+        i0c = _common.pins(ctx)['i0_commit']
+    else:
+        ctx.say('-ia patch check: the i0 commit is made by this run (--carry series); checked at the build stage\'s '
+                'start')
+        return None
+    res, _patch, _choice = ia_plan(ctx, i0c)
+    return res
 
 
 def _archive(ctx, commit, dst: Path, marker='.take_release-src'):
@@ -556,7 +618,7 @@ def prepare_ia(ctx, commit, describe, patch: Path, major: int = 22):
     """git archive of the i0 commit + the instruments patch + the version stub. Returns (StageResult or None, src).
     major (issue 4252): another count than 22 adds the define (inject_x86_define) and "+mN" to the stub."""
     pid = re.search(r'-(\d+)\.patch$', patch.name)
-    ident = pid.group(1) if pid else 'x'
+    ident = iapatch.pin_of(patch) or (pid.group(1) if pid else 'x')   # ticket 0825: ia-<pin>.patch -> "+ia<pin>"
     tag = x64build().major_civs_tag(major)
     dst = ctx.work / 'src' / f'i0ia{tag}-{commit[:8]}-{sha256_file(patch)[:8]}'
     if (dst / '.take_release-ia').is_file():
@@ -568,9 +630,7 @@ def prepare_ia(ctx, commit, describe, patch: Path, major: int = 22):
     r = ctx.run(ctx.tool('git') + ['apply', '--whitespace=nowarn', patch], name='ia-apply', cwd=dst, heavy=False)
     if r.rc != 0:
         return StageResult.stop(
-            f'the instruments patch {patch.name} does not apply to {commit[:9]} ({r.log})',
-            'resolve it as one-off 9045 did (research/03-dll-engine-boundary/upstream-fix-batch-1.md 8b, '
-            'tools/d10/evidence/9045/scripts/s06_ia_resolve.py), then run again with --ia-patch <the resolved patch>',
+            f'the instruments patch {patch.name} does not apply to {commit[:9]} ({r.log})', IA_UNBLOCK,
             cl_step='3'), None
     if tag:
         why = inject_x86_define(dst, major)
@@ -696,6 +756,23 @@ def run(ctx):
     res, plan = pgo_plan(ctx, x64c)
     if res:
         return res
+    # ticket 0825: the -ia patch is picked and checked (git apply --check) before anything is compiled; a -ia DLL
+    # already built from this commit and patch is not checked again
+    ria = prev.get('i0ia_build')
+    want_ia = ctx.config.get('ia', True)  # --skip-ia: no -ia build (D110: no new source copy on D: without the MC)
+    if want_ia:
+        patch, ia_choice = pick_ia_patch(ctx, i0c)
+        ia_built = bool(patch and ria and ria.get('commit') == i0c and patch.is_file() and
+                        ria.get('patch_sha256') == sha256_file(patch) and same_major(ria) and
+                        Path(ria['dll']).is_file())
+        if not ia_built:
+            res, patch, ia_choice = ia_plan(ctx, i0c)
+            if res:
+                return res
+        else:
+            ctx.say(f'-ia instruments patch: {patch.name} ({ia_choice}; built before)')
+    else:
+        patch, ia_choice = None, 'not built (--skip-ia)'
 
     def same_x64_config(r):
         if r.get('x64_config', 'release') != (plan['config'] if plan else 'release'):
@@ -753,17 +830,7 @@ def run(ctx):
                 shutil.copy2(r86[k], keep / Path(r86[k]).name)
                 r86[k] = str(keep / Path(r86[k]).name)
         ctx.partial(i0_build=r86)
-    # 3. 32-bit instance-aware (about 5 min)
-    ria = prev.get('i0ia_build')
-    want_ia = ctx.config.get('ia', True)  # --skip-ia: no -ia build (D110: no new source copy on D: without the MC)
-    patch, ia_choice = pick_ia_patch(ctx, i0c) if want_ia else (None, 'not built (--skip-ia)')
-    if want_ia and patch is None:
-        return StageResult.stop(f'no instruments patch for the -ia build: {ia_choice}',
-                                'resolve the instruments patch onto the i0 branch as one-off 3515 did '
-                                '(tools/d10/evidence/3515/scripts/s08_ia_resolve.py), then run again with --ia-patch '
-                                '<the resolved patch> (or --skip-ia)', cl_step='3')
-    if want_ia:
-        ctx.say(f'-ia instruments patch: {patch.name} ({ia_choice})')
+    # 3. 32-bit instance-aware (about 5 min); the patch was picked and checked at the stage's start (ticket 0825)
     if want_ia and not (ria and ria.get('commit') == i0c and ria.get('patch_sha256') == sha256_file(patch) and
                         same_major(ria) and Path(ria['dll']).is_file()):
         res, src = prepare_ia(ctx, i0c, lk['i0']['describe'], patch, major)

@@ -38,7 +38,7 @@ The third-party sources, checked by SHA-256 before use (the list and the hashes 
 
 Put them into one folder and name it with `--third-party`, or let the build download them (no `--offline`).
 
-From your own copy of the game (they are only read; nothing of the game is in this source):
+From your own copy of the game (they are only read; no file of the game is in this source):
 
 - `CivilizationV_DX11.exe` of every game build the patch knows (`tools/exebuild/builds.py`): Steam build 4390913 (the
   2014 EXE, the build the address catalogue is written against) and Steam build 26577625 (the update of
@@ -108,7 +108,47 @@ commit time of the checkout's git HEAD, or 0 without git), and the build id name
 (`--repo-commit` for a copy without git). With the same `SOURCE_DATE_EPOCH` in the environment, the DLL's code is
 byte-identical to the release build's.
 
-## 4. Known limits
+## 4. Local builds of the x64 DLL
+
+A player's installed patch keeps the x64 DLL and its companions in the pack folder (`VP64\` beside the proxy). Its
+`manifest.json` names the DLL's file and SHA-256 (`x64_dll`), the purity file's (`purity`), and how it was built
+(`built`). At every start the proxy hashes both files against the manifest; any difference and the game runs as the
+stock 32-bit game, with "VP64 64-bit patch OFF" in the window title.
+
+To run a DLL you built yourself in an installed patch:
+
+1. **Build the release's DLL.** Each release on GitHub carries the profile its x64 DLL was optimised with,
+   `vp64-<x64 commit>.profdata`, with its SHA-256 in `SHA256SUMS.txt`. Check the hash, then build that commit
+   with the profile: `python -I tools/x64-dll/build.py --src <the DLL source at that commit> --config release-pgo
+   --profile <the .profdata>`. The build takes the profile only when its SHA-256 is the `profile` line of
+   `deps/dll.lock` (the release's lock has it); another profile needs `--profile-unlocked` as well. A build without
+   a profile (`--config release`) is correct but slower than the release's.
+2. **Copy it into the pack** under the name the manifest gives (`x64_dll.file`, `CvGameCore_Expansion2_x64.dll`
+   in the installer's layout). Keep a copy of the installed files first.
+3. **Rewrite the hashes.** Which ones depends on the source:
+   - **The unchanged pinned commit** (the release's x64 commit, nothing edited): rewrite `x64_dll.sha256` in
+     `manifest.json` and the `dll_sha256` line of `purity.tsv` to the new DLL's SHA-256, then `purity.sha256` in
+     `manifest.json` to the edited `purity.tsv`'s SHA-256. The purity list was audited for that source, so it stays.
+   - **A changed source** (any edit, or another commit): give the DLL an empty purity list, three lines:
+     ```
+     # vp64-purity 1
+     dll_sha256	<the new DLL's SHA-256>
+     derived_from	-	<your commit or label>
+     ```
+     (tab-separated, LF line ends), and rewrite `x64_dll.sha256` and `purity.sha256` as above. With an empty list
+     every call goes to the server: slower, but nothing the audit has not seen is answered by the proxy. Keeping
+     the release's list with a changed source can give wrong game results.
+   - Nothing else: the 32-bit DLL hashes (`x86_dlls`) are the player's Vox Populi DLL, not yours.
+4. **Mark it as local** in `manifest.json`: add `"origin"` to the `built` object, a string such as
+   `"local: <who> <version>"` (one line; the reports keep at most 120 bytes of it). A release's own pack never has
+   it.
+
+With the mark, the proxy's log names it at every start (`DLL build local (<origin>)` in its pack line), and every
+report says in `[system]` `DLL build: local (<origin>)`: the diagnostic report (`vp64helper report`) and the error
+reports of the proxy and the server. Without it they say `DLL build: official`, and a fault of your build is read
+as one of the release's: always add the mark. SHA-256 on Windows: `certutil -hashfile <file> SHA256`.
+
+## 5. Known limits
 
 - The toolchain folders are fixed (section 1). Installs elsewhere, the Build Tools edition of Visual Studio and
   other LLVM versions are not found.

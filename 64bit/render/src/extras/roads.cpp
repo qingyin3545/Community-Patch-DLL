@@ -108,10 +108,232 @@ const BandLook kLooks[kBandCount] = {
     {{0.4294f, 0.4929f, 0.5566f}, 0.6777f, 0.9268f, 15.9f, 2.23f},  // railroad (state 1)
     {{0.5459f, 0.6660f, 0.7856f}, 0.0103f, 0.2598f, 12.7f, 3.19f},  // road with a trade route (state 6)
     {{0.2896f, 0.4116f, 0.5337f}, 0.0105f, 0.2598f, 15.2f, 4.30f},  // railroad with a trade route (state 7)
-    {{0.2844f, 0.3518f, 0.4192f}, 0.6772f, 0.9268f, 20.3f, 2.27f},  // road pillaged: the road's band (roads.md 5)
-    {{0.4294f, 0.4929f, 0.5566f}, 0.6777f, 0.9268f, 15.9f, 2.23f},  // railroad pillaged: the railroad's band
+    // Ticket 0892: the pillaged strips, from stock's 89 pillaged route curves of the same bundle
+    // (server/evidence/0892/pillagefit.py, 2026-11-29): the broken road / broken track region, two v rows (the centre row
+    // their middle), u spans 0.2854 - 0.6597 (road) and 0.0103 - 0.3843 (railroad) per repeat (stock runs them upwards;
+    // drawn as every band, from u1 down to u0: the strip reads the same either way), the median arc of the whole-repeat
+    // records 17.6 / 18.4, full width median 2.40 / 3.29 (stock draws a pillaged route about half as wide as an intact one).
+    {{0.2896f, 0.35365f, 0.4177f}, 0.2854f, 0.6597f, 17.6f, 1.20f},  // road pillaged
+    {{0.8633f, 0.9302f, 0.9971f}, 0.0103f, 0.3843f, 18.4f, 1.64f},   // railroad pillaged
 };
 const BandLook& bandLook(Band b) { return kLooks[b < kBandCount ? b : 0]; }
+
+Band intactBand(Band b)
+{
+    if (b == kBandRoadPillaged) return kBandRoad;
+    if (b == kBandRailPillaged) return kBandRail;
+    return b;
+}
+
+Band pillagedBand(Band b)
+{
+    if (b == kBandRoad || b == kBandRoadTrade) return kBandRoadPillaged;
+    if (b == kBandRail || b == kBandRailTrade) return kBandRailPillaged;
+    return b;
+}
+
+// Ticket 0892: the rubble regions and their size on the ground (pillagefit.py: the uv box of the records' rubble
+// triangles; length = the u span x the median scale along u, width = the v span x the median scale along v, single-stamp
+// records only: road 23, railroad 14).
+// The keep-outs (2026-11-30, keepout.py on RoadsandRails_new_D.dds, 512 x 256): road, the box's top rows (texels 144-147,
+// clear; the picture starts at row 149) and a bit of track at its left end (texels 315-327 x 152-181: the railroad
+// region's right end, the two boxes overlap there); railroad, the top rows (110-113; the picture starts at 116), the
+// bottom rows (220-223: two rows of the light band below lie inside the box, and the picture's dark scorch ends by row
+// 221; added after the second offline round, where they showed as a light rectangle), the left
+// column (139-141, a dark edge), a dark bar at the top right (321-327 x 112-140) and a bit of road at the right (313-327 x
+// 186-214: the road region's left end). Margins of 2-4 texels where the picture leaves room (a sampler's coarser levels
+// reach that far; one texel left a faint line in the offline harness). None of them removes any of the road rubble
+// picture; on the railroad they remove the 3-texel dark column at its left end only.
+const RubbleLook kRubble[2] = {
+    {0.6162f, 0.9854f, 0.5645f, 0.9971f, 20.9f, 4.67f, 2,   // road: u span 0.3692 x 56.5, v span 0.4326 x 21.6
+     {{0.6162f, 0.9854f, 0.5645f, 0.5781f}, {0.6162f, 0.6484f, 0.5781f, 0.7188f}}},
+    {0.2715f, 0.6406f, 0.4299f, 0.8721f, 22.1f, 5.52f, 5,   // railroad: 0.3691 x 59.95, 0.4422 x 24.95
+     {{0.2715f, 0.6406f, 0.4299f, 0.4453f},
+      {0.2715f, 0.6406f, 0.8594f, 0.8721f},
+      {0.2715f, 0.2793f, 0.4453f, 0.8594f},
+      {0.6211f, 0.6406f, 0.4453f, 0.5586f},
+      {0.6035f, 0.6406f, 0.7148f, 0.8477f}}},
+};
+const RubbleLook* rubbleLook(Band b)
+{
+    if (b == kBandRoadPillaged) return &kRubble[0];
+    if (b == kBandRailPillaged) return &kRubble[1];
+    return nullptr;
+}
+
+// ---- ticket 0979: the rubble pictures' silhouettes from the albedo's alpha ----
+
+bool RubbleSilhouette::filled(float u, float v) const
+{
+    if (!cols || !rows || fill.size() != static_cast<size_t>(cols) * rows) return true;
+    const float fc = std::floor((u - su0) / sdu), fr = std::floor((v - sv0) / sdv);
+    const uint32_t c = fc <= 0 ? 0u : (std::min)(cols - 1, static_cast<uint32_t>(fc));
+    const uint32_t r = fr <= 0 ? 0u : (std::min)(rows - 1, static_cast<uint32_t>(fr));
+    return fill[static_cast<size_t>(r) * cols + c] != 0;
+}
+
+Status rubbleSilhouettesFromAlpha(const uint8_t* alpha, uint32_t width, uint32_t height, RubbleSilhouettes& out,
+                                  uint32_t cellTexels, uint8_t alphaMin)
+{
+    out = RubbleSilhouettes();
+    if (!alpha || width < 8 || height < 8 || width > 16384 || height > 16384)
+        return Status::fail(Err::BadLayout, "rubble silhouette: the texture is not 8 .. 16384 texels on each side");
+    if (cellTexels == 0 || cellTexels > 64) return Status::fail(Err::BadLayout, "rubble silhouette: cell size outside 1 .. 64");
+    const uint32_t c = cellTexels;
+    RubbleSilhouettes s;
+    s.width = width;
+    s.height = height;
+    for (int b = 0; b < 2; ++b) {
+        const RubbleLook& rb = kRubble[b];
+        // the texels the box overlaps, then the cells (on the texture's own grid of c) that hold them
+        const uint32_t tx0 = static_cast<uint32_t>(std::floor(rb.u0 * width));
+        const uint32_t tx1 = (std::min)(width, static_cast<uint32_t>(std::ceil(rb.u1 * width)));
+        const uint32_t ty0 = static_cast<uint32_t>(std::floor(rb.v0 * height));
+        const uint32_t ty1 = (std::min)(height, static_cast<uint32_t>(std::ceil(rb.v1 * height)));
+        const uint32_t cx0 = tx0 / c, cx1 = (tx1 + c - 1) / c, cy0 = ty0 / c, cy1 = (ty1 + c - 1) / c;
+        RubbleSilhouette& sh = s.band[b];
+        sh.cols = cx1 - cx0;
+        sh.rows = cy1 - cy0;
+        sh.su0 = static_cast<float>(cx0 * c) / width;
+        sh.sv0 = static_cast<float>(cy0 * c) / height;
+        sh.sdu = static_cast<float>(c) / width;
+        sh.sdv = static_cast<float>(c) / height;
+        sh.fill.assign(static_cast<size_t>(sh.cols) * sh.rows, 0);
+        for (uint32_t r = 0; r < sh.rows; ++r)
+            for (uint32_t k = 0; k < sh.cols; ++k) {
+                const uint32_t x0 = (std::max)(tx0, (cx0 + k) * c), x1 = (std::min)(tx1, (cx0 + k + 1) * c);
+                const uint32_t y0 = (std::max)(ty0, (cy0 + r) * c), y1 = (std::min)(ty1, (cy0 + r + 1) * c);
+                bool any = false;
+                for (uint32_t y = y0; y < y1 && !any; ++y)
+                    for (uint32_t x = x0; x < x1 && !any; ++x) any = alpha[static_cast<size_t>(y) * width + x] >= alphaMin;
+                sh.fill[static_cast<size_t>(r) * sh.cols + k] = any ? 1 : 0;
+            }
+        // the grid lines: the cell edges inside the box across which the fill changes somewhere
+        for (uint32_t k = 1; k < sh.cols; ++k) {
+            const float u = sh.su0 + sh.sdu * k;
+            if (!(u > rb.u0 + 1e-5f && u < rb.u1 - 1e-5f)) continue;
+            bool change = false;
+            for (uint32_t r = 0; r < sh.rows && !change; ++r)
+                change = sh.fill[static_cast<size_t>(r) * sh.cols + k] != sh.fill[static_cast<size_t>(r) * sh.cols + k - 1];
+            if (change) sh.uLines.push_back(u);
+        }
+        for (uint32_t r = 1; r < sh.rows; ++r) {
+            const float v = sh.sv0 + sh.sdv * r;
+            if (!(v > rb.v0 + 1e-5f && v < rb.v1 - 1e-5f)) continue;
+            bool change = false;
+            for (uint32_t k = 0; k < sh.cols && !change; ++k)
+                change = sh.fill[static_cast<size_t>(r) * sh.cols + k] != sh.fill[static_cast<size_t>(r - 1) * sh.cols + k];
+            if (change) sh.vLines.push_back(v);
+        }
+    }
+    out = std::move(s);
+    return Status::Ok();
+}
+
+namespace {
+
+uint32_t rd32(const uint8_t* p)
+{
+    uint32_t v;
+    std::memcpy(&v, p, 4);
+    return v;
+}
+
+// The top mip's alpha of a block-compressed image (kind 1 = BC1, 2 = BC2, 3 = BC3) into a (width x height bytes).
+void decodeBlockAlpha(const uint8_t* src, uint32_t width, uint32_t height, int kind, std::vector<uint8_t>& a)
+{
+    const uint32_t bw = (width + 3) / 4, bh = (height + 3) / 4, bytes = kind == 1 ? 8 : 16;
+    a.assign(static_cast<size_t>(width) * height, 0);
+    for (uint32_t by = 0; by < bh; ++by)
+        for (uint32_t bx = 0; bx < bw; ++bx) {
+            const uint8_t* blk = src + (static_cast<size_t>(by) * bw + bx) * bytes;
+            uint8_t px[16];
+            if (kind == 1) {   // BC1: index 3 is transparent when colour 0 <= colour 1
+                const uint16_t c0 = static_cast<uint16_t>(blk[0] | (blk[1] << 8)), c1 = static_cast<uint16_t>(blk[2] | (blk[3] << 8));
+                const uint32_t idx = rd32(blk + 4);
+                for (int i = 0; i < 16; ++i) px[i] = (c0 <= c1 && ((idx >> (2 * i)) & 3) == 3) ? 0 : 255;
+            } else if (kind == 2) {   // BC2: 4 bits per texel, row major
+                for (int i = 0; i < 16; ++i) px[i] = static_cast<uint8_t>(((blk[i / 2] >> (4 * (i & 1))) & 15) * 17);
+            } else {   // BC3: two end points and 3-bit indices
+                const int a0 = blk[0], a1 = blk[1];
+                int pal[8];
+                pal[0] = a0;
+                pal[1] = a1;
+                if (a0 > a1)
+                    for (int i = 1; i <= 6; ++i) pal[i + 1] = ((7 - i) * a0 + i * a1) / 7;
+                else {
+                    for (int i = 1; i <= 4; ++i) pal[i + 1] = ((5 - i) * a0 + i * a1) / 5;
+                    pal[6] = 0;
+                    pal[7] = 255;
+                }
+                uint64_t bits = 0;
+                for (int i = 0; i < 6; ++i) bits |= static_cast<uint64_t>(blk[2 + i]) << (8 * i);
+                for (int i = 0; i < 16; ++i) px[i] = static_cast<uint8_t>(pal[(bits >> (3 * i)) & 7]);
+            }
+            for (int i = 0; i < 16; ++i) {
+                const uint32_t x = bx * 4 + (i & 3), y = by * 4 + (i >> 2);
+                if (x < width && y < height) a[static_cast<size_t>(y) * width + x] = px[i];
+            }
+        }
+}
+
+}  // namespace
+
+Status rubbleSilhouettesFromDds(const uint8_t* data, size_t size, RubbleSilhouettes& out, uint32_t cellTexels, uint8_t alphaMin)
+{
+    out = RubbleSilhouettes();
+    if (!data || size < 128) return Status::fail(Err::Truncated, "rubble silhouette: shorter than a DDS header");
+    if (std::memcmp(data, "DDS ", 4) != 0) return Status::fail(Err::BadMagic, "rubble silhouette: not a DDS file");
+    if (rd32(data + 4) != 124 || rd32(data + 76) != 32) return Status::fail(Err::BadLayout, "rubble silhouette: a DDS header of the wrong size");
+    const uint32_t height = rd32(data + 12), width = rd32(data + 16), pfFlags = rd32(data + 80);
+    if (!width || !height || width > 16384 || height > 16384)
+        return Status::fail(Err::BadLayout, "rubble silhouette: the DDS size is 0 or above 16384");
+    size_t off = 128;
+    int kind = 0;   // 1 BC1, 2 BC2, 3 BC3, 4 32-bit with the alpha at aShift
+    uint32_t aShift = 24;
+    std::string fmt;
+    if (pfFlags & 0x4) {   // DDPF_FOURCC
+        const std::string cc(reinterpret_cast<const char*>(data + 84), 4);
+        fmt = cc;
+        if (cc == "DXT1") kind = 1;
+        else if (cc == "DXT2" || cc == "DXT3") kind = 2;
+        else if (cc == "DXT4" || cc == "DXT5") kind = 3;
+        else if (cc == "DX10") {
+            if (size < 148) return Status::fail(Err::Truncated, "rubble silhouette: shorter than a DX10 header");
+            const uint32_t f = rd32(data + 128);
+            off = 148;
+            if (f == 71 || f == 72) kind = 1, fmt = "DX10 BC1";
+            else if (f == 74 || f == 75) kind = 2, fmt = "DX10 BC2";
+            else if (f == 77 || f == 78) kind = 3, fmt = "DX10 BC3";
+            else if (f == 28 || f == 29) kind = 4, aShift = 24, fmt = "DX10 R8G8B8A8";
+            else if (f == 87 || f == 91) kind = 4, aShift = 24, fmt = "DX10 B8G8R8A8";
+            else return Status::fail(Err::Unsupported, "rubble silhouette: DX10 format " + std::to_string(f) + " has no alpha read here");
+        } else
+            return Status::fail(Err::Unsupported, "rubble silhouette: FourCC '" + cc + "' has no alpha read here");
+    } else if ((pfFlags & 0x40) && (pfFlags & 0x1) && rd32(data + 88) == 32) {   // DDPF_RGB | DDPF_ALPHAPIXELS, 32 bits
+        const uint32_t am = rd32(data + 104);
+        if (am != 0xFF000000u && am != 0x000000FFu)
+            return Status::fail(Err::Unsupported, "rubble silhouette: a 32-bit alpha mask other than one byte");
+        kind = 4;
+        aShift = am == 0xFF000000u ? 24 : 0;
+        fmt = "RGBA32";
+    } else
+        return Status::fail(Err::Unsupported, "rubble silhouette: a DDS pixel format without an alpha read here");
+    std::vector<uint8_t> a;
+    if (kind <= 3) {
+        const size_t need = static_cast<size_t>((width + 3) / 4) * ((height + 3) / 4) * (kind == 1 ? 8 : 16);
+        if (size - off < need) return Status::fail(Err::Truncated, "rubble silhouette: the top mip is cut short");
+        decodeBlockAlpha(data + off, width, height, kind, a);
+    } else {
+        const size_t need = static_cast<size_t>(width) * height * 4;
+        if (size - off < need) return Status::fail(Err::Truncated, "rubble silhouette: the top mip is cut short");
+        a.resize(static_cast<size_t>(width) * height);
+        for (size_t i = 0; i < a.size(); ++i) a[i] = static_cast<uint8_t>(rd32(data + off + 4 * i) >> aShift);
+    }
+    C5R_TRY(rubbleSilhouettesFromAlpha(a.data(), width, height, out, cellTexels, alphaMin));
+    out.format = fmt;
+    return Status::Ok();
+}
 
 // Ticket 0807: [0] roads, [1] railroads; only the two connection bands (route states 6 and 7) are changed.
 float drawnHalfWidth(Band b, const LayoutOptions& o)
@@ -1091,13 +1313,186 @@ void strip(const Piece& pc, const BandLook& lk, float subStep, float halfWidth, 
     }
 }
 
+// The part of a polyline between arc lengths s0 and s1 (0 <= s0 < s1 <= its length), its ends interpolated.
+void subLine(const std::vector<Pt>& in, float s0, float s1, std::vector<Pt>& out)
+{
+    out.clear();
+    float acc = 0;
+    for (size_t i = 1; i < in.size(); ++i) {
+        const float l = len(in[i] - in[i - 1]);
+        const float a = acc, b = acc + l;
+        acc = b;
+        if (l < 1e-6f || b < s0 || a > s1) continue;
+        const float ta = (std::max)(0.0f, (s0 - a) / l), tb = (std::min)(1.0f, (s1 - a) / l);
+        const Pt pa = in[i - 1] + (in[i] - in[i - 1]) * ta, pb = in[i - 1] + (in[i] - in[i - 1]) * tb;
+        if (out.empty() || len(out.back() - pa) > 1e-4f) out.push_back(pa);
+        if (len(out.back() - pb) > 1e-4f) out.push_back(pb);
+    }
+}
+
+// Ticket 0892: one rubble stamp over the polyline st, its whole length one repeat of the region: u from u0 at its start to
+// u1 at its end, v1 on the left edge (+normal, halfWidth out) to v0 on the right (stock's v axis 90 degrees
+// counter-clockwise from its u). A grid of cells: the columns at the resampled points and at the arc lengths of every
+// keep-out's u edges, the rows at v0, v1 and every keep-out's v edges, so each cell lies wholly inside or wholly outside
+// each keep-out; the cells inside one are not drawn (RubbleLook::keepOut, 2026-11-30).
+// Ticket 0979: with a silhouette (sil not null) its grid lines join the cells' lines and the cells outside it are not drawn
+// either. Each segment of the resampled line is a bilinear patch: its points and normals at the two resampled points, the
+// normal interpolated linearly between them (not normalised), so every grid line inside a segment is a straight line; the
+// drawn cells of a row that touch are one quad, and equal runs of the rows below join it, with no T-junction off a shared
+// edge. A quad never crosses a resampled point.
+void rubblePatch(const Piece& st, const RubbleLook& rb, const RubbleSilhouette* sil, float subStep, std::vector<float>& tri)
+{
+    std::vector<Pt> q;
+    std::vector<float> arc;
+    resample(st.pts, subStep, q, arc);
+    if (q.size() < 2) return;
+    const float L = arc.back();
+    if (L < 1e-3f) return;
+    const float du = rb.u1 - rb.u0, dv = rb.v1 - rb.v0;
+    // the u lines inside the box (keep-out edges, the silhouette's lines) as arc lengths, and the v rows
+    std::vector<float> extra;
+    std::vector<float> vs{rb.v0, rb.v1};
+    auto addU = [&](float u) {
+        const float su = (u - rb.u0) / du * L;
+        if (su > 1e-3f && su < L - 1e-3f) extra.push_back(su);
+    };
+    auto addV = [&](float v) {
+        if (v > rb.v0 + 1e-5f && v < rb.v1 - 1e-5f) vs.push_back(v);
+    };
+    for (int k = 0; k < rb.keepOuts; ++k)
+        for (int e = 0; e < 2; ++e) {
+            addU(rb.keepOut[k][e]);
+            addV(rb.keepOut[k][2 + e]);
+        }
+    if (sil) {
+        for (float u : sil->uLines) addU(u);
+        for (float v : sil->vLines) addV(v);
+    }
+    std::sort(extra.begin(), extra.end());
+    std::sort(vs.begin(), vs.end());
+    vs.erase(std::unique(vs.begin(), vs.end(), [](float a, float b) { return b - a < 1e-5f; }), vs.end());
+    const size_t nq = q.size(), nr = vs.size() - 1;
+    // the normals at the resampled points
+    std::vector<Pt> nrm(nq);
+    for (size_t i = 0; i < nq; ++i) {
+        const Pt t = unit(q[(std::min)(nq - 1, i + 1)] - q[i == 0 ? 0 : i - 1]);
+        nrm[i] = Pt{-t.y, t.x};
+    }
+    auto emit = [&](Pt p, float u, float v) {
+        tri.push_back(p.x);
+        tri.push_back(p.y / kIsoY);
+        tri.push_back(u);
+        tri.push_back(v);
+    };
+    auto off = [&](float v) { return rb.halfWidth * (2.0f * (v - rb.v0) / dv - 1.0f); };
+    auto drawn = [&](float uc, float vc) {
+        for (int k = 0; k < rb.keepOuts; ++k)
+            if (uc > rb.keepOut[k][0] && uc < rb.keepOut[k][1] && vc > rb.keepOut[k][2] && vc < rb.keepOut[k][3]) return false;
+        return !sil || sil->filled(uc, vc);
+    };
+    std::vector<float> s;
+    std::vector<uint8_t> cell, used;
+    size_t e0 = 0;
+    for (size_t g = 0; g + 1 < nq; ++g) {
+        const float sa = arc[g], sb = arc[g + 1], seg = sb - sa;
+        if (seg < 1e-6f) continue;
+        // this segment's columns
+        s.assign(1, sa);
+        while (e0 < extra.size() && extra[e0] <= sa + 1e-3f) ++e0;
+        for (size_t e = e0; e < extra.size() && extra[e] < sb - 1e-3f; ++e)
+            if (extra[e] - s.back() >= 1e-3f) s.push_back(extra[e]);
+        s.push_back(sb);
+        const size_t nc = s.size() - 1;
+        cell.assign(nc * nr, 0);
+        for (size_t r = 0; r < nr; ++r)
+            for (size_t c = 0; c < nc; ++c)
+                cell[r * nc + c] = drawn(rb.u0 + du * 0.5f * (s[c] + s[c + 1]) / L, 0.5f * (vs[r] + vs[r + 1])) ? 1 : 0;
+        auto P = [&](float sv, float v) {
+            const float t = (sv - sa) / seg;
+            const Pt Q = q[g] + (q[g + 1] - q[g]) * t, N = nrm[g] + (nrm[g + 1] - nrm[g]) * t;
+            return Q + N * off(v);
+        };
+        // cells c0 .. c1 - 1 of row r drawn and the run ending at both sides
+        auto runAt = [&](size_t r, size_t c0, size_t c1) {
+            for (size_t c = c0; c < c1; ++c)
+                if (!cell[r * nc + c]) return false;
+            return (c0 == 0 || !cell[r * nc + c0 - 1]) && (c1 == nc || !cell[r * nc + c1]);
+        };
+        used.assign(nc * nr, 0);
+        for (size_t r = 0; r < nr; ++r) {
+            size_t c = 0;
+            while (c < nc) {
+                if (!cell[r * nc + c]) {
+                    ++c;
+                    continue;
+                }
+                size_t c1 = c;
+                while (c1 < nc && cell[r * nc + c1]) ++c1;
+                if (!used[r * nc + c]) {   // a new run: grown down over the rows that hold exactly the same run
+                    size_t r1 = r + 1;
+                    while (r1 < nr && runAt(r1, c, c1)) {
+                        used[r1 * nc + c] = 1;
+                        ++r1;
+                    }
+                    const float ua = rb.u0 + du * s[c] / L, ub = rb.u0 + du * s[c1] / L, va = vs[r], vb = vs[r1];
+                    // as strip(): the row nearer the left edge first
+                    const Pt A = P(s[c], va), B = P(s[c1], va), C = P(s[c1], vb), D = P(s[c], vb);
+                    emit(D, ua, vb);
+                    emit(C, ub, vb);
+                    emit(B, ub, va);
+                    emit(B, ub, va);
+                    emit(A, ua, va);
+                    emit(D, ua, vb);
+                }
+                c = c1;
+            }
+        }
+    }
+}
+
+// Ticket 0892: the rubble stamps of a pillaged piece (RubbleLook's rule), appended to tri after the strip's triangles
+// (so they draw over it, in the piece's one decal).
+void rubbleStamps(const Piece& pc, const RubbleLook& rb, const RubbleSilhouette* sil, Pt centre, float subStep,
+                  std::vector<float>& tri)
+{
+    float L = 0;
+    for (size_t i = 1; i < pc.pts.size(); ++i) L += len(pc.pts[i] - pc.pts[i - 1]);
+    if (pc.pts.size() < 2 || L < 1.0f) return;
+    float at[2];
+    int n = 0;
+    if (len(pc.pts.front() - centre) >= kRubbleEdgeEnd) at[n++] = kRubbleInset;
+    if (len(pc.pts.back() - centre) >= kRubbleEdgeEnd) at[n++] = L - kRubbleInset;
+    if (!n) at[n++] = 0.5f * L;
+    Piece st;
+    for (int k = 0; k < n; ++k) {
+        float s0 = at[k] - 0.5f * rb.length, s1 = at[k] + 0.5f * rb.length;
+        if (s1 - s0 >= L) {
+            s0 = 0;
+            s1 = L;
+        } else if (s0 < 0) {
+            s1 -= s0;
+            s0 = 0;
+        } else if (s1 > L) {
+            s0 -= s1 - L;
+            s1 = L;
+        }
+        subLine(pc.pts, s0, s1, st.pts);
+        if (st.pts.size() >= 2) rubblePatch(st, rb, sil, subStep, tri);
+    }
+}
+
 // One piece of plot `owner` as one decal of `r`: its strip, its centre line, its rectangle (clamped to the world as the
 // EXE clamps its rectangles, terrain-decals.md 1.1; the vertices keep their place) and its vertices normalised to it.
-Status emitPiece(const Piece& pc, Band band, const LayoutOptions& o, uint32_t owner, float worldX1, float worldY1,
+// centre: the plot's iso centre (ticket 0892: where a pillaged piece's rubble stamps go).
+Status emitPiece(const Piece& pc, Band band, const LayoutOptions& o, uint32_t owner, Pt centre, float worldX1, float worldY1,
                  std::vector<float>& tri, RoadDecals& r)
 {
     tri.clear();
     strip(pc, bandLook(band), o.subStep, drawnHalfWidth(band, o), drawnLanes(band, o), tri);
+    if (const RubbleLook* rb = rubbleLook(band)) {   // ticket 0979: the silhouette of this region, when one was read
+        const RubbleSilhouette* sil = o.rubble ? &o.rubble->band[rb == &kRubble[0] ? 0 : 1] : nullptr;
+        rubbleStamps(pc, *rb, sil, centre, o.subStep, tri);
+    }
     const size_t nv = tri.size() / 4;
     if (!nv) return Status::Ok();
     if (nv > 0xFFFEu / 3 * 3)
@@ -1184,7 +1579,8 @@ Status layOut(const MapIn& m, const Network& n, const LayoutOptions& o, RoadDeca
             if (band == kBandNone) continue;
             piecesOf(c, static_cast<int>(x), static_cast<int>(y), pieces);
             // one decal per piece (as the recorded route curves: one per plot and direction of travel)
-            for (const Piece& pc : pieces) C5R_TRY(emitPiece(pc, band, o, i, worldX1, worldY1, tri, r));
+            const Pt C = isoCentre(static_cast<int>(x), static_cast<int>(y));
+            for (const Piece& pc : pieces) C5R_TRY(emitPiece(pc, band, o, i, C, worldX1, worldY1, tri, r));
         }
     r.lineStart.push_back(static_cast<uint32_t>(r.lines.size() / 2));
     for (decal::Decal& d : r.decals) d.hash = contentHash(d, r.textures, r.vertices);
@@ -1661,7 +2057,8 @@ Status RoadFootprint::build(const MapIn& m, const RoadDecals& r, const float wor
     std::vector<uint64_t> bits(static_cast<size_t>(wpr) * h, 0);
     for (size_t k = 0; k < r.decals.size(); ++k) {
         if (r.owner[k] >= m.plots.size()) return Status::fail(Err::BadLayout, "RoadFootprint: an owner outside the map");
-        const Band band = static_cast<Band>(m.plots[r.owner[k]].band);
+        // ticket 0892: a pillaged plot cuts as its intact band (the pillage neither shows nor hides trees)
+        const Band band = intactBand(static_cast<Band>(m.plots[r.owner[k]].band));
         const float reach = (o ? drawnHalfWidth(band, *o) : bandLook(band).halfWidth) + margin;   // 0807: the drawn width
         Pt prev{0, 0};
         bool have = false;
@@ -1842,28 +2239,37 @@ BridgePlacement placeBridge(const MapIn& m, const Network& n, const LayoutOption
     const Pt h = unit(Pt{fit.ax * r[0] + fit.ay * r[4], fit.ax * r[1] + fit.ay * r[5]});
     const Pt I{wx + ox, wy + oy};
     if (!std::isfinite(I.x) || !std::isfinite(I.y)) return p;
-    // the plot whose centre is nearest (column unwrapped: the bridge's own wrap copy), then its edge middle nearest
-    const int ry = static_cast<int>(std::floor((I.y / kIsoY - 128.0f) / 64.0f + 0.5f));
-    float best = (std::numeric_limits<float>::max)();
-    int bx = 0, by = -1;
-    for (int y = ry - 1; y <= ry + 1; ++y) {
-        if (y < 0 || y >= static_cast<int>(m.height)) continue;
-        const float rowOff = 32.0f + 32.0f * static_cast<float>(y & 1);
-        const int cg = static_cast<int>(std::floor((I.x - rowOff) / 64.0f + 0.5f));
-        for (int x = cg - 1; x <= cg + 1; ++x) {
-            if (!m.wrapX && (x < 0 || x >= static_cast<int>(m.width))) continue;
-            const Pt C{64.0f * static_cast<float>(x) + rowOff, (64.0f * static_cast<float>(y) + 128.0f) * kIsoY};
-            const float d2 = (C.x - I.x) * (C.x - I.x) + (C.y - I.y) * (C.y - I.y);
-            if (d2 < best) {
-                best = d2;
-                bx = x;
-                by = y;
+    // the plot whose centre is nearest a point (column unwrapped: the bridge's own wrap copy); false off the map
+    auto plotCentreOf = [](int x, int y) {
+        return Pt{64.0f * static_cast<float>(x) + 32.0f + 32.0f * static_cast<float>(y & 1), (64.0f * static_cast<float>(y) + 128.0f) * kIsoY};
+    };
+    auto nearestPlot = [&](const Pt& P, int& ox_, int& oy_) {
+        const int ry = static_cast<int>(std::floor((P.y / kIsoY - 128.0f) / 64.0f + 0.5f));
+        float best = (std::numeric_limits<float>::max)();
+        bool found = false;
+        for (int y = ry - 1; y <= ry + 1; ++y) {
+            if (y < 0 || y >= static_cast<int>(m.height)) continue;
+            const float rowOff = 32.0f + 32.0f * static_cast<float>(y & 1);
+            const int cg = static_cast<int>(std::floor((P.x - rowOff) / 64.0f + 0.5f));
+            for (int x = cg - 1; x <= cg + 1; ++x) {
+                if (!m.wrapX && (x < 0 || x >= static_cast<int>(m.width))) continue;
+                const Pt Cc = plotCentreOf(x, y);
+                const float d2 = (Cc.x - P.x) * (Cc.x - P.x) + (Cc.y - P.y) * (Cc.y - P.y);
+                if (d2 < best) {
+                    best = d2;
+                    ox_ = x;
+                    oy_ = y;
+                    found = true;
+                }
             }
         }
-    }
-    if (by < 0) return p;
-    const Pt C{64.0f * static_cast<float>(bx) + 32.0f + 32.0f * static_cast<float>(by & 1), (64.0f * static_cast<float>(by) + 128.0f) * kIsoY};
-    const int xw = m.wrapX ? wrapX(m, bx) : bx;
+        return found;
+    };
+    // then the plot's edge middle nearest the bridge's centre
+    int bx = 0, by = 0;
+    if (!nearestPlot(I, bx, by)) return p;
+    Pt C = plotCentreOf(bx, by);
+    int xw = m.wrapX ? wrapX(m, bx) : bx;
     int bd = -1, qx = 0, qy = 0;
     float bdist = (std::numeric_limits<float>::max)();
     for (int d = 0; d < kDirs; ++d) {
@@ -1878,7 +2284,48 @@ BridgePlacement placeBridge(const MapIn& m, const Network& n, const LayoutOption
             qy = ny;
         }
     }
-    if (bd < 0 || bdist > kBridgeEdgeReach) return p;
+    if (bd < 0) return p;
+    if (bdist > kBridgeEdgeReach) {
+        // ticket 0913: the centre lies inside a plot, away from every edge middle (the EXE's random layout can put a deck
+        // there). Fit by the deck's two ends: the ends of its long axis on two neighbouring plots name the edge it spans;
+        // otherwise there is no crossing of ours to put it on, and keeping it at the EXE's place would show a deck off our
+        // roads (city-renderer.md 13.13), so it is dropped.
+        p.byEnds = true;
+        p.edgeDist = bdist;
+        p.action = BridgeAction::Drop;
+        const float hl = 0.5f * fit.length;
+        Pt E[2];
+        for (int e = 0; e < 2; ++e) {
+            const float s = e ? hl : -hl;
+            const float mx = fit.cx + fit.ax * s, my = fit.cy + fit.ay * s;
+            E[e] = Pt{mx * r[0] + my * r[4] + fit.cz * r[8] + r[12] + ox, mx * r[1] + my * r[5] + fit.cz * r[9] + r[13] + oy};
+            if (!std::isfinite(E[e].x) || !std::isfinite(E[e].y)) return p;
+        }
+        int ax = 0, ay = 0, ex = 0, ey = 0;
+        if (!nearestPlot(E[0], ax, ay) || !nearestPlot(E[1], ex, ey)) return p;
+        const Pt CA = plotCentreOf(ax, ay), CB = plotCentreOf(ex, ey);
+        const int axw = m.wrapX ? wrapX(m, ax) : ax;
+        int ed = -1, enx = 0, eny = 0;
+        for (int d = 0; d < kDirs; ++d) {
+            int nx, ny;
+            if (!neighbour(m, axw, ay, d, nx, ny)) continue;
+            if (len(CA + Pt{kOffX[d], kOffY[d]} - CB) < 1.0f) {
+                ed = d;
+                enx = nx;
+                eny = ny;
+                break;
+            }
+        }
+        if (ed < 0) return p;   // both ends on one plot, or on plots that are not neighbours
+        bx = ax;
+        by = ay;
+        C = CA;
+        xw = axw;
+        bd = ed;
+        qx = enx;
+        qy = eny;
+        bdist = len(I - (C + Pt{kOffX[bd] * 0.5f, kOffY[bd] * 0.5f}));
+    }
     const uint64_t ka = (static_cast<uint64_t>(by) * m.width + xw) * 6 + bd;
     const uint64_t kb = (static_cast<uint64_t>(qy) * m.width + qx) * 6 + (bd + 3) % 6;
     const uint64_t key = (std::min)(ka, kb);

@@ -10,6 +10,7 @@ insertion) draws a yellow quad at z 0.8 and a cyan one at z 0.6 that reach into 
 EXE's depth buffer the yellow and the inner cyan quad lose inside the region; the composite's .shot dump resolves the
 multisampled back buffer first. Negative cases check the refusal lines and counters of a depth view the insertion cannot
 write. Skipped counts as failed (conftest.py)."""
+import re
 import time
 
 import pytest
@@ -131,3 +132,44 @@ def test_no_loud_line_with_an_insertion(lrun, scene):
     img, lines, ls = _run_depth_case(lrun, 8 if scene else 1, scene=scene)
     assert sum(x["exact"] for x in ls) > 300, ls[-1]
     assert not any(NO_INS_LOUD in ln for ln in lines), [ln for ln in lines if "LOUD: insertion" in ln][:2]
+
+
+# ---- ticket 0809: the server's world at the scene's sample count (the ring hand-over) ------------------------------------
+# server.exe's render host (render_host_test.exe, C5_RENDER_TEST_BUILD) against the composite's ring source in test_host.exe
+# (test_join_ring.py's set-up). The composite sends the scene target's sample count with its size request (the back
+# buffer's with --msaa N, the multisampled scene texture's with --scene-msaa N, found at its first clear); the render host
+# draws its world at that count into private targets and resolves them into the single-sampled slots (shell/frame
+# ring_sink.cpp; the resolve's arithmetic is test_ring.py's test_msaa_* on the stand-ins). The D3D debug layer is on
+# (render_test_d3d_debug=1): no pass of the scene may bind targets of mixed sample counts.
+from test_join_ring import JR_TAPS, MAGENTA, render_summary, rhost, shot_image, start_render_host, wait_exit  # noqa: E402,F401
+from test_join_ring import jrun  # noqa: E402,F401  (the fixture)
+
+
+@pytest.mark.parametrize("samples,scene", [(1, False), (4, False), (8, False), (4, True), (8, True)])
+def test_ring_world_drawn_at_the_scene_sample_count(jrun, rhost, samples, scene):
+    jrun.set_ini(**dict(INI, **JR_TAPS, tap_test="synth", depth_write="1", handover="ring", ring_sync="fence"))
+    srv, out = start_render_host(jrun, rhost, seconds=30, render_test_d3d_debug=1)
+    jrun.start_host(*HOST, "--scene-msaa" if scene else "--msaa", str(samples), seconds=10)
+    time.sleep(6.0)
+    shot = shot_image(jrun)
+    lines = jrun.finish()
+    assert wait_exit(srv) == 0, out.read_text(errors="replace")[-2000:]
+    rl = jrun.server_log.read_text(errors="replace")
+    s = render_summary(out)
+    assert s["published"] > 300 and s["draw errors"] == 0 and s["sink errors"] == 0, s
+    assert "LOUD: d3d debug: " not in rl, [ln for ln in rl.splitlines() if "LOUD: d3d debug: " in ln][:5]
+    gen = [ln for ln in lines if "ring source: generation" in ln and " opened: " in ln]
+    if samples > 1:
+        assert "the world is drawn at %d samples and resolved into the slots" % samples in rl, rl[-2000:]
+        assert re.search(r"msaa 1s: samples=%d resolve_timed=[1-9]" % samples, rl), rl[-2000:]
+        assert any("world drawn at %d samples (asked %d)" % (samples, samples) in ln for ln in gen), gen[-3:]
+        if scene:   # the count comes with the scene target's first clear (one more generation), logged once
+            assert sum("the scene target has %d samples" % samples in ln for ln in lines) == 1, \
+                [ln for ln in lines if "scene target" in ln][:4]
+    else:
+        assert "the world is drawn at" not in rl and "msaa 1s:" not in rl, rl[-2000:]
+        assert gen and not any("world drawn at" in ln for ln in gen), gen[-3:]
+    assert "LOUD: ring sink" not in rl, rl[-2000:]
+    # the picture: the server's terrain in the (resolved) back buffer
+    frac = shellrun.fraction(shot.region(0, 0, shot.w, shot.h, step=8), lambda c: c == MAGENTA)
+    assert frac > 0.05, frac

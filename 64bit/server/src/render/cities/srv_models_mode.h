@@ -75,7 +75,10 @@ const double kModelsInstallFrameGapMs = 250.0;
 // ticket 4885: the model layer's open (library, art catalogue, wire index, programs, inputs: 14-32 s measured live on
 // slow disks, city-renderer.md 11.13). No progress this long = the open hangs; the ceiling catches an open that never ends
 const double kModelsOpenStallMsDefault = 60000.0;    // render_models_open_stall_ms
-const double kModelsOpenMaxMsDefault = 600000.0;     // render_models_open_max_ms
+// render_models_open_max_ms: the absolute ceiling from the open's begin. Ticket 0947 (2026-11-29): default 0 = none (was 600000).
+// A slow disk (F:, SetActiveDLCandMods 661 s) made an open that progressed all along (longest time without progress 2608 ms)
+// end the game at 600004 ms; the freeze guard is the no-progress bound (kModelsOpenStallMsDefault), not the total time.
+const double kModelsOpenMaxMsDefault = 0.0;
 
 // ticket 4885: the model layer's open as the writer saw it (one per process: the layer opens once)
 struct ModelOpenCounters

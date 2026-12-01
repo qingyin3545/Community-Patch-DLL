@@ -1189,8 +1189,10 @@ or a view dimension that does not match the texture's sample count); the depth p
 pixel, which D3D11 writes to every covered sample). The `depth target` line now names the sample count. Stand-in
 2026-11-26 12:57, shell build of the branch: `test_msaa.py` 5 passed (N = 1, 2, 4, 8 with the server's depth in the
 host's N-sampled D24S8, and depth_write=0 at N = 8) [L stand-in]. Stock's look kept: the EXE's own later draws (units,
-cities, UI) keep their MSAA; the server's world is one colour per pixel in every sample (the server draws single-sampled,
-as it does at N = 1) [C].
+cities, UI) keep their MSAA; the server's world is one colour per pixel in every sample [C]. *Corrected 2026-11-30
+(ticket 0809, 16.15): since 0809 the server draws its world at the scene's sample count and resolves it before
+publishing, so the inserted colour is anti-aliased at its edges (was: "the server draws single-sampled, as it does at
+N = 1").*
 
 ### 16.3 Live on the workstation: the beta 4 installer layout at MSAASamples = 8 (2026-11-26 13:09-13:31) [L]
 
@@ -1810,6 +1812,115 @@ the kit save HI-KIT-MEDIEVAL-LARGE-55-T200). server.exe, the x64 DLL and the pro
   after it until the tap's reload gate gave the field. They are far under `lockstep_hung_ms` 30000.
 - The instance was restored and verified by hash. Details: `server/evidence/0880/acceptance.txt`.
 
+### 16.15 The server's world at the game's MSAA (ticket 0809, 2026-11-30) [C; L stand-in; L live diagnostic]
+
+**The gap.** Until 0809 the server drew its world single-sampled at every `MSAASamples`: 0804 made the colour and the
+depth reach the EXE's N-sampled target (16.1-16.9), but every sample of a pixel got the same server colour, so the
+edges the server draws (terrain silhouettes, landmarks, trees, and the units and cities of route S) had no
+anti-aliasing while stock's had.
+
+**The design (route "render N-sampled and resolve before publishing") [C].**
+- The contract (`shell/common/vp_frame.h`; layout and `VPFRAME_VERSION` unchanged, both fields from `reserved`):
+  `VPFramePublish::reqSamples` (offset 212) is the composite's scene sample count, written with
+  `reqWidth`/`reqHeight` before `reqSeq` (0 from an older composite = 1); `VPFrameRing::drawSamples` (offset 112, under
+  `seq`) is the count the generation's world is drawn with (0 from an older server = 1). The slots stay
+  single-sampled `B8G8R8A8_UNORM` + `R32_FLOAT`, so the composite's draw (`DrawSourceOn`, the depth pass of 0804 fix 1)
+  is unchanged.
+- The composite (`LkEnsureSource`, `SceneSamples()`): the scene's count is the multisampled scene texture's when
+  `IsMsScene` found one (MSAA with `AllowLeaderAA = 1`, 16.5; set at its first clear, `g_msSceneSamples`), else the
+  back buffer's. `RingSource::setSamples` sends it with the size request; a change after the first request (the
+  AllowLeaderAA path: the scene texture is seen only at its first clear) asks for one more generation. Line once per
+  change: `lockstep: ring source: the scene target has N samples: the server is asked for its world at N (ticket 0809)`;
+  the generation line gains `, world drawn at N samples (asked M)` when either is above 1.
+- The ring sink (`shell/frame/ring_sink.cpp`): per generation `pickSamples` takes the request's count, capped by
+  `SinkConfig::maxSamples` (server.cfg `render_msaa_max`, 1..8, default 8; 1 = single-sampled as before) and lowered to
+  the largest count `CheckMultisampleQualityLevels` supports for both `B8G8R8A8_UNORM` and `D32_FLOAT`. With N > 1 it
+  makes private N-sample targets (colour `B8G8R8A8_UNORM` RT + SRV; depth `R32_TYPELESS` DSV `D32_FLOAT` + SRV
+  `R32_FLOAT`), gives them to the host at `begin()` (`FrameTargets::samples` = N) and at `end()` resolves them into the
+  slot with one full-screen pass of two targets (the slot depth gains `BIND_RENDER_TARGET` in such a generation):
+  colour weighted by each sample's alpha (rgb = sum(c a) / sum(a), a = mean(a)), so the composite's straight-alpha
+  draw of the texel equals the mean of drawing each sample on its own (a plain mean darkens the world's transparent
+  edges); depth = the nearest sample (the EXE's later draws lose to a server edge covering any part of the pixel; the
+  EXE's depth gets one value per pixel, as at 1x). The pass saves and restores the pipeline state it touches. Its GPU
+  time is timed with timestamp queries read without waiting; the host writes `msaa 1s: samples=N resolve_timed=n
+  resolve_gpu_ms=x` while N > 1. Failures are LOUD and fall back to single-sampled: `LOUD: ring sink: the multisample
+  resolve program was not made ...` / `LOUD: ring sink: N-sample targets WxH not made ...`. Line per answer:
+  `ring sink: generation G: the world is drawn at N samples and resolved into the slots (the composite's scene target
+  has M; render_msaa_max K) (ticket 0809)`.
+- No pass of the scene reads the frame's colour or depth as a shader resource (code read of server/src/render and
+  render/src, 2026-11-30: the path's and the fog's depth copies take the source's description, sample count included);
+  every pass binds the frame's RTV with the frame's DSV or its own targets without it, so the scene draws unchanged
+  into N-sample targets. The D3D debug layer agrees (16.15.1, 16.15.2).
+- **Rule A.** The recorder (`render_test_record`) caps the sink at 1 sample (its frame dumps read the targets as
+  single-sampled textures and the offline player draws single-sampled), logged once (`render: the recorder is on: the
+  world is drawn single-sampled whatever MSAASamples is ...`), and scene.json's render_config gains `render_msaa = 1`.
+  So bundles and offline-equals-live are unchanged; a live frame at MSAA > 1 differs from its offline replay at
+  geometric edges by design. *Gap note for offline-scene-harness.md (held by epic 0042; text for the MC): "Bundles are
+  recorded and replayed single-sampled: with render_test_record the ring draws at 1 sample whatever MSAASamples is
+  (ticket 0809); live frames at MSAA > 1 differ from the replay at geometric edges only."*
+- The v3 sink (`render_handover=v3`) is not changed: single-sampled as before.
+
+**16.15.1 Stand-in [L stand-in, 2026-11-30, workstation RTX 4080].** `shell/frame/tests/test_ring.py` 42 passed
+(`test_msaa_world_resolved_into_the_slots[1,2,4,8]`: `ring_consumer --samples N --verify --edge-check` against
+`ring_producer --edge`, whose transparent corner triangle has partial-alpha texels only at N > 1, each with the frame's
+own rgb within 1; every frame reads back exactly; `test_msaa_capped_by_the_server`: `--max-samples 1` answers 8 with 1).
+`shell/tests/test_msaa.py` 18 passed, of them the five new `test_ring_world_drawn_at_the_scene_sample_count`
+(render_host_test.exe with `render_handover=ring` and `render_test_d3d_debug=1` against the composite in
+`test_host --msaa N` / `--scene-msaa N`, N = 1, 4, 8: the lines above, `msaa 1s` with timed resolves, no `LOUD: d3d
+debug: ` line, the server's terrain on screen; needs `C5_RENDER_TEST_BUILD` as test_join_ring.py). Also passed on the
+branch: test_farm_guard, test_join_ring, test_leader_scene (with test_msaa: 37 passed), `test_lockstep.py -k ring` 12
+passed, run_all `--only render-host --only scenebundle-py` (298 + 41 passed). Builds: shell (`shell\build.cmd`), frame,
+server + proxy (build_server.py at the pin 79e4e8100), render tests: all OK.
+
+**16.15.2 Live: stock against product at 1x, 4x and 8x (c5h-55-mpk, 2026-11-30 02:34-03:24) [L, DIAGNOSTIC pictures].**
+Goldberg instance c5h-55-mpk (EXE build 26577625, VP 5.5 modpack form), a copy of MPK55-STD-T0019 (SHA-256 fefe04b7...)
+as M0809-STD-T0019, windowed 2560x1440 (back buffer 2554x1411), RTX 4080, the harness's 30 fps cap; the ini set per arm
+from its SHA-256 backup (f1d9cf01...) and put back by hash. Stock = no layout; product = this branch's server, proxy and
+composite laid by `server/evidence/0865/laympk.py` (composite 1d5caa79..., server 2b2766b0...), so the pictures are
+diagnostic, not an installer take (D112). Scripts `server/evidence/0809/drv_0809.sh`, `arm_0809.sh`; per arm a picture
+at the save's camera before any input (t0), one after three wheel steps in at the centre (zin), 30 s of key pans and
+wheel zooms, the harness stop. Pictures and logs outside git: `C:/c5-64bit-work/0809/live/inst-c5h-55-mpk/`.
+- Every product arm at N > 1 logged the sink's and the source's lines with N and `msaa 1s` every second; P8L
+  (AllowLeaderAA 1) found the 8-sample FP16 scene texture at its first clear and asked for the second generation in
+  the same frame; no `LOUD: ring sink` line; every arm alive to the stop.
+- **Edges (`server/evidence/0809/edges_0809.py`, crop 0.05-0.80 x 0.12-0.80 of the picture):** `stair` = the share of
+  strong-edge pixels with no intermediate value in their 3x3 neighbourhood (an aliased step), `aa_drop` = the
+  high-frequency energy MSAA removes against the same system's 1x:
+
+  | shot | S1 | S4 | S8 | S8L | P1 | P4 | P8 | P8L |
+  |---|---|---|---|---|---|---|---|---|
+  | t0 stair | 0.021 | 0.014 | 0.013 | 0.013 | 0.022 | 0.015 | 0.014 | 0.015 |
+  | zin stair | 0.033 | 0.014 | 0.013 | 0.013 | 0.036 | 0.017 | 0.015 | 0.016 |
+  | t0 aa_drop (% of 1x) | - | 4.6 | 5.1 | - | - | 3.8 | 4.3 | - |
+  | zin aa_drop (% of 1x) | - | 4.0 | 4.7 | - | - | 4.5 | 4.7 | - |
+
+  The product's edges at 4x and 8x step like stock's (stair within 0.001-0.003 of stock at the same count, against
+  0.021-0.036 at 1x on both), and MSAA removes about as much edge energy from the product's picture as from stock's. By
+  eye (crop of the selected unit's spears and shields, zin): 1x aliased on both, 8x smooth on both. Stock against
+  product at the same count differ by the same amount at every count (mean absolute difference 9.4-10.3 of 255; 10-14 %
+  of pixels above 24: the fog's clouds and the units' idle animation, as 16.12's P4/F2 pair), so MSAA adds no
+  difference between them. This file had no compare threshold for edges before; these two measures are the ones
+  proposed (product within 0.005 stair of stock at the same count).
+- **D3D debug layer, live (arm P8D, `render_test_d3d_debug=1` through vpproxy.ini `server_cfg_extra`, TEST ONLY, put
+  back by hash):** no ERROR or CORRUPTION message at 8x; WARNING #9/#7 (`Resource being set to OM RenderTarget slot 0
+  is still bound on input`, `Forcing PS shader resource slot 6 to NULL`, about one a frame after the post-load
+  bake-ahead) and #3146081 (`Pixel Shader expects a Render Target View bound to slot 1/2`) come at 1x too in the same
+  numbers (control arm P1D: 2,683 / 2,683 / 134 against P8D's 2,606 / 2,606 / 124), so they are not 0809's
+  (pre-existing; which pass leaves slot 6 bound is not traced here).
+- **Frame cost at 8x: a workstation indication from the server's own timers (D106; not a PERFORMANCE.md measurement;
+  `server/evidence/0809/cost_0809.py`):** p50 / p90 per second over the arm, ms:
+
+  | arm | terrain pass GPU | fog GPU | resolve GPU |
+  |---|---|---|---|
+  | P1 | 0.32 / 2.39 | 0.13 / 0.49 | - |
+  | P4 | 0.67 / 1.06 | 0.35 / 0.57 | 0.14 / 0.37 |
+  | P8 | 0.82 / 1.06 | 0.55 / 0.75 | 0.27 / 0.42 |
+  | P8L | 1.24 / 2.43 | 0.65 / 1.10 | 0.41 / 0.58 |
+
+  So at 8x, 2554x1411, RTX 4080: about +0.5 ms terrain, +0.4 ms fog and +0.3 ms resolve at the median; the passes
+  without a GPU timer (water, trees, units, models) are not in it. A quiet measurement (oldpc or the laptop, ABBA) is a
+  follow-up.
+
 ## 17. Linux and Proton: textures by handle, CPU sync, depth slots as render targets (2026-11-28)
 
 **Contributed by Alpakinator** (an upstream Vox Populi contributor) in fork PR #7
@@ -1927,3 +2038,117 @@ handles) and the readers' log lines; the textures, the sync and the pictures (ru
   flags and the CPU-sync switch were not run by 0862.
 - The `fence` variants of `test_ring.py` report CPU sync under Wine by design (the contributor's note); not run under Wine.
 - The installer under Wine (the contributor did not test it either).
+
+## 18. The ring's CPU-sync fallback is LOUD, with its reason in the logs and the reports (ticket 0875, 2026-11-28)
+
+Epic 0686 F1 (research/08 [frame-rate-phase2.md](../08-performance/frame-rate-phase2.md) 4.1 item 3). Before 0875 a
+driver that refused the shared fence moved the ring to `VPSYNC_CPU` with one plain log line on one side; forced on NVIDIA
+that costs about +2.8 ms a frame (handover 0.23 -> 3.03 ms, lockstep wait 0.11 -> 2.63 ms, lead-0686), and no report
+could show it. Account B, impl-0875, branch `task-0875-ring-cpu-fallback-loud`. No behaviour change: every decision of
+fence or CPU is as before; only the reason is carried, logged and reported.
+
+### 18.1 The reason crosses the section [C]
+
+`shell/common/vp_frame.h` `VPFrameSyncWhy` (from reserved words: layout and `VPFRAME_VERSION` unchanged, a side
+before 0875 leaves 0):
+
+| value | token (`ring_sync_why=`) | step | code |
+|---|---|---|---|
+| 0 | `none` | fence in force | - |
+| 1 | `config` | `ring_sync=cpu` / `render_sync=cpu` (a choice, not a fallback) | - |
+| 2 | `exe_no_ctx4` | the EXE's device answers no `ID3D11Device5` / `ID3D11DeviceContext4` | the QueryInterface HRESULT |
+| 3 | `exe_wine` | the EXE runs under Wine/Proton (section 17) | - |
+| 4 | `exe_open_fence` | the EXE's `OpenSharedFence` refused the server's handle | its HRESULT |
+| 5 | `srv_no_ctx4` | the server's device answers no `ID3D11Device5` / `ID3D11DeviceContext4` | the QueryInterface HRESULT |
+| 6 | `srv_create_fence` | the server's `CreateFence(D3D11_FENCE_FLAG_SHARED)` refused | its HRESULT |
+| 7 | `srv_shared_handle` | the server's `ID3D11Fence::CreateSharedHandle` refused | its HRESULT |
+| 8 | `srv_duplicate` | `OpenProcess` / `DuplicateHandle` of the fence handle into the EXE failed | GetLastError |
+| 9 | `srv_no_exe_pid` | the request named no EXE pid | - |
+
+- The composite writes its reason and code with every request (`VPFramePublish::reqSyncWhy` / `reqSyncCode`, offsets
+  184/188, before `reqSeq`). An `OpenSharedFence` refusal is the override's reason and wins over the local one.
+- The server answers each generation with the reason in force (`VPFrameRing::syncWhy` / `syncWhyCode`, offsets 104/108,
+  under the ring's seqlock): its own failing step, or the request's reason when CPU was asked.
+- Text and tokens: `shell/frame/ring_common.h` `SyncWhyText`, `SyncWhyToken`; `SyncWhyIsFallback` is true from 2 on.
+
+### 18.2 The lines [C]
+
+- **Server log** (`ring_sink.cpp`, through `RNote` into server.log and render.log): the generation line gains the reason,
+  `ring sink: generation N: 4 slots WxH sync cpu (<step>, hr 0x........) ...`, and the first generation of each distinct
+  reason writes `LOUD: ring sync: generation N runs CPU sync, not the fence: <step> (hr|error 0x........; the server's own
+  step | the EXE's request named it); the server's whole GPU time of every frame is now on the lockstep chain, about +2.8 ms
+  a frame on NVIDIA (ticket 0875)`. The fence back after one: `ring sync: generation N runs the fence again (...)`.
+- **shell_composite.log** (`ring_source.cpp`): `ring source: generation N of pid P opened: ... sync cpu (<step>, hr
+  0x........)`, and once per distinct reason `LOUD: ring sync: cpu, not the fence (generation N of pid P): <step> (hr
+  0x........; found in this process | the server's step, from its answer); ...`. A resize (a new generation with the same
+  reason) adds no second LOUD line. The error report already quotes the compositor's last LOUD line (0858).
+- **`pacing totals:`** (shell_composite.cpp `PcTotalsLine`, after `qpc_now=`): `ring_sync=fence|cpu|none
+  ring_sync_why=<token> ring_cpu_fallbacks=N`, N = generations opened with CPU sync by a fallback in the run (kept across a
+  re-made source). `perf/pacing/pacing_report.py`'s parser takes the words as strings.
+- `RingSourceStats::cpuFallbacks`, `RingSource::syncWhy()` / `syncWhyCode()`, `RingSink::syncWhy()` /
+  `syncWhyCode()` / `cpuFallbacks()`.
+
+### 18.3 The reports [C]
+
+- **Error report** (`proxy/src/proxy_report.cpp` `SystemText`, in the EXE): a last `[system]` line `frame hand-over: ring
+  generation N, sync fence (the GPU fence: normal); ...` or `... sync CPU by a FALLBACK: <step> (hr 0x........); about
+  +2.8 ms a frame on NVIDIA; M generation(s) with CPU sync by a fallback so far`, asked of the compositor by its new export
+  `VPShell_RingSync(char*, unsigned)` (cdecl; 1 = a generation open, 0 = none, the text says why). Without a compositor:
+  `frame hand-over: no compositor in this process`; an older compositor: `... has no VPShell_RingSync`. The values are
+  copied from the ring source on the main thread once per stats interval (`RingStateCopy`).
+- **Diagnostic report** (`vp64helper report`, `proxy/helper/vp64helper.cpp` `CheckRingSync`), after the overlay lines of
+  `[system]`: `frame hand-over of the last game (shell_composite.log): <the last "ring source: generation" line>` (or `no
+  ring generation in the log`), `  its last pacing totals: ring_sync=... ring_sync_why=... ring_cpu_fallbacks=...`, and
+  `  CPU-sync fallback lines (LOUD: ring sync): <n or none>` with up to 3 distinct lines.
+- Not changed: the server's EXE-crash report (`srv_exe_crash.cpp`) and `vp64helper status`.
+
+### 18.4 Tests [C; results in 18.5]
+
+- `shell/frame/tests/test_ring.py`: stand-in switches `ring_producer.exe --test-refuse-fence HR` (CreateFence answers
+  HR) and `--test-no-ctx4 HR`, `ring_consumer.exe --test-no-ctx4 HR`; results carry `cpu_fallbacks`, `sync_why`,
+  `sync_why_code`. New: `test_refused_shared_fence_is_loud_on_both_sides` (DXGI_ERROR_UNSUPPORTED, every frame verified in
+  CPU sync, one LOUD line each side across a resize), `test_exe_without_context4_is_loud_on_both_sides`,
+  `test_server_without_context4_is_loud`; extended: `test_every_frame_once_in_order` (no LOUD in a configured mode),
+  `test_unopenable_fence_handle_falls_back_to_cpu` (reqSyncWhy 4 with the HRESULT),
+  `test_fence_requested_by_an_unknown_process_falls_back_to_cpu` (syncWhy 8 and one LOUD line).
+- `shell/tests/test_pacing.py` (the v3 host: `ring_sync=none`), `shell/tests/test_join_ring.py` (render host + composite:
+  `ring_sync=<sync> ring_sync_why=none|config ring_cpu_fallbacks=0`, no LOUD line).
+- `proxy/tools/rt_tests/session_unit.cpp` (`SystemText` ends with the no-compositor line), `proxy/tools/test_vp64helper.py`
+  `ring_sync_cases` (a log without ring lines, and one with a CPU generation, two equal LOUD lines and a totals line).
+
+### 18.5 Results (workstation, 2026-11-28 20:41-21:2x, account B; branch `task-0875-ring-cpu-fallback-loud` from main e6603d9dc) [L stand-in]
+
+Each through `quietlock.py run --who impl-0875`, outputs on F: (`F:/c5-64bit-work/0875/`), with impl-0868's game stages
+running on the same machine (load):
+- `shell/frame/tests/test_ring.py`: 37/37 (80 s). A first full run had 2 of 37 red, both timing under load and both
+  passing alone or red on main too: `test_killed_consumer_then_new_consumer` (passed on rerun) and
+  `test_wait_ends_at_its_deadline` (ABAB against main's stand-ins built from e6603d9dc: main 23 late ends, branch 16, then
+  both green twice: the machine, not 0875).
+- `shell/tests/test_lockstep.py -k ring`: 12/12 (66 s), with the new `test_ring_refused_fence_is_loud_in_the_composite`:
+  the composite under a server that refuses the shared fence wrote one line,
+  `LOUD: ring sync: cpu, not the fence (generation 1 of pid P): the server's CreateFence(D3D11_FENCE_FLAG_SHARED) refused
+  (hr 0x887A0004; the server's step, from its answer); ...`, across 3 generations (two resizes), and `pacing totals: ...
+  ring_sync=cpu ring_sync_why=srv_create_fence ring_cpu_fallbacks=3`.
+- `shell/tests/test_pacing.py`: 7/7 (59 s). `proxy/tools/test_proxy_session.py --only unit`: session_unit 202/202.
+  `proxy/tools/test_vp64helper.py`: 297/297 (with the 2 `ring_sync_cases`).
+- Builds: `shell/frame/build.cmd` (no warning at /W4), `shelluild.cmd`, `server/build_server.py` of runbook 1.2 on the
+  8459e414d pins with the proxy (OK, 199 s; build_proxy 69 s); the 11 other builders of `ring_sink.cpp` (runbook R13 minus `test_render_host.py`): all OK, 21:05-21:31,
+  `C:/c5-64bit-work/0875/scripts/builders.sh` (not kept).
+- `shell/tests/test_join_ring.py -k server_ring_to_composite_ring` (render_host_test.exe, the real server sink through
+  `RNote`, with the composite): 2/2 (fence and cpu): `ring_sync=<sync> ring_sync_why=none|config ring_cpu_fallbacks=0`, no
+  LOUD line in either log, also after the composite's end.
+
+**Found live and fixed in the same ticket** [L]: the first lockstep run showed a LOUD line in the producer's (server's)
+log at every game's end: when the EXE ends, its fence completes to UINT64_MAX, `tick()` regenerates for the same request,
+and `DuplicateHandle` into the ended EXE fails (error 5) -> a CPU generation. Not a fallback: the sink now checks the
+EXE's process (`ProcessAlive`: no such pid, or its handle signalled) and writes a plain line `... CPU sync for this
+generation (that process has ended)`, no LOUD line, no count. Checked by `test_killed_consumer_then_new_consumer` and
+`test_ring_handover_lockstep` (no LOUD line in the producer's log).
+
+### 18.6 Not verified
+
+- A real driver that refuses the shared fence (no such machine; the refusal is the stand-in's test switch) and an AMD
+  machine. `srv_duplicate` into a live EXE that refuses (only the ended-EXE form is tested).
+- `VPShell_RingSync` called by a real proxy in a game (the proxy's line is tested only in its no-compositor form; the
+  composite's values behind it are the ones `pacing totals:` shows in the stand-in runs).
+- The ASan variants, a game run (no game was started: MC-B's grant was builds and suites only).

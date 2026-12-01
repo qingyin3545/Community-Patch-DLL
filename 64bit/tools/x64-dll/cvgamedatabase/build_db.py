@@ -1,4 +1,5 @@
-"""Build the CvGameDatabase replacement (issues 1402, 1403): a shared DLL plus import library over SQLite 3.7.17.
+"""Build the CvGameDatabase replacement (issues 1402, 1403; sources clean-room since ticket 0931, D332): a shared DLL
+plus import library over SQLite 3.7.17. Every *.cpp of src/ is compiled (the headers of src/ are found beside them).
 
     python build_db.py --out DIR [--arch x64|x86] [--config debug|release] [--src FORK] [--unlocked]
                        [--sqlite-zip PATH]
@@ -20,7 +21,7 @@ references (x64) and the closed CvGameDatabaseWin32.lib (x86) carry. tools/x64-d
 Toolchain as closedlib-stubs/build_stubs.py: clang-cl 19.1.7, MSVC 14.4x STL/CRT via vcvars64.bat (vcvars32.bat for
 x86), /std:c++14, /MD, the same per-config defines (they must match the game DLL's: VPDEBUG changes layouts) and the
 fork's include directories. Our C++ compiles with /W4 /WX; the SQLite amalgamation is compiled as C with the
-compile options found in the closed library (see README.md).
+compile options the closed library reports (PRAGMA compile_options; see README.md).
 """
 import argparse
 import importlib.util
@@ -61,9 +62,10 @@ PREDEFS = {
 }
 
 SQLITE_DIRNAME = 'sqlite-amalgamation-3071700'
-# The closed library's sqlite3_compileoption_get list (strings in CvGameDatabaseWin32Final Release.dll, SHA-256
-# f95637398ce10012..., read 2026-11-10): THREADSAFE=1, TEMP_STORE=2, OMIT_TCL_VARIABLE, OMIT_PROGRESS_CALLBACK,
-# OMIT_DEPRECATED, OMIT_AUTOINIT, OMIT_AUTHORIZATION, version 3.7.17 (2013-05-20 118a3b35...). Same here.
+# What the closed library reports through SQL when run (ab/probes.cpp probe sqlite_build, a black-box run, 2026-11-29):
+# sqlite_version() 3.7.17, sqlite_source_id() 2013-05-20 118a3b35..., and PRAGMA compile_options THREADSAFE=1,
+# TEMP_STORE=2, OMIT_TCL_VARIABLE, OMIT_PROGRESS_CALLBACK, OMIT_DEPRECATED, OMIT_AUTOINIT, OMIT_AUTHORIZATION. Same here
+# (the A/B compares the probe's output).
 SQLITE_DEFINES = [
     'SQLITE_THREADSAFE=1', 'SQLITE_TEMP_STORE=2', 'SQLITE_OMIT_TCL_VARIABLE', 'SQLITE_OMIT_PROGRESS_CALLBACK',
     'SQLITE_OMIT_DEPRECATED', 'SQLITE_OMIT_AUTOINIT', 'SQLITE_OMIT_AUTHORIZATION',

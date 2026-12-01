@@ -71,6 +71,7 @@
 #include "ring_source.h"     // issue 3302's ring source, selected by handover=ring
 #include "lk_late.h"         // issue 0150: late starts and overruns of the lockstep wait
 #include "vp_pacing.h"       // ticket 0688: the frame-pacing instruments (epic 0686 P1)
+#include "log_queue.h"       // ticket 0898: the log's lines leave the EXE's main thread (a queue and one writer thread)
 #include "VSFullscreen.h"
 #include "PSComposite.h"
 #include "PSCompositeDepth.h"
@@ -173,6 +174,7 @@ struct Cond                      // a conjunction parsed from tag_match / tag_an
 // after which the DLL stops waiting at all until the config is applied again. The presenting thread is the game's
 // main thread: an unbounded wait there hangs the game.
 static const DWORD kMaxTimeoutMs = 50;
+static const int kMaxFpsCap = 1000;   // ticket 0959: max_fps's top (VP64Options.ini [Performance] MaxFrameRate's range 0..1000)
 static const int kTimeoutGiveUp = 8;
 
 enum { HO_V3 = 0, HO_RING = 1 };
@@ -266,11 +268,20 @@ struct Config
 	// A/B only); lockstep_hung_ms ends an exact wait (VPFRAME_HUNG_MS_*); hung_sink_test=1 logs the proxy call (tests)
 	int lockstepExact = 1, hungMs = VPFRAME_HUNG_MS_DEFAULT, hungSinkTest = 0, modeNote = 0, hungNote = 0;
 	wchar_t modeText[24] = L"", hungText[24] = L"";
+	// ticket 0922: lockstep_busy_cap_ms: while the server says busy and its progress word moves, the no-frame limit does not
+	// end an exact wait, up to this many ms from the wait's start (0 = the busy rule off; VPFRAME_BUSY_CAP_MS_*)
+	int busyCapMs = VPFRAME_BUSY_CAP_MS_DEFAULT, busyCapNote = 0;
+	wchar_t busyCapText[24] = L"";
 	int handover = HO_RING;     // HO_V3 (keyed mutex + copy, shell_shared.h) or HO_RING (shell/frame ring_source); HO_RING since 0490
 	int depthWrite = 1;         // 1 = write the server's depth of the drawn frame into the EXE's scene-clear DSV; 1 since 0490
 	int lockstepCsv = 0;        // 1 = per-frame records into shell_composite.lockstep.csv
 	int lockstepCheck = 0;      // 1 = premise 3: read the camera again at Present and compare it with the UpdateViews read
 	int pacing = 1;             // ticket 0688: 1 = the pacing instruments (vp_pacing.h; "pacing 1s:", "pacing totals:", freezes, vidmem); 0 = off
+	// ticket 0959 (fork #21): max_fps = 0 (no cap) or 1..kMaxFpsCap: the target swap chain's Present waits until 1/max_fps
+	// s after the previous one's slot (FrameCapWait); the proxy sets VPSHELL_MAX_FPS from VP64Options.ini [Performance]
+	// MaxFrameRate. maxFpsNote: 1 = not a number (0 used), 2 = outside 0..kMaxFpsCap (clamped)
+	int maxFps = 0, maxFpsNote = 0;
+	wchar_t maxFpsText[24] = L"";
 	int ringSlots = VPFRAME_DEFAULT_SLOTS;         // handover=ring: ring_slots, clamped VPFRAME_MIN_SLOTS..VPFRAME_MAX_SLOTS
 	int ringSync = VPSYNC_FENCE;                   // handover=ring: ring_sync=fence|cpu
 	int boundNote = 0, giveupNote = 0, handoverNote = 0, ringSlotsNote = 0, ringSyncNote = 0;   // 1 = not a number/name, 2 = clamped
@@ -508,6 +519,8 @@ static void ReadConfig(Config& c, int sources = CFG_ALL)
 	}
 	if (get(L"lockstep_hung_ms", v, MAX_PATH) && v[0])
 		c.hungMs = (int)ParseClampedInt(v, VPFRAME_HUNG_MS_DEFAULT, VPFRAME_HUNG_MS_MIN, VPFRAME_HUNG_MS_MAX, c.hungNote, c.hungText, _countof(c.hungText));
+	if (get(L"lockstep_busy_cap_ms", v, MAX_PATH) && v[0])   // ticket 0922
+		c.busyCapMs = (int)ParseClampedInt(v, VPFRAME_BUSY_CAP_MS_DEFAULT, 0, VPFRAME_BUSY_CAP_MS_MAX, c.busyCapNote, c.busyCapText, _countof(c.busyCapText));
 	if (get(L"hung_sink_test", v, MAX_PATH) && v[0]) c.hungSinkTest = _wtoi(v) != 0;
 	if (get(L"handover", v, MAX_PATH) && v[0])
 	{
@@ -520,6 +533,8 @@ static void ReadConfig(Config& c, int sources = CFG_ALL)
 	if (get(L"lockstep_csv", v, MAX_PATH) && v[0]) c.lockstepCsv = _wtoi(v) != 0;
 	if (get(L"lockstep_check", v, MAX_PATH) && v[0]) c.lockstepCheck = _wtoi(v) != 0;
 	if (get(L"pacing", v, MAX_PATH) && v[0]) c.pacing = _wtoi(v) != 0;   // ticket 0688
+	if (get(L"max_fps", v, MAX_PATH) && v[0])   // ticket 0959
+		c.maxFps = (int)ParseClampedInt(v, 0, 0, kMaxFpsCap, c.maxFpsNote, c.maxFpsText, _countof(c.maxFpsText));
 	if (get(L"ring_slots", v, MAX_PATH) && v[0])
 		c.ringSlots = (int)ParseClampedInt(v, VPFRAME_DEFAULT_SLOTS, VPFRAME_MIN_SLOTS, VPFRAME_MAX_SLOTS, c.ringSlotsNote, c.ringSlotsText, _countof(c.ringSlotsText));
 	if (get(L"ring_sync", v, MAX_PATH) && v[0])
@@ -545,18 +560,40 @@ static LARGE_INTEGER g_freq;
 static int64_t Qpc() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
 static double QpcToMs(int64_t d) { return (double)d * 1000.0 / (double)g_freq.QuadPart; }
 
+// Ticket 0898: the line is formatted here (the caller's thread, as before) and queued; the writer thread (log_queue.h)
+// writes and flushes it. A LOUD line, and every line once an exit path called vplogq::EnterSync, is written here under
+// g_logLock after the queued ones and flushed before the caller goes on. g_logLock is the file's lock: the writer holds it
+// for each write, so a holder of it (VPShell_FlushTotals, DLL_PROCESS_DETACH) owns the file.
+static vplogq::State g_lq;
+
 static void Log(const char* fmt, ...)
 {
 	if (!g_log) return;
-	char buf[2048];
+	char buf[2048 + 1];   // the text as before (at most 2047 characters), then its '\n'
 	SYSTEMTIME st; GetLocalTime(&st);
-	int n = _snprintf_s(buf, sizeof(buf), _TRUNCATE, "%02d:%02d:%02d.%03d [%5u] ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, GetCurrentThreadId());
+	int n = _snprintf_s(buf, sizeof(buf) - 1, _TRUNCATE, "%02d:%02d:%02d.%03d [%5u] ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, GetCurrentThreadId());
+	if (n < 0) n = 0;
 	va_list ap; va_start(ap, fmt);
-	_vsnprintf_s(buf + n, sizeof(buf) - n, _TRUNCATE, fmt, ap);
+	_vsnprintf_s(buf + n, sizeof(buf) - 1 - n, _TRUNCATE, fmt, ap);
 	va_end(ap);
+	size_t len = strlen(buf);
+	buf[len++] = '\n'; buf[len] = 0;
+	if (g_lq.testDelayMs && !g_lq.testArmed && !strncmp(buf + n, "stats ", 6)) InterlockedExchange(&g_lq.testArmed, 1);   // TEST ONLY
+	if (!strstr(buf + n, "LOUD:") && vplogq::Push(g_lq, buf, len)) return;
+	if (g_lq.mode == vplogq::kModeHandle) { vplogq::WriteHandle(g_lq, buf, len); return; }   // DLL_PROCESS_DETACH, the lock lost
 	EnterCriticalSection(&g_logLock);
-	fputs(buf, g_log); fputc('\n', g_log); fflush(g_log);
+	vplogq::WriteSyncLocked(g_lq, buf, len);
 	LeaveCriticalSection(&g_logLock);
+}
+
+// Ticket 0898: the writer's counters, one line at the process's end (the caller holds g_logLock, the queue is final)
+static void LogQueueTotals(const char* why)
+{
+	const vplogq::Counters c = vplogq::Read(g_lq, true);
+	Log("log writer: at the end (why=%s): %s; %llu lines queued, %llu written by the writer, %llu written by their own thread, "
+		"%llu dropped (%llu bytes) in %llu episodes, queue peak %u bytes, %llu writes, %llu slow (>= %.0f ms), the slowest %.1f ms "
+		"(ticket 0898)", why, g_lq.pend ? "queued" : "no writer (every line synchronous)", c.queued, c.byWriter, c.sync, c.dropped,
+		c.droppedBytes, c.episodes, (unsigned)c.peakBytes, c.writes, c.slowWrites, vplogq::kSlowWriteMs, c.slowestMs);
 }
 
 static void TagsText(uint32_t bits, char* out, size_t n)
@@ -1399,6 +1436,7 @@ static void LkPresentPublished(int64_t frameId, uint32_t st);
 // Render thread, every Present of the target swap chain.
 static void CamOnPresent()
 {
+	UnitFilter_PublishJoin();   // ticket 0876: the last Present's model frame and taps-done mark before this Present's camera
 	g_camPresents++;
 	int64_t now = Qpc();
 	if (!EnsureSection(now)) return;
@@ -1732,6 +1770,7 @@ static bool g_fsFailLogged;
 
 static void CloseFrameSection()
 {
+	UnitFilter_PublishJoin();   // ticket 0876: the worker's LkTapsDone uses g_fs and g_fsTap
 	if (g_fs) UnmapViewOfFile(g_fs);
 	if (g_fsMap) CloseHandle(g_fsMap);
 	if (g_fsCam) CloseHandle(g_fsCam);
@@ -1774,12 +1813,15 @@ static bool EnsureFrameSection(int64_t now)
 // Ticket 0713 (the prepare phase, vp_frame.h <base>.Tap): every tap of this Present is written; the server drains its feed and
 // polls the taps now, before the next frame's camera, and at that camera goes straight to decide while tapPresent still
 // equals the number it prepared for. Main thread, the Present hook, after the last tap. Nothing when the section is closed.
-static void LkTapsDone()
+// Ticket 0876: called through UnitFilter_TapsDone, so it may run on the model publication's worker (after its publication);
+// the main thread joins that worker before CloseFrameSection, so g_fs and g_fsTap stay valid while it runs.
+static void LkTapsDone(int64_t presents)
 {
-	if (!g_fs || !g_fsTap) return;
+	void* fs = g_fs; HANDLE ev = g_fsTap;
+	if (!fs || !ev) return;
 	MemoryBarrier();   // the taps' writes before the number (the interlocked write is a full barrier too)
-	InterlockedExchange64(&VPFRAME_PUBLISH(g_fs)->tapPresent, g_camPresents);
-	SetEvent(g_fsTap);
+	InterlockedExchange64(&VPFRAME_PUBLISH(fs)->tapPresent, presents);
+	SetEvent(ev);
 }
 
 // ---- state (main thread unless noted) ----
@@ -2057,10 +2099,74 @@ private:
 // ---- the source in use ----
 static vpframe::FrameSource* g_src;
 static vpframe::RingSource* g_ring;        // == g_src when handover=ring (its counters for the 1 s line)
+// Ticket 0875 (epic 0686 F1): the ring's sync in force and why it is CPU, copied from g_ring on the main thread (the
+// interval line) for the control thread's "pacing totals:" and the proxy's error report (VPShell_RingSync). The LOUD line
+// itself is the ring source's ("LOUD: ring sync: ..."). Aligned LONGs: one writer, a torn read cannot happen.
+static volatile LONG g_rsSync;              // VPFrameSync of the open generation (0: none open)
+static volatile LONG g_rsWhy, g_rsCode;     // VPFrameSyncWhy and the failing call's HRESULT / GetLastError
+static volatile LONG g_rsFallbacks;         // generations opened with CPU sync by a fallback, since the source was made
+static volatile LONG g_rsGen;               // the open generation
+static LONG g_rsFallbacksDone;              // ... of the sources deleted before g_ring (main thread)
+
+static void RingStateCopy()
+{
+	if (!g_ring)
+	{
+		InterlockedExchange(&g_rsSync, 0); InterlockedExchange(&g_rsGen, 0); InterlockedExchange(&g_rsFallbacks, g_rsFallbacksDone);
+		return;
+	}
+	InterlockedExchange(&g_rsWhy, (LONG)g_ring->syncWhy());
+	InterlockedExchange(&g_rsCode, (LONG)g_ring->syncWhyCode());
+	InterlockedExchange(&g_rsFallbacks, g_rsFallbacksDone + (LONG)g_ring->stats().cpuFallbacks);
+	InterlockedExchange(&g_rsGen, (LONG)g_ring->generation());
+	InterlockedExchange(&g_rsSync, (LONG)g_ring->syncInForce());
+}
+
+// The state as one report row (VPShell_RingSync, the error report's [system] lines); false when no ring generation is
+// open in this process.
+static bool RingStateText(char* out, size_t n)
+{
+	const LONG sync = g_rsSync, why = g_rsWhy, code = g_rsCode, fb = g_rsFallbacks, gen = g_rsGen;
+	if (!sync)
+	{
+		_snprintf_s(out, n, _TRUNCATE, "no ring generation open (handover=%s; %ld generation(s) with CPU sync by a fallback so far)",
+			g_cfg.handover == HO_RING ? "ring" : "v3", (long)fb);
+		return false;
+	}
+	if (sync == VPSYNC_FENCE)
+		_snprintf_s(out, n, _TRUNCATE, "ring generation %ld, sync fence (the GPU fence: normal); %ld generation(s) with CPU sync by a "
+			"fallback so far", (long)gen, (long)fb);
+	else if (vpframe::ring::SyncWhyIsFallback((uint32_t)why))
+		_snprintf_s(out, n, _TRUNCATE, "ring generation %ld, sync CPU by a FALLBACK: %s (%s 0x%08lX); about +2.8 ms a frame on "
+			"NVIDIA; %ld generation(s) with CPU sync by a fallback so far", (long)gen, vpframe::ring::SyncWhyText((uint32_t)why),
+			vpframe::ring::SyncWhyCodeName((uint32_t)why), (unsigned long)code, (long)fb);
+	else
+		_snprintf_s(out, n, _TRUNCATE, "ring generation %ld, sync CPU (%s)", (long)gen,
+			why ? vpframe::ring::SyncWhyText((uint32_t)why) : "no reason recorded");
+	return true;
+}
+
+// Ticket 0875: the proxy's error report (proxy_report.cpp SystemText) asks for the row by this export. Returns 1 when a
+// ring generation is open, 0 when not (the row says why), -1 for no buffer.
+extern "C" __declspec(dllexport) int __cdecl VPShell_RingSync(char* out, unsigned n)
+{
+	if (!out || n < 2) return -1;
+	return RingStateText(out, n) ? 1 : 0;
+}
 static int g_srcKind = -1, g_srcSlots, g_srcSync;
 static bool g_srcOpen;
 static uint32_t g_srcReqW, g_srcReqH;
 static int64_t g_srcNextTry;
+// Ticket 0809: the sample count of the multisampled scene target IsMsScene found (0: none; AllowLeaderAA = 1 with MSAA),
+// written on whichever thread saw its clear. The ring asks the server for its world at the scene's count: this one, else
+// the back buffer's.
+static volatile LONG g_msSceneSamples;
+static uint32_t SceneSamples()
+{
+	const LONG ms = g_msSceneSamples;
+	if (ms > 1) return (uint32_t)ms;
+	return g_bbSamples ? (uint32_t)g_bbSamples : 1u;
+}
 
 static void RingLog(void*, const char* line) { Log("%s", line); }
 
@@ -2077,6 +2183,7 @@ static void LkCloseSource(const char* why)
 static void LkDeleteSource(const char* why)
 {
 	LkCloseSource(why);
+	if (g_ring) { g_rsFallbacksDone += (LONG)g_ring->stats().cpuFallbacks; }   // ticket 0875: the run's count goes on
 	delete g_src;
 	g_src = nullptr; g_ring = nullptr; g_srcKind = -1;
 }
@@ -2115,6 +2222,18 @@ static bool LkEnsureSource()
 		g_srcOpen = true;
 		Log("lockstep: %s source open on '%ls'", g_src->name(), g_cfg.section);
 	}
+	if (g_ring && g_bbW && g_bbH)
+	{
+		// ticket 0809: the scene's sample count goes with the size request; a change (the multisampled scene target found
+		// at its first clear) asks for a new generation, whose world the server draws at that count and resolves
+		const uint32_t ns = SceneSamples();
+		if (ns != g_ring->samplesWanted())
+		{
+			g_ring->setSamples(ns);
+			Log("lockstep: ring source: the scene target has %u samples: the server is asked for its world at %u (ticket 0809)", ns,
+				g_ring->samplesWanted());
+		}
+	}
 	if (g_bbW && g_bbH && (g_bbW != g_srcReqW || g_bbH != g_srcReqH))
 	{
 		g_src->request(g_bbW, g_bbH);
@@ -2142,6 +2261,7 @@ static void LkPublishAtUv()
 	VPShellCamera& b = g_camBlk;
 	uint32_t st;
 	if (!CamReadForPublish(b, t0, st)) return;
+	UnitFilter_PublishJoin();   // ticket 0876: the last Present's model frame and taps-done mark are written before this camera
 	const int64_t F = std::max(g_lkLastF + 1, g_camPresents + 1);
 	b.frameStamp = F;
 	CamWriteBlock(VPSHELL_CAMERA(g_hdr), b);
@@ -2479,9 +2599,11 @@ static void PcTotalsLine(const PcRun& r, const char* why)
 	PcSumText(c, sizeof(c), "age", vppacing::Summarize(r.age));
 	const double perMin = r.movingMs > 0 ? r.freezeMs / (r.movingMs / 60000.0) : 0.0;
 	Log("pacing totals: why=%s presents=%llu world_updates=%llu moving_ms=%.0f freezes=%llu freezes50=%llu freezes100=%llu freeze_ms=%.1f "
-		"freeze_max=%.1f freeze_ms_per_min=%.1f qpc_now=%lld%s%s%s",
+		"freeze_max=%.1f freeze_ms_per_min=%.1f qpc_now=%lld ring_sync=%s ring_sync_why=%s ring_cpu_fallbacks=%ld%s%s%s",
 		why, (unsigned long long)r.presents, (unsigned long long)r.worldUpdates, r.movingMs, (unsigned long long)r.freezes,
-		(unsigned long long)r.freezes50, (unsigned long long)r.freezes100, r.freezeMs, r.freezeMax, perMin, Qpc(), a, b, c);
+		(unsigned long long)r.freezes50, (unsigned long long)r.freezes100, r.freezeMs, r.freezeMax, perMin, Qpc(),
+		g_rsSync == VPSYNC_FENCE ? "fence" : g_rsSync == VPSYNC_CPU ? "cpu" : "none",   // ticket 0875
+		g_rsSync == VPSYNC_CPU ? vpframe::ring::SyncWhyToken((uint32_t)g_rsWhy) : "none", (long)g_rsFallbacks, a, b, c);
 }
 
 // The lines of the ring (the caller holds g_pcRingBusy: the control thread, or VPShell_FlushTotals at a fatal end).
@@ -2577,6 +2699,14 @@ static void PcRecount(vppacing::Hist& h)
 	h.count = c;   // a copy taken while the main thread counted: its buckets decide (the bins can never underflow)
 }
 
+// Ticket 0876: a stand-in host that reads the model tap right after its Present (shell/tests/unit_filter_host.cpp) first waits
+// here for the publication's worker, as the EXE's next camera publish does (UnitFilter_PublishJoin). Returns 1.
+extern "C" __declspec(dllexport) int __cdecl VPShell_ModelPublishWait(void)
+{
+	UnitFilter_PublishJoin();
+	return 1;
+}
+
 extern "C" __declspec(dllexport) int __cdecl VPShell_FlushTotals(const char* why, const char* detail, unsigned timeoutMs)
 {
 	if (InterlockedCompareExchange(&g_pcFinal, 1, 0) != 0) return 0;
@@ -2588,6 +2718,9 @@ extern "C" __declspec(dllexport) int __cdecl VPShell_FlushTotals(const char* why
 	int wrote = 0;
 	if (PcTryLogLock(t0, timeoutMs))
 	{
+		// ticket 0898: the proxy's TerminateProcess follows: what is queued goes to the file now, every later line synchronously
+		vplogq::EnterSync(g_lq);
+		vplogq::DrainLocked(g_lq);
 		if (ring) PcDrain();
 		Log("pacing: the process ends (why=%s): %s; the ring %s (ticket 0697)", w, detail && *detail ? detail : "(no detail)",
 			ring ? "drained" : "busy: its last lines are lost");
@@ -2595,6 +2728,7 @@ extern "C" __declspec(dllexport) int __cdecl VPShell_FlushTotals(const char* why
 		PcRecount(g_pcFinalRun.ft); PcRecount(g_pcFinalRun.wui); PcRecount(g_pcFinalRun.age);
 		if (g_pcFinalRun.presents) PcTotalsLine(g_pcFinalRun, w);
 		else Log("pacing: why=%s: no Present counted: no totals line", w);
+		LogQueueTotals(w);
 		LeaveCriticalSection(&g_logLock);
 		wrote = 1;
 	}
@@ -3444,7 +3578,12 @@ static void DrawSourceOn(ID3D11DeviceContext* c, ID3D11RenderTargetView* rtv, co
 // frame; a stall over 5 s shows Windows' "Not Responding" mark until the frame ends. A PeekMessageW(PM_NOREMOVE |
 // PM_QS_POSTMESSAGE) every 500 ms was tried: it did not prevent the mark and it ran a cross-thread SendMessage's
 // window procedure mid-frame (research/05-graphics-composition/renderer-in-server-design.md, 0691 section).
-enum { LKX_READY = 0, LKX_DEAD = 1, LKX_HUNG_HB = 2, LKX_HUNG_NOPROG = 3 };
+enum { LKX_READY = 0, LKX_DEAD = 1, LKX_HUNG_HB = 2, LKX_HUNG_NOPROG = 3, LKX_HUNG_BUSYCAP = 4 };   // 4: ticket 0922
+// Ticket 0922 (vp_frame.h VPFRAME_BUSY_ABI's note): a server whose block says busy (busyAbi = VPFRAME_BUSY_ABI) and whose
+// progress word changed within lockstep_hung_ms is working (a first frame paging its code in from a slow disk took 48 s):
+// the no-frame limit (LKX_HUNG_NOPROG) does not end the wait, up to lockstep_busy_cap_ms from the wait's start
+// (LKX_HUNG_BUSYCAP). Its heartbeat ticks only when the word moves, so a frozen busy server still ends by LKX_HUNG_HB.
+static int64_t g_lkxBusyWaits;             // exact waits the busy rule carried past lockstep_hung_ms (1 s line: busy_waits, cumulative)
 typedef void(__cdecl* VPShellHungSink)(const char* reason);
 static PVOID volatile g_lkxSink;           // set by the proxy (any thread)
 static volatile LONG g_lkxSinkState;       // 1 = the one call of this process is claimed
@@ -3499,9 +3638,19 @@ template <class Pred> static int LkExactWait(Pred ready, HANDLE ev, HANDLE timer
 	const int64_t t0 = Qpc();
 	int64_t lastCheck = 0, progQpc = t0, seen = g_src->newest();
 	uint32_t pid0 = 0;
+	// ticket 0922: the busy rule's state for this wait
+	const int64_t cap = (int64_t)g_cfg.busyCapMs * f / 1000;
+	int64_t busyWord = 0, busyMoved = 0;
+	bool busySeen = false, busyCarried = false;
 	for (bool first = true;; first = false)
 	{
-		if (ready()) return LKX_READY;
+		if (ready())
+		{
+			if (busyCarried)
+				Log("lockstep: exact: the busy server delivered after %.1f s (the busy rule carried the wait past lockstep_hung_ms=%d; "
+					"ticket 0922)", QpcToMs(Qpc() - t0) / 1000.0, g_cfg.hungMs);
+			return LKX_READY;
+		}
 		int64_t now = Qpc();
 		if (first || now - lastCheck >= checkEvery)   // the slow checks every 10 ms
 		{
@@ -3520,7 +3669,29 @@ template <class Pred> static int LkExactWait(Pred ready, HANDLE ev, HANDLE timer
 			stallMs = QpcToMs(now - progQpc);
 			hbAgeMs = hb ? QpcToMs(now - hb) : -1.0;
 			if (hb && now - hb > hung) return LKX_HUNG_HB;
-			if (now - progQpc > hung && (!hb || now - hb < f)) return LKX_HUNG_NOPROG;
+			bool busyOk = false;   // ticket 0922
+			if (cap > 0 && g_fs)
+			{
+				const VPFrameServer* bs = VPFRAME_SERVER(g_fs);
+				if (bs->busyAbi == VPFRAME_BUSY_ABI && bs->busy)
+				{
+					const int64_t w = InterlockedCompareExchange64((volatile LONGLONG*)&bs->busyProgress, 0, 0);
+					if (!busySeen || w != busyWord) { busyWord = w; busyMoved = now; busySeen = true; }
+					busyOk = now - busyMoved <= hung;
+				}
+			}
+			if (now - progQpc > hung && (!hb || now - hb < f))
+			{
+				if (!busyOk) return LKX_HUNG_NOPROG;
+				if (now - t0 > cap) return LKX_HUNG_BUSYCAP;
+				if (!busyCarried)
+				{
+					busyCarried = true;
+					g_lkxBusyWaits++;
+					Log("lockstep: exact: no frame for %.1f s but the server says BUSY and its progress word moves: the wait goes on, up to "
+						"lockstep_busy_cap_ms=%d (ticket 0922)", QpcToMs(now - progQpc) / 1000.0, g_cfg.busyCapMs);
+				}
+			}
 		}
 		LARGE_INTEGER due; due.QuadPart = -std::max<int64_t>(1, slice * 10000000 / f);
 		HANDLE h[2]; DWORD nh = 0;
@@ -3548,6 +3719,9 @@ static void LkxHungEnd(int r, double stallMs, double hbAgeMs, int64_t want)
 	char reason[256];
 	if (r == LKX_HUNG_HB)
 		_snprintf_s(reason, _TRUNCATE, "server drew no frame for %.1f s (heartbeat age %.1f s)", stallMs / 1000.0, hbAgeMs / 1000.0);
+	else if (r == LKX_HUNG_BUSYCAP)   // ticket 0922
+		_snprintf_s(reason, _TRUNCATE, "server busy and working but no frame for %.1f s, past lockstep_busy_cap_ms=%d (heartbeat age %.1f s)",
+			stallMs / 1000.0, g_cfg.busyCapMs, hbAgeMs / 1000.0);
 	else
 		_snprintf_s(reason, _TRUNCATE, "no frame delivered for %.1f s, heartbeat alive (heartbeat age %.1f s)", stallMs / 1000.0, hbAgeMs / 1000.0);
 	Log("LOUD: lockstep: the server is HUNG: %s; frame %lld not drawn, the wait ended (lockstep_hung_ms=%d, hung end %lld); no wait until a frame "
@@ -4684,6 +4858,7 @@ static bool IsMsScene(ID3D11RenderTargetView* rtv, const D3D11_RENDER_TARGET_VIE
 	if (r && SUCCEEDED(r->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&t)) && t) { t->GetDesc(&td); t->Release(); }
 	SafeRelease(r);
 	const bool is = td.SampleDesc.Count > 1 && td.Width == g_bbW && td.Height == g_bbH && td.ArraySize == 1;
+	if (is && g_msSceneSamples != (LONG)td.SampleDesc.Count) InterlockedExchange(&g_msSceneSamples, (LONG)td.SampleDesc.Count);   // 0809
 	if (is && !InterlockedExchange(&g_msSceneSeen, 1))
 		Log("scene target: the EXE draws its scene into a %u-sample %ux%u texture (format %d) and the back buffer is single-sampled: "
 			"its clear stands for the back buffer's and the server's world is drawn into it (ticket 0804)", td.SampleDesc.Count, td.Width, td.Height, td.Format);
@@ -5194,6 +5369,8 @@ static void ApplyConfigIfChanged()
 	g_intervalStart = Qpc();
 }
 
+static void FrameCapStatsLine(int64_t now);   // ticket 0959 (with FrameCapWait, below)
+
 static void StatsTick(int64_t now)
 {
 	if (!g_intervalStart) { g_intervalStart = now; return; }
@@ -5231,6 +5408,7 @@ static void StatsTick(int64_t now)
 		g_camBlk.gridSeq, g_camLogSuppressed, cmM * 1000.0, cmP * 1000.0,
 		TapStateName((uint32_t)g_tapLastState), TapFailName((uint32_t)g_tapLastFail), (long)g_tapCopies, g_disabled ? " DISABLED" : "");
 	UnitFilter_StatsLine(Log, el);   // issue 4752: "unitfilter 1s:" and "unitfilter totals:" (not "stats": shellrun.stats() parses those)
+	FrameCapStatsLine(now);          // ticket 0959: "frame cap 1s:" while a cap is in force (not "stats")
 	if (LsRows() || g_nLsD)
 	{
 		double dM, dP, dX, dMin = 0;
@@ -5240,6 +5418,7 @@ static void StatsTick(int64_t now)
 			g_lsOn, g_nLsD, dM, dMin, dX, g_lsNoSc, g_lsNoUv, g_lsUvMulti, g_lsUvCount, g_lsHead, g_lsDropped);
 	}
 	g_nLsD = 0; g_lsNoSc = g_lsNoUv = g_lsUvMulti = 0;
+	RingStateCopy();   // ticket 0875: for "pacing totals:" and VPShell_RingSync
 	if (SourcePath() || g_lkI.pubUv || g_lkI.pubPresent)
 	{
 		// issue 3304: one line per interval (not "stats": shellrun.stats() parses those)
@@ -5257,14 +5436,14 @@ static void StatsTick(int64_t now)
 			"waits=%d wait_mean_us=%.1f wait_p99_us=%.1f wait_max_us=%.1f late_start=%d overrun=%d overrun_max_us=%.1f wait_off=%d giveups=%d recoveries=%d gave_up=%d "
 			"depth=%d depth_nodsv=%d depth_refused=%d depth_nosrc=%d cmp_n=%d cmp_diff=%d uv_us_mean=%.2f uv_us_p99=%.2f uv_us_max=%.2f "
 			"wrong_thread=%d src_fail=%d last_f=%lld rows=%ld dropped=%ld unbaked_n=%d gray_frames=%d gray_tiles=%lld mode=%s hung_ms=%d hung_ends=%d dead_ends=%d hung=%d "
-			"held_skip=%d held_faults=%d notmap=%d%s",
+			"held_skip=%d held_faults=%d notmap=%d busy_waits=%lld%s",
 			g_cfg.lockstep, g_src ? g_src->name() : "-", (int)g_srcOpen, g_cfg.boundUs, g_cfg.giveup, g_lsState == 1 ? (g_lsOn ? "on" : "off") : g_lsState < 0 ? "refused" : "none",
 			g_lkI.pubUv, g_lkI.pubPresent, g_lkI.exact, g_lkI.older, g_lkI.none, g_lkI.nopub, g_lkI.noins,
 			g_lkI.waits, wM, wP, wX, g_lkLate.lateStart, g_lkLate.overrun, g_lkLate.overrunMaxUs, g_lkI.waitOff, g_lkI.giveups, g_lkI.recoveries, (int)g_lkGaveUp,
 			g_lkI.depthN, g_lkI.depthNoDsv, g_lkI.depthRefused, g_lkI.depthNoSrc, g_lkI.cmpN, g_lkI.cmpDiff, uM, uP, uX,
 			g_lkI.wrongThread, g_lkI.srcFail, g_lkLastF, (long)g_lkHead, (long)g_lkDropped, g_lkI.unbakedN, g_lkI.grayFrames,
 			(long long)g_lkI.grayTiles, g_cfg.lockstepExact ? "exact" : "bounded", g_cfg.hungMs, g_lkI.hungEnds, g_lkI.deadEnds, (int)g_lkxHung,
-			g_lkI.heldSkips, g_lkI.heldFaults, g_lkI.notMap, ring);   // 0691; notmap: 0866
+			g_lkI.heldSkips, g_lkI.heldFaults, g_lkI.notMap, (long long)g_lkxBusyWaits, ring);   // 0691; notmap: 0866; busy_waits: 0922 (cumulative)
 	}
 	PcSecond(now);   // ticket 0688: the second's pacing numbers for the control thread's "pacing 1s:" line
 	ResetIntervalStats();
@@ -5485,7 +5664,9 @@ static void OnPresent(IDXGISwapChain* sc)
 			g_cfg.modelFilter, g_cfg.modelTapPassed, g_cfg.modelTapSlotKb, g_swOn[SW_MODELS] ? 1 : 0, g_swOn[SW_UNITS] ? 1 : 0 };   // ticket 4874
 		UnitFilter_OnPresent(ue);
 	}
-	LkTapsDone();   // ticket 0713: the last tap of this Present is written (<base>.Tap)
+	// ticket 0713: the last tap of this Present is written (<base>.Tap); ticket 0876: once the model publication's worker has
+	// written this Present's frame too (UnitFilter_TapsDone calls LkTapsDone here or on the worker, whichever ends last)
+	UnitFilter_TapsDone(LkTapsDone, g_camPresents);
 
 	g_traceLines = 0;   // ticket 0895: the trace's per-frame bound (TraceNow)
 	if (g_traceLeft > 0) { TraceFrameLists(); g_traceLeft--; }
@@ -5592,6 +5773,99 @@ static void SafeOnPresent(IDXGISwapChain* sc)
 }
 
 // ===========================================================================
+// Ticket 0959 (fork #21): the frame cap, VP64Options.ini [Performance] MaxFrameRate -> VPSHELL_MAX_FPS -> max_fps.
+// Render thread only: the target swap chain's Present, after OnPresent (this frame's composite, taps and records are
+// done) and before the real Present. Each frame has a slot one interval (1/max_fps s) after the previous frame's; a
+// Present that comes before its slot sleeps until it (a high-resolution waitable timer where Windows has one, else a
+// plain waitable timer and Sleep). The next slot is the previous slot plus one interval, so a late wake does not lower
+// the rate; a frame that comes more than one interval after its slot starts a new schedule (no burst to catch up).
+// max_fps = 0: nothing here runs past the first test (the uncapped game's frame is unchanged).
+// ===========================================================================
+static HANDLE g_capTimer;               // created at the first capped Present
+static bool g_capTimerTried, g_capTimerHigh;
+static int64_t g_capNext;               // the next frame's slot (QPC), 0 = no schedule
+static int g_capFps;                    // the rate the schedule was made for
+struct FrameCapCounters { int64_t presents, waits, late, restarts; double waitMs, maxOverMs; };
+static FrameCapCounters g_capWin, g_capAll;   // this stats interval ("frame cap 1s:"), the whole process ("off")
+static int64_t g_capWinQpc;
+
+static void FrameCapLog(const char* what, const FrameCapCounters& k, double seconds)
+{
+	Log("frame cap %s: max_fps=%d timer=%s presents=%lld (%.2f/s) waited=%lld wait_ms=%.1f (%.2f ms a wait) late=%lld "
+		"restarts=%lld wake_over_max_ms=%.3f (ticket 0959)", what, g_capFps, g_capTimer ? (g_capTimerHigh ? "high" : "plain") : "sleep",
+		k.presents, seconds > 0 ? (double)k.presents / seconds : 0.0, k.waits, k.waitMs, k.waits ? k.waitMs / (double)k.waits : 0.0,
+		k.late, k.restarts, k.maxOverMs);
+}
+
+static void FrameCapWait()
+{
+	const int fps = g_cfg.maxFps;
+	if (fps <= 0)
+	{
+		if (g_capFps) { FrameCapLog("off", g_capAll, 0); g_capFps = 0; g_capNext = 0; }
+		return;
+	}
+	if (!g_capTimerTried)
+	{
+		g_capTimerTried = true;
+		// CREATE_WAITABLE_TIMER_HIGH_RESOLUTION (0x2, Windows 10 1803 and later); without it a plain timer
+		g_capTimer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002, TIMER_ALL_ACCESS);
+		g_capTimerHigh = g_capTimer != nullptr;
+		if (!g_capTimer) g_capTimer = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+		Log("frame cap: %s waitable timer (ticket 0959)", g_capTimerHigh ? "a high-resolution" : g_capTimer ? "a plain" : "no (Sleep used)");
+	}
+	int64_t now = Qpc();
+	const int64_t interval = g_freq.QuadPart / fps;
+	if (fps != g_capFps)
+	{
+		Log("frame cap: max_fps=%d in force, interval %.3f ms (ticket 0959)", fps, 1000.0 / fps);
+		g_capFps = fps; g_capNext = 0; g_capWin = FrameCapCounters(); g_capWinQpc = now;
+	}
+	g_capWin.presents++; g_capAll.presents++;
+	const int64_t slot = g_capNext;
+	if (slot && now < slot)
+	{
+		const int64_t waitQpc = slot - now;
+		const LONGLONG due100ns = waitQpc * 10000000 / g_freq.QuadPart;
+		bool waited = false;
+		if (g_capTimer)
+		{
+			LARGE_INTEGER due; due.QuadPart = -due100ns;
+			if (SetWaitableTimer(g_capTimer, &due, 0, nullptr, nullptr, FALSE))
+				waited = WaitForSingleObject(g_capTimer, 1000) == WAIT_OBJECT_0;
+		}
+		if (!waited) Sleep((DWORD)(due100ns / 10000));
+		const int64_t after = Qpc();
+		const double ms = QpcToMs(after - now), over = QpcToMs(after - slot);
+		g_capWin.waits++; g_capAll.waits++;
+		g_capWin.waitMs += ms; g_capAll.waitMs += ms;
+		if (over > g_capWin.maxOverMs) g_capWin.maxOverMs = over;
+		if (over > g_capAll.maxOverMs) g_capAll.maxOverMs = over;
+		now = after;
+	}
+	else if (slot)
+	{
+		g_capWin.late++; g_capAll.late++;   // the frame itself took longer than its interval: no wait
+	}
+	// the next slot one interval after this one; a frame more than an interval past its slot starts a new schedule
+	if (slot && now - slot < interval) g_capNext = slot + interval;
+	else
+	{
+		if (slot) { g_capWin.restarts++; g_capAll.restarts++; }
+		g_capNext = now + interval;
+	}
+}
+
+// From StatsTick (render thread, each stats_ms interval): one "frame cap 1s:" line while a cap is in force, nothing
+// otherwise. A wake_over_max_ms near 0 and restarts 0 say the cap itself kept the pace; late frames were the game's own.
+static void FrameCapStatsLine(int64_t now)
+{
+	if (!g_capFps) return;
+	FrameCapLog("1s", g_capWin, QpcToMs(now - g_capWinQpc) / 1000.0);
+	g_capWin = FrameCapCounters(); g_capWinQpc = now;
+}
+
+// ===========================================================================
 // Detour bodies
 // ===========================================================================
 static HRESULT Do_Present(PFN_Present tr, IDXGISwapChain* sc, UINT sync, UINT flags)
@@ -5602,6 +5876,7 @@ static HRESULT Do_Present(PFN_Present tr, IDXGISwapChain* sc, UINT sync, UINT fl
 	if (t_inPresent || (flags & DXGI_PRESENT_TEST)) return tr(sc, sync, flags);
 	t_inPresent = 1;
 	SafeOnPresent(sc);
+	if ((g_cfg.maxFps > 0 || g_capFps) && sc == g_target) FrameCapWait();   // ticket 0959
 	HRESULT hr = tr(sc, sync, flags);
 	if (LsRows() && sc == g_target) g_lsPrevRet = Qpc();
 	t_inPresent = 0;
@@ -5614,6 +5889,7 @@ static HRESULT Do_Present1(PFN_Present1 tr, IDXGISwapChain1* sc, UINT sync, UINT
 	if (t_inPresent || (flags & DXGI_PRESENT_TEST)) return tr(sc, sync, flags, pp);
 	t_inPresent = 1;
 	SafeOnPresent((IDXGISwapChain*)sc);
+	if ((g_cfg.maxFps > 0 || g_capFps) && (IDXGISwapChain*)sc == g_target) FrameCapWait();   // ticket 0959
 	HRESULT hr = tr(sc, sync, flags, pp);
 	if (LsRows() && (IDXGISwapChain*)sc == g_target) g_lsPrevRet = Qpc();
 	t_inPresent = 0;
@@ -6129,10 +6405,18 @@ static void LogConfig(const char* what, const Config& c)
 	if (c.modeNote) Log("%s: CONFIG ERROR lockstep_mode='%ls' is neither exact nor bounded - exact used", what, c.modeText);
 	if (c.hungNote == 1) Log("%s: CONFIG ERROR lockstep_hung_ms='%ls' is not a number - the default %d used", what, c.hungText, c.hungMs);
 	if (c.hungNote == 2) Log("%s: CONFIG ERROR lockstep_hung_ms='%ls' is outside %u..%u - clamped to %d", what, c.hungText, VPFRAME_HUNG_MS_MIN, VPFRAME_HUNG_MS_MAX, c.hungMs);
+	Log("%s: lockstep_busy_cap_ms=%d (ticket 0922: %s)", what, c.busyCapMs, c.busyCapMs ? "a server that says busy and whose progress word moves "
+		"is waited for past lockstep_hung_ms, up to this cap" : "the busy rule off: lockstep_hung_ms alone");
+	if (c.busyCapNote == 1) Log("%s: CONFIG ERROR lockstep_busy_cap_ms='%ls' is not a number - the default %d used", what, c.busyCapText, c.busyCapMs);
+	if (c.busyCapNote == 2) Log("%s: CONFIG ERROR lockstep_busy_cap_ms='%ls' is outside 0..%u - clamped to %d", what, c.busyCapText, VPFRAME_BUSY_CAP_MS_MAX, c.busyCapMs);
 	if (c.handoverNote) Log("%s: CONFIG ERROR handover='%ls' is neither v3 nor ring - v3 used", what, c.handoverText);
 	if (c.ringSlotsNote == 1) Log("%s: CONFIG ERROR ring_slots='%ls' is not a number - the default %d used", what, c.ringSlotsText, c.ringSlots);
 	if (c.ringSlotsNote == 2) Log("%s: CONFIG ERROR ring_slots='%ls' is outside %u..%u - clamped to %d", what, c.ringSlotsText, VPFRAME_MIN_SLOTS, VPFRAME_MAX_SLOTS, c.ringSlots);
 	if (c.ringSyncNote) Log("%s: CONFIG ERROR ring_sync='%ls' is neither fence nor cpu - fence used", what, c.ringSyncText);
+	Log("%s: frame cap: max_fps=%d (ticket 0959: %s)", what, c.maxFps, c.maxFps ? "the target's Present waits for its slot, at most "
+		"max_fps frames a second" : "no cap");
+	if (c.maxFpsNote == 1) Log("%s: CONFIG ERROR max_fps='%ls' is not a number - 0 (no cap) used", what, c.maxFpsText);
+	if (c.maxFpsNote == 2) Log("%s: CONFIG ERROR max_fps='%ls' is outside 0..%d - clamped to %d", what, c.maxFpsText, kMaxFpsCap, c.maxFps);
 	if ((c.lockstep || c.handover == HO_RING || c.depthWrite) && c.insert == INS_TAGGED && c.tagRule == RULE_INLIST)
 		Log("%s: CONFIG ERROR lockstep, handover=ring and depth_write need the insertion on the immediate context; tag_rule=inlist keeps the "
 			"version-3 path without them", what);
@@ -6233,6 +6517,7 @@ static int ConfigValues(const Config& c, CfgKV* kv)
 	add("model_filter", "%s", kUnitFilterModeNames[c.modelFilter >= 0 && c.modelFilter <= 2 ? c.modelFilter : 0]);   // ticket 4874
 	add("model_tap_passed", "%d", c.modelTapPassed);
 	add("model_tap_slot_kb", "%d", c.modelTapSlotKb);
+	add("max_fps", "%d", c.maxFps);   // ticket 0959
 #undef add
 	return n;
 }
@@ -6654,6 +6939,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID)
 			PruneKeptLogs();                                 // ticket 0747: only the newest N kept logs stay
 		}
 		g_log = _wfsopen(logPath, L"a", _SH_DENYNO);
+		vplogq::Start(g_lq, g_log, &g_logLock);   // ticket 0898 (it runs once the loader lock is free; lines queue meanwhile)
 		HANDLE t = CreateThread(nullptr, 0, ControlThread, nullptr, 0, nullptr);
 		if (t) CloseHandle(t);
 	}
@@ -6661,13 +6947,22 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID)
 	{
 		// ticket 0339: at the process's end the white view and FOWAnim go back (data writes only, no D3D call); the log only
 		// when its lock is free (a thread ended inside it would hold it for ever)
-		if (TryEnterCriticalSection(&g_logLock))
+		// ticket 0898: the writer thread has ended with the process's other threads; holding the lock, this thread writes what
+		// is queued and every later line itself. The lock held by a thread that ended inside it (the writer in a slow write):
+		// the lines go by the file's OS handle (kModeHandle), past the CRT's lock that thread may hold too.
+		const bool locked = TryEnterCriticalSection(&g_logLock) != 0;
+		if (locked) { vplogq::EnterSync(g_lq); vplogq::DrainLocked(g_lq); }
+		else if (g_lq.pend) vplogq::EnterHandleMode(g_lq);
+		if (locked || g_lq.pend)
 		{
-			LeaveCriticalSection(&g_logLock);
+			if (!locked) Log("log: at the end the log's lock was held by an ended thread (the log writer in a write): these lines "
+			                 "are written by the file's handle; that write's lines may be missing or cut (ticket 0898)");
 			if (g_pcRun.presents && !g_pcFinal) PcTotalsLine(g_pcRun, "exit");   // ticket 0688: the run-long histogram at the end (0697: unless a fatal end wrote it)
 			FowModels_ProcessExit(Log);
+			if (!g_pcFinal) LogQueueTotals("exit");   // a fatal end wrote it in VPShell_FlushTotals
 		}
-		else FowModels_ProcessExit(nullptr);
+		else FowModels_ProcessExit(nullptr);   // no writer (every line was synchronous) and the lock lost: as before 0898
+		if (locked) LeaveCriticalSection(&g_logLock);
 	}
 	return TRUE;
 }

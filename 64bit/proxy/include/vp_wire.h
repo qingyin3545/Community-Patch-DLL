@@ -69,6 +69,13 @@ enum RtMethod
 	                                   // table (the objects are kept alive, never reused). Issue 2801: the handle
 	                                   // {type 0, id -1} is a refusal (a generation change is being served on some
 	                                   // thread): the proxy then lets the getter cross.
+	// ticket 0951 (the soundscape's plot burst): the plot state of a run of plots in one call. args: u32 plot generation,
+	// i32 x, i32 y, i32 dx, i32 dy, i32 count (1..kPlotBatchMax), i32 team. The server walks GetPlot(x + i*dx, y + i*dy),
+	// stopping at the first NULL; for each plot it returns the permanent object of that plot (registered once per plot
+	// generation, like kRt_Canon's) and what the render getters answer now. ret: i32 n (-1 = refused), n x {handle,
+	// i32 GetTerrainType, i32 GetFeatureType, i32 GetImprovementType, i32 GetActiveFogOfWarMode, b IsRiver, b
+	// IsRevealed(team, false)}. Pure: the proxy keeps the values under the D30 epoch rule (proxy-design 16.1).
+	kRt_PlotBatch = 0xFFF00042u,
 	kRt_LockSync = 0xFFF00041u,        // args: none. ret: nothing. The server's prologue of every call on ui/core sets
 	                                   // the serving thread's explicit lock depth to the proxy's want word (shared
 	                                   // memory Local\VPProxyLock_<proxy pid>, 16 LONGs: 0-2 want (ui, core, aux
@@ -107,6 +114,7 @@ enum RtMethod
 	// the Call* and DestroyArgs on the thread that waits in the raise. args and ret: proxy/include/vp_luaraise.h.
 	kRtE_LuaRaise = 0xFFF10008u
 };
+const int32_t kPlotBatchMax = 48;  // ticket 0951: the most plots one kRt_PlotBatch returns
 const uint32_t kRtTypeProxyToServer = 0xFFF0u;
 const uint32_t kRtTypeServerToProxy = 0xFFF1u;
 

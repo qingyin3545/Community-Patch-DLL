@@ -5544,3 +5544,108 @@ a code write behind `FullExeOptimizations`; a UI Lua cause would not).
 - FR7: what the long frames at first paint and at the first leader open do was not split (texture decode, panel builds,
   the server's first bake); the list's "off-view effects" part was not measured.
 - The harness's human seat (no person; leader screens closed by the answerer) as in 5030.
+
+## Ticket 5031: no vertical-blank wait in the frame between two AI Updates (way (a); 2026-11-30)
+
+impl-5031 (account A), 2026-11-30 from 04:53 EST, branch `task-5031-ai-phase-no-vblank-wait`. The question (the
+Architect's T1 after 5030, rescoped by one-off 9084 and the MC: way (a) first, no code write): 5030 found the one-frame
+player waits between two AI Updates are 0.475 s per M turn on oldpc with a human seat, 0.21 s of it inside Present
+waiting for the vertical blank. Does sending that Present without the wait cut the player waits by at least 0.15 s per
+M turn, with the game identical (D164)? A no-go below the floor closes way (a); way (b) (the update-pass throttle by a
+code write, behind Full EXE Optimizations) is a separate ticket the MC opens only on these numbers.
+
+### What was built `[C, the code; 2026-11-30]`
+
+- **Merge note (MC, 2026-11-30):** the code of way (a) is not on main (a NO-GO): it stays on branch `task-5031-ai-gap-code` (one clean commit; the original branch was deleted, D206) (`shell/composite/ai_gap.h`, `shell_composite.cpp` `AiGapSync`, the runner's arm S4w). The two quiet-proof process lists were left out (they name a user folder); the summary stays.
+- **The composite only** (`shell/composite/ai_gap.h`, `shell_composite.cpp` `AiGapSync`), key `ai_gap_nowait` of
+  `shell_composite.ini` (default 0, MC #23983: off until the MC sets it on the numbers) and `ai_gap_max` (1..10,
+  default 2). At each Present (and Present1) of the EXE's swap chain whose SyncInterval is above 0, with the key on and
+  the composite not disabled, it reads three EXE values behind SEH: the AI-turn byte `pac_ai_turn_byte` (0x2DE0447 in
+  build 4390913), the hold `pac_hold` (0x2DE044C) and the game-core thread object's update-pending counter
+  `[[pace_core_thread_ptr]+0x40]` (0x2DD202C, after checking that the object's vftable is `pace_core_thread_vtbl`,
+  0xA55BA0) (`../02-exe-internals/game-core-thread.md` sections 1, 6.2). The rule: a Present with an Update pending
+  re-arms; a Present with no Update pending, the byte 1 and no hold, while armed, goes with SyncInterval 0, at most
+  `ai_gap_max` times in a row; then it is disarmed until the next pending Update. A hold disarms; the human's turn
+  (byte 0), a missing thread object or a wrong vftable leave the EXE's own value. The addresses come from the build
+  table (`shell_exe.h`, `ShellExeResolve`); an unknown build or a missing symbol turns it off for the process with one
+  log line, an access fault likewise. No EXE byte is written; nothing of the EXE's code is read or compared. Log:
+  "ai gap: ON ..." once, and "ai gap: totals presents= nowait= gaps= capped= pending= not_ai_turn= held= no_object=
+  bad_vtbl= bad_pending= max=" in each stats interval in which a Present went without the wait.
+- **Why it can work** `[I from 5030's split]`: with option 3 the EXE asks for the next Update in the update pass of the
+  frame after the one in which an Update ended; the Present ending that frame waited 13.0 ms median for the 60 Hz blank.
+  Without that wait the next frame (and its request) starts at once; the frame after it presents with the EXE's value
+  again, while the Update runs.
+- **Unit test**: `perf/evidence/5031/ai_gap_test.cpp` (34 checks: disarmed at the start, the bound, max 1, the human's
+  turn, the hold, a failed read, a long stretch without a request) by `perf/evidence/5031/run_unit.sh`, MSVC x86 plain
+  and `/fsanitize=address`: pass (2026-11-30 05:05).
+- **The arm.** 5030's layout folder is gone, so `perf/evidence/5031/build_layout548.sh` rebuilds arm S4f's layout from a
+  plain source copy (`git archive`, no worktree) of 5030's branch `task-5030-frame-between-updates` f2a45a241, 5030's
+  measuring proxy (`perf/evidence/5030/proxy_framesplit.cpp.txt` + `proxy_update.diff.txt`), today's `perf/quietlock`
+  and this ticket's composite change (the include hunk placed by hand: `log_queue.h` and `vp_pacing.h` came later),
+  against the shared pin build of 1b87dd185 (`C:/c5-64bit-work/keep/pins-0.1b`), as 5030's `build.sh`. Arm **S4w**
+  (`perf/turnstudy/runner/arms.json`, written by `perf/evidence/5031/make_arm.py`): server D54A1216, measuring proxy
+  2DA6414C, helper F95A64BD, composite 14432119, x64 DLL B84AA3E9 (= 5030's). The runner's new variant key
+  `composite_keys` ({key: value} written into the arm's `shell_composite.ini` at the product install; `tslib.settings`
+  checks it) gives the variants `f5031_off` (`ai_gap_nowait` 0) and `f5031_on` (1, max 2) on M: otherwise 5030's
+  `f5030_human` (human seat, options 2+3+4 as D197 writes them, 4657's trace, the measuring proxy, the composite's probe).
+  Tests: `perf/tests/turnstudy/test_aigap5031.py`; the turnstudy suite 306 passed.
+- **Not 5.5.** The product ships VP 5.5 since D259; this pair is on 5.4.8 (5030's save TS0438-M-T150 and pin) so that
+  it compares with 5030's figure. Ticket 0968 measures the client side on 5.5.
+
+### Results on M `[L, oldpc, job 20261130-055107-1060, runs 2026-11-30 05:51-06:52 EST, 12 of 12 runs exit 0; analysed 06:55 by impl-5031; series 5031-M-framesplit, 6 Williams rounds of S4w:f5031_off and S4w:f5031_on x 10 turns; instrument runs as 5030's]`
+
+Set-up as 5030's M series: `TS0438-M-T150`, window 151-160, the harness's human seat, options 2+3+4 (D197), statistics
+logging on, AI logging off, Quick Combat and Quick Movement on, the window 1920 x 1080 on screen, a timing launch,
+`WaitForVSync = 1` as found on `tb1`; oldpc i7-6700K, **NVIDIA GeForce RTX 2080, driver 32.0.16.1088** (unchanged since
+5030, D175), the EXE `tb1`'s copy of Steam build 4390913 (with CEG: "ai gap: ON ... Steam build 4390913 (... with CEG)";
+way (a) writes nothing, so CEG does not matter). Quiet proof: alone = true, **undisturbed = false, foreign cores 0.43**
+(limit 0.1): `tvnserver.exe` 1,011 CPU-s over the hour (a VNC session on oldpc), MsMpEng 174 s, svchost 235 s; the
+arms are interleaved (Williams), so both carry it alike, but by PERFORMANCE.md the set is not grade A. Ledger run_ids
+20261130T105246Z-oldpc-4f4c75 to 20261130T114815Z-oldpc-f15801 (12; `perf/evidence/5031/set/`).
+**Game: IDENTICAL** in all 12 runs against the first (statscmp from turn 150, 15 tables, 35,104 rows each).
+
+Per M turn, mean of the 6 per-run means per arm, on - off with Welch's 95 % interval (`perf/evidence/5031/compare.py`;
+`set/compare.txt`):
+
+| | way (a) off | way (a) on | on - off |
+|---|---|---|---|
+| **player waits** (24.4 a turn, 5030's definition) | **0.483 s** | **0.464 s** | **-0.019 s [-0.036, -0.003]** |
+| of it: present (inside Present) | 0.185 s | 0.164 s | -0.021 s [-0.029, -0.014] |
+| of it: update pass | 0.290 s | 0.290 s | -0.000 s [-0.019, +0.019] |
+| of it: render | 0.008 s | 0.010 s | +0.002 s |
+| frames in the player waits | 30.9 | 32.6 | +1.7 [+1.1, +2.2] |
+| end-of-phase wait | 0.590 s | 0.588 s | -0.002 s [-0.010, +0.007] |
+| inside the AI Updates (27 a turn) | 1.773 s | 1.771 s | -0.002 s [-0.032, +0.029] |
+| frame in the AI phase, median | 16.666 ms | 16.657 ms | -0.008 ms |
+| turn (player 0's PlayerDoTurn, `analyze.py`) | 6.759 s [6.702, 6.816] | 6.775 s [6.749, 6.800] | +0.016 s [-0.042, +0.073], n.s. |
+
+The base arm repeats 5030's figure (player waits 0.483 s against 0.475 s [0.458, 0.493] on 2026-11-22; present part
+0.185 against 0.212 s). **Verdict: NO-GO for way (a) as built: -0.019 s per M turn against the floor of -0.15 s.**
+
+**Why so little** `[L, the composite's "ai gap: totals" lines, set/aigap-totals.txt; I for the timing argument]`: in each
+on-run about 51-57 Presents went without the wait (36 in one) over the run's 13 played turns, in 28-42 gaps, i.e. about 4
+of the 24 player waits a turn; 1-6 Presents a run hit the in-a-row bound. In the other gaps the Present of the frame in
+which the Update ends has already begun and is waiting for the blank when the Update ends (78 % of a 16.7 ms frame is
+spent inside Present on oldpc: 13.0 ms of 16.67 in 5030), so the check at Present's entry sees the Update still pending
+and leaves the EXE's SyncInterval. The vertical-blank wait that 5030 counted inside the player waits is mostly the tail of
+such Presents, which a decision at Present's entry cannot shorten. Where the rule did act, the next frame sometimes
+presented within the same wait (+1.7 frames a turn in the waits), so even those gaps gave back only part of a frame.
+
+**The MC closed way (a) on these numbers** (MC #24134, 2026-11-30 06:5x: a negative result; the key `ai_gap_nowait`
+stays in the composite, default 0, unless the MC removes it at the merge). **The remaining option, not built** (MC: not
+worth 2 h and a new oldpc grant now): variant (a2), in the
+AI turn every Present of the EXE's swap chain goes with SyncInterval 0 and the composite itself waits until the next
+blank's time or the Update's end, whichever comes first (60 Hz pacing kept while an Update runs; a wait that ends at the
+Update's end instead of at the blank). Its bound is the present part, 0.185 s per M turn on oldpc; reaching the floor of
+0.15 s needs nearly all of it. Risks `[I]`: presenting off the blank in windowed mode is composed by DWM (no tearing),
+in exclusive full screen it tears; the composite's own wait runs on the EXE's main thread.
+
+### Not verified (5031)
+
+- A person in the seat, other machines (the laptop: one functional smoke only, job 20261130-051955-fc0a on tb2, way (a)
+  on: "ai gap: ON", 59 Presents without the wait in 3 turns), exclusive full screen, `WaitForVSync = 0` (then the EXE asks
+  for no wait and way (a) does nothing), VP 5.5 (ticket 0968), H.
+- That the gaps way (a) missed are exactly those whose Update ended inside Present: inferred from the counts and 5030's
+  frame split; no per-gap record of where the Update ended was written.
+- The quiet proof's disturbance (a VNC server busy on oldpc for the hour) was not removed; the result's size (a tenth of
+  the floor) does not depend on it.

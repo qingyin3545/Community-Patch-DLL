@@ -17,7 +17,8 @@
 // Ticket 0657: farm_edge (1 default; VPSHELL_FARM_EDGE first, then [composite]), the test switch of the edge placement
 // (farm_guard.h): 0 = no pass-through on the farm manager's listeners, every farm building at its plot centre (as 0655).
 // Ticket 0784 (D268): tread_filter (0 default; VPSHELL_TREAD_FILTER first, then [composite]); proxy_shell.cpp sets
-// VPSHELL_TREAD_FILTER=1 from VP64Options.ini [Renderer] HideTreadEffect = 1 with ServerUnits = 1. It acts only while the
+// VPSHELL_TREAD_FILTER=1 whenever VP64Options.ini [Renderer] ServerUnits = 1 (always since D316, ticket 0896; it was the
+// option [Renderer] HideTreadEffect, default 1). It acts only while the
 // composite is loaded (the server draws the units): the main Particle object's type-0x28 node gets the tread filter, which
 // drops the EXE's two landship tread effects (farm_guard.h).
 //
